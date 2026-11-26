@@ -271,6 +271,43 @@ fn two_party_multi_stage_persists_contacts_as_pending() {
         Reciprocity::Pending,
         "the other side records Pending too"
     );
+    #[cfg(feature = "notice-core")]
+    for (engine, peer) in [(&alice, &bob), (&bob, &alice)] {
+        let peer_identity = peer.vauchi().identity().unwrap();
+        let contact_id = hex::encode(peer_identity.signing_public_key());
+        let registry = engine
+            .vauchi()
+            .storage()
+            .device()
+            .load_contact_device_registry(&contact_id)
+            .unwrap()
+            .expect("the completed exchange persists its authenticated cohort bootstrap");
+        registry
+            .verify_device_signed(&peer_identity.signing_keypair().public_key())
+            .unwrap();
+        let device = registry
+            .active_devices()
+            .iter()
+            .find(|device| device.device_id == *peer_identity.device_id())
+            .unwrap();
+        assert_eq!(device.notice_cohort, Some(1));
+        assert!(device.notice_capability_version > 0);
+        assert_eq!(
+            &device.exchange_public_key,
+            peer_identity.device_info().exchange_public_key()
+        );
+        assert_eq!(
+            engine
+                .vauchi()
+                .storage()
+                .device()
+                .load_contact_device_pins(&contact_id)
+                .unwrap()
+                .unwrap()
+                .pinned(peer_identity.device_id()),
+            device.signing_public_key
+        );
+    }
 }
 
 // Shape-(b1) characterization (consolidation Step 1): multi-stage persists

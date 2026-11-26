@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The payload a multi-stage session commits to and its peer opens:
-//! `[3][identity key:32][signature:64][registry length:4][registry json][card json]`.
+//! `[3][identity key:32][signature:64][registry length:4][registry json][card json]`,
+//! followed by a session-bound device signature when a registry is carried.
 //!
 //! The identity key signs the sender's own session id, ephemeral key, relay
 //! URL and card, so a peer cannot claim an identity it does not hold
@@ -89,15 +90,29 @@ pub fn build_with_registry(
     relay_url: Option<&str>,
     card: &ContactCard,
     registry: &RegistryBroadcast,
+    device_key: &crate::crypto::SigningKeyPair,
 ) -> Vec<u8> {
-    build_payload(
+    let mut payload = build_payload(
         identity,
         session_id,
         ephemeral,
         relay_url,
         card,
         registry.to_json().as_bytes(),
-    )
+    );
+    let message = signed_message(
+        session_id,
+        ephemeral,
+        identity.signing_public_key(),
+        relay_url,
+        &payload[HEADER_LEN..],
+    );
+    let proof = device_key.sign(&bootstrap::device_message(
+        &payload[33..HEADER_LEN],
+        &message,
+    ));
+    payload.extend_from_slice(proof.as_bytes());
+    payload
 }
 
 fn build_payload(
@@ -108,7 +123,8 @@ fn build_payload(
     card: &ContactCard,
     registry: &[u8],
 ) -> Vec<u8> {
-    let card_json = serde_json::to_vec(card).expect("ContactCard serialization should not fail");
+    let card_json = serde_json::to_vec(&card.without_private_metadata())
+        .expect("ContactCard serialization should not fail");
     let mut body = u32::try_from(registry.len())
         .unwrap_or(u32::MAX)
         .to_be_bytes()
@@ -147,9 +163,9 @@ pub fn open(
     if bytes.len() < HEADER_LEN + BODY_HEADER_LEN {
         return Err(PayloadError::Truncated);
     }
-    let body = &bytes[HEADER_LEN..];
+    let body_with_proof = &bytes[HEADER_LEN..];
     let registry_len = u32::from_be_bytes(
-        body[..BODY_HEADER_LEN]
+        body_with_proof[..BODY_HEADER_LEN]
             .try_into()
             .map_err(|_| PayloadError::Truncated)?,
     ) as usize;
@@ -157,6 +173,12 @@ pub fn open(
         return Err(PayloadError::TooLarge);
     }
     let registry_end = BODY_HEADER_LEN + registry_len;
+    let proof_len = if registry_len > 0 { 64 } else { 0 };
+    let body_end = body_with_proof
+        .len()
+        .checked_sub(proof_len)
+        .ok_or(PayloadError::Truncated)?;
+    let (body, device_proof) = body_with_proof.split_at(body_end);
     let registry_json = body
         .get(BODY_HEADER_LEN..registry_end)
         .ok_or(PayloadError::Truncated)?;
@@ -192,6 +214,9 @@ pub fn open(
         return Err(PayloadError::Card);
     }
     let registry = bootstrap::open(registry_json, &identity_pk)?;
+    if let Some(registry) = &registry {
+        bootstrap::verify_device_proof(registry, &signature_bytes, &message, device_proof)?;
+    }
     Ok(PeerPayload {
         identity_pk,
         card,

@@ -10,6 +10,7 @@
 pub mod field;
 #[cfg(not(feature = "testing"))]
 mod field;
+mod sharing;
 
 #[cfg(feature = "testing")]
 pub mod uri;

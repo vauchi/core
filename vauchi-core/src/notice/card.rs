@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::content::MAX_BODY_BYTES;
-use crate::card::{CURRENT_CARD_SCHEMA_VERSION, ContactCard, ContactField};
+use crate::card::{CURRENT_CARD_SCHEMA_VERSION, ContactCard};
 use crate::crypto::{PublicKey, Signature, SigningKeyPair};
 use crate::identity::Identity;
 
@@ -39,14 +39,7 @@ pub struct VerifiedCard {
 }
 
 pub(crate) fn shared_card(card: &ContactCard) -> ContactCard {
-    let mut card = card.clone();
-    *card.field_visibility_mut() = Default::default();
-    *card.fields_mut() = card
-        .fields()
-        .iter()
-        .map(ContactField::strip_private)
-        .collect();
-    card
+    card.without_private_metadata()
 }
 
 impl SignedCard {

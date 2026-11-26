@@ -30,7 +30,16 @@ fn registry(identity: &Identity) -> RegistryBroadcast {
 }
 
 fn signed_payload(identity: &Identity, registry: &[u8]) -> Vec<u8> {
-    signed_payload_without_device_proof(identity, registry)
+    let mut payload = signed_payload_without_device_proof(identity, registry);
+    let mut proof_message = b"vauchi-multistage-device-payload-v3".to_vec();
+    proof_message.extend_from_slice(&payload[33..97]);
+    proof_message.extend_from_slice(&owner_message(identity, &payload[97..]));
+    payload.extend_from_slice(
+        SigningKeyPair::from_seed(&[0x57; 32])
+            .sign(&proof_message)
+            .as_bytes(),
+    );
+    payload
 }
 
 fn signed_payload_without_device_proof(identity: &Identity, registry: &[u8]) -> Vec<u8> {
@@ -40,17 +49,21 @@ fn signed_payload_without_device_proof(identity: &Identity, registry: &[u8]) -> 
         .to_vec();
     body.extend_from_slice(registry);
     body.extend_from_slice(&serde_json::to_vec(&ContactCard::new("Bob")).unwrap());
+    let mut payload = vec![3];
+    payload.extend_from_slice(identity.signing_public_key());
+    payload.extend_from_slice(identity.sign(&owner_message(identity, &body)).as_bytes());
+    payload.extend_from_slice(&body);
+    payload
+}
+
+fn owner_message(identity: &Identity, body: &[u8]) -> Vec<u8> {
     let mut message = b"vauchi-multistage-payload-v3".to_vec();
     message.extend_from_slice(&SID);
     message.extend_from_slice(&EPH);
     message.extend_from_slice(identity.signing_public_key());
     message.extend_from_slice(&0u16.to_be_bytes());
-    message.extend_from_slice(&body);
-    let mut payload = vec![3];
-    payload.extend_from_slice(identity.signing_public_key());
-    payload.extend_from_slice(identity.sign(&message).as_bytes());
-    payload.extend_from_slice(&body);
-    payload
+    message.extend_from_slice(body);
+    message
 }
 
 // @internal
@@ -59,10 +72,10 @@ fn a_reused_signed_registry_needs_device_possession_in_this_exchange() {
     let bob = Identity::create("Bob", 100);
     let payload = signed_payload_without_device_proof(&bob, registry(&bob).to_json().as_bytes());
 
-    assert!(
-        matches!(open(&payload, &SID, &EPH, None, &PEER), Err(_)),
-        "an identity-key holder cannot impersonate a device using its old registry signature"
+    let error = open(&payload, &SID, &EPH, None, &PEER).expect_err(
+        "an identity-key holder cannot impersonate a device using its old registry signature",
     );
+    assert_eq!(error, PayloadError::Signature);
 }
 
 // @internal
@@ -77,7 +90,15 @@ fn exchange_payloads_exclude_private_notes_and_audience_metadata() {
     card.add_field(field).unwrap();
     card.field_visibility_mut()
         .set_contacts(&id, ["private-contact-id".to_string()].into());
-    let payload = build_with_registry(&bob, &SID, &EPH, None, &card, &registry(&bob));
+    let payload = build_with_registry(
+        &bob,
+        &SID,
+        &EPH,
+        None,
+        &card,
+        &registry(&bob),
+        &SigningKeyPair::from_seed(&[0x57; 32]),
+    );
 
     let peer = open(&payload, &SID, &EPH, None, &PEER).unwrap();
 
@@ -173,7 +194,15 @@ fn altering_the_cohort_after_the_exchange_is_signed_is_refused() {
 fn the_payload_builder_carries_the_signed_registry_to_the_peer() {
     let bob = Identity::create("Bob", 100);
     let registry = registry(&bob);
-    let payload = build_with_registry(&bob, &SID, &EPH, None, &ContactCard::new("Bob"), &registry);
+    let payload = build_with_registry(
+        &bob,
+        &SID,
+        &EPH,
+        None,
+        &ContactCard::new("Bob"),
+        &registry,
+        &SigningKeyPair::from_seed(&[0x57; 32]),
+    );
 
     let peer = open(&payload, &SID, &EPH, None, &PEER).unwrap();
 
@@ -212,6 +241,59 @@ fn an_active_device_without_a_cohort_cannot_bootstrap_a_cohort_connection() {
         100,
     );
     let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
+
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
+}
+
+// @internal
+#[test]
+fn a_device_proof_cannot_be_transplanted_to_another_signed_card() {
+    let bob = Identity::create("Bob", 100);
+    let registry = registry(&bob);
+    let device_key = SigningKeyPair::from_seed(&[0x57; 32]);
+    let original = build_with_registry(
+        &bob,
+        &SID,
+        &EPH,
+        None,
+        &ContactCard::new("Bob"),
+        &registry,
+        &device_key,
+    );
+    let mut changed = build_with_registry(
+        &bob,
+        &SID,
+        &EPH,
+        None,
+        &ContactCard::new("Changed"),
+        &registry,
+        &device_key,
+    );
+    let proof_start = changed.len() - 64;
+    changed[proof_start..].copy_from_slice(&original[original.len() - 64..]);
+
+    assert_eq!(
+        open(&changed, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
+}
+
+// @internal
+#[test]
+fn the_device_proof_must_use_the_active_registry_signers_key() {
+    let bob = Identity::create("Bob", 100);
+    let payload = build_with_registry(
+        &bob,
+        &SID,
+        &EPH,
+        None,
+        &ContactCard::new("Bob"),
+        &registry(&bob),
+        &SigningKeyPair::from_seed(&[0x58; 32]),
+    );
 
     assert_eq!(
         open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),

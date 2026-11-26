@@ -30,6 +30,10 @@ fn registry(identity: &Identity) -> RegistryBroadcast {
 }
 
 fn signed_payload(identity: &Identity, registry: &[u8]) -> Vec<u8> {
+    signed_payload_without_device_proof(identity, registry)
+}
+
+fn signed_payload_without_device_proof(identity: &Identity, registry: &[u8]) -> Vec<u8> {
     let mut body = u32::try_from(registry.len())
         .unwrap()
         .to_be_bytes()
@@ -47,6 +51,53 @@ fn signed_payload(identity: &Identity, registry: &[u8]) -> Vec<u8> {
     payload.extend_from_slice(identity.sign(&message).as_bytes());
     payload.extend_from_slice(&body);
     payload
+}
+
+// @internal
+#[test]
+fn a_reused_signed_registry_needs_device_possession_in_this_exchange() {
+    let bob = Identity::create("Bob", 100);
+    let payload = signed_payload_without_device_proof(&bob, registry(&bob).to_json().as_bytes());
+
+    assert!(
+        matches!(open(&payload, &SID, &EPH, None, &PEER), Err(_)),
+        "an identity-key holder cannot impersonate a device using its old registry signature"
+    );
+}
+
+// @internal
+#[test]
+fn exchange_payloads_exclude_private_notes_and_audience_metadata() {
+    let bob = Identity::create("Bob", 100);
+    let mut card = ContactCard::new("Bob");
+    let field =
+        vauchi_core::ContactField::new(vauchi_core::FieldType::Email, "email", "b@b.example", 0)
+            .with_note("private-note".into());
+    let id = field.id().to_string();
+    card.add_field(field).unwrap();
+    card.field_visibility_mut()
+        .set_contacts(&id, ["private-contact-id".to_string()].into());
+    let payload = build_with_registry(&bob, &SID, &EPH, None, &card, &registry(&bob));
+
+    let peer = open(&payload, &SID, &EPH, None, &PEER).unwrap();
+
+    assert_eq!(peer.card.fields()[0].note(), None);
+    assert!(peer.card.field_visibility().is_empty());
+    assert!(
+        !payload
+            .windows(b"private-note".len())
+            .any(|part| part == b"private-note")
+    );
+    assert!(
+        !payload
+            .windows(b"private-contact-id".len())
+            .any(|part| part == b"private-contact-id")
+    );
+    assert_eq!(
+        card.fields()[0].note(),
+        Some("private-note"),
+        "the local card is unchanged"
+    );
 }
 
 // @internal

@@ -1,0 +1,100 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! ADR-081 / private#1375: bootstrap cohort directions in the authenticated
+//! in-person exchange, before either peer needs a mailbox message.
+
+use vauchi_core::crypto::SigningKeyPair;
+use vauchi_core::exchange::multistage::payload::open;
+use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::{ContactCard, Identity};
+
+const SID: [u8; 16] = [0x21; 16];
+const EPH: [u8; 32] = [0x43; 32];
+const PEER: [u8; 32] = [0xAA; 32];
+
+fn registry(identity: &Identity) -> RegistryBroadcast {
+    let device_key = SigningKeyPair::from_seed(&[0x57; 32]);
+    let mut registry = identity.initial_device_registry_naming(*device_key.public_key().as_bytes());
+    registry
+        .set_notice_cohort(identity.device_id(), Some(1), identity.signing_keypair())
+        .unwrap();
+    RegistryBroadcast::signed_by_device(
+        &registry,
+        identity.signing_keypair(),
+        *identity.device_id(),
+        &device_key,
+        100,
+    )
+}
+
+fn signed_payload(identity: &Identity, registry: &[u8]) -> Vec<u8> {
+    let mut body = u32::try_from(registry.len())
+        .unwrap()
+        .to_be_bytes()
+        .to_vec();
+    body.extend_from_slice(registry);
+    body.extend_from_slice(&serde_json::to_vec(&ContactCard::new("Bob")).unwrap());
+    let mut message = b"vauchi-multistage-payload-v3".to_vec();
+    message.extend_from_slice(&SID);
+    message.extend_from_slice(&EPH);
+    message.extend_from_slice(identity.signing_public_key());
+    message.extend_from_slice(&0u16.to_be_bytes());
+    message.extend_from_slice(&body);
+    let mut payload = vec![3];
+    payload.extend_from_slice(identity.signing_public_key());
+    payload.extend_from_slice(identity.sign(&message).as_bytes());
+    payload.extend_from_slice(&body);
+    payload
+}
+
+// @internal
+#[test]
+fn the_exchange_accepts_an_identity_and_device_signed_cohort_bootstrap() {
+    let bob = Identity::create("Bob", 100);
+    let registry = registry(&bob);
+    let payload = signed_payload(&bob, registry.to_json().as_bytes());
+
+    let peer = open(&payload, &SID, &EPH, None, &PEER)
+        .expect("a peer's device and cohort bootstrap is part of its signed exchange");
+
+    assert_eq!(&peer.identity_pk, bob.signing_public_key());
+    assert_eq!(peer.card.display_name(), "Bob");
+}
+
+// @internal
+#[test]
+fn another_identitys_device_registry_cannot_bootstrap_the_peer() {
+    let bob = Identity::create("Bob", 100);
+    let carol = Identity::create("Carol", 100);
+    let payload = signed_payload(&bob, registry(&carol).to_json().as_bytes());
+
+    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+}
+
+// @internal
+#[test]
+fn the_exchange_refuses_an_identity_only_registry_even_with_a_valid_payload_signature() {
+    let bob = Identity::create("Bob", 100);
+    let unsigned_device =
+        RegistryBroadcast::new(&bob.initial_device_registry(), bob.signing_keypair(), 100);
+    let payload = signed_payload(&bob, unsigned_device.to_json().as_bytes());
+
+    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+}
+
+// @internal
+#[test]
+fn altering_the_cohort_after_the_exchange_is_signed_is_refused() {
+    let bob = Identity::create("Bob", 100);
+    let mut payload = signed_payload(&bob, registry(&bob).to_json().as_bytes());
+    let cohort = b"\"notice_cohort\":1";
+    let at = payload
+        .windows(cohort.len())
+        .position(|part| part == cohort)
+        .unwrap();
+    payload[at + cohort.len() - 1] = b'2';
+
+    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+}

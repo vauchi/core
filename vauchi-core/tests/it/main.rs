@@ -384,6 +384,7 @@ mod multistage_ack_auth_tests;
 mod multistage_base45_tests;
 mod multistage_card_update_round_trip_tests;
 mod multistage_chunker_tests;
+mod multistage_cohort_bootstrap_tests;
 mod multistage_commitment_tests;
 mod multistage_crc16_tests;
 mod multistage_e2e_tests;

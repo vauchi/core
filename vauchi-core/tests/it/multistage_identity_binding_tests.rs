@@ -62,12 +62,13 @@ fn exchange(a: &mut MultiStageSession, b: &mut MultiStageSession) {
     }
 }
 
-/// Mallory's payload in the v2 layout, `[2][identity][signature][card]`,
+/// Mallory's payload in the current layout,
 /// claiming `claimed` with a signature she could not have made.
 fn forged_payload(claimed: &[u8; 32], card: &ContactCard) -> Vec<u8> {
-    let mut out = vec![2u8];
+    let mut out = vec![3u8];
     out.extend_from_slice(claimed);
     out.extend_from_slice(&[0u8; 64]);
+    out.extend_from_slice(&0u32.to_be_bytes());
     out.extend_from_slice(&serde_json::to_vec(card).unwrap());
     out
 }

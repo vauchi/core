@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The payload a multi-stage session commits to and its peer opens:
-//! `[2][identity key:32][signature:64][card json]`.
+//! `[3][identity key:32][signature:64][registry length:4][registry json][card json]`.
 //!
 //! The identity key signs the sender's own session id, ephemeral key, relay
 //! URL and card, so a peer cannot claim an identity it does not hold
@@ -15,17 +15,21 @@
 
 use crate::card::{ContactCard, MAX_CARD_SIZE_BYTES, MAX_FIELDS};
 use crate::crypto::signing::{Signature, verify_signature};
-use crate::identity::Identity;
+use crate::identity::{Identity, RegistryBroadcast};
 
-pub const PAYLOAD_VERSION: u8 = 2;
-const DOMAIN: &[u8] = b"vauchi-multistage-payload-v2";
+mod bootstrap;
+
+pub const PAYLOAD_VERSION: u8 = 3;
+const DOMAIN: &[u8] = b"vauchi-multistage-payload-v3";
 const HEADER_LEN: usize = 1 + 32 + 64;
+const BODY_HEADER_LEN: usize = 4;
 
 /// A peer's opened and verified payload.
 #[derive(Debug, Clone)]
 pub struct PeerPayload {
     pub identity_pk: [u8; 32],
     pub card: ContactCard,
+    pub registry: Option<RegistryBroadcast>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +46,8 @@ pub enum PayloadError {
     OwnIdentity,
     #[error("payload card is invalid")]
     Card,
+    #[error("payload device bootstrap is invalid")]
+    Registry,
 }
 
 fn signed_message(
@@ -73,20 +79,55 @@ pub fn build(
     relay_url: Option<&str>,
     card: &ContactCard,
 ) -> Vec<u8> {
+    build_payload(identity, session_id, ephemeral, relay_url, card, &[])
+}
+
+pub fn build_with_registry(
+    identity: &Identity,
+    session_id: &[u8; 16],
+    ephemeral: &[u8; 32],
+    relay_url: Option<&str>,
+    card: &ContactCard,
+    registry: &RegistryBroadcast,
+) -> Vec<u8> {
+    build_payload(
+        identity,
+        session_id,
+        ephemeral,
+        relay_url,
+        card,
+        registry.to_json().as_bytes(),
+    )
+}
+
+fn build_payload(
+    identity: &Identity,
+    session_id: &[u8; 16],
+    ephemeral: &[u8; 32],
+    relay_url: Option<&str>,
+    card: &ContactCard,
+    registry: &[u8],
+) -> Vec<u8> {
     let card_json = serde_json::to_vec(card).expect("ContactCard serialization should not fail");
+    let mut body = u32::try_from(registry.len())
+        .unwrap_or(u32::MAX)
+        .to_be_bytes()
+        .to_vec();
+    body.extend_from_slice(registry);
+    body.extend_from_slice(&card_json);
     let identity_pk = *identity.signing_public_key();
     let signature = identity.sign(&signed_message(
         session_id,
         ephemeral,
         &identity_pk,
         relay_url,
-        &card_json,
+        &body,
     ));
-    let mut out = Vec::with_capacity(HEADER_LEN + card_json.len());
+    let mut out = Vec::with_capacity(HEADER_LEN + body.len());
     out.push(PAYLOAD_VERSION);
     out.extend_from_slice(&identity_pk);
     out.extend_from_slice(signature.as_bytes());
-    out.extend_from_slice(&card_json);
+    out.extend_from_slice(&body);
     out
 }
 
@@ -103,10 +144,23 @@ pub fn open(
     if bytes.first() != Some(&PAYLOAD_VERSION) {
         return Err(PayloadError::Version);
     }
-    if bytes.len() < HEADER_LEN {
+    if bytes.len() < HEADER_LEN + BODY_HEADER_LEN {
         return Err(PayloadError::Truncated);
     }
-    let card_json = &bytes[HEADER_LEN..];
+    let body = &bytes[HEADER_LEN..];
+    let registry_len = u32::from_be_bytes(
+        body[..BODY_HEADER_LEN]
+            .try_into()
+            .map_err(|_| PayloadError::Truncated)?,
+    ) as usize;
+    if registry_len > crate::identity::device::MAX_REGISTRY_BROADCAST_JSON_BYTES {
+        return Err(PayloadError::TooLarge);
+    }
+    let registry_end = BODY_HEADER_LEN + registry_len;
+    let registry_json = body
+        .get(BODY_HEADER_LEN..registry_end)
+        .ok_or(PayloadError::Truncated)?;
+    let card_json = &body[registry_end..];
     if card_json.len() > MAX_CARD_SIZE_BYTES {
         return Err(PayloadError::TooLarge);
     }
@@ -121,7 +175,7 @@ pub fn open(
         peer_ephemeral,
         &identity_pk,
         peer_relay_url,
-        card_json,
+        body,
     );
     if !verify_signature(
         &identity_pk,
@@ -137,5 +191,10 @@ pub fn open(
     if card.fields().len() > MAX_FIELDS || card.fields().iter().any(|f| f.validate().is_err()) {
         return Err(PayloadError::Card);
     }
-    Ok(PeerPayload { identity_pk, card })
+    let registry = bootstrap::open(registry_json, &identity_pk)?;
+    Ok(PeerPayload {
+        identity_pk,
+        card,
+        registry,
+    })
 }

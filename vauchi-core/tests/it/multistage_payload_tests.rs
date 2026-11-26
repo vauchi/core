@@ -93,7 +93,7 @@ fn a_payload_naming_another_identity_fails() {
 #[test]
 fn a_payload_whose_card_changed_after_signing_fails() {
     let mut payload = build(&bob(), &SID, &EPH, RELAY, &card("Bob"));
-    payload.truncate(1 + 32 + 64);
+    payload.truncate(1 + 32 + 64 + 4);
     payload.extend_from_slice(&serde_json::to_vec(&card("Mallory")).unwrap());
 
     assert_eq!(
@@ -137,8 +137,9 @@ fn a_payload_of_another_version_or_cut_short_fails() {
 // @internal
 #[test]
 fn a_signed_card_over_the_size_limit_fails_before_its_signature_is_checked() {
-    let mut payload = vec![2u8];
+    let mut payload = vec![3u8];
     payload.extend_from_slice(&[0u8; 96]);
+    payload.extend_from_slice(&0u32.to_be_bytes());
     payload.extend(std::iter::repeat_n(
         b' ',
         vauchi_core::card::MAX_CARD_SIZE_BYTES + 1,
@@ -155,16 +156,18 @@ fn a_signed_card_over_the_size_limit_fails_before_its_signature_is_checked() {
 fn signed_over(identity: &Identity, card_json: &[u8]) -> Vec<u8> {
     let relay = RELAY.unwrap().as_bytes();
     let pk = identity.signing_public_key();
-    let mut message = b"vauchi-multistage-payload-v2".to_vec();
+    let mut message = b"vauchi-multistage-payload-v3".to_vec();
     message.extend_from_slice(&SID);
     message.extend_from_slice(&EPH);
     message.extend_from_slice(pk);
     message.extend_from_slice(&u16::try_from(relay.len()).unwrap().to_be_bytes());
     message.extend_from_slice(relay);
+    message.extend_from_slice(&0u32.to_be_bytes());
     message.extend_from_slice(card_json);
-    let mut payload = vec![2u8];
+    let mut payload = vec![3u8];
     payload.extend_from_slice(pk);
     payload.extend_from_slice(identity.sign(&message).as_bytes());
+    payload.extend_from_slice(&0u32.to_be_bytes());
     payload.extend_from_slice(card_json);
     payload
 }

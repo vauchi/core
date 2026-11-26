@@ -6,7 +6,7 @@
 //! in-person exchange, before either peer needs a mailbox message.
 
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::exchange::multistage::payload::open;
+use vauchi_core::exchange::multistage::payload::{PayloadError, build_with_registry, open};
 use vauchi_core::identity::RegistryBroadcast;
 use vauchi_core::{ContactCard, Identity};
 
@@ -61,6 +61,15 @@ fn the_exchange_accepts_an_identity_and_device_signed_cohort_bootstrap() {
 
     assert_eq!(&peer.identity_pk, bob.signing_public_key());
     assert_eq!(peer.card.display_name(), "Bob");
+    let received = peer.registry.expect("retain the authenticated bootstrap");
+    let device = &received.active_devices()[0];
+    assert_eq!(&device.device_id, bob.device_id());
+    assert_eq!(
+        &device.exchange_public_key,
+        bob.device_info().exchange_public_key()
+    );
+    assert_eq!(device.notice_cohort, Some(1));
+    assert_eq!(received.signer_device_id(), Some(*bob.device_id()));
 }
 
 // @internal
@@ -70,7 +79,10 @@ fn another_identitys_device_registry_cannot_bootstrap_the_peer() {
     let carol = Identity::create("Carol", 100);
     let payload = signed_payload(&bob, registry(&carol).to_json().as_bytes());
 
-    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
 }
 
 // @internal
@@ -81,7 +93,10 @@ fn the_exchange_refuses_an_identity_only_registry_even_with_a_valid_payload_sign
         RegistryBroadcast::new(&bob.initial_device_registry(), bob.signing_keypair(), 100);
     let payload = signed_payload(&bob, unsigned_device.to_json().as_bytes());
 
-    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
 }
 
 // @internal
@@ -96,5 +111,59 @@ fn altering_the_cohort_after_the_exchange_is_signed_is_refused() {
         .unwrap();
     payload[at + cohort.len() - 1] = b'2';
 
-    assert!(open(&payload, &SID, &EPH, None, &PEER).is_err());
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Signature
+    );
+}
+
+// @internal
+#[test]
+fn the_payload_builder_carries_the_signed_registry_to_the_peer() {
+    let bob = Identity::create("Bob", 100);
+    let registry = registry(&bob);
+    let payload = build_with_registry(&bob, &SID, &EPH, None, &ContactCard::new("Bob"), &registry);
+
+    let peer = open(&payload, &SID, &EPH, None, &PEER).unwrap();
+
+    assert_eq!(peer.registry.unwrap().to_json(), registry.to_json());
+}
+
+// @internal
+#[test]
+fn cohort_bootstrap_lengths_are_bounded_before_signature_or_json_processing() {
+    let bob = Identity::create("Bob", 100);
+    let payload = signed_payload(&bob, registry(&bob).to_json().as_bytes());
+    for (length, error) in [
+        (u32::MAX, PayloadError::TooLarge),
+        (8192, PayloadError::Truncated),
+    ] {
+        let mut malformed = payload.clone();
+        malformed[97..101].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(
+            open(&malformed, &SID, &EPH, None, &PEER).unwrap_err(),
+            error
+        );
+    }
+}
+
+// @internal
+#[test]
+fn an_active_device_without_a_cohort_cannot_bootstrap_a_cohort_connection() {
+    let bob = Identity::create("Bob", 100);
+    let device_key = SigningKeyPair::from_seed(&[0x57; 32]);
+    let registry = bob.initial_device_registry_naming(*device_key.public_key().as_bytes());
+    let broadcast = RegistryBroadcast::signed_by_device(
+        &registry,
+        bob.signing_keypair(),
+        *bob.device_id(),
+        &device_key,
+        100,
+    );
+    let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
+
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
 }

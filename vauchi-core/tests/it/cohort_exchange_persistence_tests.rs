@@ -1,0 +1,255 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! ADR-081 / private#1375: an exchange never announces a partially stored
+//! contact, registry or key pin as a usable cohort connection.
+
+#![cfg(feature = "notice-core")]
+
+use crate::common::helpers::create_vauchi_with_identity;
+use vauchi_core::crypto::{DoubleRatchetState, X25519KeyPair};
+use vauchi_core::{Contact, ContactCard, SymmetricKey};
+
+struct Meeting {
+    alice: vauchi_core::Vauchi,
+    bob: vauchi_core::Vauchi,
+    contact: Contact,
+    ratchet: DoubleRatchetState,
+    registry: vauchi_core::identity::RegistryBroadcast,
+}
+
+fn meeting() -> Meeting {
+    let alice = create_vauchi_with_identity("Alice");
+    let bob = create_vauchi_with_identity("Bob");
+    bob.cohort_exchange_session(&ContactCard::new("Bob"))
+        .unwrap();
+    let identity = bob.identity().unwrap();
+    let registry = bob.own_registry_broadcast(identity).unwrap();
+    let shared = SymmetricKey::generate();
+    let contact = Contact::from_exchange(
+        *identity.signing_public_key(),
+        ContactCard::new("Bob"),
+        shared.clone(),
+        0,
+    );
+    let ratchet =
+        DoubleRatchetState::initialize_initiator(&shared, *X25519KeyPair::generate().public_key())
+            .unwrap();
+    Meeting {
+        alice,
+        bob,
+        contact,
+        ratchet,
+        registry,
+    }
+}
+
+// @internal
+#[test]
+fn contact_registry_pins_and_ratchet_commit_together_or_remain_retryable() {
+    for table in ["contact_device_registries", "contact_ratchets"] {
+        let Meeting {
+            alice,
+            bob,
+            contact,
+            ratchet,
+            registry,
+        } = meeting();
+        let identity = bob.identity().unwrap();
+        alice
+            .storage()
+            .connection()
+            .execute_batch(&format!(
+                "CREATE TRIGGER reject_bootstrap BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(ABORT, 'injected exchange write failure'); END;"
+            ))
+            .unwrap();
+
+        let error = alice
+            .save_exchanged_cohort_contact(&contact, &ratchet, true, &registry, true)
+            .expect_err("the exchange cannot announce a failed bootstrap save");
+        assert!(matches!(error, vauchi_core::api::VauchiError::Storage(_)));
+        assert!(alice.get_contact(contact.id()).unwrap().is_none());
+        assert!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_registry(contact.id())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_pins(contact.id())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            alice
+                .storage()
+                .ratchets()
+                .load_ratchet_state(contact.id())
+                .unwrap()
+                .is_none()
+        );
+
+        alice
+            .storage()
+            .connection()
+            .execute_batch("DROP TRIGGER reject_bootstrap")
+            .unwrap();
+        let awaiting = alice
+            .save_exchanged_cohort_contact(&contact, &ratchet, true, &registry, true)
+            .unwrap();
+        assert!(!awaiting);
+        assert_eq!(
+            alice
+                .get_contact(contact.id())
+                .unwrap()
+                .unwrap()
+                .display_name(),
+            "Bob"
+        );
+        assert_eq!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_registry(contact.id())
+                .unwrap()
+                .unwrap()
+                .to_json(),
+            registry.to_json()
+        );
+        assert_eq!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_pins(contact.id())
+                .unwrap()
+                .unwrap()
+                .pinned(identity.device_id()),
+            registry.active_devices()[0].signing_public_key
+        );
+        let (saved_ratchet, initiator) = alice
+            .storage()
+            .ratchets()
+            .load_ratchet_state(contact.id())
+            .unwrap()
+            .unwrap();
+        assert!(initiator);
+        assert_eq!(saved_ratchet.our_public_key(), ratchet.our_public_key());
+    }
+}
+
+// @internal
+#[test]
+fn rebuilding_an_exchange_keeps_the_persisted_device_key_and_cohort_revision() {
+    let bob = create_vauchi_with_identity("Bob");
+    bob.cohort_exchange_session(&ContactCard::new("Bob"))
+        .unwrap();
+    let identity = bob.identity().unwrap();
+    let first = bob.own_registry_broadcast(identity).unwrap();
+
+    bob.cohort_exchange_session(&ContactCard::new("New display name"))
+        .unwrap();
+    let second = bob.own_registry_broadcast(identity).unwrap();
+
+    assert_eq!(second.version(), first.version());
+    let before = &first.active_devices()[0];
+    let after = &second.active_devices()[0];
+    assert_eq!(before.device_id, after.device_id);
+    assert_eq!(before.signing_public_key, after.signing_public_key);
+    assert_eq!(before.exchange_public_key, after.exchange_public_key);
+    assert_eq!(after.notice_cohort, Some(1));
+    assert_eq!(
+        before.notice_capability_version,
+        after.notice_capability_version
+    );
+}
+
+// @internal
+#[test]
+fn an_unpinned_held_registry_cannot_silently_keep_different_cohort_routing() {
+    for changed_cohort in [true, false] {
+        let Meeting {
+            alice,
+            bob,
+            contact,
+            ratchet,
+            registry: held,
+        } = meeting();
+        let identity = bob.identity().unwrap();
+        alice
+            .save_exchanged_cohort_contact(&contact, &ratchet, true, &held, true)
+            .unwrap();
+        alice
+            .storage()
+            .connection()
+            .execute(
+                "DELETE FROM contact_device_key_pins WHERE contact_id = ?1",
+                [contact.id()],
+            )
+            .unwrap();
+        let key = bob
+            .storage()
+            .device()
+            .load_or_create_device_signing_key(identity)
+            .unwrap();
+        let mut device = identity
+            .device_info()
+            .to_registered(&[0; 32])
+            .with_signing_key(*key.public_key().as_bytes());
+        if !changed_cohort {
+            device.exchange_public_key = *X25519KeyPair::generate().public_key();
+        }
+        let mut different =
+            vauchi_core::identity::DeviceRegistry::new(device, identity.signing_keypair());
+        different
+            .set_notice_cohort(
+                identity.device_id(),
+                Some(if changed_cohort { 2 } else { 1 }),
+                identity.signing_keypair(),
+            )
+            .unwrap();
+        let incoming = vauchi_core::identity::RegistryBroadcast::signed_by_device(
+            &different,
+            identity.signing_keypair(),
+            *identity.device_id(),
+            &key,
+            bob.clock().unix_seconds(),
+        );
+        assert_eq!(incoming.version(), held.version());
+
+        let error = alice
+            .save_exchanged_cohort_contact(&contact, &ratchet, true, &incoming, true)
+            .expect_err(
+                "no-pin compatibility must not keep different routing and announce success",
+            );
+
+        assert!(matches!(
+            error,
+            vauchi_core::api::VauchiError::InvalidState(_)
+        ));
+        assert_eq!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_registry(contact.id())
+                .unwrap()
+                .unwrap()
+                .to_json(),
+            held.to_json()
+        );
+        assert!(
+            alice
+                .storage()
+                .device()
+                .load_contact_device_pins(contact.id())
+                .unwrap()
+                .is_none()
+        );
+    }
+}

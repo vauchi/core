@@ -117,3 +117,92 @@ fn a_wakeup_inside_the_sync_gate_puts_nothing_on_the_relay() {
 
     assert_eq!(world.gateway.ohttp_actions(), Vec::<String>::new());
 }
+
+// @internal
+#[cfg(feature = "notice-core")]
+#[test]
+fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vauchi_core::notice::session::FAST;
+
+    let mut world = alice_with_a_contact();
+    world
+        .gateway
+        .answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
+    world.gateway.answer_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "ok", "written": "stored"}),
+    );
+    assert_eq!(
+        world
+            .engine
+            .vauchi()
+            .storage()
+            .pending()
+            .get_all_pending_updates()
+            .unwrap()
+            .len(),
+        0,
+    );
+    drop(world.engine.handle_action(UserAction::AppForegrounded));
+
+    let requests: Vec<serde_json::Value> = world
+        .gateway
+        .ohttp_inner_requests()
+        .iter()
+        .map(|bytes| serde_json::from_slice(bytes).unwrap())
+        .collect();
+    let actions: Vec<_> = requests
+        .iter()
+        .map(|body| body["action"].as_str().unwrap())
+        .collect();
+    assert!(
+        actions
+            .iter()
+            .all(|action| !matches!(*action, "send" | "fetch" | "ack")),
+        "legacy transport observed: {actions:?}",
+    );
+    let writes: Vec<_> = requests
+        .iter()
+        .filter(|body| body["action"] == "cohort_write")
+        .collect();
+    assert_eq!(writes.len(), FAST.notices + FAST.contents);
+    let mut notice_slots = Vec::new();
+    let mut content_slots = Vec::new();
+    for body in writes {
+        assert_eq!(body["tier"], "fast");
+        for retired in [
+            "mailbox_token",
+            "mailbox_tokens",
+            "recipient_id",
+            "recipient_token",
+            "tokens",
+        ] {
+            assert!(
+                body.get(retired).is_none(),
+                "retired routing field {retired}"
+            );
+        }
+        let bytes = STANDARD.decode(body["record"].as_str().unwrap()).unwrap();
+        let slot = body["slot"].as_u64().unwrap();
+        match body["class"].as_str() {
+            Some("notice") => {
+                assert_eq!(bytes.len(), 96);
+                notice_slots.push(slot);
+            }
+            Some("content") => {
+                assert_eq!(bytes.len(), 576);
+                content_slots.push(slot);
+            }
+            other => panic!("unexpected cohort class: {other:?}"),
+        }
+    }
+    notice_slots.sort_unstable();
+    content_slots.sort_unstable();
+    assert_eq!(notice_slots, (0..FAST.notices as u64).collect::<Vec<_>>());
+    assert_eq!(content_slots, (0..FAST.contents as u64).collect::<Vec<_>>());
+    assert!(
+        world._application.received().is_empty(),
+        "direct relay request escaped OHTTP"
+    );
+}

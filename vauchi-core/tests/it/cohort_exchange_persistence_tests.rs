@@ -199,9 +199,9 @@ fn an_unpinned_held_registry_cannot_silently_keep_different_cohort_routing() {
             .load_or_create_device_signing_key(identity)
             .unwrap();
         let mut device = identity
-            .device_info()
-            .to_registered(&[0; 32])
-            .with_signing_key(*key.public_key().as_bytes());
+            .initial_device_registry_naming(*key.public_key().as_bytes())
+            .all_devices()[0]
+            .clone();
         if !changed_cohort {
             device.exchange_public_key = *X25519KeyPair::generate().public_key();
         }

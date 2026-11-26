@@ -97,6 +97,24 @@ fn two_honest_phones_finalize_and_each_reads_the_others_identity_and_card() {
 }
 
 // @internal
+#[cfg(feature = "notice-core")]
+#[test]
+fn a_cohort_session_never_confirms_a_peer_without_device_bootstrap() {
+    let alice = crate::common::helpers::create_vauchi_with_identity("Alice");
+    let bob = Identity::create("Bob", 0);
+    let mut a = alice
+        .cohort_exchange_session(&card("Alice", "a@a.example"))
+        .unwrap();
+    let mut b = MultiStageSession::for_identity(&bob, &card("Bob", "b@b.example"), None);
+
+    exchange(&mut a, &mut b);
+
+    assert!(matches!(a.get_state(), ProtocolState::Failed(_)));
+    assert!(a.received_peer().is_none());
+    assert!(!a.peer_saved());
+}
+
+// @internal
 #[test]
 fn a_peer_claiming_an_identity_it_cannot_sign_for_never_finalizes() {
     let alice = Identity::create("Alice", 0);

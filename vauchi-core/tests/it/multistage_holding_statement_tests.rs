@@ -342,9 +342,10 @@ fn a_statement_made_before_the_peer_verified_is_refused() {
 fn a_peer_that_cannot_sign_for_the_identity_it_names_gets_no_statement() {
     let alice_identity = Identity::create("Alice", 0);
     let bob_identity = Identity::create("Bob", 0);
-    let mut forged = vec![2u8];
+    let mut forged = vec![3u8];
     forged.extend_from_slice(bob_identity.signing_public_key());
     forged.extend_from_slice(&[0u8; 64]);
+    forged.extend_from_slice(&0u32.to_be_bytes());
     forged.extend_from_slice(&serde_json::to_vec(&ContactCard::new("Bob")).unwrap());
     let mut p = Pair {
         alice: MultiStageSession::for_identity(&alice_identity, &ContactCard::new("Alice"), None),

@@ -291,6 +291,7 @@ mod tags_screen_tests;
 mod theme_catalog_options_tests;
 mod theme_integration_tests;
 mod theming_tests;
+mod trace_capture;
 mod transport_readiness_wiring_tests;
 // Needs `FakeClock`, behind `vauchi-core/testing`. Gated so plain
 // `cargo clippy --all-targets` (no testing feature) still compiles.

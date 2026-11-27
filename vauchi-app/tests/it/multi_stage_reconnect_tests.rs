@@ -280,14 +280,21 @@ fn a_blocked_contact_is_not_asked_about_and_nothing_is_saved_or_rekeyed() {
     w.alice.vauchi().block_contact(&w.bob_id).unwrap();
     let mut asked = false;
 
-    drive(&mut w, 300, |w| {
-        asked |= shows(&w.alice, ACCEPT);
-        false
+    let (_, warnings) = crate::trace_capture::warnings(|| {
+        drive(&mut w, 300, |w| {
+            asked |= shows(&w.alice, ACCEPT);
+            false
+        });
     });
 
     assert!(!asked);
     assert_eq!(key_of(&w.alice, &w.bob_id), w.old_key);
     assert_eq!(w.bob.vauchi().list_contacts().unwrap().len(), 0);
+    assert!(warnings.contains("failed to persist exchanged contact"));
+    assert!(
+        !warnings.contains(&w.bob_id),
+        "peer identity leaked in warnings"
+    );
 }
 
 /// The shell's environment report; `pins_actions` is whether it keeps

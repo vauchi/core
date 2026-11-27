@@ -47,6 +47,59 @@ fn assert_webp_magic(data: &[u8]) {
     assert_eq!(&data[8..12], b"WEBP", "Missing WEBP magic");
 }
 
+fn webp_image_chunk(data: &[u8]) -> Option<[u8; 4]> {
+    let mut offset = 12usize;
+    while let Some(header) = data.get(offset..offset.checked_add(8)?) {
+        let kind: [u8; 4] = header.get(..4)?.try_into().ok()?;
+        if kind == *b"VP8 " || kind == *b"VP8L" {
+            return Some(kind);
+        }
+        let length = u32::from_le_bytes(header.get(4..8)?.try_into().ok()?) as usize;
+        offset = offset.checked_add(8 + length + length % 2)?;
+    }
+    None
+}
+
+// @scenario: contact_card_management :: Very large avatar always within size limit
+#[test]
+fn test_normalize_photo_fits_eight_kib_budget() {
+    let mut state = 0x806_u32;
+    let img: RgbImage = ImageBuffer::from_fn(512, 512, |_, _| {
+        Rgb(std::array::from_fn(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        }))
+    });
+
+    let normalized = normalize_avatar(&encode_png(&img)).expect("Photo normalization");
+
+    assert_webp_magic(&normalized);
+    assert!(
+        normalized.len() <= 8_192,
+        "Normalized photo uses {} bytes, above the agreed 8 KiB budget",
+        normalized.len()
+    );
+    let decoded = image::load_from_memory(&normalized).expect("Decodable normalized photo");
+    assert!(decoded.width() > 0 && decoded.height() > 0);
+}
+
+// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+#[test]
+fn test_normalize_avatar_uses_lossy_webp() {
+    let normalized = normalize_avatar(&encode_png(&tiny_image())).expect("Normalize tiny avatar");
+
+    assert_eq!(webp_image_chunk(&normalized), Some(*b"VP8 "));
+    let decoded = image::load_from_memory(&normalized)
+        .expect("Decodable normalized avatar")
+        .into_rgb8();
+    assert_eq!(decoded.dimensions(), (1, 1));
+    for (actual, expected) in decoded.get_pixel(0, 0).0.into_iter().zip([42u8, 128, 200]) {
+        assert!(actual.abs_diff(expected) <= 8);
+    }
+}
+
 // @scenario: contact_card_management :: Normalize PNG avatar to WebP
 #[test]
 fn test_normalize_png_to_webp() {

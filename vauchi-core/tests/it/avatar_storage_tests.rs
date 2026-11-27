@@ -13,7 +13,7 @@ fn png() -> Vec<u8> {
     bytes.into_inner()
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_custom_storage_rejects_invalid_replacement() {
     let mut app = Vauchi::in_memory().unwrap();
@@ -36,7 +36,7 @@ fn received_avatar_custom_storage_rejects_invalid_replacement() {
     );
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_group_storage_rejects_invalid_override() {
     let app = Vauchi::in_memory().unwrap();
@@ -55,7 +55,7 @@ fn received_avatar_group_storage_rejects_invalid_override() {
     );
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_refuses_lossless_development_profile_on_reopen() {
     let directory = tempfile::tempdir().unwrap();
@@ -91,7 +91,7 @@ fn received_avatar_refuses_lossless_development_profile_on_reopen() {
     );
 }
 
-// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_reopens_lossy_profile_without_changing_bytes() {
     let directory = tempfile::tempdir().unwrap();
@@ -110,7 +110,7 @@ fn received_avatar_reopens_lossy_profile_without_changing_bytes() {
     );
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_empty_group_override_regression() {
     let group = vauchi_core::contact::Group::from_storage(

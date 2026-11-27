@@ -6,20 +6,12 @@
 //!
 //! @scenario: contacts_management.feature - Set and display custom nickname
 
-use vauchi_core::{Contact, ContactCard, ImportSource, SymmetricKey, Vauchi};
+use vauchi_core::{Contact, ContactCard, ImportSource, Vauchi};
 
 fn setup_with_contact() -> (Vauchi, String) {
-    let mut wb = Vauchi::in_memory().unwrap();
-    wb.create_identity("Alice").unwrap();
-
     let mut pk = [0u8; 32];
     pk[0] = 1;
-    let card = ContactCard::new("Bob");
-    let contact = Contact::from_exchange(pk, card, SymmetricKey::generate(), 0);
-    let contact_id = contact.id().to_string();
-    wb.add_contact(contact).unwrap();
-
-    (wb, contact_id)
+    super::common::helpers::create_vauchi_with_contact("Alice", "Bob", pk)
 }
 
 fn setup_with_imported_contact() -> (Vauchi, String) {

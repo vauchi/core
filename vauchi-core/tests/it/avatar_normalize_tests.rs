@@ -60,7 +60,7 @@ fn webp_image_chunk(data: &[u8]) -> Option<[u8; 4]> {
     None
 }
 
-// @scenario: contact_card_management :: Very large avatar always within size limit
+// @scenario: contact_card_management.feature :: Oversized avatar input is normalized, not rejected
 #[test]
 fn test_normalize_photo_fits_eight_kib_budget() {
     let mut state = 0x806_u32;
@@ -86,7 +86,7 @@ fn test_normalize_photo_fits_eight_kib_budget() {
     assert!((32..=192).contains(&decoded.width()));
 }
 
-// @scenario: contact_card_management :: Initials avatar dimensions
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn test_normalize_keeps_flat_avatar_resolution_when_budget_allows() {
     let image = ImageBuffer::from_pixel(512, 512, Rgb([90u8, 140, 200]));
@@ -101,7 +101,7 @@ fn test_normalize_keeps_flat_avatar_resolution_when_budget_allows() {
     );
 }
 
-// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn test_normalize_avatar_uses_lossy_webp() {
     let normalized = normalize_avatar(&encode_png(&tiny_image())).expect("Normalize tiny avatar");
@@ -116,7 +116,7 @@ fn test_normalize_avatar_uses_lossy_webp() {
     }
 }
 
-// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn test_normalize_png_to_webp() {
     let png_bytes = encode_png(&tiny_image());
@@ -164,7 +164,7 @@ fn test_normalize_webp_passthrough() {
     );
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn test_normalize_invalid_data_rejected() {
     let garbage = b"this is not an image at all";
@@ -216,7 +216,7 @@ fn test_normalize_large_image_resized() {
     );
 }
 
-// @scenario: contact_card_management :: Very large avatar always within size limit
+// @scenario: contact_card_management.feature :: Oversized avatar input is normalized, not rejected
 #[test]
 fn test_normalize_output_always_within_limit() {
     // Create a 2000x2000 image with high-entropy pixel data.

@@ -18,6 +18,23 @@ pub fn create_vauchi_with_identity(name: &str) -> Vauchi {
     wb
 }
 
+pub fn create_vauchi_with_contact(
+    name: &str,
+    contact_name: &str,
+    public_key: [u8; 32],
+) -> (Vauchi, String) {
+    let wb = create_vauchi_with_identity(name);
+    let contact = Contact::from_exchange(
+        public_key,
+        ContactCard::new(contact_name),
+        SymmetricKey::generate(),
+        0,
+    );
+    let contact_id = contact.id().to_string();
+    wb.add_contact(contact).unwrap();
+    (wb, contact_id)
+}
+
 /// Adds a contact named `name` with a ratchet this device initiated, so
 /// card updates to it can be encrypted. Returns its contact id.
 pub fn add_contact_with_ratchet(wb: &Vauchi, name: &str) -> String {

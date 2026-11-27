@@ -41,7 +41,7 @@ fn initials_avatar_is_valid_webp_within_size_limit() {
     );
 }
 
-// @scenario: contact_card_management :: Initials avatar dimensions
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn initials_avatar_has_expected_dimensions() {
     let result = generate_initials_avatar([100, 100, 200], 256);
@@ -68,7 +68,7 @@ fn initials_avatar_small_size_does_not_panic() {
 
 // ── Mandelbrot avatar ───────────────────────────────────────────
 
-// @scenario: contact_card_management :: Generate Mandelbrot avatar
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn mandelbrot_avatar_is_valid_webp_within_size_limit() {
     let result = generate_mandelbrot_avatar(0, 256);
@@ -82,7 +82,7 @@ fn mandelbrot_avatar_is_valid_webp_within_size_limit() {
     );
 }
 
-// @scenario: contact_card_management :: Generate Mandelbrot avatar
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn mandelbrot_avatar_retains_detail_when_quality_search_fits() {
     let bytes = generate_mandelbrot_avatar(5, 256);

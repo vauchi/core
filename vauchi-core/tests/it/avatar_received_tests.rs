@@ -22,7 +22,7 @@ fn received_card(avatar: &[u8]) -> serde_json::Value {
     card
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_non_lossy_and_oversized_cards() {
     for bytes in [
@@ -39,7 +39,7 @@ fn received_avatar_rejects_non_lossy_and_oversized_cards() {
     }
 }
 
-// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_preserves_valid_card_bytes_exactly() {
     let bytes = normalize_avatar(&image_bytes(image::ImageFormat::Png)).unwrap();
@@ -47,7 +47,7 @@ fn received_avatar_preserves_valid_card_bytes_exactly() {
     assert_eq!(card.avatar(), Some(bytes.as_slice()));
 }
 
-// @scenario: contact_card_management :: Very large avatar always within size limit
+// @scenario: contact_card_management.feature :: Oversized avatar input is normalized, not rejected
 #[test]
 fn received_avatar_accepts_exact_budget_and_rejects_next_byte() {
     let mut bytes = super::common::avatars::max_size_avatar();
@@ -72,7 +72,7 @@ fn riff(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     bytes
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_malformed_nested_and_animated_webp() {
     let canvas = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -91,7 +91,7 @@ fn received_avatar_rejects_malformed_nested_and_animated_webp() {
     }
 }
 
-// @scenario: contact_card_management :: Very large avatar always within size limit
+// @scenario: contact_card_management.feature :: Oversized avatar input is normalized, not rejected
 #[test]
 fn received_avatar_normalizes_high_entropy_transparency_within_budget() {
     let pixels = image::RgbaImage::from_fn(192, 192, |x, y| {
@@ -113,7 +113,7 @@ fn received_avatar_normalizes_high_entropy_transparency_within_budget() {
     assert!(decoded.pixels().any(|pixel| pixel.0[3] < 255));
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_invalid_ble_payload() {
     let payload = BleCardPayload::new(
@@ -126,7 +126,7 @@ fn received_avatar_rejects_invalid_ble_payload() {
     assert!(BleCardPayload::from_bytes(&payload.to_bytes().unwrap()).is_err());
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_invalid_group_sync() {
     let value = serde_json::json!({
@@ -138,7 +138,7 @@ fn received_avatar_rejects_invalid_group_sync() {
     assert!(serde_json::from_value::<GroupSyncData>(value).is_err());
 }
 
-// @scenario: contact_card_management :: Reject invalid avatar data
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_rejects_invalid_backup_base64() {
     use base64::Engine as _;
@@ -161,7 +161,7 @@ fn received_avatar_rejects_invalid_backup_base64() {
     }
 }
 
-// @scenario: contact_card_management :: Normalize PNG avatar to WebP
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_ble_conversion_preserves_authenticated_bytes() {
     let pixels = image::RgbaImage::from_fn(32, 32, |x, y| {
@@ -186,7 +186,7 @@ fn received_avatar_ble_conversion_preserves_authenticated_bytes() {
     );
 }
 
-// @scenario: contacts_management.feature :: Select a shared avatar
+// @scenario: contact_card_management.feature :: Add avatar to contact card
 #[test]
 fn received_avatar_invalid_primary_replacement_keeps_previous_avatar() {
     let mut app = Vauchi::in_memory().unwrap();

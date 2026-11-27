@@ -351,6 +351,7 @@ pub struct GroupSyncData {
     pub visible_fields: Vec<String>,
     pub display_name_override: Option<String>,
     pub bio_override: Option<String>,
+    #[serde(default, deserialize_with = "crate::card::deserialize_avatar")]
     pub avatar_override: Option<Vec<u8>>,
     pub created_at: u64,
     pub modified_at: u64,

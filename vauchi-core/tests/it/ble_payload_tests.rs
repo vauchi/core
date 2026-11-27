@@ -11,7 +11,7 @@ fn test_ble_card_payload_roundtrip() {
         ("email".to_string(), "alice@example.com".to_string()),
         ("phone".to_string(), "+41791234567".to_string()),
     ];
-    let avatar = Some(vec![0xDE, 0xAD, 0xBE, 0xEF]);
+    let avatar = Some(super::common::avatars::valid_avatar());
 
     let original = BleCardPayload::new(
         [0xAA; 32],
@@ -37,7 +37,7 @@ fn test_ble_card_payload_roundtrip() {
 #[test]
 fn test_ble_card_payload_crc16_detects_corruption() {
     let fields = vec![("email".to_string(), "bob@example.com".to_string())];
-    let avatar = Some(vec![0x01, 0x02, 0x03]);
+    let avatar = Some(super::common::avatars::valid_avatar());
 
     let original = BleCardPayload::new([0x11; 32], "Bob".to_string(), [0x22; 32], fields, avatar);
     assert!(
@@ -75,7 +75,7 @@ fn test_ble_card_payload_empty_fields_and_no_avatar() {
 // @scenario: ble_exchange :: Large avatar roundtrips correctly
 #[test]
 fn test_ble_card_payload_large_avatar() {
-    let large_avatar = vec![0x42; 16 * 1024];
+    let large_avatar = super::common::avatars::max_size_avatar();
 
     let original = BleCardPayload::new(
         [0xFF; 32],
@@ -88,7 +88,7 @@ fn test_ble_card_payload_large_avatar() {
     let bytes = original.to_bytes().expect("large avatar should serialize");
     let restored = BleCardPayload::from_bytes(&bytes).expect("should deserialize");
 
-    assert_eq!(restored.avatar.as_ref().map(|a| a.len()), Some(16 * 1024));
+    assert_eq!(restored.avatar.as_ref().map(|a| a.len()), Some(8_192));
     assert_eq!(restored.avatar, Some(large_avatar));
     assert!(
         restored.verify_crc16(),

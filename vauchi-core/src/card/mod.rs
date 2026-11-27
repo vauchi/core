@@ -16,7 +16,14 @@ pub mod uri;
 #[cfg(not(feature = "testing"))]
 mod uri;
 
+mod avatar;
+mod avatar_serde;
+mod avatar_webp;
 pub mod catalog;
+
+pub use avatar::normalize_avatar;
+pub(crate) use avatar::validate_avatar;
+pub(crate) use avatar_serde::deserialize_avatar;
 
 pub use catalog::{CatalogEntry, FieldCategory, FieldTypeCatalog};
 #[cfg(feature = "notice-core")]
@@ -30,9 +37,7 @@ pub use uri::{
     is_valid_phone, is_valid_relay_url, map_uri,
 };
 
-use image::ImageReader;
 use serde::{Deserialize, Serialize};
-use std::io::Cursor;
 
 use crate::text::normalize_text;
 use crate::visibility::VisibilityRules;
@@ -50,53 +55,11 @@ pub const MAX_BIO_LENGTH: usize = 160;
 /// Maximum serialized card size in bytes (64 KB).
 pub const MAX_CARD_SIZE_BYTES: usize = 65536;
 
-/// Maximum avatar data size in bytes (32 KB, ADR-042).
-pub const MAX_AVATAR_SIZE: usize = 32_768;
+/// Maximum avatar data size in bytes (8 KiB, ADR-042).
+pub const MAX_AVATAR_SIZE: usize = 8_192;
 
 /// Maximum dimension (width or height) for avatar images.
 const MAX_AVATAR_DIMENSION: u32 = 512;
-
-/// Normalize any supported image (PNG, JPEG, BMP, WebP) to WebP <= `MAX_AVATAR_SIZE`.
-///
-/// Decodes the input, resizes if either dimension exceeds `MAX_AVATAR_DIMENSION`,
-/// and encodes as WebP. If the result still exceeds the size budget, the dimension
-/// is halved repeatedly until the output fits or the dimension reaches 32 px.
-#[tracing::instrument(level = "debug", skip_all, fields(in_len = data.len()), name = "avatar.normalize")]
-pub fn normalize_avatar(data: &[u8]) -> Result<Vec<u8>, ContactCardError> {
-    if data.is_empty() {
-        return Err(ContactCardError::AvatarInvalidFormat);
-    }
-
-    let reader = ImageReader::new(Cursor::new(data))
-        .with_guessed_format()
-        .map_err(|_| ContactCardError::AvatarInvalidFormat)?;
-
-    let img = reader
-        .decode()
-        .map_err(|_| ContactCardError::AvatarInvalidFormat)?;
-
-    let mut dim = MAX_AVATAR_DIMENSION;
-
-    loop {
-        let resized = if img.width() > dim || img.height() > dim {
-            img.resize(dim, dim, image::imageops::FilterType::Lanczos3)
-        } else {
-            img.clone()
-        };
-
-        let mut buf = Cursor::new(Vec::new());
-        resized
-            .write_to(&mut buf, image::ImageFormat::WebP)
-            .map_err(|_| ContactCardError::AvatarInvalidFormat)?;
-
-        let output = buf.into_inner();
-        if output.len() <= MAX_AVATAR_SIZE || dim <= 32 {
-            return Ok(output);
-        }
-
-        dim /= 2;
-    }
-}
 
 /// Current ContactCard schema version.
 /// Incremented when the serialized format changes.
@@ -139,8 +102,8 @@ pub struct ContactCard {
     display_name: String,
     /// Contact information fields.
     fields: Vec<ContactField>,
-    /// Optional avatar image data (WebP, max 32 KB per ADR-042).
-    #[serde(default)]
+    /// Optional avatar image data (lossy WebP, max 8 KiB per ADR-042).
+    #[serde(default, deserialize_with = "deserialize_avatar")]
     #[serde(skip_serializing_if = "Option::is_none")]
     avatar: Option<Vec<u8>>,
     /// Optional short self-description (ADR-054 D2, max 160 chars). Unlike the
@@ -404,6 +367,9 @@ impl ContactCard {
 
     /// Validates that the serialized card size is within the maximum limit.
     pub fn validate_size(&self) -> Result<(), ContactCardError> {
+        if let Some(avatar) = self.avatar() {
+            validate_avatar(avatar)?;
+        }
         let json =
             serde_json::to_vec(self).map_err(|e| ContactCardError::Serialization(e.to_string()))?;
         let size = json.len();
@@ -445,10 +411,16 @@ impl ContactCard {
     /// Sets the avatar image data.
     ///
     /// Accepts any supported image format (PNG, JPEG, BMP, WebP).
-    /// The image is normalized to WebP <= 32 KB (ADR-042).
+    /// The image is normalized to lossy WebP <= 8 KiB (ADR-042).
     pub fn set_avatar(&mut self, data: Vec<u8>) -> Result<(), ContactCardError> {
         let webp = normalize_avatar(&data)?;
         self.avatar = Some(webp);
+        Ok(())
+    }
+
+    pub(crate) fn set_received_avatar(&mut self, data: Vec<u8>) -> Result<(), ContactCardError> {
+        validate_avatar(&data)?;
+        self.avatar = Some(data);
         Ok(())
     }
 

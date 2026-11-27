@@ -82,7 +82,23 @@ fn test_normalize_photo_fits_eight_kib_budget() {
         normalized.len()
     );
     let decoded = image::load_from_memory(&normalized).expect("Decodable normalized photo");
-    assert!(decoded.width() > 0 && decoded.height() > 0);
+    assert_eq!(decoded.width(), decoded.height());
+    assert!((32..=192).contains(&decoded.width()));
+}
+
+// @scenario: contact_card_management :: Initials avatar dimensions
+#[test]
+fn test_normalize_keeps_flat_avatar_resolution_when_budget_allows() {
+    let image = ImageBuffer::from_pixel(512, 512, Rgb([90u8, 140, 200]));
+    let bytes = normalize_avatar(&encode_png(&image)).unwrap();
+    assert!(bytes.len() <= 8_192);
+    assert_eq!(
+        image::load_from_memory(&bytes)
+            .unwrap()
+            .to_rgb8()
+            .dimensions(),
+        (512, 512)
+    );
 }
 
 // @scenario: contact_card_management :: Normalize PNG avatar to WebP

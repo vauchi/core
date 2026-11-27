@@ -36,7 +36,7 @@ pub struct Group {
     bio_override: Option<String>,
     /// Optional per-group avatar override (WebP, ADR-042). Shown to this
     /// group's contacts instead of the card's default avatar.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::card::deserialize_avatar")]
     avatar_override: Option<Vec<u8>>,
     /// Timestamp when the label was created.
     created_at: u64,

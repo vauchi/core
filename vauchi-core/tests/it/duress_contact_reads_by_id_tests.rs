@@ -27,7 +27,7 @@ fn avatar_png() -> Vec<u8> {
 fn duress_with_real_annotations() -> (Vauchi, String /* bob_real_id */) {
     let (mut wb, _bob_wb, _secret, bob_id, _alice_id) = setup_alice_bob_exchange();
     wb.add_contact_shared_name(&bob_id, "Robert", true).unwrap();
-    wb.add_contact_shared_avatar(&bob_id, &avatar_png(), true)
+    wb.add_contact_shared_avatar(&bob_id, &super::common::avatars::valid_avatar(), true)
         .unwrap();
     wb.set_contact_nickname(&bob_id, "Bobby").unwrap();
     wb.set_contact_custom_avatar(&bob_id, &avatar_png())

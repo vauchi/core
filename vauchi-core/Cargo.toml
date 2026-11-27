@@ -79,6 +79,7 @@ qrcode = { version = "0.14", default-features = false }
 
 # Image decoding/encoding for avatar normalization (ADR-042)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+zenwebp = { version = "=0.2.1", default-features = false, features = ["std"] }
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }

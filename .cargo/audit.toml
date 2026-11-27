@@ -26,4 +26,10 @@ ignore = [
     # askama_derive 0.16.1 (latest) still uses it. Remove once uniffi's
     # askama moves to `toml` (private#718).
     "RUSTSEC-2026-0374",
+    # Mirror the existing CI and deny.toml exceptions for rxing's
+    # chrono/chrono-tz and cucumber's dev-only humantime. Remove with
+    # private#1274 when those upstream dependencies are replaced.
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
+    "RUSTSEC-2026-0542",
 ]

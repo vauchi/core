@@ -15,4 +15,5 @@ pub use vauchi_core_testkit::{
     signed_gateway, strategies, two_recipient, verifiers,
 };
 
+pub mod avatars;
 pub mod notice_pair;

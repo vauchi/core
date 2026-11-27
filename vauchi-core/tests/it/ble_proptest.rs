@@ -201,8 +201,7 @@ fn test_adversarial_max_size_avatar() {
     let identity_key = [7u8; 32];
     let exchange_key = [8u8; 32];
 
-    // 16KB avatar (maximum for BLE exchange)
-    let avatar = vec![0xAB; 16 * 1024];
+    let avatar = super::common::avatars::max_size_avatar();
 
     let payload = BleCardPayload::new(
         identity_key,
@@ -218,7 +217,7 @@ fn test_adversarial_max_size_avatar() {
     assert_eq!(
         restored.avatar.as_deref(),
         Some(avatar.as_slice()),
-        "16KB avatar must roundtrip"
+        "8 KiB avatar must roundtrip byte for byte"
     );
     assert!(
         restored.verify_crc16(),

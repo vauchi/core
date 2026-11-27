@@ -22,20 +22,18 @@ fn setup_with_contact() -> (Vauchi, String) {
     (wb, contact_id)
 }
 
-/// Returns a tiny valid 1×1 red PNG as avatar data.
-fn test_avatar_png() -> Vec<u8> {
+fn test_avatar_webp() -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([255, 0, 0, 255]));
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
-    buf.into_inner()
+    vauchi_core::avatar::normalize_avatar(&buf.into_inner()).unwrap()
 }
 
-/// Returns a second distinct avatar PNG (blue pixel).
-fn test_avatar_png_b() -> Vec<u8> {
+fn test_avatar_webp_b() -> Vec<u8> {
     let img = image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 255, 255]));
     let mut buf = std::io::Cursor::new(Vec::new());
     img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
-    buf.into_inner()
+    vauchi_core::avatar::normalize_avatar(&buf.into_inner()).unwrap()
 }
 
 /// Computes the SHA-256 hex hash of avatar bytes, matching the API's internal logic.
@@ -48,7 +46,7 @@ fn avatar_hash(data: &[u8]) -> String {
 #[test]
 fn test_add_and_list_shared_avatar() {
     let (wb, cid) = setup_with_contact();
-    let data = test_avatar_png();
+    let data = test_avatar_webp();
     wb.add_contact_shared_avatar(&cid, &data, false).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();
     assert_eq!(avatars.len(), 1);
@@ -60,7 +58,7 @@ fn test_add_and_list_shared_avatar() {
 #[test]
 fn test_primary_avatar() {
     let (wb, cid) = setup_with_contact();
-    let data = test_avatar_png();
+    let data = test_avatar_webp();
     wb.add_contact_shared_avatar(&cid, &data, true).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();
     assert_eq!(avatars.len(), 1);
@@ -72,8 +70,8 @@ fn test_primary_avatar() {
 #[test]
 fn test_multiple_avatars() {
     let (wb, cid) = setup_with_contact();
-    let data_a = test_avatar_png();
-    let data_b = test_avatar_png_b();
+    let data_a = test_avatar_webp();
+    let data_b = test_avatar_webp_b();
     wb.add_contact_shared_avatar(&cid, &data_a, true).unwrap();
     wb.add_contact_shared_avatar(&cid, &data_b, false).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();
@@ -84,8 +82,8 @@ fn test_multiple_avatars() {
 #[test]
 fn test_remove_shared_avatar() {
     let (wb, cid) = setup_with_contact();
-    let data_a = test_avatar_png();
-    let data_b = test_avatar_png_b();
+    let data_a = test_avatar_webp();
+    let data_b = test_avatar_webp_b();
     wb.add_contact_shared_avatar(&cid, &data_a, true).unwrap();
     wb.add_contact_shared_avatar(&cid, &data_b, false).unwrap();
     wb.remove_contact_shared_avatar(&cid, &avatar_hash(&data_b))
@@ -99,7 +97,7 @@ fn test_remove_shared_avatar() {
 #[test]
 fn test_dedup_on_same_hash() {
     let (wb, cid) = setup_with_contact();
-    let data = test_avatar_png();
+    let data = test_avatar_webp();
     wb.add_contact_shared_avatar(&cid, &data, true).unwrap();
     wb.add_contact_shared_avatar(&cid, &data, false).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();
@@ -130,8 +128,8 @@ fn test_empty_list() {
 #[test]
 fn test_primary_listed_first() {
     let (wb, cid) = setup_with_contact();
-    let data_a = test_avatar_png();
-    let data_b = test_avatar_png_b();
+    let data_a = test_avatar_webp();
+    let data_b = test_avatar_webp_b();
     wb.add_contact_shared_avatar(&cid, &data_a, false).unwrap();
     wb.add_contact_shared_avatar(&cid, &data_b, true).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();
@@ -148,8 +146,8 @@ fn test_primary_listed_first() {
 fn test_is_primary_invariant() {
     // Adding avatar B as primary must demote avatar A to non-primary.
     let (wb, cid) = setup_with_contact();
-    let data_a = test_avatar_png();
-    let data_b = test_avatar_png_b();
+    let data_a = test_avatar_webp();
+    let data_b = test_avatar_webp_b();
     wb.add_contact_shared_avatar(&cid, &data_a, true).unwrap();
     wb.add_contact_shared_avatar(&cid, &data_b, true).unwrap();
     let avatars = wb.list_contact_shared_avatars(&cid).unwrap();

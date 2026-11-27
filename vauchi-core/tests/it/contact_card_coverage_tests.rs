@@ -219,8 +219,8 @@ fn test_set_avatar_large_image_normalized() {
     card.set_avatar(input).unwrap();
     let avatar = card.avatar().expect("expected Some");
     assert!(
-        avatar.len() <= 32_768,
-        "avatar should be <= 32 KB after normalization"
+        avatar.len() <= 8_192,
+        "avatar should be <= 8 KiB after normalization"
     );
     assert_eq!(&avatar[0..4], b"RIFF");
 }

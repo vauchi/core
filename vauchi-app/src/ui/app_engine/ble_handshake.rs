@@ -548,7 +548,13 @@ impl AppEngine {
                 }
             };
 
-        let card = result.remote_card.to_contact_card(now);
+        let card = match result.remote_card.to_contact_card(now) {
+            Ok(card) => card,
+            Err(error) => {
+                tracing::warn!("BLE: invalid received card: {error}");
+                return None;
+            }
+        };
         let mut contact = Contact::from_exchange_full(
             their_identity,
             card,

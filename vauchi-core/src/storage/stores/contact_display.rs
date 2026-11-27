@@ -74,6 +74,8 @@ impl ContactStore<'_> {
         contact_id: &str,
         avatar_bytes: &[u8],
     ) -> Result<(), StorageError> {
+        crate::card::validate_avatar(avatar_bytes)
+            .map_err(|e| StorageError::InvalidData(e.to_string()))?;
         let encrypted = crate::crypto::encrypt(self.key, avatar_bytes)
             .map_err(|e| StorageError::Encryption(format!("Encrypt custom avatar: {}", e)))?;
         let rows = self.conn.execute(
@@ -209,6 +211,8 @@ impl ContactStore<'_> {
         avatar_data: &[u8],
         is_primary: bool,
     ) -> Result<(), StorageError> {
+        crate::card::validate_avatar(avatar_data)
+            .map_err(|e| StorageError::InvalidData(e.to_string()))?;
         let now = self.now_secs();
         if is_primary {
             self.conn.execute(

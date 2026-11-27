@@ -11,9 +11,9 @@
 
 use base64::Engine;
 
-/// Avatars are WebP <= 32 KB by construction (ADR-042); anything larger is
+/// Avatars are lossy WebP <= 8 KiB by construction (ADR-042); anything larger is
 /// not one of ours and is left out rather than embedded.
-const MAX_AVATAR_BYTES: usize = 32 * 1024;
+const MAX_AVATAR_BYTES: usize = crate::card::MAX_AVATAR_SIZE;
 
 /// The contact book as it goes on paper.
 #[derive(Debug, Clone, PartialEq)]

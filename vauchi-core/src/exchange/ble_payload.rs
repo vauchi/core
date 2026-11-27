@@ -23,7 +23,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::card::{ContactCard, ContactField, FieldType};
+use crate::card::{ContactCard, ContactCardError, ContactField, FieldType};
 
 /// Full contact card payload exchanged during BLE proximity exchange.
 ///
@@ -36,6 +36,7 @@ pub struct BleCardPayload {
     pub display_name: String,
     pub exchange_key: [u8; 32],
     pub fields: Vec<(String, String)>,
+    #[serde(default, deserialize_with = "crate::card::deserialize_avatar")]
     pub avatar: Option<Vec<u8>>,
     pub crc16: u16,
 }
@@ -93,11 +94,9 @@ impl BleCardPayload {
     /// carries only `(label, value)` field tuples — the original
     /// [`FieldType`] is not transported — so every reconstructed field
     /// defaults to [`FieldType::Custom`]. A well-behaved peer sends a
-    /// WebP ≤ 32 KB avatar (ADR-042 enforces this on the sender's own
-    /// card); an avatar that fails that constraint is silently skipped
-    /// (best-effort — `vauchi-core` has no logger, and a missing avatar
-    /// must not fail the whole exchange).
-    pub fn to_contact_card(&self, now: u64) -> ContactCard {
+    /// lossy WebP ≤ 8 KiB avatar. Invalid avatars fail the exchange;
+    /// valid authenticated bytes are preserved without re-encoding.
+    pub fn to_contact_card(&self, now: u64) -> Result<ContactCard, ContactCardError> {
         let mut card = ContactCard::new(&self.display_name);
         for (label, value) in &self.fields {
             // `add_field` only errors on the per-card field cap; a peer
@@ -111,12 +110,9 @@ impl BleCardPayload {
             }
         }
         if let Some(avatar) = &self.avatar {
-            // Best-effort per the doc above; an invalid avatar is skipped.
-            // Bind (not `let _`) to satisfy the must-use lint — `vauchi-core`
-            // has no logger to report the error.
-            let _outcome = card.set_avatar(avatar.clone());
+            card.set_received_avatar(avatar.clone())?;
         }
-        card
+        Ok(card)
     }
 
     /// CRC16/CCITT-FALSE over concatenated fields.
@@ -186,7 +182,7 @@ mod tests {
             ],
             None,
         );
-        let card = payload.to_contact_card(1_000);
+        let card = payload.to_contact_card(1_000).unwrap();
 
         assert_eq!(card.display_name(), "Dana");
         let fields: Vec<(&str, &str)> = card

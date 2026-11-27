@@ -15,6 +15,16 @@ fn decode_rgba(bytes: &[u8]) -> image::RgbaImage {
         .to_rgba8()
 }
 
+fn assert_lossy_color(actual: [u8; 4], expected: [u8; 4]) {
+    assert_eq!(actual[3], expected[3], "alpha remains exact");
+    for channel in 0..3 {
+        assert!(
+            actual[channel].abs_diff(expected[channel]) <= 8,
+            "lossy color exceeds the eight-level RGB budget: {actual:?} vs {expected:?}"
+        );
+    }
+}
+
 // ── Initials avatar ─────────────────────────────────────────────
 
 // @scenario: contact_card_management :: Generate initials avatar
@@ -72,6 +82,14 @@ fn mandelbrot_avatar_is_valid_webp_within_size_limit() {
     );
 }
 
+// @scenario: contact_card_management :: Generate Mandelbrot avatar
+#[test]
+fn mandelbrot_avatar_retains_detail_when_quality_search_fits() {
+    let bytes = generate_mandelbrot_avatar(5, 256);
+    assert!(bytes.len() <= 8_192);
+    assert_eq!(decode_rgba(&bytes).dimensions(), (256, 256));
+}
+
 // @scenario: contact_card_management :: Different seeds produce different images
 #[test]
 fn mandelbrot_different_seeds_produce_different_images() {
@@ -114,14 +132,12 @@ fn initials_avatar_center_pixel_matches_bg_color(#[case] bg: [u8; 3]) {
     let cx = img.width() / 2;
     let cy = img.height() / 2;
     let center_px = img.get_pixel(cx, cy);
+    assert_eq!(center_px.0[3], 255);
     // The circle covers the geometric center, so the center pixel must
-    // be the bg_color with full alpha. Kills mutations that change the
+    // retain the bg_color within the lossy budget and exact full alpha.
+    // Kills mutations that change the
     // mask radius or the channel indices.
-    assert_eq!(
-        center_px.0,
-        [bg[0], bg[1], bg[2], 255],
-        "center pixel must equal bg_color with alpha=255",
-    );
+    assert_lossy_color(center_px.0, [bg[0], bg[1], bg[2], 255]);
 }
 
 // @scenario: contact_card_management :: Initials avatar corners are transparent
@@ -157,15 +173,12 @@ fn initials_avatar_is_horizontally_symmetric() {
     for y in 0..h {
         for x in 0..w / 2 {
             let mirror_x = w - 1 - x;
-            assert_eq!(
-                img.get_pixel(x, y),
-                img.get_pixel(mirror_x, y),
-                "asymmetric at ({}, {}) vs ({}, {})",
-                x,
-                y,
-                mirror_x,
-                y
-            );
+            let left = img.get_pixel(x, y).0;
+            let right = img.get_pixel(mirror_x, y).0;
+            assert_eq!(left[3], right[3], "asymmetric circle mask at ({x}, {y})");
+            if left[3] == 255 {
+                assert_lossy_color(left, right);
+            }
         }
     }
 }
@@ -253,8 +266,6 @@ fn mandelbrot_seed_changes_center_offset(#[case] seed_a: u64, #[case] seed_b: u6
 fn initials_avatar_decoded_dimensions_are_at_most_size(#[case] size: u32) {
     let bytes = generate_initials_avatar([200, 50, 100], size);
     let img = decode_rgba(&bytes);
-    // normalize_avatar may downscale to MAX_AVATAR_DIMENSION (512), so
-    // the decoded dim is min(size, 512). For our cases all values ≤ 512.
     assert_eq!(img.width(), size);
     assert_eq!(img.height(), size);
 }
@@ -290,26 +301,14 @@ fn initials_avatar_disc_mask_pins_specific_pixels() {
 
     let colored = [bg[0], bg[1], bg[2], 255];
 
-    assert_eq!(
-        img.get_pixel(48, 32).0,
-        colored,
-        "pixel (48, 32) must be inside the inscribed disc"
-    );
-    assert_eq!(
-        img.get_pixel(32, 0).0,
-        colored,
-        "pixel (32, 0) must be inside the inscribed disc (dy²≈992.25)"
-    );
+    assert_lossy_color(img.get_pixel(48, 32).0, colored);
+    assert_lossy_color(img.get_pixel(32, 0).0, colored);
     assert_eq!(
         img.get_pixel(10, 5).0[3],
         0,
         "pixel (10, 5) must be transparent (corner region)"
     );
-    assert_eq!(
-        img.get_pixel(15, 15).0,
-        colored,
-        "pixel (15, 15) must be colored (well inside the disc)"
-    );
+    assert_lossy_color(img.get_pixel(15, 15).0, colored);
 }
 
 // ── Mandelbrot seed-specific pixel pins ─────────────────────────
@@ -373,12 +372,8 @@ fn mandelbrot_avatar_seed_zero_size_64_byte_hash() {
     let bytes = generate_mandelbrot_avatar(0, 64);
     let hash = Sha256::digest(&bytes);
     let hex = format!("{:x}", hash);
-    // Captured 2026-04-27 against an unmutated build.
-    // If the avatar implementation or libwebp encoder version changes
-    // intentionally, regenerate via:
-    //   cargo test mandelbrot_avatar_seed_zero_size_64_byte_hash -- --nocapture
-    // and replace this constant.
-    const EXPECTED: &str = "b78992c22889235547b3cbf26edf779bf89232d66b18509c6b49a24bb1b09fc2";
+    // Captured for the deliberate zenwebp 0.2.1 lossy transition (private#806).
+    const EXPECTED: &str = "a2e7e49fe844f9e61e7fcfb1a3686e890d6e667be32c5f3bd2e31315ad2a36bb";
     assert_eq!(hex, EXPECTED, "mandelbrot output bytes changed");
 }
 
@@ -392,7 +387,7 @@ fn mandelbrot_avatar_seed_five_size_64_byte_hash() {
     let bytes = generate_mandelbrot_avatar(5, 64);
     let hash = Sha256::digest(&bytes);
     let hex = format!("{:x}", hash);
-    const EXPECTED: &str = "4236bab2352b30f81f7760b5540cc8196632a58d75bb56d2c65d29b7c67d2c93";
+    const EXPECTED: &str = "1f4141c622d2b4cfe432a02707dda1b03ce43066ddfbe1c5b7ad9f3f30aa5985";
     assert_eq!(hex, EXPECTED, "mandelbrot seed=5 output bytes changed");
 }
 
@@ -408,6 +403,6 @@ fn mandelbrot_avatar_seed_ten_size_64_byte_hash() {
     let bytes = generate_mandelbrot_avatar(10, 64);
     let hash = Sha256::digest(&bytes);
     let hex = format!("{:x}", hash);
-    const EXPECTED: &str = "c94b5dba79590bb10c2af440cfa5e8cbe3ddb46547580cb3a6afbdbf509762eb";
+    const EXPECTED: &str = "05a5ef961d1fb867bb9f3c4a6ba1fa285740b78900f4b3427e34ae820bd71bc4";
     assert_eq!(hex, EXPECTED, "mandelbrot seed=10 output bytes changed");
 }

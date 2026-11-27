@@ -127,6 +127,10 @@ impl LabelStore<'_> {
     ///
     /// Label name is encrypted at rest with HMAC for lookups (#128).
     pub fn save_group(&self, label: &Group) -> Result<(), StorageError> {
+        if let Some(avatar) = label.avatar_override() {
+            crate::card::validate_avatar(avatar)
+                .map_err(|e| StorageError::InvalidData(e.to_string()))?;
+        }
         let contacts_json = serde_json::to_string(label.contacts())
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
         let fields_json = serde_json::to_string(label.visible_fields())

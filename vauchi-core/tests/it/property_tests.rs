@@ -692,7 +692,9 @@ proptest! {
     #[test]
     fn group_overrides_serde_roundtrip(
         bio in proptest::option::of("[a-zA-Z0-9 ]{0,160}"),
-        avatar in proptest::option::of(proptest::collection::vec(any::<u8>(), 0..64)),
+        avatar in proptest::option::of(any::<[u8; 3]>().prop_map(|color| {
+            vauchi_core::avatar::generate_initials_avatar(color, 32)
+        })),
     ) {
         let group = vauchi_core::contact::Group::from_storage(
             "g1".to_string(),

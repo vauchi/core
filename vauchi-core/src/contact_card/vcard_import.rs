@@ -351,7 +351,7 @@ fn parse_single_vcard(block: &str, now: u64) -> Option<ImportedVCard> {
     if let Some(avatar) = acc.avatar_data
         && let Err(e) = card.set_avatar(avatar)
     {
-        // ADR-042: set_avatar normalizes any input image to WebP <= 32 KB.
+        // ADR-042: local imports normalize to lossy WebP <= 8 KiB.
         // A failure here means the source image was unrecognized or too
         // large to fit within the size cap after resizing. Lenient
         // import: keep the contact, drop only the avatar.

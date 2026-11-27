@@ -558,7 +558,7 @@ pub enum DomainCommand {
     ClearContactNickname {
         contact_id: String,
     },
-    /// Set a custom avatar for a contact (must be WebP, ≤ 32 KB).
+    /// Set a custom avatar from a supported image (normalized to lossy WebP ≤ 8 KiB).
     SetContactCustomAvatar {
         contact_id: String,
         data: Vec<u8>,

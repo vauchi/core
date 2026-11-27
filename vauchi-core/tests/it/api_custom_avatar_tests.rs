@@ -41,7 +41,7 @@ fn test_set_and_get_custom_avatar_roundtrip() {
     // Core normalizes to WebP (ADR-042)
     assert_eq!(&avatar[0..4], b"RIFF");
     assert_eq!(&avatar[8..12], b"WEBP");
-    assert!(avatar.len() <= 32_768);
+    assert!(avatar.len() <= 8_192);
 }
 
 // @internal

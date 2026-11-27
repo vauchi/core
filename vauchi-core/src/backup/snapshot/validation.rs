@@ -23,19 +23,7 @@ fn valid_name(name: &str, maximum: usize) -> bool {
 }
 
 fn validate_avatar(bytes: &[u8]) -> Result<(), BackupError> {
-    if bytes.is_empty() || bytes.len() > MAX_AVATAR_SIZE {
-        return Err(invalid());
-    }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| invalid())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(512);
-    limits.max_image_height = Some(512);
-    limits.max_alloc = Some(4 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().map_err(|_| invalid())?;
-    Ok(())
+    crate::card::validate_avatar(bytes).map_err(|_| invalid())
 }
 
 fn unique<'a>(values: impl IntoIterator<Item = &'a str>) -> Result<HashSet<&'a str>, BackupError> {

@@ -205,6 +205,8 @@ mod base64_option {
     use serde::{Deserialize, Deserializer, Serializer};
     use serde_json::Value;
 
+    const MAX_BASE64_AVATAR_SIZE: usize = crate::card::MAX_AVATAR_SIZE.div_ceil(3) * 4;
+
     pub fn serialize<S: Serializer>(
         value: &Option<Vec<u8>>,
         serializer: S,
@@ -221,10 +223,14 @@ mod base64_option {
         let value = Option::<Value>::deserialize(deserializer)?;
         match value {
             None => Ok(None),
-            Some(Value::String(s)) => BASE64
-                .decode(&s)
-                .map(Some)
-                .map_err(serde::de::Error::custom),
+            Some(Value::String(s)) => {
+                if s.len() > MAX_BASE64_AVATAR_SIZE {
+                    return Err(serde::de::Error::custom("avatar exceeds 8192 bytes"));
+                }
+                let bytes = BASE64.decode(&s).map_err(serde::de::Error::custom)?;
+                crate::card::validate_avatar(&bytes).map_err(serde::de::Error::custom)?;
+                Ok(Some(bytes))
+            }
             Some(_) => Err(serde::de::Error::custom("avatar must be a base64 string")),
         }
     }
@@ -462,9 +468,11 @@ mod tests {
     // @internal
     #[test]
     fn backup_contact_card_deserializes_base64_avatar() {
-        let json = r#"{"schema_version":1,"id":"abc","display_name":"Test","fields":[],"avatar":"AAEC//6A"}"#;
-        let backup: BackupContactCard = serde_json::from_str(json).unwrap();
-        assert_eq!(backup.avatar, Some(vec![0u8, 1, 2, 255, 254, 128]));
+        let avatar = crate::avatar::generate_initials_avatar([90, 140, 200], 32);
+        let original = sample_backup_card(Some(avatar.clone()));
+        let json = serde_json::to_string(&original).unwrap();
+        let backup: BackupContactCard = serde_json::from_str(&json).unwrap();
+        assert_eq!(backup.avatar, Some(avatar));
     }
 
     // @internal

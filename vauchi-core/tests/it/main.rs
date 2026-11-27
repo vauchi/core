@@ -69,6 +69,8 @@ mod archived_contact_propagation_tests;
 mod avatar_generate_tests;
 mod avatar_normalize_proptest;
 mod avatar_normalize_tests;
+mod avatar_received_tests;
+mod avatar_storage_tests;
 mod background_receive_key_tests;
 mod background_sync_schedule_tests;
 mod backup_boundary_tests;

@@ -261,7 +261,12 @@ fn a_shared_avatar_preference_needs_that_avatar_to_exist() {
     let (wb, cid) = setup_with_contact();
     wb.storage()
         .contacts()
-        .add_shared_avatar(&cid, "known-hash", &[1, 2, 3], false)
+        .add_shared_avatar(
+            &cid,
+            "known-hash",
+            &super::common::avatars::valid_avatar(),
+            false,
+        )
         .unwrap();
     let shared = |hash: &str| AvatarPreference::SharedAvatar {
         hash: hash.to_string(),

@@ -107,7 +107,7 @@ fn forwarding_ble_discovery_advances_engine_to_exchanging() {
     });
     match result {
         Some(ActionResult::Commands { commands }) => assert!(
-            matches!(&commands[0], vauchi_core::Command::BleConnect { device_id } if device_id == "peer-1"),
+            matches!(&commands[0], vauchi_core::Command::BleConnect { device_id, .. } if device_id == "peer-1"),
             "discovery should emit BleConnect, got {commands:?}"
         ),
         other => panic!("expected Commands from the active BLE engine, got {other:?}"),

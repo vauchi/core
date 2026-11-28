@@ -44,13 +44,23 @@ const STRUCTURAL_KEYS: &[&str] = &[
 /// Keys holding media or wire bytes: replaced by `bytes:<count>` whatever
 /// their JSON shape, so an avatar never rides along.
 const BYTE_KEYS: &[&str] = &["image_data", "data", "bytes", "payload"];
+const BLE_BYTE_KEYS: &[&str] = &[
+    "adv_data",
+    "initial_value",
+    "value",
+    "value_prefix",
+    "Uuid16",
+    "Uuid32",
+    "Uuid128",
+    "Normalized",
+];
 
 /// The outline of a batch, as the JSON tree of the serialized commands with
 /// content redacted. Fails only if a command does not serialize, which the
 /// contract's own tests already forbid.
 pub fn command_outline(commands: &[Command]) -> Value {
     let value = serde_json::to_value(commands).unwrap_or(Value::Null);
-    redact(value, None)
+    redact(value, None, false)
 }
 
 /// `command_outline` as one line of JSON, for a log sink.
@@ -63,29 +73,43 @@ pub fn outline_json(commands: &[Command]) -> String {
 pub fn event_outline_json(event: &Event) -> String {
     match serde_json::to_value(event).unwrap_or(Value::Null) {
         variant @ Value::String(_) => variant.to_string(),
-        fields => redact(fields, None).to_string(),
+        fields => redact(fields, None, false).to_string(),
     }
 }
 
-fn redact(value: Value, key: Option<&str>) -> Value {
+fn redact(value: Value, key: Option<&str>, ble_scope: bool) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.into_iter()
                 .map(|(k, v)| {
-                    let redacted = if BYTE_KEYS.contains(&k.as_str()) {
+                    let ble_scope = ble_scope
+                        || matches!(
+                            k.as_str(),
+                            "BleDeviceDiscovered" | "BleAdvertisementObserved"
+                        )
+                        || (k == "prepared"
+                            && matches!(key, Some("BleStartAdvertising" | "BleConnect")));
+                    let redacted = if BYTE_KEYS.contains(&k.as_str())
+                        || (ble_scope && BLE_BYTE_KEYS.contains(&k.as_str()))
+                    {
                         Value::String(format!("bytes:{}", byte_count(&v)))
                     } else {
-                        redact(v, Some(k.as_str()))
+                        redact(v, Some(k.as_str()), ble_scope)
                     };
                     (k, redacted)
                 })
                 .collect(),
         ),
-        Value::Array(items) => {
-            Value::Array(items.into_iter().map(|item| redact(item, key)).collect())
-        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| redact(item, key, ble_scope))
+                .collect(),
+        ),
         Value::String(s) => match key {
-            Some(k) if STRUCTURAL_KEYS.contains(&k) => Value::String(s),
+            Some(k) if STRUCTURAL_KEYS.contains(&k) && !(ble_scope && k == "id") => {
+                Value::String(s)
+            }
             _ => Value::String(format!("len:{}", s.chars().count())),
         },
         other => other,

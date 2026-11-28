@@ -292,6 +292,56 @@ fn screen_catalog_freshness_rejects_product_value_changes() {
     assert_ne!(baseline, structure(&commands), "command order matters");
 }
 
+// @internal — ephemeral token copies vary, while native radio choices remain comparable.
+#[test]
+fn screen_catalog_freshness_normalizes_prepared_tokens_and_rejects_radio_changes() {
+    init_fixture_i18n();
+    let original = build_catalog();
+    let baseline = structure(&original);
+    for change_radio in [false, true] {
+        let mut changed = original.clone();
+        let screen = changed
+            .screens
+            .iter_mut()
+            .find(|screen| screen.code_id == "ble_exchange-magic")
+            .unwrap();
+        let command = screen
+            .commands
+            .iter_mut()
+            .find(|command| matches!(command, Command::BleStartAdvertising { .. }))
+            .unwrap();
+        let Command::BleStartAdvertising {
+            payload, prepared, ..
+        } = command
+        else {
+            panic!("catalog BLE command advertises")
+        };
+        for byte in payload.iter_mut() {
+            *byte ^= 1;
+        }
+        *prepared = vauchi_core::exchange::prepare_ble_peripheral(payload);
+        if change_radio {
+            prepared
+                .as_mut()
+                .unwrap()
+                .advertisement
+                .parameters
+                .connectable = false;
+            assert_ne!(
+                baseline,
+                structure(&changed),
+                "radio policy must remain comparable"
+            );
+        } else {
+            assert_eq!(
+                baseline,
+                structure(&changed),
+                "attempt entropy is not product drift"
+            );
+        }
+    }
+}
+
 // @internal
 #[test]
 #[ignore = "regenerates Core's product screen catalog"]

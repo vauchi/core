@@ -118,6 +118,44 @@ fn starts_with_magic(bytes: &[Value], magic: &[u8; 4]) -> bool {
             .all(|(byte, expected)| byte.as_u64() == Some(u64::from(*expected)))
 }
 
+fn sanitize_ble_preparation(command: &mut Value) {
+    let Some(payload) = command
+        .get("payload")
+        .filter(|value| value.is_array())
+        .cloned()
+    else {
+        return;
+    };
+    let carrier = json!([
+        payload.get(0).cloned().unwrap_or(json!(0)),
+        payload.get(1).cloned().unwrap_or(json!(0)),
+    ]);
+    if let Some(uuids) = command
+        .pointer_mut("/prepared/advertisement/service_uuids")
+        .and_then(Value::as_array_mut)
+    {
+        for uuid in uuids {
+            if uuid.get("Uuid16") == Some(&carrier) {
+                uuid["Uuid16"] = json!([0, 0]);
+            }
+        }
+    }
+    if let Some(characteristics) = command
+        .pointer_mut("/prepared/service/characteristics")
+        .and_then(Value::as_array_mut)
+    {
+        for characteristic in characteristics {
+            if characteristic.get("initial_value") == Some(&payload)
+                && let Some(bytes) = characteristic
+                    .get_mut("initial_value")
+                    .and_then(Value::as_array_mut)
+            {
+                fill_bytes(bytes, 0);
+            }
+        }
+    }
+}
+
 fn sanitize(value: &mut Value, secrets: &[(String, String)]) {
     match value {
         Value::String(text) => {
@@ -129,6 +167,9 @@ fn sanitize(value: &mut Value, secrets: &[(String, String)]) {
         }
         Value::Array(items) => items.iter_mut().for_each(|item| sanitize(item, secrets)),
         Value::Object(fields) => {
+            if let Some(command) = fields.get_mut("BleStartAdvertising") {
+                sanitize_ble_preparation(command);
+            }
             for (name, field) in fields.iter_mut() {
                 if let (true, Value::Array(bytes)) = (
                     matches!(name.as_str(), "data" | "payload" | "adv_data"),
@@ -215,6 +256,39 @@ fn differing_scenario(recorded: &Value, fresh: &Value) -> String {
         .map_or("the envelope".to_owned(), |index| {
             fresh["scenarios"][index]["scenario"].to_string()
         })
+}
+
+// @internal — prepared commands repeat the token without making radio policy random.
+#[test]
+fn the_fixture_redacts_prepared_attempt_bytes_and_preserves_radio_policy() {
+    let mut command = json!({"BleStartAdvertising": {
+        "payload": [18, 52, 86],
+        "prepared": {
+            "advertisement": {"service_uuids": [
+                {"Uuid16": [18, 52]}, {"Uuid16": [170, 187]}
+            ]},
+            "service": {"characteristics": [
+                {"initial_value": [18, 52, 86]}, {"initial_value": [1, 0]}
+            ]}
+        }
+    }});
+
+    sanitize(&mut command, &[]);
+
+    assert_eq!(
+        command,
+        json!({"BleStartAdvertising": {
+            "payload": [0, 0, 0],
+            "prepared": {
+                "advertisement": {"service_uuids": [
+                    {"Uuid16": [0, 0]}, {"Uuid16": [170, 187]}
+                ]},
+                "service": {"characteristics": [
+                    {"initial_value": [0, 0, 0]}, {"initial_value": [1, 0]}
+                ]}
+            }
+        }})
+    );
 }
 
 // @internal — a transcript that differs between runs could not be diffed in CI.

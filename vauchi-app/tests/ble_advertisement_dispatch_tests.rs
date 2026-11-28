@@ -57,7 +57,7 @@ fn canonical_dispatch_decodes_raw_advertisements_before_reducing_exchange() {
     let peers: Vec<_> = commands
         .iter()
         .filter_map(|command| match command {
-            Command::BleConnect { device_id } => Some(device_id.as_str()),
+            Command::BleConnect { device_id, .. } => Some(device_id.as_str()),
             _ => None,
         })
         .collect();

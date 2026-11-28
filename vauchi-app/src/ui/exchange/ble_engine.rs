@@ -236,6 +236,7 @@ impl BleExchangeEngine {
             Command::BleStartAdvertising {
                 service_uuid: service_uuid.clone(),
                 payload: self.own_token.clone(),
+                prepared: vauchi_core::exchange::prepare_ble_peripheral(&self.own_token),
             },
             Command::BleStartScanning { service_uuid },
         ]
@@ -840,7 +841,10 @@ impl WorkflowEngine for BleExchangeEngine {
         if elapsed >= BLE_FALLBACK_CONNECT_SECS
             && let Some(target) = self.flow.take_fallback_connect_target()
         {
-            return vec![Command::BleConnect { device_id: target }];
+            return vec![Command::BleConnect {
+                device_id: target,
+                prepared: vauchi_core::exchange::prepare_ble_central(),
+            }];
         }
         if elapsed >= BLE_STEP_TIMEOUT_SECS {
             self.force_failure(Some(

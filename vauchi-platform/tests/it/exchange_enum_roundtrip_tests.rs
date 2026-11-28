@@ -13,6 +13,40 @@ use vauchi_platform::{MobileCommand, MobileEvent};
 
 // @internal
 #[test]
+fn prepared_ble_advertising_keeps_its_legacy_mobile_variant_and_payload() {
+    let payload = vec![1, 2, 3];
+    let command = Command::BleStartAdvertising {
+        service_uuid: vauchi_core::exchange::VAUCHI_BLE_SERVICE_UUID.into(),
+        prepared: Some(vauchi_core::exchange::prepare_ble_peripheral(&payload).unwrap()),
+        payload: payload.clone(),
+    };
+    match MobileCommand::from(command) {
+        MobileCommand::BleStartAdvertising {
+            service_uuid,
+            payload: actual,
+        } => {
+            assert_eq!(service_uuid, vauchi_core::exchange::VAUCHI_BLE_SERVICE_UUID);
+            assert_eq!(actual, payload);
+        }
+        other => panic!("prepared advertising mapped to the wrong mobile variant: {other:?}"),
+    }
+}
+
+// @internal
+#[test]
+fn prepared_ble_connect_keeps_its_legacy_mobile_variant_and_peer() {
+    let command = Command::BleConnect {
+        device_id: "peer".into(),
+        prepared: Some(vauchi_core::exchange::prepare_ble_central().unwrap()),
+    };
+    match MobileCommand::from(command) {
+        MobileCommand::BleConnect { device_id } => assert_eq!(device_id, "peer"),
+        other => panic!("prepared connect mapped to the wrong mobile variant: {other:?}"),
+    }
+}
+
+// @internal
+#[test]
 fn direct_send_roundtrips_through_mobile_enum() {
     let cmd = Command::DirectSend {
         payload: vec![1, 2, 3],

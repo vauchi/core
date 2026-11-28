@@ -126,7 +126,13 @@ fn camera_less_scanner_completes_glance_by_entering_the_displayed_code() {
     let connects = bob
         .drain_pending_commands()
         .into_iter()
-        .filter(|c| matches!(c, vauchi_core::Command::BleConnect { device_id } if device_id == "alice-device"))
+        .filter(|c| matches!(c, vauchi_core::Command::BleConnect { device_id, .. } if device_id == "alice-device"))
+        .inspect(|command| {
+            let vauchi_core::Command::BleConnect { prepared: Some(prepared), .. } = command else {
+                panic!("the typed-code peer's connection must be prepared")
+            };
+            assert_eq!(prepared.requested_mtu, 247);
+        })
         .count();
     assert_eq!(connects, 1, "bob dials the pinned displayer once");
 

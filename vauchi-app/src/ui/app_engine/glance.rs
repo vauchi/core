@@ -207,6 +207,7 @@ impl AppEngine {
         });
         self.extend_pending_commands(vec![vauchi_core::Command::BleConnect {
             device_id: device_id.to_string(),
+            prepared: vauchi_core::exchange::prepare_ble_central(),
         }]);
     }
 
@@ -230,6 +231,7 @@ impl AppEngine {
         );
         self.extend_pending_commands(vec![vauchi_core::Command::BleConnect {
             device_id: device_id.to_string(),
+            prepared: vauchi_core::exchange::prepare_ble_central(),
         }]);
         true
     }

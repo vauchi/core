@@ -2477,6 +2477,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -3165,7 +3354,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -8918,6 +9169,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -11787,6 +12227,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -15056,6 +15685,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -15744,7 +16562,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -21649,6 +22529,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -22337,7 +23406,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -27418,6 +28549,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -28106,7 +29426,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -32737,6 +34119,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -33425,7 +34996,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -39178,6 +40811,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -42155,6 +43977,195 @@
             {
               "BleStartAdvertising": {
                 "payload": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                "prepared": {
+                  "advertisement": {
+                    "parameters": {
+                      "connectable": true,
+                      "include_device_name": false,
+                      "mode": "LowLatency",
+                      "timeout_millis": 0,
+                      "tx_power": "Medium"
+                    },
+                    "service_uuids": [
+                      {
+                        "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                      },
+                      {
+                        "Uuid16": [0,0]
+                      }
+                    ]
+                  },
+                  "readiness_conditions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value_prefix": [1]
+                    }
+                  ],
+                  "service": {
+                    "characteristics": [
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": true,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": true,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149]
+                      },
+                      {
+                        "descriptors": [],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": false,
+                          "write": true
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": false,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": true
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150]
+                      },
+                      {
+                        "descriptors": [
+                          {
+                            "permissions": {
+                              "read": true,
+                              "write": true
+                            },
+                            "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                            "value": []
+                          }
+                        ],
+                        "initial_value": [],
+                        "permissions": {
+                          "read": true,
+                          "write": false
+                        },
+                        "properties": {
+                          "indicate": false,
+                          "notify": true,
+                          "read": false,
+                          "write": false,
+                          "write_without_response": false
+                        },
+                        "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151]
+                      }
+                    ],
+                    "primary": true,
+                    "uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
+                  }
+                },
                 "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
               }
             },
@@ -42843,7 +44854,69 @@
             "BleStopScanning",
             {
               "BleConnect": {
-                "device_id": "guardian-link"
+                "device_id": "guardian-link",
+                "prepared": {
+                  "requested_mtu": 247,
+                  "required_characteristics": [
+                    [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148]
+                  ],
+                  "retry": {
+                    "busy_or_timeout_delays_millis": [150,150,150,150,150,150,150,150],
+                    "incomplete_discovery_delays_millis": [400,400,400,400,400,400,400,400,400,400,400,400,400,400,400],
+                    "missing_attribute_delays_millis": [150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150,150],
+                    "operation_timeout_millis": 1500
+                  },
+                  "service_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144],
+                  "subscriptions": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,145],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,151],
+                      "descriptor_uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
+                      "value": [1,0]
+                    }
+                  ],
+                  "write_modes": [
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,146],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,147],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,148],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,149],
+                      "mode": "WithResponse"
+                    },
+                    {
+                      "characteristic_uuid": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,150],
+                      "mode": "WithoutResponse"
+                    }
+                  ]
+                }
               }
             }
           ],

@@ -40,16 +40,11 @@ fn normalize_command(screen: &str, command: &mut Value) {
         *payload = json!({"version": decoded[4], "name": qr.display_name(),
             "relay_url": qr.relay_url(), "bytes": bytes.len()});
     }
-    let payload = match screen {
+    match screen {
         "ble_exchange-magic" | "ble_exchange-bump" | "ble_exchange-shake" => {
-            command.pointer_mut("/BleStartAdvertising/payload")
+            normalize_ble_attempt(command);
         }
-        _ => None,
-    };
-    // Seeded ephemeral keys/nonces change; retain byte count and all other fields.
-    if let Some(payload) = payload {
-        let len = payload.as_array().expect("typed byte payload").len();
-        *payload = json!({"seeded_bytes": len});
+        _ => {}
     }
     if screen == "multi_stage_exchange-glance"
         && let Some(wakeup) = command.get_mut("ScheduleWakeup")
@@ -65,6 +60,39 @@ fn normalize_command(screen: &str, command: &mut Value) {
         wakeup["earliest_millis"] = json!("remaining initial frame time");
         wakeup["delay_millis"] = json!("remaining initial frame time");
     }
+}
+
+fn normalize_ble_attempt(command: &mut Value) {
+    let Some(advertising) = command.get_mut("BleStartAdvertising") else {
+        return;
+    };
+    let payload = advertising["payload"].clone();
+    let len = payload.as_array().expect("typed byte payload").len();
+    let carrier = json!([
+        payload.get(0).cloned().unwrap_or(json!(0)),
+        payload.get(1).cloned().unwrap_or(json!(0)),
+    ]);
+    if let Some(uuids) = advertising
+        .pointer_mut("/prepared/advertisement/service_uuids")
+        .and_then(Value::as_array_mut)
+    {
+        for uuid in uuids {
+            if uuid.get("Uuid16") == Some(&carrier) {
+                uuid["Uuid16"] = json!({"seeded_bytes": 2});
+            }
+        }
+    }
+    if let Some(characteristics) = advertising
+        .pointer_mut("/prepared/service/characteristics")
+        .and_then(Value::as_array_mut)
+    {
+        for characteristic in characteristics {
+            if characteristic.get("initial_value") == Some(&payload) {
+                characteristic["initial_value"] = json!({"seeded_bytes": len});
+            }
+        }
+    }
+    advertising["payload"] = json!({"seeded_bytes": len});
 }
 
 fn normalize_nodes(screen: &str, nodes: &mut Value, fields: &mut BTreeMap<String, usize>) {

@@ -74,6 +74,7 @@ impl AppEngine {
             .map(|piece| GuardianBackupPiece::decode(piece).ok())
             .collect::<Option<VecDeque<_>>>()?;
         let token = fresh_attempt_token();
+        let payload = attempt_token_from_oob(&token);
         self.recovery_link = Some(RecoveryLink::Advertising {
             pieces,
             deadline: self.link_now() + u64::from(LINK_WAIT_SECS),
@@ -81,7 +82,8 @@ impl AppEngine {
         self.extend_pending_commands([
             Command::BleStartAdvertising {
                 service_uuid: VAUCHI_BLE_SERVICE_UUID.into(),
-                payload: attempt_token_from_oob(&token).to_vec(),
+                payload: payload.to_vec(),
+                prepared: vauchi_core::exchange::prepare_ble_peripheral(&payload),
             },
             Command::schedule_wakeup(LINK_WAIT_SECS, LINK_WAIT_SECS, 0, None),
         ]);
@@ -280,6 +282,7 @@ impl AppEngine {
                             Command::BleStopScanning,
                             Command::BleConnect {
                                 device_id: id.clone(),
+                                prepared: vauchi_core::exchange::prepare_ble_central(),
                             },
                         ],
                     })

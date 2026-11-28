@@ -458,7 +458,7 @@ fn discovery_event_emits_connect_command_and_advances() {
     match result {
         ActionResult::Commands { commands } => assert!(matches!(
             &commands[0],
-            Command::BleConnect { device_id } if device_id == "d1"
+            Command::BleConnect { device_id, .. } if device_id == "d1"
         )),
         other => panic!("expected Commands, got {other:?}"),
     }
@@ -501,7 +501,7 @@ fn responder_backoff_dials_out_after_fallback_window() {
     // Past the window: dial out to the discovered peer.
     let cmds = engine.tick(entered + BLE_FALLBACK_CONNECT_SECS + 1);
     assert!(
-        matches!(&cmds[0], Command::BleConnect { device_id } if device_id == "peer1"),
+        matches!(&cmds[0], Command::BleConnect { device_id, prepared: Some(_) } if device_id == "peer1"),
         "responder backoff dials out to the discovered peer: {cmds:?}",
     );
     // Idempotent — the fallback is emitted at most once.

@@ -390,6 +390,7 @@ impl BleExchangeFlow {
                 return BleHardwareOutcome::StepAdvanced {
                     commands: vec![Command::BleConnect {
                         device_id: id.clone(),
+                        prepared: vauchi_core::exchange::prepare_ble_central(),
                     }],
                 };
             }
@@ -594,7 +595,7 @@ mod tests {
                 assert_eq!(commands.len(), 1);
                 assert!(matches!(
                     &commands[0],
-                    Command::BleConnect { device_id } if device_id == "device-1"
+                    Command::BleConnect { device_id, .. } if device_id == "device-1"
                 ));
             }
             other => panic!("Expected StepAdvanced, got {other:?}"),
@@ -695,7 +696,7 @@ mod tests {
                 assert_eq!(commands.len(), 1);
                 assert!(matches!(
                     &commands[0],
-                    Command::BleConnect { device_id } if device_id == "device-1"
+                    Command::BleConnect { device_id, .. } if device_id == "device-1"
                 ));
             }
             other => panic!("Expected StepAdvanced, got {other:?}"),

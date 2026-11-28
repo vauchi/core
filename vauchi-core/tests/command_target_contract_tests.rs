@@ -48,6 +48,7 @@ fn hardware_commands() -> Vec<Command> {
         Command::BleStartAdvertising {
             service_uuid: "uuid".into(),
             payload: vec![1],
+            prepared: None,
         },
         Command::BleStartScanning {
             service_uuid: "uuid".into(),
@@ -55,6 +56,7 @@ fn hardware_commands() -> Vec<Command> {
         from_wire(serde_json::json!("BleStopAdvertising")),
         Command::BleConnect {
             device_id: "device".into(),
+            prepared: None,
         },
         Command::BleWriteCharacteristic {
             device_id: "device".into(),

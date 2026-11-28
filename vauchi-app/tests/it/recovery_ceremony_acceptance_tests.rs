@@ -236,7 +236,18 @@ impl Meeting<'_> {
             .guardian_commands
             .iter()
             .find_map(|command| match command {
-                Command::BleStartAdvertising { payload, .. } => Some(payload.clone()),
+                Command::BleStartAdvertising {
+                    payload, prepared, ..
+                } => {
+                    let prepared = prepared.as_ref().expect("recovery advertising is prepared");
+                    assert_eq!(
+                        prepared.service.characteristics()[0]
+                            .initial_value
+                            .as_bytes(),
+                        payload.as_slice()
+                    );
+                    Some(payload.clone())
+                }
                 _ => None,
             })
             .expect("the guardian advertises for the meeting");
@@ -249,9 +260,9 @@ impl Meeting<'_> {
             })
             .unwrap();
         assert!(
-            dialling.contains(&Command::BleConnect {
-                device_id: GUARDIAN_LINK.into()
-            }),
+            dialling.iter().any(|command| matches!(command,
+                Command::BleConnect { device_id, prepared: Some(_) } if device_id == GUARDIAN_LINK
+            )),
             "the phone dials the guardian whose token it scanned"
         );
         self.phone
@@ -593,7 +604,18 @@ fn the_phone_ignores_an_advertiser_with_another_token() {
         .guardian_commands
         .iter()
         .find_map(|command| match command {
-            Command::BleStartAdvertising { payload, .. } => Some(payload.clone()),
+            Command::BleStartAdvertising {
+                payload, prepared, ..
+            } => {
+                let prepared = prepared.as_ref().expect("recovery advertising is prepared");
+                assert_eq!(
+                    prepared.service.characteristics()[0]
+                        .initial_value
+                        .as_bytes(),
+                    payload.as_slice()
+                );
+                Some(payload.clone())
+            }
             _ => None,
         })
         .unwrap();

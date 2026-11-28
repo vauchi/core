@@ -140,6 +140,7 @@ impl From<Command> for MobileCommand {
             Command::BleStartAdvertising {
                 service_uuid,
                 payload,
+                prepared: _,
             } => Self::BleStartAdvertising {
                 service_uuid,
                 payload,
@@ -147,7 +148,10 @@ impl From<Command> for MobileCommand {
             Command::BleStartScanning { service_uuid } => Self::BleStartScanning { service_uuid },
             Command::BleStopScanning => Self::BleStopScanning,
             Command::BleStopAdvertising => Self::BleStopAdvertising,
-            Command::BleConnect { device_id } => Self::BleConnect { device_id },
+            Command::BleConnect {
+                device_id,
+                prepared: _,
+            } => Self::BleConnect { device_id },
             Command::BleWriteCharacteristic {
                 device_id,
                 direction,

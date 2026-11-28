@@ -786,13 +786,23 @@ fn glance_orchestration_symmetric_happy_path_both_persist() {
     let connect: Vec<_> = bob
         .drain_pending_commands()
         .into_iter()
-        .filter(|c| matches!(c, vauchi_core::Command::BleConnect { device_id } if device_id == "alice-device"))
+        .filter(|c| matches!(c, vauchi_core::Command::BleConnect { device_id, .. } if device_id == "alice-device"))
         .collect();
     assert_eq!(
         connect.len(),
         1,
         "bob must emit exactly one BleConnect to the scanned peer"
     );
+    let [
+        vauchi_core::Command::BleConnect {
+            prepared: Some(prepared),
+            ..
+        },
+    ] = connect.as_slice()
+    else {
+        panic!("the scanned peer's connection must be prepared")
+    };
+    assert_eq!(prepared.requested_mtu, 247);
 
     alice.start_ble_handshake_as_responder();
     assert!(
@@ -856,16 +866,24 @@ fn glance_scanner_connects_on_the_advertised_two_byte_prefix() {
     assert!(
         bob.drain_pending_commands()
             .iter()
-            .any(|c| matches!(c, vauchi_core::Command::BleConnect { device_id } if device_id == "alice-device")),
+            .any(|c| matches!(c, vauchi_core::Command::BleConnect { device_id, .. } if device_id == "alice-device")),
         "the scanner must connect to the advertiser carrying the scanned prefix"
     );
 }
 
 fn connects_to(engine: &mut AppEngine, device: &str) -> bool {
-    engine
-        .drain_pending_commands()
-        .iter()
-        .any(|c| matches!(c, vauchi_core::Command::BleConnect { device_id } if device_id == device))
+    let commands = engine.drain_pending_commands();
+    for command in &commands {
+        if let vauchi_core::Command::BleConnect { prepared, .. } = command {
+            let prepared = prepared
+                .as_ref()
+                .expect("Glance connections must be prepared");
+            assert_eq!(prepared.requested_mtu, 247);
+        }
+    }
+    commands.iter().any(
+        |c| matches!(c, vauchi_core::Command::BleConnect { device_id, .. } if device_id == device),
+    )
 }
 
 // A phone reports each advertiser once per scan session, and on a desk both

@@ -15,7 +15,7 @@ use crate::crypto::{SymmetricKey, decrypt, encrypt, hkdf::HKDF};
 
 use super::stores::notice::{
     notice_key_under_receive_key, notice_key_under_storage_key,
-    notice_runtime_key_under_receive_key, notice_runtime_key_under_storage_key,
+    notice_runtime_key_under_receive_key, runtime_for_rekey,
 };
 use super::stores::ratchet::{ratchet_key_under_receive_key, ratchet_key_under_storage_key};
 use super::{Storage, StorageError};
@@ -175,29 +175,10 @@ impl Storage {
     }
 
     fn seal_notice_runtime(&self, receive_key: &SymmetricKey) -> Result<(), StorageError> {
-        let row: Option<(Vec<u8>, Vec<u8>)> = self
-            .conn
-            .query_row(
-                "SELECT own_device_id, state_encrypted FROM notice_runtime
-             WHERE singleton = 1 AND sealed_with_receive_key = 0",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        if let Some((device, encrypted)) = row {
-            let device: [u8; 32] = device
-                .try_into()
-                .map_err(|_| StorageError::InvalidData("invalid notice runtime device".into()))?;
-            let plain = Zeroizing::new(
-                decrypt(
-                    &notice_runtime_key_under_storage_key(&self.encryption_key, &device),
-                    &encrypted,
-                )
-                .map_err(|error| StorageError::Encryption(error.to_string()))?,
-            );
+        if let Some(runtime) = runtime_for_rekey(&self.conn, &self.encryption_key)? {
             let encrypted = encrypt(
-                &notice_runtime_key_under_receive_key(receive_key, &device),
-                &plain,
+                &notice_runtime_key_under_receive_key(receive_key, &runtime.own_device_id),
+                &runtime.state,
             )
             .map_err(|error| StorageError::Encryption(error.to_string()))?;
             self.conn.execute(

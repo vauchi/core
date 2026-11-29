@@ -24,6 +24,9 @@ use super::super::{Storage, StorageError};
 
 type NoticeRow = (Vec<u8>, bool, i64);
 
+mod runtime_keys;
+pub(in crate::storage) use runtime_keys::runtime_for_rekey;
+
 #[cfg(feature = "notice-core")]
 mod runtime;
 #[cfg(feature = "notice-core")]

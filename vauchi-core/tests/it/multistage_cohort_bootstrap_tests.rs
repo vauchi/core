@@ -392,3 +392,49 @@ fn sibling_keys_and_capability_announcements_remain_validated() {
         );
     }
 }
+
+// @internal
+#[test]
+fn an_announced_sibling_cannot_replace_the_signers_assignment_or_proof() {
+    for wrong_proof in [false, true] {
+        let bob = Identity::create("Bob", 100);
+        let signer = SigningKeyPair::from_seed(&[0x57; 32]);
+        let sibling_key = SigningKeyPair::from_seed(&[0x59; 32]);
+        let sibling = Identity::create("Linked device", 100)
+            .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
+            .all_devices()[0]
+            .clone();
+        let sibling_id = sibling.device_id;
+        let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
+        devices.add_device(sibling, bob.signing_keypair()).unwrap();
+        devices
+            .set_notice_cohort(&sibling_id, Some(1), bob.signing_keypair())
+            .unwrap();
+        if wrong_proof {
+            devices
+                .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
+                .unwrap();
+        }
+        let broadcast = RegistryBroadcast::signed_by_device(
+            &devices,
+            bob.signing_keypair(),
+            *bob.device_id(),
+            &signer,
+            100,
+        );
+        let payload = build_with_registry(
+            &bob,
+            &SID,
+            &EPH,
+            None,
+            &ContactCard::new("Bob"),
+            &broadcast,
+            if wrong_proof { &sibling_key } else { &signer },
+        );
+
+        assert_eq!(
+            open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+            PayloadError::Registry
+        );
+    }
+}

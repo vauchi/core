@@ -177,3 +177,121 @@ fn the_seal_observation_rolls_back_with_its_file_transaction() {
     assert_eq!(slot.read().unwrap(), Some(committed.clone()));
     assert_eq!(slot.observed().unwrap(), Some(committed));
 }
+
+fn assert_refused_seal<T>(result: Result<T, StorageError>) {
+    match result {
+        Err(StorageError::InvalidData(message)) => {
+            assert_eq!(message, "storage requires reopening after a refused seal")
+        }
+        Err(error) => panic!("unexpected error after refused seal: {error}"),
+        Ok(_) => panic!("a failed sealed handle was reused"),
+    }
+}
+
+fn reject_runtime_seals(target: &Connection) {
+    target
+        .execute_batch(
+            "CREATE TRIGGER reject_runtime_insert BEFORE INSERT ON duress_content BEGIN
+             SELECT RAISE(ABORT, 'injected runtime seal failure'); END;
+         CREATE TRIGGER reject_runtime_update BEFORE UPDATE ON duress_content BEGIN
+             SELECT RAISE(ABORT, 'injected runtime seal failure'); END;",
+        )
+        .unwrap();
+}
+
+fn allow_runtime_seals(target: &Connection) {
+    target
+        .execute_batch("DROP TRIGGER reject_runtime_insert; DROP TRIGGER reject_runtime_update;")
+        .unwrap();
+}
+
+fn write_runtime(
+    notices: &crate::storage::NoticeStore<'_>,
+    state: &[u8],
+) -> Result<(), StorageError> {
+    let runtime = notices.runtime_snapshot(&[0xA7; 32])?;
+    let direction = notices.snapshot("contact", NoticeStateKind::Sender, &[1; 32])?;
+    notices.save_runtime_many(&runtime, state, &[NoticeWrite::new(&direction, state)])
+}
+
+fn assert_runtime_state(storage: &Storage, expected: &[u8]) {
+    let notices = storage.notices();
+    assert_eq!(
+        notices.runtime_snapshot(&[0xA7; 32]).unwrap().state(),
+        Some(expected)
+    );
+    assert_eq!(
+        notices
+            .snapshot("contact", NoticeStateKind::Sender, &[1; 32])
+            .unwrap()
+            .state(),
+        Some(expected)
+    );
+}
+
+// @internal
+#[test]
+fn a_refused_runtime_seal_cannot_expose_or_later_publish_advanced_state() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("vauchi.db");
+    let initial = sealed_profile(&path);
+    let key = initial.encryption_key.clone();
+    write_runtime(&initial.notices(), b"before").unwrap();
+    drop(initial);
+
+    let storage = Storage::open_mask_profile(&path, key.clone()).unwrap();
+    let target = storage.seal_target.as_ref().unwrap();
+    let notices = storage.notices();
+    let before = notices.runtime_snapshot(&[0xA7; 32]).unwrap();
+    reject_runtime_seals(target);
+    let error = write_runtime(&notices, b"after").unwrap_err();
+    assert!(
+        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "injected runtime seal failure")
+    );
+    assert_refused_seal(notices.runtime_snapshot(&[0xA7; 32]));
+    assert_refused_seal(notices.snapshot("contact", NoticeStateKind::Sender, &[1; 32]));
+    assert_refused_seal(notices.load("contact", NoticeStateKind::Sender, &[1; 32]));
+    assert_refused_seal(notices.save_runtime_many(&before, b"retry", &[]));
+    assert_refused_seal(notices.save("contact", NoticeStateKind::Sender, &[1; 32], b"retry"));
+
+    allow_runtime_seals(target);
+    assert_refused_seal(storage.sealed_body());
+    assert_refused_seal(storage.reseal());
+    assert_refused_seal(storage.seal_mask());
+    drop(notices);
+    drop(storage);
+
+    let reopened = Storage::open_mask_profile(&path, key.clone()).unwrap();
+    assert_runtime_state(&reopened, b"before");
+    write_runtime(&reopened.notices(), b"recovered").unwrap();
+    drop(reopened);
+    assert_runtime_state(
+        &Storage::open_mask_profile(&path, key).unwrap(),
+        b"recovered",
+    );
+}
+
+// @internal
+#[test]
+fn a_refused_runtime_seal_cannot_publish_through_mask_take_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("vauchi.db");
+    let mut owner = Storage::open(&path, SymmetricKey::generate()).unwrap();
+    let mask_key = owner.mask_key().clone();
+    let mask = owner.lend_mask_profile().unwrap();
+    write_runtime(&mask.notices(), b"before").unwrap();
+    let target = mask.seal_target.as_ref().unwrap();
+    reject_runtime_seals(target);
+    let error = write_runtime(&mask.notices(), b"after").unwrap_err();
+    assert!(
+        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "injected runtime seal failure")
+    );
+    allow_runtime_seals(target);
+    assert_refused_seal(owner.take_back_mask_profile(mask));
+    assert_refused_seal(owner.seal_mask());
+    assert_refused_seal(owner.lend_mask_profile());
+    assert_runtime_state(
+        &Storage::open_mask_profile(&path, mask_key).unwrap(),
+        b"before",
+    );
+}

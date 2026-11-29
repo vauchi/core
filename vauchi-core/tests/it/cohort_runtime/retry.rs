@@ -39,10 +39,11 @@ fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
         .with_monotonic(meeting.monotonic)
         .with_sleeper(Arc::new(FakeSleeper::new()));
     alice.set_ohttp_key_for_testing(OhttpClient::new(meeting.gateway.ohttp_key_config()).unwrap());
-    assert!(matches!(
-        alice.sync().unwrap(),
-        VauchiSyncOutcome::Ok { sent: 1, .. }
-    ));
+    let outcome = alice.sync().unwrap();
+    assert!(
+        matches!(outcome, VauchiSyncOutcome::Ok { sent: 1, .. }),
+        "{outcome:?}"
+    );
     let all = writes(&meeting.gateway);
     assert_eq!(all.len(), FAST.notices + FAST.contents + 1);
     let retry = &all[first.len()..];

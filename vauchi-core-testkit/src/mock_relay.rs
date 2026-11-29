@@ -162,6 +162,8 @@ struct MockGateway {
     content_answer_limit: Option<usize>,
     /// Fixed answers for inner actions the mock has no logic for, by action.
     answers: std::collections::BTreeMap<String, serde_json::Value>,
+    queued_answers:
+        std::collections::BTreeMap<String, std::collections::VecDeque<serde_json::Value>>,
     /// How many more `fetch` requests the gateway serves before answering
     /// `429` (private#691); `None` never limits.
     fetch_quota: Option<usize>,
@@ -258,6 +260,7 @@ impl MockRelay {
             encoded_content: std::collections::HashMap::new(),
             content_answer_limit: None,
             answers: std::collections::BTreeMap::new(),
+            queued_answers: std::collections::BTreeMap::new(),
             fetch_quota: None,
         });
     }
@@ -390,6 +393,17 @@ impl MockRelay {
         if let Some(gateway) = self.state.lock().unwrap().gateway.as_mut() {
             gateway.answers.insert(action.to_string(), reply);
         }
+    }
+
+    /// Queues one authenticated inner reply before the action's fixed fallback.
+    pub fn queue_ohttp_action(&self, action: &str, reply: serde_json::Value) {
+        self.with_gateway(|gateway| {
+            gateway
+                .queued_answers
+                .entry(action.to_owned())
+                .or_default()
+                .push_back(reply);
+        });
     }
 
     /// Inner request bodies the gateway has decapsulated, in arrival order.
@@ -589,6 +603,12 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
                 None => serde_json::json!({ "status": "error", "error": "content unavailable" }),
             }
         }
+    } else if let Some(answer) = gateway
+        .queued_answers
+        .get_mut(&action)
+        .and_then(std::collections::VecDeque::pop_front)
+    {
+        answer
     } else if let Some(answer) = gateway.answers.get(&action) {
         answer.clone()
     } else if let Some(mailboxes) = &mut gateway.mailboxes {

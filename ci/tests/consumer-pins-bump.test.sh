@@ -24,7 +24,7 @@ cargo_consumers = {entry["repo"] for entry in consumers if entry["kind"] == "car
 assert "linux-app" in cargo_consumers, "linux-app must receive Core version bumps"
 assert "gtk-display" not in cargo_consumers, "the GTK display depends on the contract alone"
 repos = {entry["repo"] for entry in consumers}
-assert "qt-display" in repos, "the Qt display's core-ref is bumped under its project name (ADR-078)"
+assert "qt-display" not in repos, "the Qt display replays its contract's fixtures from contract-ref, so no Core release bumps it (ADR-078 decision 10, private#1029)"
 assert not repos & {"linux-gtk", "linux-qt"}, "GitLab's API does not find a project by its earlier path"
 assert "windows-app" in repos and "windows" not in repos, "the Windows app's CABI pin is bumped under its project name (ADR-078 step 4)"
 assert "cli-display" in repos and "cli" not in repos, "the CLI is bumped under its project name until #381 removes its root crate (ADR-078 step 3, private#1233)"

@@ -4,6 +4,8 @@
 
 //! Full-state payload transferred while linking an owner device.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::card::ContactCard;
@@ -40,6 +42,13 @@ pub struct DeviceSyncPayload {
     /// Per-contact exchange locations (ADR-051). `#[serde(default)]` back-compat.
     #[serde(default)]
     pub exchange_locations: Vec<ContactExchangeLocation>,
+    /// Per-contact visibility overrides: contact id, then field id, then
+    /// whether that contact may see the field. The journal carries changes
+    /// only, so a device linked later learns the existing ones here
+    /// (vauchi/private#234). `#[serde(default)]` for payloads from older
+    /// devices.
+    #[serde(default)]
+    pub contact_visibility_overrides: BTreeMap<String, BTreeMap<String, bool>>,
     /// Verified peer topology needed to establish this device's own sessions.
     #[serde(default)]
     pub contact_device_registries: Vec<ContactDeviceRegistrySyncData>,
@@ -66,6 +75,7 @@ impl DeviceSyncPayload {
             groups: Vec::new(),
             places: Vec::new(),
             exchange_locations: Vec::new(),
+            contact_visibility_overrides: BTreeMap::new(),
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
@@ -102,6 +112,7 @@ impl DeviceSyncPayload {
             groups: Vec::new(),
             places: Vec::new(),
             exchange_locations: Vec::new(),
+            contact_visibility_overrides: BTreeMap::new(),
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
@@ -135,6 +146,16 @@ impl DeviceSyncPayload {
     #[must_use]
     pub fn with_exchange_locations(mut self, locs: Vec<ContactExchangeLocation>) -> Self {
         self.exchange_locations = locs;
+        self
+    }
+
+    /// Attaches the per-contact visibility overrides.
+    #[must_use]
+    pub fn with_contact_visibility_overrides(
+        mut self,
+        overrides: BTreeMap<String, BTreeMap<String, bool>>,
+    ) -> Self {
+        self.contact_visibility_overrides = overrides;
         self
     }
 

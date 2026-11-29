@@ -32,6 +32,7 @@ mod registry_handshake;
 
 mod rekey_journal;
 mod rekey_snapshot;
+mod visibility_override_snapshot;
 
 pub use registry_handshake::RegistryReplyNeeded;
 pub(crate) use registry_handshake::journal_handshake_state_for_siblings;

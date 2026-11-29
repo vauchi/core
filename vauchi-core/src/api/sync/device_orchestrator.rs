@@ -391,6 +391,10 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .with_groups(groups)
             .with_places(places)
             .with_exchange_locations(exchange_locations)
+            .with_contact_visibility_overrides(
+                super::visibility_override_snapshot::visibility_override_snapshot(self.storage)
+                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+            )
             .with_contact_device_registries(contact_device_registries)
             .with_contact_activations(contact_activations)
             .with_recovery_rekey(
@@ -570,6 +574,12 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     .save_exchange_location(&loc.contact_id, &loc.location())
                     .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
             }
+
+            super::visibility_override_snapshot::restore_visibility_overrides(
+                self.storage,
+                &payload.contact_visibility_overrides,
+            )
+            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 
             if let Some(rekey) = &payload.recovery_rekey {
                 super::rekey_snapshot::restore_rekey_snapshot(self.storage, rekey)?;

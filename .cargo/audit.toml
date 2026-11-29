@@ -2,34 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# cargo-audit configuration
-# Mirrors ignore list from deny.toml for cargo-audit compatibility.
-
+# Advisory exceptions live in deny.toml only (ADR-086 amendment
+# 2026-11-29); CI passes them to cargo-audit as --ignore flags. This empty
+# list stays so a user-level ~/.cargo/audit.toml cannot change what a local
+# cargo audit ignores: a project file replaces it.
 [advisories]
-ignore = [
-    # Existing CI exception in .gitlab-ci.yml: ab_glyph -> owned_ttf_parser.
-    # Remove when ab_glyph moves off ttf-parser or the diagnostic dep is dropped.
-    "RUSTSEC-2026-0192",
-    # rsa Marvin Attack (timing side channel) — transitive via arti-client.
-    # No fix available until arti updates rsa. Tracked upstream.
-    "RUSTSEC-2023-0071",
-    # rustls-pemfile is unmaintained — transitive via tungstenite/rustls-native-certs.
-    "RUSTSEC-2025-0134",
-    # bincode v1 is unmaintained — transitive via uniffi_macros only, not a direct dependency.
-    "RUSTSEC-2025-0141",
-    # paste is unmaintained — transitive via uniffi.
-    "RUSTSEC-2024-0436",
-    # instant is unmaintained — transitive via arti-client.
-    "RUSTSEC-2024-0384",
-    # basic-toml is unmaintained — transitive via uniffi -> uniffi_bindgen ->
-    # askama -> askama_derive. Build-time proc-macro only, no runtime risk;
-    # askama_derive 0.16.1 (latest) still uses it. Remove once uniffi's
-    # askama moves to `toml` (private#718).
-    "RUSTSEC-2026-0374",
-    # Mirror the existing CI and deny.toml exceptions for rxing's
-    # chrono/chrono-tz and cucumber's dev-only humantime. Remove with
-    # private#1274 when those upstream dependencies are replaced.
-    "RUSTSEC-2026-0543",
-    "RUSTSEC-2026-0555",
-    "RUSTSEC-2026-0542",
-]
+ignore = []

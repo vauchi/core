@@ -39,15 +39,17 @@ include:
   - project: 'vauchi/scripts'
     # Pin the commit: ci-templates tags are protected and cut by the
     # maintainer; a SHA needs none (private#994). This revision provisions
-    # Git for the quality scanner and scopes ADR checks to project files,
-    # excluding ignored dependency caches (scripts!801, scripts!802).
-    ref: dd07ef9f725eb10edbfdf7e8795c9bf3c2ff8d56
+    # Git for the quality scanner, scopes ADR checks to project files
+    # excluding ignored dependency caches (scripts!801, scripts!802), and
+    # moves advisory exceptions into deny.toml (scripts!803).
+    ref: dbb33da24ecca41acc1c7411d5c9955bee789c71
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
       - '/ci-templates/vendor-locales-sync.yml'
       - '/ci-templates/content-fetch.yml'
       - '/ci-templates/security.yml'
+      - '/ci-templates/advisory-exceptions.yml'
       - '/ci-templates/coverage.yml'
       - '/ci-templates/mr-rules.yml'
       - '/ci-templates/release.yml'
@@ -187,8 +189,9 @@ variables:
   # MUST match the include: ref above. The templates come from that ref and
   # the scripts this variable fetches at job runtime come from this one; two
   # different commits would mix template and script versions silently.
-  # Updated 2026-11-29 for project-scoped ADR checks (scripts!802), retaining
-  # the Git-provisioned quality scan (scripts!801).
+  # Updated 2026-11-29 so advisory exceptions come from deny.toml
+  # (scripts!803, vauchi/private#1277), retaining project-scoped ADR
+  # checks (scripts!802) and the Git-provisioned quality scan (scripts!801).
   # Bumped 2026-11-17 to 69c69a3 (in ci-templates-v2026.11.17.1) so shell
   # jobs print the sha they check out, which shows a train car tests the
   # train tree (vauchi/private#1214). Previously 5cee77a (core!2356,
@@ -223,20 +226,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "dd07ef9f725eb10edbfdf7e8795c9bf3c2ff8d56"
-  # cargo audit runs with --deny warnings; every entry here is an
-  # advisory with no fix available to us, not one we chose to skip.
-  #   RUSTSEC-2026-0192  ttf-parser unmaintained, reached through
-  #                      ab_glyph -> owned_ttf_parser. Clears when
-  #                      ab_glyph moves off it or we drop the dep.
-  #   RUSTSEC-2026-0374  basic-toml unmaintained, build-time only via
-  #                      uniffi -> askama; mirrors deny.toml. Clears
-  #                      with private#718.
-  #   RUSTSEC-2026-0543  chrono and RUSTSEC-2026-0555 chrono-tz,
-  #                      unmaintained via rxing; RUSTSEC-2026-0542
-  #                      humantime, dev-only via cucumber. Mirrors deny.toml;
-  #                      clears with private#1274.
-  AUDIT_IGNORES: "--ignore RUSTSEC-2026-0192 --ignore RUSTSEC-2026-0374 --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0555 --ignore RUSTSEC-2026-0542"
+  VAUCHI_SCRIPTS_REF: "dbb33da24ecca41acc1c7411d5c9955bee789c71"
   # Every shell job of a runner slot shares the slot's target/. The runner's
   # own fetch runs `git clean` with these flags, and its default -ffdx
   # removed target/ and .cargo/ whenever lint:typos or test:packaging-matrix
@@ -1705,6 +1695,11 @@ security:audit:
 # Inherits lint stage + needs:[] from shared template — starts immediately
 security:deny:
   extends: [.linux-runner-readonly, .security-deny-job]
+
+# Every advisory exception in deny.toml is owned and expires; the old
+# AUDIT_IGNORES and .cargo/audit.toml lists fail here (vauchi/private#1277).
+check:advisory-exceptions:
+  extends: [.advisory-exceptions-job]
 
 # Supply chain verification (cargo-vet)
 # Inherits lint stage + needs:[] from shared template — starts immediately.

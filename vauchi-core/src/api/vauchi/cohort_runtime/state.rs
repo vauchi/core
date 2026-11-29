@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+use crate::api::{VauchiError, VauchiResult};
+use crate::notice::groups::Groups;
+use crate::notice::saved::{Kind, load, save};
+use crate::notice::session::Session;
+use crate::notice::session_plan::SessionPlan;
+
+// WHY: a pilot checkpoint has bounded disk-input and allocation headroom (private#1375).
+const MAX_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) struct PairId {
+    pub(super) contact: String,
+    pub(super) peer: [u8; 32],
+    pub(super) outgoing: [u8; 16],
+    pub(super) incoming: [u8; 16],
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct GroupMarker {
+    pub(super) group: u32,
+    pub(super) commitment: [u8; 31],
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct KnownPair {
+    pub(super) id: PairId,
+    pub(super) group: Option<GroupMarker>,
+}
+
+#[derive(Default)]
+pub(super) struct Checkpoint {
+    pub(super) session: Session,
+    pub(super) groups: Groups,
+    pub(super) known: Vec<KnownPair>,
+    pub(super) roster: Vec<(PairId, bool)>,
+    pub(super) spent: BTreeSet<[u8; 16]>,
+    pub(super) plan: Option<SessionPlan>,
+    pub(super) tick: Option<u64>,
+    pub(super) revision: u32,
+    pub(super) projection: Option<[u8; 32]>,
+    pub(super) context: Option<[u8; 32]>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Wire {
+    session: Zeroizing<Vec<u8>>,
+    groups: Zeroizing<Vec<u8>>,
+    known: Vec<KnownPair>,
+    roster: Vec<(PairId, bool)>,
+    spent: BTreeSet<[u8; 16]>,
+    plan: Option<Zeroizing<Vec<u8>>>,
+    tick: Option<u64>,
+    revision: u32,
+    projection: Option<[u8; 32]>,
+    context: Option<[u8; 32]>,
+}
+
+impl Checkpoint {
+    pub(super) fn encode(&self) -> VauchiResult<Zeroizing<Vec<u8>>> {
+        let wire = Wire {
+            session: self.session.save().map_err(|_| unavailable())?,
+            groups: self.groups.save().map_err(|_| unavailable())?,
+            known: self.known.clone(),
+            roster: self.roster.clone(),
+            spent: self.spent.clone(),
+            plan: self
+                .plan
+                .as_ref()
+                .map(SessionPlan::save)
+                .transpose()
+                .map_err(|_| unavailable())?,
+            tick: self.tick,
+            revision: self.revision,
+            projection: self.projection,
+            context: self.context,
+        };
+        let bytes = save(Kind::Runtime, &wire).map_err(|_| unavailable())?;
+        if bytes.len() > MAX_CHECKPOINT_BYTES {
+            return Err(unavailable());
+        }
+        Ok(bytes)
+    }
+
+    pub(super) fn decode(bytes: Option<&[u8]>) -> VauchiResult<Self> {
+        let Some(bytes) = bytes else {
+            return Ok(Self::default());
+        };
+        if bytes.len() > MAX_CHECKPOINT_BYTES {
+            return Err(unavailable());
+        }
+        let wire: Wire = load(Kind::Runtime, bytes).map_err(|_| unavailable())?;
+        if wire.known.len() > 65_536 || wire.roster.len() > 131_072 || wire.spent.len() > 1_000_000
+        {
+            return Err(unavailable());
+        }
+        let mut contacts = BTreeSet::new();
+        for pair in &wire.known {
+            if pair.id.contact.is_empty()
+                || pair.id.contact.len() > 256
+                || !contacts.insert((&pair.id.contact, pair.id.peer))
+                || !wire.spent.contains(&pair.id.outgoing)
+                || !wire.spent.contains(&pair.id.incoming)
+            {
+                return Err(unavailable());
+            }
+        }
+        let unique: BTreeSet<_> = wire.roster.iter().collect();
+        if unique.len() != wire.roster.len()
+            || wire
+                .roster
+                .iter()
+                .any(|(id, _)| !wire.known.iter().any(|known| &known.id == id))
+        {
+            return Err(unavailable());
+        }
+        let mut session = Session::load(&wire.session).map_err(|_| unavailable())?;
+        let mapping: Vec<_> = (0..wire.roster.len()).map(Some).collect();
+        session
+            .remap_directions(wire.roster.len(), &mapping)
+            .map_err(|_| unavailable())?;
+        let groups = Groups::load(&wire.groups).map_err(|_| unavailable())?;
+        let plan = wire
+            .plan
+            .as_deref()
+            .map(|bytes| SessionPlan::load(bytes))
+            .transpose()
+            .map_err(|_| unavailable())?;
+        if plan
+            .as_ref()
+            .is_some_and(|plan| Some(plan.tick()) != wire.tick || wire.context.is_none())
+            || (wire.revision == 0 && !groups.publications().is_empty())
+        {
+            return Err(unavailable());
+        }
+        Ok(Self {
+            session,
+            groups,
+            known: wire.known,
+            roster: wire.roster,
+            spent: wire.spent,
+            plan,
+            tick: wire.tick,
+            revision: wire.revision,
+            projection: wire.projection,
+            context: wire.context,
+        })
+    }
+}
+
+pub(super) fn unavailable() -> VauchiError {
+    VauchiError::InvalidState("cohort session state unavailable".into())
+}

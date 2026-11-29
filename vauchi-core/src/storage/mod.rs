@@ -28,6 +28,8 @@ pub use sealing::Sealed;
 mod locked_receive;
 #[cfg(feature = "notice-core")]
 mod notice_writer;
+#[cfg(feature = "notice-core")]
+pub(crate) use notice_writer::NoticeWriter;
 mod receive_key;
 pub use locked_receive::LockedReceiveStorage;
 
@@ -71,8 +73,6 @@ pub use error::{
     UpdateStatus,
 };
 pub use secure::{FileKeyStorage, KeyAccess, SecureStorage};
-#[cfg(feature = "notice-core")]
-pub(crate) use stores::NoticeRuntimeDraft;
 pub use stores::RevokedSender;
 pub use stores::{
     ActivityLogStore, ConsentStore, ContactStore, DecoyStore, DeliveryStore, DeviceDeliveryStore,
@@ -84,6 +84,8 @@ pub use stores::{
     RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore,
     TagStore, UxStore,
 };
+#[cfg(feature = "notice-core")]
+pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
 #[cfg(feature = "notice-core")]
 pub use stores::{NoticeSnapshot, NoticeWrite};
 

@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use super::prepare::{ObservedPair, Value};
+use super::state::{Checkpoint, unavailable};
+use crate::api::{VauchiError, VauchiResult};
+use crate::network::{HttpTransport, NetworkError};
+use crate::notice::session::Session;
+use crate::storage::{
+    NoticeRuntimeSnapshot, NoticeStateKind, NoticeWrite, NoticeWriter, Storage, StorageError,
+};
+use vauchi_protocol::cohort::CohortResponse;
+
+pub(super) struct Prepared<'a> {
+    storage: &'a Storage,
+    _writer: NoticeWriter<'a>,
+    state: Checkpoint,
+    pairs: Vec<ObservedPair>,
+    observed: NoticeRuntimeSnapshot,
+    pub(super) device: [u8; 32],
+    pub(super) cohort: u32,
+}
+
+impl<'a> Prepared<'a> {
+    pub(super) fn capture(
+        storage: &'a Storage,
+        writer: NoticeWriter<'a>,
+        value: Value,
+    ) -> VauchiResult<Self> {
+        let notices = storage.notices();
+        let observed = notices.runtime_snapshot(&value.device)?;
+        if observed.state() != Some(value.state.encode()?.as_slice()) {
+            return Err(StorageError::NoticeMoved.into());
+        }
+        let mut pairs = Vec::new();
+        for pair in value.pairs {
+            let sender =
+                notices.snapshot(&pair.id.contact, NoticeStateKind::Sender, &pair.id.peer)?;
+            let receiver =
+                notices.snapshot(&pair.id.contact, NoticeStateKind::Receiver, &pair.id.peer)?;
+            if sender.state() != Some(pair.sender.save().map_err(|_| unavailable())?.as_slice())
+                || receiver.state()
+                    != Some(pair.receiver.save().map_err(|_| unavailable())?.as_slice())
+            {
+                return Err(StorageError::NoticeMoved.into());
+            }
+            pairs.push(ObservedPair {
+                pair,
+                sender,
+                receiver,
+            });
+        }
+        Ok(Self {
+            storage,
+            _writer: writer,
+            state: value.state,
+            pairs,
+            observed,
+            device: value.device,
+            cohort: value.cohort,
+        })
+    }
+
+    pub(super) fn send(&mut self, transport: &HttpTransport) -> VauchiResult<()> {
+        let plan = self.state.plan.as_ref().ok_or_else(unavailable)?;
+        let remaining: Vec<_> = plan.remaining().map(|(index, _)| index).collect();
+        for index in remaining {
+            let request = self
+                .state
+                .plan
+                .as_ref()
+                .ok_or_else(unavailable)?
+                .requests()
+                .get(index)
+                .ok_or_else(unavailable)?;
+            let response = transport.cohort_write(request)?;
+            self.state
+                .plan
+                .as_mut()
+                .ok_or_else(unavailable)?
+                .acknowledge(index, &response)
+                .map_err(|_| refused())?;
+        }
+        Ok(())
+    }
+
+    /// Consuming self prevents an unsuccessful receipt commit from reusing
+    /// advanced in-memory directions after the caller regains control.
+    pub(super) fn finish(mut self, now: u64) -> VauchiResult<usize> {
+        let complete = self
+            .state
+            .plan
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .is_complete();
+        let sent = self
+            .pairs
+            .iter()
+            .filter(|pair| pair.pair.sender.last_written().update > 0)
+            .map(|pair| pair.pair.id.contact.as_str())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len();
+        if complete {
+            let (mut senders, mut receivers): (Vec<_>, Vec<_>) = self
+                .pairs
+                .iter_mut()
+                .map(|pair| (&mut pair.pair.sender, &mut pair.pair.receiver))
+                .unzip();
+            Session::acknowledge(
+                &mut senders,
+                &mut receivers,
+                self.state.groups.publications_mut(),
+                now,
+            );
+            self.state.plan = None;
+        }
+        let states = if complete {
+            self.pairs
+                .iter()
+                .map(|pair| {
+                    Ok((
+                        pair.pair.sender.save().map_err(|_| unavailable())?,
+                        pair.pair.receiver.save().map_err(|_| unavailable())?,
+                    ))
+                })
+                .collect::<VauchiResult<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
+        let writes: Vec<_> = self
+            .pairs
+            .iter()
+            .zip(&states)
+            .flat_map(|(pair, (sender, receiver))| {
+                [
+                    NoticeWrite::new(&pair.sender, sender),
+                    NoticeWrite::new(&pair.receiver, receiver),
+                ]
+            })
+            .collect();
+        self.storage
+            .notices()
+            .save_runtime_many(&self.observed, &self.state.encode()?, &writes)?;
+        Ok(if complete { sent } else { 0 })
+    }
+}
+
+pub(super) fn registration_accepted(response: &CohortResponse) -> VauchiResult<()> {
+    if response.status == "ok" && response.error.is_none() {
+        Ok(())
+    } else {
+        Err(refused())
+    }
+}
+
+fn refused() -> VauchiError {
+    VauchiError::Network(NetworkError::RelayRejected(
+        "cohort write was not accepted".into(),
+    ))
+}

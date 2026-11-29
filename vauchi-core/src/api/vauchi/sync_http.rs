@@ -44,13 +44,14 @@ use super::{ProfileEngine, VauchiSyncOutcome};
 use crate::api::error::{VauchiError, VauchiResult};
 use crate::api::send_phase::SendPhase;
 use crate::contact::Contact;
+#[cfg(not(feature = "notice-core"))]
+use crate::network::TransportConfig;
 use crate::network::ohttp_key_trust::{
     HeldOhttpKey, OhttpAnchor, OhttpKeyRejection, accept_anchor_rollover, accept_signed_key,
 };
 use crate::network::{
     AckStatus, Acknowledgment, HttpTransport, HttpTransportAdapter, HttpTransportConfig,
-    MessagePayload, OhttpClient, PinnedCertificate, RelayClient, Transport, TransportConfig,
-    create_envelope,
+    MessagePayload, OhttpClient, PinnedCertificate, RelayClient, Transport, create_envelope,
 };
 use crate::rng::SecureRngExt;
 
@@ -149,6 +150,26 @@ impl ProfileEngine {
     /// Extracted so that `sync()` can retry on stale OHTTP key errors.
     #[tracing::instrument(level = "debug", skip_all, name = "vauchi.sync_inner")]
     pub(super) fn sync_inner(&mut self) -> VauchiResult<VauchiSyncOutcome> {
+        #[cfg(feature = "notice-core")]
+        {
+            let mut outcome = self.sync_cohort()?;
+            if let VauchiSyncOutcome::Ok {
+                received,
+                sent,
+                aha_moments,
+                ..
+            } = &mut outcome
+            {
+                *aha_moments = self.trigger_sync_aha_moments(*received, *sent);
+            }
+            Ok(outcome)
+        }
+        #[cfg(not(feature = "notice-core"))]
+        self.sync_legacy_inner()
+    }
+
+    #[cfg(not(feature = "notice-core"))]
+    fn sync_legacy_inner(&mut self) -> VauchiResult<VauchiSyncOutcome> {
         let identity = self.identity.as_ref().expect("identity checked in sync()");
         // Load contacts once — shared by register_tokens, receive, and send phases.
         let contacts = self.storage.contacts().list_contacts().unwrap_or_default();

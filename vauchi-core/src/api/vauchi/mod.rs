@@ -10,6 +10,8 @@ mod block;
 mod builder;
 #[cfg(feature = "notice-core")]
 mod cohort_exchange;
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+mod cohort_runtime;
 mod contact_annotations;
 mod contacts;
 mod deletion_sync;

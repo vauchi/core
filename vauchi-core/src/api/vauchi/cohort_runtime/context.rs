@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use super::super::ProfileEngine;
+use super::state::{PairId, unavailable};
+use crate::api::VauchiResult;
+use crate::card::ContactCard;
+use crate::contact::Contact;
+use crate::crypto::PublicKey;
+use crate::notice::keys::{Label, seed_epoch};
+
+pub(super) struct Peer {
+    pub(super) id: PairId,
+    pub(super) public: [u8; 32],
+    capability: u64,
+    registry: u64,
+}
+
+pub(super) struct View {
+    pub(super) contact: Contact,
+    pub(super) card: ContactCard,
+    pub(super) peers: Vec<Peer>,
+}
+
+pub(super) struct Context {
+    pub(super) device: [u8; 32],
+    pub(super) cohort: u32,
+    pub(super) views: Vec<View>,
+    pub(super) contacts: std::collections::BTreeSet<String>,
+    pub(super) projection: [u8; 32],
+    pub(super) digest: [u8; 32],
+}
+
+impl Context {
+    pub(super) fn read(engine: &ProfileEngine) -> VauchiResult<Option<Self>> {
+        let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+        let devices = engine.storage.device();
+        let Some(registry) = devices.load_own_device_registry(identity)? else {
+            return Ok(None);
+        };
+        let Some(own) = registry.find_device(identity.device_id()) else {
+            return Ok(None);
+        };
+        if own.revoked || own.notice_cohort != Some(1) || own.notice_capability_version == 0 {
+            return Ok(None);
+        }
+        let signing = devices.load_or_create_device_signing_key(identity)?;
+        if own.signing_public_key != Some(*signing.public_key().as_bytes()) {
+            return Err(unavailable());
+        }
+        let own_card = engine.storage.own_card().load()?.ok_or_else(unavailable)?;
+        let mut contacts = engine.storage.contacts().list_contacts()?;
+        contacts.sort_by(|left, right| left.id().cmp(right.id()));
+        let ids = contacts
+            .iter()
+            .map(|contact| contact.id().to_owned())
+            .collect();
+        let mut views = Vec::new();
+        for contact in contacts {
+            if !contact.is_exchanged()
+                || contact.is_blocked()
+                || engine.restored_waiting_for_rekey(contact.id())?
+            {
+                continue;
+            }
+            let peers = peers(engine, &contact)?;
+            if peers.is_empty() {
+                continue;
+            }
+            let mut fields = std::collections::HashSet::new();
+            for field in own_card.fields() {
+                if engine.field_visible_to_contact(contact.id(), Some(&own_card), field.id())? {
+                    fields.insert(field.id().to_owned());
+                }
+            }
+            let card = crate::notice::card::shared_card(&own_card.filtered_to(&fields));
+            views.push(View {
+                contact,
+                card,
+                peers,
+            });
+        }
+        let projection = digest(
+            &views
+                .iter()
+                .map(|view| (view.contact.id(), &view.card))
+                .collect::<Vec<_>>(),
+        )?;
+        let routing: Vec<_> = views
+            .iter()
+            .flat_map(|view| {
+                view.peers
+                    .iter()
+                    .map(|peer| (&peer.id, peer.capability, peer.registry))
+            })
+            .collect();
+        let digest = digest(&(
+            identity.device_id(),
+            own.notice_capability_version,
+            registry.version(),
+            &projection,
+            routing,
+        ))?;
+        Ok(Some(Self {
+            device: *identity.device_id(),
+            cohort: 1,
+            views,
+            contacts: ids,
+            projection,
+            digest,
+        }))
+    }
+}
+
+fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
+    let devices = engine.storage.device();
+    let Some(registry) = devices.load_contact_device_registry(contact.id())? else {
+        return Ok(Vec::new());
+    };
+    let Some(pins) = devices.load_contact_device_pins(contact.id())? else {
+        return Ok(Vec::new());
+    };
+    let Some(owner) = contact.public_key() else {
+        return Ok(Vec::new());
+    };
+    if registry
+        .verify_against_pinned(&PublicKey::from_bytes(*owner), &pins)
+        .is_err()
+    {
+        return Ok(Vec::new());
+    }
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let own = identity.device_info().exchange_keypair();
+    let shared = contact.shared_key().ok_or_else(unavailable)?;
+    let mut peers = Vec::new();
+    for device in registry.active_devices() {
+        if device.notice_cohort != Some(1)
+            || device.notice_capability_version == 0
+            || device.signing_public_key.is_none()
+            || pins.pinned(&device.device_id) != device.signing_public_key
+            || own.diffie_hellman(&device.exchange_public_key).is_err()
+        {
+            continue;
+        }
+        let outgoing = seed_epoch(
+            shared.as_bytes(),
+            &Label::new(own.public_key(), &device.exchange_public_key),
+        )
+        .id();
+        let incoming = seed_epoch(
+            shared.as_bytes(),
+            &Label::new(&device.exchange_public_key, own.public_key()),
+        )
+        .id();
+        peers.push(Peer {
+            id: PairId {
+                contact: contact.id().to_owned(),
+                peer: device.device_id,
+                outgoing,
+                incoming,
+            },
+            public: device.exchange_public_key,
+            capability: device.notice_capability_version,
+            registry: registry.version(),
+        });
+    }
+    peers.sort_by_key(|peer| peer.id.peer);
+    Ok(peers)
+}
+
+pub(super) fn digest(value: &impl Serialize) -> VauchiResult<[u8; 32]> {
+    let encoded = Zeroizing::new(serde_json::to_vec(value).map_err(|_| unavailable())?);
+    Ok(Sha256::digest(encoded.as_slice()).into())
+}

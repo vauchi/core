@@ -159,6 +159,12 @@ fuzz:nightly:
       rustup toolchain install nightly --profile minimal --component llvm-tools-preview 2>/dev/null || true
       command -v cargo-fuzz >/dev/null 2>&1 || cargo +nightly install cargo-fuzz --force
 
+      # RUSTSEC-2026-0620 (vauchi/private#1428): built with nightly,
+      # curve25519-dalek 4.1.3 picks its AVX-512 backend on this runner's
+      # CPU, and that backend multiplies wrongly. The advisory's
+      # workaround, until the lockfile holds 5.1 or later.
+      export RUSTFLAGS="${RUSTFLAGS:-} --cfg curve25519_dalek_backend=\"serial\""
+
       cd vauchi-core/fuzz
       FUZZ_DURATION="${FUZZ_DURATION_SECS:-300}"
       FUZZ_JOBS="${FUZZ_PARALLEL_JOBS:-4}"

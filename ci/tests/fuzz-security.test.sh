@@ -26,6 +26,11 @@ printf '%s\n' "$job" | grep -q "cargo +nightly fuzz coverage -s none \"\$t\"" \
     || fail "nightly fuzzing does not measure corpus coverage without ASan, whose odr check aborts every replay on bundled sqlite3 (private#787)"
 printf '%s\n' "$job" | grep -q "cargo +nightly fuzz run {} -- " \
     || fail "nightly fuzz runs no longer use the default ASan build"
+# Drop this with the deny.toml exception, once the lockfile holds 5.1.
+if grep -q 'RUSTSEC-2026-0620' "$(dirname "$PIPELINE")/../deny.toml"; then
+    printf '%s\n' "$job" | grep -q 'cfg curve25519_dalek_backend=\\"serial\\"' \
+        || fail "nightly fuzzing runs curve25519-dalek's AVX-512 backend while RUSTSEC-2026-0620 is excepted (private#1428)"
+fi
 printf '%s\n' "$job" | grep -q "fuzz coverage -s none \"\$t\" >\"\$REPLAY_LOG\" 2>&1" \
     || fail "the coverage replay prints two lines per cached corpus file into the job log; the 4 MiB trace cap killed the 2026-11-01 run (private#1005)"
 printf '%s\n' "$job" | grep -q 'tail -n 20 "\$REPLAY_LOG"' \

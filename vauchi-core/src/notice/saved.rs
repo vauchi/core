@@ -34,6 +34,7 @@ pub(crate) enum Kind {
     Pending = 4,
     Session = 5,
     Groups = 6,
+    SessionPlan = 7,
 }
 
 /// A state that cannot be encoded is an error, never an empty save that a

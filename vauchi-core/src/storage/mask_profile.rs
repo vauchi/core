@@ -147,21 +147,8 @@ impl Storage {
     ) -> Result<Storage, StorageError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_pragmas(&conn)?;
-        let storage = Storage {
-            conn,
-            mask: None,
-            encryption_key: mask_key,
-            seal_target,
-            seal_refused: std::cell::Cell::new(false),
-            #[cfg(feature = "notice-core")]
-            notice_writer_held: std::cell::Cell::new(false),
-            mask_lent: false,
-            receive_key: None,
-            db_path: None,
-            clock: crate::clock::SystemClock::shared(),
-            #[cfg(any(test, feature = "testing"))]
-            commit_fault: std::cell::Cell::new(false),
-        };
+        let mut storage = Self::from_connection(conn, mask_key, None);
+        storage.seal_target = seal_target;
         super::migration::MigrationRunner::run(
             &storage.conn,
             &storage.encryption_key,

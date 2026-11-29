@@ -45,24 +45,10 @@ impl Storage {
 
         Self::configure_pragmas(&conn)?;
         key_check::verify(&conn, &encryption_key)?;
-        let storage = Storage {
-            conn,
-            mask: Some(Box::new(Storage::empty_mask_profile(
-                super::duress_content::mask_key(&encryption_key),
-                None,
-            )?)),
-            encryption_key,
-            seal_target: None,
-            seal_refused: std::cell::Cell::new(false),
-            #[cfg(feature = "notice-core")]
-            notice_writer_held: std::cell::Cell::new(false),
-            mask_lent: false,
-            receive_key: None,
-            db_path: Some(path_buf),
-            clock: crate::clock::SystemClock::shared(),
-            #[cfg(any(test, feature = "testing"))]
-            commit_fault: std::cell::Cell::new(false),
-        };
+        let mask =
+            Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
+        let mut storage = Self::from_connection(conn, encryption_key, Some(path_buf));
+        storage.mask = Some(Box::new(mask));
         storage.run_migrations()?;
         // T2-12: Clean up old terminal delivery records on startup —
         // best-effort: maintenance failure leaves stale rows that will
@@ -81,26 +67,34 @@ impl Storage {
     pub fn in_memory(encryption_key: SymmetricKey) -> Result<Self, StorageError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_pragmas(&conn)?;
-        let storage = Storage {
+        let mask =
+            Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
+        let mut storage = Self::from_connection(conn, encryption_key, None);
+        storage.mask = Some(Box::new(mask));
+        storage.run_migrations()?;
+        Ok(storage)
+    }
+
+    pub(super) fn from_connection(
+        conn: Connection,
+        encryption_key: SymmetricKey,
+        db_path: Option<std::path::PathBuf>,
+    ) -> Self {
+        Self {
             conn,
-            mask: Some(Box::new(Storage::empty_mask_profile(
-                super::duress_content::mask_key(&encryption_key),
-                None,
-            )?)),
             encryption_key,
+            db_path,
+            mask: None,
             seal_target: None,
             seal_refused: std::cell::Cell::new(false),
             #[cfg(feature = "notice-core")]
             notice_writer_held: std::cell::Cell::new(false),
             mask_lent: false,
             receive_key: None,
-            db_path: None,
             clock: crate::clock::SystemClock::shared(),
             #[cfg(any(test, feature = "testing"))]
             commit_fault: std::cell::Cell::new(false),
-        };
-        storage.run_migrations()?;
-        Ok(storage)
+        }
     }
 
     /// Configures SQLite PRAGMAs for performance and security.

@@ -27,6 +27,8 @@ pub struct LockedReceiveStorage {
     conn: Connection,
     receive_key: SymmetricKey,
     clock: Arc<dyn Clock>,
+    #[cfg(feature = "notice-core")]
+    notice_writer_held: std::cell::Cell<bool>,
 }
 
 impl LockedReceiveStorage {
@@ -65,7 +67,20 @@ impl LockedReceiveStorage {
             conn,
             receive_key,
             clock: crate::clock::SystemClock::shared(),
+            #[cfg(feature = "notice-core")]
+            notice_writer_held: std::cell::Cell::new(false),
         })
+    }
+
+    /// Shares foreground writer ownership while retaining only the receive key.
+    #[cfg(feature = "notice-core")]
+    pub(crate) fn try_notice_writer(
+        &self,
+    ) -> Result<Option<super::notice_writer::NoticeWriter<'_>>, StorageError> {
+        super::notice_writer::NoticeWriter::acquire(
+            &self.notice_writer_held,
+            self.conn.path().map(Path::new),
+        )
     }
 
     /// Runs `writes` in one transaction: all of them commit, or none.

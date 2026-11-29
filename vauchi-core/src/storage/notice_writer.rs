@@ -25,20 +25,14 @@ impl Drop for NoticeWriter<'_> {
     }
 }
 
-impl Storage {
-    /// Retain this guard across durable preparation, all network attempts and
-    /// receipt commits. Busy callers defer; dropping or exiting releases it.
-    pub(crate) fn try_notice_writer(&self) -> Result<Option<NoticeWriter<'_>>, StorageError> {
-        self.ensure_seal_usable()?;
-        if self.notice_writer_held.get() {
+impl<'a> NoticeWriter<'a> {
+    pub(super) fn acquire(
+        held: &'a Cell<bool>,
+        path: Option<&Path>,
+    ) -> Result<Option<Self>, StorageError> {
+        if held.get() {
             return Ok(None);
         }
-        let path = self.db_path.as_deref().or_else(|| {
-            self.seal_target
-                .as_ref()
-                .and_then(|file| file.path())
-                .map(Path::new)
-        });
         let file = path.map(open_writer_file).transpose()?;
         if let Some(file) = &file {
             match file.try_lock() {
@@ -47,11 +41,23 @@ impl Storage {
                 Err(TryLockError::Error(_)) => return Err(unavailable()),
             }
         }
-        self.notice_writer_held.set(true);
-        Ok(Some(NoticeWriter {
-            held: &self.notice_writer_held,
-            _file: file,
-        }))
+        held.set(true);
+        Ok(Some(Self { held, _file: file }))
+    }
+}
+
+impl Storage {
+    /// Retain this guard across durable preparation, all network attempts and
+    /// receipt commits. Busy callers defer; dropping or exiting releases it.
+    pub(crate) fn try_notice_writer(&self) -> Result<Option<NoticeWriter<'_>>, StorageError> {
+        self.ensure_seal_usable()?;
+        let path = self.db_path.as_deref().or_else(|| {
+            self.seal_target
+                .as_ref()
+                .and_then(|file| file.path())
+                .map(Path::new)
+        });
+        NoticeWriter::acquire(&self.notice_writer_held, path)
     }
 }
 

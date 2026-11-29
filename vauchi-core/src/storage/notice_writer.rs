@@ -1,7 +1,75 @@
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+//! Excludes competing sync writers without holding a database transaction.
+
+use std::cell::Cell;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::Path;
+
+use super::{Storage, StorageError};
+
 // INLINE_TEST_REQUIRED: exercise the crate-private sync writer guard, including a real child process.
 #[cfg(test)]
 #[path = "notice_writer_tests.rs"]
 mod tests;
+
+pub(crate) struct NoticeWriter<'a> {
+    held: &'a Cell<bool>,
+    _file: Option<File>,
+}
+
+impl Drop for NoticeWriter<'_> {
+    fn drop(&mut self) {
+        self.held.set(false);
+    }
+}
+
+impl Storage {
+    /// Retain this guard across durable preparation, all network attempts and
+    /// receipt commits. Busy callers defer; dropping or exiting releases it.
+    pub(crate) fn try_notice_writer(&self) -> Result<Option<NoticeWriter<'_>>, StorageError> {
+        self.ensure_seal_usable()?;
+        if self.notice_writer_held.get() {
+            return Ok(None);
+        }
+        let path = self.db_path.as_deref().or_else(|| {
+            self.seal_target
+                .as_ref()
+                .and_then(|file| file.path())
+                .map(Path::new)
+        });
+        let file = path.map(open_writer_file).transpose()?;
+        if let Some(file) = &file {
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Error(_)) => return Err(unavailable()),
+            }
+        }
+        self.notice_writer_held.set(true);
+        Ok(Some(NoticeWriter {
+            held: &self.notice_writer_held,
+            _file: file,
+        }))
+    }
+}
+
+fn open_writer_file(path: &Path) -> Result<File, StorageError> {
+    let canonical = path.canonicalize().map_err(|_| unavailable())?;
+    let mut name = canonical.into_os_string();
+    name.push(".notice-writer");
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // WHY: never unlink the sidecar; another opener must lock the same inode (private#1375).
+    options.open(name).map_err(|_| unavailable())
+}
+
+fn unavailable() -> StorageError {
+    StorageError::InvalidData("notice writer unavailable".into())
+}

@@ -153,6 +153,8 @@ impl Storage {
             encryption_key: mask_key,
             seal_target,
             seal_refused: std::cell::Cell::new(false),
+            #[cfg(feature = "notice-core")]
+            notice_writer_held: std::cell::Cell::new(false),
             mask_lent: false,
             receive_key: None,
             db_path: None,

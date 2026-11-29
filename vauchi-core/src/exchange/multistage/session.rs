@@ -328,8 +328,9 @@ pub struct MultiStageSession {
     peer_holding: Option<Holding>,
     /// The peer showed DONE: how the exchange ended there.
     peer_ending: Option<Ending>,
-    /// When this phone first showed BOTH; it stops `both_linger()` later.
-    both_shown_at: Option<Instant>,
+    /// Deadline of the current BOTH linger, refreshed by an authenticated
+    /// waiting peer while that window is still live.
+    both_deadline: Option<Instant>,
     /// When this phone first showed FAIL; `None` until it does.
     fail_shown_at: Option<Instant>,
     /// This phone failed on a check of its peer, or on the save: it shows
@@ -726,7 +727,7 @@ impl MultiStageSession {
             kept_peer_final_tag: None,
             peer_holding: None,
             peer_ending: None,
-            both_shown_at: None,
+            both_deadline: None,
             fail_shown_at: None,
             tells_peer_failed: false,
             peer_showed_both: false,
@@ -1492,8 +1493,9 @@ impl MultiStageSession {
                     return None;
                 }
                 if self.peer_ending.is_some() && self.ending.is_some() {
-                    let shown_at = *self.both_shown_at.get_or_insert(now);
-                    if now.duration_since(shown_at) >= self.both_linger() {
+                    let linger = self.both_linger();
+                    let deadline = *self.both_deadline.get_or_insert(now + linger);
+                    if now >= deadline {
                         return None;
                     }
                     return Some(self.both_frame_qr());
@@ -2372,7 +2374,16 @@ impl MultiStageSession {
         let had_ended = self.peer_ending.is_some();
         if matches!(self.state, ProtocolState::Finalized) {
             if let Some(label) = self.read_peer_tag(TagKind::Done, &tag) {
+                // Repeated DONE may mean this peer still needs our receipt.
+                // Retry within the live window and the finalized ceiling.
+                let now = self.monotonic.now();
+                let within_receipt_window =
+                    self.both_deadline.is_some_and(|deadline| now < deadline);
+                let linger = self.both_linger();
                 self.note_peer_label(label);
+                if within_receipt_window {
+                    self.both_deadline = Some(now + linger);
+                }
             }
         } else {
             self.handle_tagged(TagKind::Done, sender, reveal_key, tag);

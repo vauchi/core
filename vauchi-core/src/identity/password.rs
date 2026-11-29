@@ -84,7 +84,7 @@ const SEQUENTIAL_PATTERNS: &[&str] = &[
 /// assert!(matches!(strength, PasswordStrength::Strong | PasswordStrength::VeryStrong));
 /// ```
 pub fn validate_password(password: &str) -> Result<PasswordStrength, IdentityError> {
-    if password.len() < MIN_PASSWORD_LENGTH {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(IdentityError::WeakPassword);
     }
 
@@ -118,7 +118,7 @@ pub fn password_feedback(password: &str) -> String {
 
     let mut parts = Vec::new();
 
-    if password.len() < MIN_PASSWORD_LENGTH {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
         parts.push(format!("Use at least {} characters.", MIN_PASSWORD_LENGTH));
     }
 
@@ -179,7 +179,7 @@ struct Analysis {
 
 fn analyze(password: &str) -> Analysis {
     let mut analysis = Analysis::default();
-    let len = password.len();
+    let len = password.chars().count();
 
     if len == 0 {
         return analysis;
@@ -256,7 +256,7 @@ fn analyze(password: &str) -> Analysis {
 }
 
 fn has_repeated_chars(password: &str) -> bool {
-    if password.len() < MIN_PASSWORD_LENGTH {
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
         return false;
     }
     let mut chars = password.chars();
@@ -271,11 +271,11 @@ fn has_sequential(password: &str) -> bool {
     for pattern in SEQUENTIAL_PATTERNS {
         // A sequential pattern is present when the password contains the
         // pattern (or its reverse), not the other way around.
-        if lower.len() >= MIN_PASSWORD_LENGTH && lower.contains(pattern) {
+        if lower.chars().count() >= MIN_PASSWORD_LENGTH && lower.contains(pattern) {
             return true;
         }
         let reversed: String = pattern.chars().rev().collect();
-        if lower.len() >= MIN_PASSWORD_LENGTH && lower.contains(&reversed) {
+        if lower.chars().count() >= MIN_PASSWORD_LENGTH && lower.contains(&reversed) {
             return true;
         }
     }

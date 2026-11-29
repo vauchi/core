@@ -193,6 +193,11 @@ pub struct BleHandshakeSession {
     our_encrypted_card: Option<Vec<u8>>,
     our_commitment: Option<[u8; 32]>,
     their_commitment: Option<[u8; 32]>,
+    /// Set once this side has taken a KeyAck: it is the initiator, and the
+    /// responder's reveal is what checks the commitment in that ack. The
+    /// responder checked the initiator's in `process_committed_payload`
+    /// and completes without one (vauchi/private#949).
+    awaits_reveal: bool,
     their_encrypted_card: Option<Vec<u8>>,
     completed_cache: HashMap<[u8; 32], BleExchangeResult>,
     /// OOB-bootstrap binding (v4): identity pin + exchange-key pin + nonce
@@ -336,6 +341,7 @@ impl BleHandshakeSession {
             our_encrypted_card: None,
             our_commitment: None,
             their_commitment: None,
+            awaits_reveal: false,
             their_encrypted_card: None,
             completed_cache: HashMap::new(),
             expected_peer: None,
@@ -807,6 +813,7 @@ impl BleHandshakeSession {
         self.their_identity_key = Some(their_identity);
         self.store_confirmation_tokens();
         self.their_commitment = Some(their_commitment);
+        self.awaits_reveal = true;
         self.their_encrypted_card = Some(their_encrypted_card.to_vec());
         self.our_encrypted_card = Some(our_encrypted.clone());
         self.our_commitment = Some(our_commitment);
@@ -890,7 +897,9 @@ impl BleHandshakeSession {
             }
         };
 
-        // For initiator: verify the reveal matches the stored commitment
+        if self.awaits_reveal && reveal.is_empty() {
+            return Err(ExchangeError::BleCommitmentMismatch);
+        }
         if !reveal.is_empty() {
             let their_commitment = self
                 .their_commitment

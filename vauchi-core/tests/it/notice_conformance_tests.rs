@@ -132,8 +132,21 @@ fn the_direction_decides_as_the_independent_implementation_does() {
     // Kept for a person to diff against the other implementation. CI runs
     // this binary from an archive in another runner slot, where the
     // compile-time CARGO_TARGET_TMPDIR may be gone (vauchi/private#1424).
-    let out = std::env::temp_dir().join("notice-conformance-rust.json");
-    std::fs::write(&out, serde_json::to_string_pretty(&actual).expect("json")).expect("written");
+    let (mut file, out) = tempfile::Builder::new()
+        .prefix("notice-conformance-rust-")
+        .suffix(".json")
+        .tempfile()
+        .expect("temp file")
+        .keep()
+        .expect("kept");
+    std::io::Write::write_all(
+        &mut file,
+        serde_json::to_string_pretty(&actual)
+            .expect("json")
+            .as_bytes(),
+    )
+    .expect("written");
+    eprintln!("this implementation's decisions: {}", out.display());
 
     let expected: Vec<Value> = serde_json::from_str(
         &std::fs::read_to_string(format!("{fixtures}notice-conformance-expected-v1.json"))

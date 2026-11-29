@@ -4,7 +4,7 @@
 
 //! Emergency broadcast, decoy contacts, and configuration accessors.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::card::ContactCard;
@@ -258,24 +258,8 @@ impl ProfileEngine {
             ));
         }
 
-        match self
-            .storage
-            .db_path()
-            .map(Path::to_path_buf)
-            .or_else(|| self.pending_wipe_database.clone())
-        {
-            Some(database) => {
-                let data_dir = self.config.profile_directory.clone().ok_or_else(|| {
-                    VauchiError::Configuration(
-                        "emergency wipe requires an explicit profile directory".into(),
-                    )
-                })?;
-                crate::storage::secure_file::validate_profile_root(Some(&database), &data_dir)
-                    .map_err(|_| {
-                        VauchiError::Configuration(
-                            "invalid emergency wipe profile directory".into(),
-                        )
-                    })?;
+        match self.files_an_emergency_wipe_shreds()? {
+            Some((data_dir, database)) => {
                 let empty = Storage::in_memory(crate::crypto::SymmetricKey::generate())?
                     .with_clock(self.clock.clone());
                 self.pending_wipe_database = Some(database.clone());
@@ -295,6 +279,31 @@ impl ProfileEngine {
         }
         self.identity = None;
         Ok(())
+    }
+
+    /// The profile directory and database an emergency wipe would shred, or
+    /// `None` for an in-memory database. Fails, with this engine untouched,
+    /// when the wipe would be refused.
+    pub(super) fn files_an_emergency_wipe_shreds(
+        &self,
+    ) -> VauchiResult<Option<(PathBuf, PathBuf)>> {
+        let Some(database) = self
+            .storage
+            .db_path()
+            .map(Path::to_path_buf)
+            .or_else(|| self.pending_wipe_database.clone())
+        else {
+            return Ok(None);
+        };
+        let data_dir = self.config.profile_directory.clone().ok_or_else(|| {
+            VauchiError::Configuration(
+                "emergency wipe requires an explicit profile directory".into(),
+            )
+        })?;
+        crate::storage::secure_file::validate_profile_root(Some(&database), &data_dir).map_err(
+            |_| VauchiError::Configuration("invalid emergency wipe profile directory".into()),
+        )?;
+        Ok(Some((data_dir, database)))
     }
 
     fn shred_data_directory(&self, data_dir: &Path, database: &Path) -> VauchiResult<()> {

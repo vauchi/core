@@ -40,9 +40,11 @@ impl Vauchi {
     /// [`ProfileEngine::perform_emergency_wipe`] of every profile on this
     /// device. Under duress the real engine wipes, not the mask in front:
     /// its profile directory holds the sealed mask too, so nothing survives
-    /// (ADR-080 decision 9, vauchi/private#1420).
+    /// (ADR-080 decision 9, vauchi/private#1420). A wipe the real engine
+    /// would refuse fails with the mask still in front.
     pub fn perform_emergency_wipe(&mut self, confirm: bool) -> VauchiResult<()> {
-        if confirm {
+        if confirm && self.held.is_some() {
+            self.real_engine_mut().files_an_emergency_wipe_shreds()?;
             self.drop_the_mask();
         }
         self.foreground.perform_emergency_wipe(confirm)

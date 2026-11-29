@@ -11,10 +11,29 @@ use vauchi_core::exchange::multistage::types::ProtocolState;
 // @internal
 #[test]
 fn slow_link_data_frames_fit_version_five_with_bootstrap_sized_cards() {
-    let mut alice = MultiStageSession::new(vec![0xA1; 1768]);
-    let mut bob = MultiStageSession::new(vec![0xB2; 1360]);
+    let (alice, bob) = exchange_with_slow_frames(1768, 1360);
+    assert_eq!(alice.get_received_data(), Some(vec![0xB2; 1360]));
+    assert_eq!(bob.get_received_data(), Some(vec![0xA1; 1768]));
+}
 
-    for _ in 0..500 {
+// @internal
+#[test]
+fn slow_link_frames_keep_their_density_for_avatar_and_maximum_card_sizes() {
+    for sizes in [(8192, 1768), (65536 + 8192 + 165, 0)] {
+        let (alice, bob) = exchange_with_slow_frames(sizes.0, sizes.1);
+        assert_eq!(alice.get_received_data(), Some(vec![0xB2; sizes.1]));
+        assert_eq!(bob.get_received_data(), Some(vec![0xA1; sizes.0]));
+    }
+}
+
+fn exchange_with_slow_frames(
+    alice_size: usize,
+    bob_size: usize,
+) -> (MultiStageSession, MultiStageSession) {
+    let mut alice = MultiStageSession::new(vec![0xA1; alice_size]);
+    let mut bob = MultiStageSession::new(vec![0xB2; bob_size]);
+
+    for _ in 0..10000 {
         let aq = alice.get_display_qr();
         let bq = bob.get_display_qr();
         for frame in [&aq, &bq].into_iter().flatten() {
@@ -46,6 +65,5 @@ fn slow_link_data_frames_fit_version_five_with_bootstrap_sized_cards() {
 
     assert_eq!(alice.get_state(), ProtocolState::Finalized);
     assert_eq!(bob.get_state(), ProtocolState::Finalized);
-    assert_eq!(alice.get_received_data(), Some(vec![0xB2; 1360]));
-    assert_eq!(bob.get_received_data(), Some(vec![0xA1; 1768]));
+    (alice, bob)
 }

@@ -35,7 +35,7 @@ fn test_parse_init_qr() {
 #[test]
 fn test_parse_data_qr() {
     let session_id = [5u8; 16];
-    let ack_bitmap = vec![0b0000_0011];
+    let ack_bitmap = vec![0, 0, 0b0000_0011];
     let payload = b"encrypted chunk data here";
     let qr = format_data_qr(&session_id, 2, 10, &ack_bitmap, payload);
     let parsed = parse_qr(&qr).unwrap();
@@ -51,7 +51,7 @@ fn test_parse_data_qr() {
             assert_eq!(sid, session_id);
             assert_eq!(chunk_idx, 2);
             assert_eq!(chunk_total, 10);
-            assert_eq!(ack, vec![0b0000_0011]);
+            assert_eq!(ack, vec![0, 0, 0b0000_0011]);
             assert_eq!(p, payload);
         }
         _ => panic!("expected Data"),
@@ -101,7 +101,7 @@ fn test_parse_unknown_prefix() {
 fn test_data_qr_crc_integrity() {
     let session_id = [0u8; 16];
     let payload = b"test payload";
-    let qr = format_data_qr(&session_id, 0, 1, &[0], payload);
+    let qr = format_data_qr(&session_id, 0, 1, &[0, 0, 0], payload);
     let parsed = parse_qr(&qr).unwrap();
     if let StageQr::Data {
         crc, payload: p, ..
@@ -345,10 +345,8 @@ fn frame_length_sets_the_module_count_in_these_steps() {
 
 // @internal
 #[test]
-fn a_data_frame_acks_a_peer_sending_a_thousand_chunks() {
-    // 125 bitmap bytes are 188 characters, past what two decimal digits
-    // can count. At 38-byte chunks that is a 38 KB payload.
-    let ack_bitmap: Vec<u8> = (0..125u8).collect();
+fn a_data_frame_acks_the_last_page_of_a_peer_sending_a_thousand_chunks() {
+    let ack_bitmap = vec![124, 0, 0xAA];
 
     let frame = format_data_qr(&[7u8; 16], 999, 1000, &ack_bitmap, &[1, 2, 3, 4]);
 
@@ -366,4 +364,34 @@ fn a_data_frame_acks_a_peer_sending_a_thousand_chunks() {
     assert_eq!(chunk_total, 1000);
     assert_eq!(parsed_ack, ack_bitmap);
     assert_eq!(payload, vec![1, 2, 3, 4]);
+}
+
+// @internal
+#[test]
+fn a_data_frame_rejects_non_page_ack_lengths_before_decoding_the_payload() {
+    use vauchi_core::exchange::multistage::base45;
+
+    for byte_count in [1, 2, 4, 5, 7, 125, 1349] {
+        let ack = base45::encode(&vec![0xFF; byte_count]);
+        let mut frame = format_data_qr(&[7; 16], 0, 1, &[], &[1, 2, 3]);
+        let length = format!(
+            "{}{}",
+            base45::digit((ack.len() / 45) as u8),
+            base45::digit((ack.len() % 45) as u8),
+        );
+        frame.replace_range(45..47, &length);
+        frame.insert_str(47, &ack);
+        assert!(matches!(
+            parse_qr(&frame),
+            Err(QrCodecError::InvalidFieldLength { expected: 5, got }) if got == ack.len()
+        ));
+    }
+}
+
+// @internal
+#[test]
+fn the_unbounded_dat4_format_is_explicitly_retired() {
+    let frame = format_data_qr(&[7; 16], 0, 1, &[0, 0, 1], &[1, 2, 3]);
+    let old = frame.replacen("DAT5", "DAT4", 1);
+    assert!(matches!(parse_qr(&old), Err(QrCodecError::OldFormat)));
 }

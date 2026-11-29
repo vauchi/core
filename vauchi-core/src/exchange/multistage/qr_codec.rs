@@ -11,7 +11,7 @@
 //!
 //! Layout:
 //! - `INIT<sid:24><pk:48><eph:48><ch:48><display_name>`
-//! - `DATA<sid:24><idx:3>/<total:3><ack_len:2><ack:variable><crc:3><payload>`
+//! - `DAT5<header:8><sid:24><idx:4>/<total:4><ack_len:2><ack:0-or-5><crc:3><payload>`
 //! - `RVL4<header:8><sid:24><rk:48>`
 //! - `CNF5<header:8><sid:24><rk:48><tag:48>`
 //! - `DON5<header:8><sid:24><rk:48><tag:48>`, the confirm once saved
@@ -72,6 +72,8 @@ pub enum StageQr {
         session_id: [u8; 16],
         chunk_idx: u16,
         chunk_total: u16,
+        /// Empty, or a two-byte little-endian bitmap-byte index and an
+        /// eight-chunk mask. Applied only after the chunk authenticates.
         ack_bitmap: Vec<u8>,
         crc: u16,
         payload: Vec<u8>,
@@ -146,9 +148,8 @@ const F32_LEN: usize = 48; // base45(32 bytes) = 16 pairs × 3
 const CRC_LEN: usize = 3; // base45(2 bytes) = 1 pair × 3
 const IDX_LEN: usize = 4; // zero-padded decimal "0000"–"9999"
 const ACK_LEN_LEN: usize = 2; // length of the ack field, two base45 digits
-/// Longest ack field two base45 digits can count: a bitmap for 10 792
-/// chunks, far past the 32 KB card limit at any chunk size.
-const MAX_ACK_LEN: usize = 44 * 45 + 44;
+/// A three-byte selective ACK page occupies five base45 characters.
+const ACK_PAGE_LEN: usize = 5;
 
 /// Name length field width (zero-padded decimal "00"–"99").
 const NAME_LEN_LEN: usize = 2;
@@ -163,7 +164,7 @@ const FLAG_HAS_RELAY_URL: u8 = 0x01;
 /// Stage prefixes (4 chars each).
 const PREFIX_LEN: usize = 4;
 const PREFIXES: [&str; 8] = [
-    "INI3", "RVL4", "DAT4", "CNF5", "DON5", "BTH5", "FAI3", "SHK3",
+    "INI3", "RVL4", "DAT5", "CNF5", "DON5", "BTH5", "FAI3", "SHK3",
 ];
 
 fn decode_fixed<const N: usize>(encoded: &str) -> Result<[u8; N], QrCodecError> {
@@ -205,10 +206,12 @@ fn frame(prefix: &str, body: &str) -> String {
 }
 
 /// Stage prefixes of the format used before every frame carried a header.
-const OLD_FORMAT_PREFIXES: [&str; 17] = [
+const OLD_FORMAT_PREFIXES: [&str; 18] = [
     "INI2", "IN2D", "DATA", "VRFY", "CONF", "RDYY", "FAIL", "SHAK", "CMBO",
     // DAT3 chunks did not authenticate the ACK they carried (#676).
     "DAT3",
+    // DAT4 carried an unbounded full ACK bitmap, exceeding slow-link QR density.
+    "DAT4",
     // IN3D carried the commitment ciphertext outside transport encryption,
     // and FIN3/DON3 an unkeyed tag: together they let a recorded payload be
     // replayed in another session (#1217).
@@ -304,11 +307,11 @@ pub fn format_ini2_qr_with_relay(
 
 /// Format a DATA stage QR string with CRC-16 integrity check.
 ///
-/// Layout: `DAT4<header:8><sid:24><idx:4>/<total:4><ack_len:2><ack:variable><crc:3><payload>`
+/// Layout: `DAT5<header:8><sid:24><idx:4>/<total:4><ack_len:2><ack:0-or-5><crc:3><payload>`
 ///
 /// # Panics
 ///
-/// Panics if the encoded ack bitmap is longer than 2024 characters.
+/// Panics if the ACK is neither empty nor a three-byte page.
 pub fn format_data_qr(
     session_id: &[u8; 16],
     chunk_idx: u16,
@@ -319,11 +322,11 @@ pub fn format_data_qr(
     let crc = crc16::compute(payload);
     let ack_encoded = base45::encode(ack_bitmap);
     assert!(
-        ack_encoded.len() <= MAX_ACK_LEN,
-        "ack bitmap exceeds what the two-digit length field can count"
+        ack_bitmap.is_empty() || ack_bitmap.len() == 3,
+        "ACK must be empty or a three-byte page"
     );
     frame(
-        "DAT4",
+        "DAT5",
         &format!(
             "{sid}{idx:04}/{total:04}{ack_len_high}{ack_len_low}{ack}{crc}{data}",
             sid = base45::encode(session_id),
@@ -417,7 +420,7 @@ pub fn parse_frame(raw: &str) -> Result<Frame, QrCodecError> {
     let stage = match prefix {
         "INI3" => parse_ini2(body),
         "RVL4" => parse_reveal(body),
-        "DAT4" => parse_data(body),
+        "DAT5" => parse_data(body),
         "CNF5" => parse_final_body(body).map(|(session_id, reveal_key, tag)| StageQr::Final {
             session_id,
             reveal_key,
@@ -511,6 +514,12 @@ fn parse_data(body: &str) -> Result<StageQr, QrCodecError> {
         }
         _ => return Err(QrCodecError::InvalidFieldCount),
     };
+    if ack_len != 0 && ack_len != ACK_PAGE_LEN {
+        return Err(QrCodecError::InvalidFieldLength {
+            expected: ACK_PAGE_LEN,
+            got: ack_len,
+        });
+    }
     let ack_encoded = take(body, &mut pos, ack_len)?;
 
     // crc(3) + payload(rest)
@@ -518,6 +527,12 @@ fn parse_data(body: &str) -> Result<StageQr, QrCodecError> {
     let payload_encoded = take_rest(body, pos);
 
     let ack_bitmap = base45::decode(ack_encoded)?;
+    if !ack_bitmap.is_empty() && ack_bitmap.len() != 3 {
+        return Err(QrCodecError::InvalidFieldLength {
+            expected: 3,
+            got: ack_bitmap.len(),
+        });
+    }
     let crc_bytes: [u8; 2] = decode_fixed(crc_encoded)?;
     let crc = u16::from_be_bytes(crc_bytes);
     let payload = base45::decode(payload_encoded)?;

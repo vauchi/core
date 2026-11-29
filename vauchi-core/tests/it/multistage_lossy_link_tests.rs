@@ -178,14 +178,15 @@ fn a_sparse_ack_bitmap_survives_the_data_frame_round_trip() {
         &session_id,
         1,
         3,
-        &held.to_bytes(),
+        &held.ack_page(0).unwrap(),
         b"ciphertext",
     );
 
     let StageQr::Data { ack_bitmap, .. } = parse_qr(&qr).expect("DATA parses") else {
         panic!("expected a DATA frame");
     };
-    let decoded = vauchi_core::exchange::multistage::types::ChunkBitmap::from_bytes(&ack_bitmap, 3);
+    let mut decoded = vauchi_core::exchange::multistage::types::ChunkBitmap::new(3);
+    assert!(decoded.merge_ack_page(ack_bitmap.try_into().unwrap()));
 
     assert_eq!(
         (decoded.has(0), decoded.has(1), decoded.has(2)),

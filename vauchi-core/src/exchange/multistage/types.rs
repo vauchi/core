@@ -160,16 +160,27 @@ impl ChunkBitmap {
         self.received_count() == self.total
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.bits.clone()
+    /// One fixed-size selective ACK: little-endian bitmap-byte index and
+    /// that byte's eight chunk receipts. No page exists outside the bitmap.
+    pub fn ack_page(&self, byte_index: u16) -> Option<[u8; 3]> {
+        let bits = *self.bits.get(usize::from(byte_index))?;
+        let [low, high] = byte_index.to_le_bytes();
+        Some([low, high, bits])
     }
 
-    pub fn from_bytes(bytes: &[u8], total: u16) -> Self {
-        let byte_count = (total as usize).div_ceil(8);
-        let mut bits = vec![0u8; byte_count];
-        for (bit_byte, byte) in bits.iter_mut().zip(bytes) {
-            *bit_byte = *byte;
+    /// Merge a previously authenticated ACK page without erasing receipts
+    /// learned from another page or a newer copy of this one. Invalid page
+    /// indexes or nonzero padding bits leave the bitmap unchanged.
+    #[must_use]
+    pub fn merge_ack_page(&mut self, [low, high, bits]: [u8; 3]) -> bool {
+        let byte_index = u16::from_le_bytes([low, high]);
+        let Some(current) = self.bits.get_mut(usize::from(byte_index)) else {
+            return false;
+        };
+        if byte_index == self.total / 8 && bits >> (self.total % 8) != 0 {
+            return false;
         }
-        ChunkBitmap { bits, total }
+        *current |= bits;
+        true
     }
 }

@@ -44,13 +44,15 @@ fn test_chunk_bitmap_complete() {
 
 // @internal
 #[test]
-fn test_chunk_bitmap_to_bytes_roundtrip() {
+fn test_chunk_bitmap_page_roundtrip() {
     let mut bm = ChunkBitmap::new(16);
     bm.mark_received(0);
     bm.mark_received(5);
     bm.mark_received(15);
-    let bytes = bm.to_bytes();
-    let bm2 = ChunkBitmap::from_bytes(&bytes, 16);
+    let mut bm2 = ChunkBitmap::new(16);
+    for page in 0..2 {
+        assert!(bm2.merge_ack_page(bm.ack_page(page).unwrap()));
+    }
     assert!(bm2.has(0));
     assert!(bm2.has(5));
     assert!(bm2.has(15));

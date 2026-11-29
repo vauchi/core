@@ -45,12 +45,12 @@ fn one_frame_of_every_type() -> Vec<(&'static str, String, StageQr)> {
         ),
         (
             "data",
-            format_data_qr(&session_id, 2, 5, &[0b101], &[4, 5, 6, 7]),
+            format_data_qr(&session_id, 2, 5, &[0, 0, 0b101], &[4, 5, 6, 7]),
             StageQr::Data {
                 session_id,
                 chunk_idx: 2,
                 chunk_total: 5,
-                ack_bitmap: vec![0b101],
+                ack_bitmap: vec![0, 0, 0b101],
                 crc: vauchi_core::exchange::multistage::crc16::compute(&[4, 5, 6, 7]),
                 payload: vec![4, 5, 6, 7],
             },
@@ -281,7 +281,7 @@ proptest! {
         payload in proptest::collection::vec(any::<u8>(), 0..90),
         idx in 0u16..50,
     ) {
-        let frame = format_data_qr(&[9u8; 16], idx, 50, &[0xFF], &payload);
+        let frame = format_data_qr(&[9u8; 16], idx, 50, &[0, 0, 0xFF], &payload);
 
         let parsed = parse_frame(&with_header(&frame, &header).unwrap()).unwrap();
 

@@ -65,8 +65,8 @@ const REJOIN_COOLDOWN: Duration = Duration::from_secs(5);
 /// HKDF info string for transport key derivation.
 const HKDF_INFO: &[u8] = b"vauchi-multistage-v1";
 
-/// Domain prefix of a DATA frame chunk's associated data (`DAT4`).
-const DATA_FRAME_AD_DOMAIN: &[u8] = b"vauchi-multistage-data-v4";
+/// Domain prefix of a DATA frame chunk's associated data (`DAT5`).
+const DATA_FRAME_AD_DOMAIN: &[u8] = b"vauchi-multistage-data-v5";
 
 /// How long to keep showing the final frame after Finalized, so the peer
 /// can read it and finalize too. The user sees "Contact exchanged!"
@@ -312,6 +312,7 @@ pub struct MultiStageSession {
     inbound_bitmap: Option<ChunkBitmap>,
     peer_ack_bitmap: Option<ChunkBitmap>,
     peer_chunks_total: Option<u16>,
+    ack_page_cursor: u16,
     // Count of DATA chunks rejected by the transport AEAD layer.
     // Site 1 of `2026-05-21-silent-failures-in-security-paths`: pre-
     // 2026-05-23 `transport_decrypt` returned `Option<Vec<u8>>` so
@@ -722,6 +723,7 @@ impl MultiStageSession {
             inbound_bitmap: None,
             peer_ack_bitmap: None,
             peer_chunks_total: None,
+            ack_page_cursor: 0,
             transport_decrypt_failures: 0,
             peer_reveal_key: None,
             kept_peer_final_tag: None,
@@ -1742,6 +1744,18 @@ impl MultiStageSession {
         let ad = data_frame_ad(&frame_session_id, chunk_idx, chunk_total, &ack_bitmap_bytes);
         match self.transport_decrypt(&transport_key, &ad, &encrypted_payload) {
             Ok(decrypted) => {
+                let valid_ack = match ack_bitmap_bytes.as_slice() {
+                    [] => true,
+                    &[low, high, bits] => self
+                        .peer_ack_bitmap
+                        .as_mut()
+                        .is_some_and(|bitmap| bitmap.merge_ack_page([low, high, bits])),
+                    _ => false,
+                };
+                if !valid_ack {
+                    self.note_dropped_frame("DATA", "invalid-ack-page");
+                    return self.state.clone();
+                }
                 if self.inbound_buffer.is_none() {
                     self.inbound_buffer = Some(ReassemblyBuffer::new(chunk_total));
                     self.inbound_bitmap = Some(ChunkBitmap::new(chunk_total));
@@ -1753,13 +1767,6 @@ impl MultiStageSession {
                 if let Some(ref mut bitmap) = self.inbound_bitmap {
                     bitmap.mark_received(chunk_idx);
                 }
-                // The bitmap is authenticated with the chunk, so it counts
-                // only now; a misread or forged one would stop us showing
-                // chunks the peer lacks (vauchi/private#676).
-                self.peer_ack_bitmap = Some(ChunkBitmap::from_bytes(
-                    &ack_bitmap_bytes,
-                    self.outbound_total,
-                ));
             }
             Err(_) => {
                 self.transport_decrypt_failures = self.transport_decrypt_failures.saturating_add(1);
@@ -2062,6 +2069,8 @@ impl MultiStageSession {
         if self.transport_key.is_none() {
             return;
         }
+        self.peer_ack_bitmap = Some(ChunkBitmap::new(total));
+        self.ack_page_cursor = 0;
 
         // Kept unencrypted (they are already the sealed commitment): each
         // frame encrypts its chunk together with the ACK it carries.
@@ -2105,13 +2114,8 @@ impl MultiStageSession {
         let idx = order.pop().unwrap_or(0);
         self.pending_chunk_order = order;
 
-        let ack_bytes = self
-            .inbound_bitmap
-            .as_ref()
-            .map(|b| b.to_bytes())
-            .unwrap_or_default();
-
         let transport_key = self.transport_key?;
+        let ack_bytes = self.outbound_ack_page();
         let ad = data_frame_ad(&self.session_id, idx, total, &ack_bytes);
         let encrypted =
             self.transport_encrypt(&transport_key, &ad, &self.outbound_chunks[idx as usize]);
@@ -2140,6 +2144,24 @@ impl MultiStageSession {
             display_duration_ms: jittered(DISPLAY_MS_DATA),
             layout: 0,
         })
+    }
+
+    fn outbound_ack_page(&mut self) -> Vec<u8> {
+        let Some(bitmap) = self.inbound_bitmap.as_ref() else {
+            return Vec::new();
+        };
+        // An independent cursor keeps every page reachable even when chunk 0
+        // carries ACKs or Verifying interleaves only occasional DATA (#1375).
+        let index = if bitmap.ack_page(self.ack_page_cursor).is_some() {
+            self.ack_page_cursor
+        } else {
+            0
+        };
+        let Some(page) = bitmap.ack_page(index) else {
+            return Vec::new();
+        };
+        self.ack_page_cursor = index.saturating_add(1);
+        page.to_vec()
     }
 
     fn update_transfer_state(&mut self) {
@@ -2548,6 +2570,7 @@ impl MultiStageSession {
         self.peer_session_id = None;
         self.peer_ack_bitmap = None;
         self.peer_chunks_total = None;
+        self.ack_page_cursor = 0;
         self.peer_relay_url = None;
         self.inbound_buffer = None;
         self.inbound_bitmap = None;

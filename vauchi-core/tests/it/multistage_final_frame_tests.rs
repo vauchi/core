@@ -557,7 +557,7 @@ fn a_session_shows_its_confirm_only_after_its_checks_and_done_only_once_saved() 
     assert!(
         verifying
             .iter()
-            .all(|p| ["RVL4", "DAT4", "SHK3"].contains(&p.as_str())),
+            .all(|p| ["RVL4", "DAT5", "SHK3"].contains(&p.as_str())),
         "no confirm before the checks: {verifying:?}"
     );
     assert!(finalized.contains("CNF5"), "{finalized:?}");

@@ -17,6 +17,10 @@ use vauchi_core::exchange::multistage::types::ChunkBitmap;
 use vauchi_core::exchange::multistage::types::ProtocolState;
 use vauchi_core::{ContactCard, Identity};
 
+use chacha20poly1305::{
+    ChaCha20Poly1305, KeyInit, Nonce,
+    aead::{Aead, Payload},
+};
 use proptest::prelude::*;
 
 fn three_chunk_card(tag: u8) -> Vec<u8> {
@@ -72,7 +76,7 @@ fn genuine_frame_with_ack(peer: &mut MultiStageSession, ack: &ChunkBitmap) -> St
         &peer.session_id(),
         chunk_idx,
         chunk_total,
-        &ack.to_bytes(),
+        &ack.ack_page(0).unwrap(),
         &payload,
     )
 }
@@ -107,7 +111,7 @@ fn an_ack_on_a_frame_whose_chunk_does_not_decrypt_is_not_applied() {
         &peer.session_id(),
         0,
         3,
-        &held.to_bytes(),
+        &held.ack_page(0).unwrap(),
         b"not-a-chunk-the-peer-encrypted",
     ));
 
@@ -238,8 +242,8 @@ fn alteration() -> impl Strategy<Value = Alteration> {
         any::<[u8; 16]>().prop_map(Alteration::SessionId),
         (0u16..8).prop_map(Alteration::ChunkIdx),
         (1u16..8).prop_map(Alteration::ChunkTotal),
-        // Truncated, empty, all-ones and over-long bitmaps alike.
-        proptest::collection::vec(any::<u8>(), 0..4).prop_map(Alteration::Ack),
+        prop_oneof![Just(Vec::new()), any::<[u8; 3]>().prop_map(Vec::from)]
+            .prop_map(Alteration::Ack),
     ]
 }
 
@@ -258,7 +262,7 @@ proptest! {
             all_acked.mark_received(idx);
         }
         let (mut session_id, mut chunk_idx, mut chunk_total, mut ack) =
-            (frame.session_id, frame.chunk_idx, frame.chunk_total, all_acked.to_bytes());
+            (frame.session_id, frame.chunk_idx, frame.chunk_total, all_acked.ack_page(0).unwrap().to_vec());
         match change {
             Alteration::SessionId(v) => session_id = v,
             Alteration::ChunkIdx(v) => chunk_idx = v,
@@ -286,4 +290,110 @@ fn a_dat3_frame_is_an_old_format() {
         parse_qr("DAT3AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
         Err(QrCodecError::OldFormat)
     ));
+}
+
+fn data_ad(frame: &GenuineFrame, ack: &[u8], domain: &[u8]) -> Vec<u8> {
+    let mut ad = domain.to_vec();
+    ad.extend_from_slice(&frame.session_id);
+    ad.extend_from_slice(&frame.chunk_idx.to_le_bytes());
+    ad.extend_from_slice(&frame.chunk_total.to_le_bytes());
+    ad.extend_from_slice(ack);
+    ad
+}
+
+fn resealed_frame(peer: &mut MultiStageSession, ack: &[u8], domain: &[u8]) -> String {
+    let frame = genuine_frame(peer);
+    let key = peer.get_transport_key().unwrap();
+    let cipher = ChaCha20Poly1305::new((&key).into());
+    let plain = cipher
+        .decrypt(
+            Nonce::from_slice(&frame.payload[..12]),
+            Payload {
+                msg: &frame.payload[12..],
+                aad: &data_ad(&frame, &frame.ack, b"vauchi-multistage-data-v5"),
+            },
+        )
+        .unwrap();
+    let nonce: [u8; 12] = vauchi_core::crypto::random_bytes();
+    let sealed = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: &plain,
+                aad: &data_ad(&frame, ack, domain),
+            },
+        )
+        .unwrap();
+    format_data_qr(
+        &frame.session_id,
+        frame.chunk_idx,
+        frame.chunk_total,
+        ack,
+        &[nonce.as_slice(), sealed.as_slice()].concat(),
+    )
+}
+
+// @internal
+#[test]
+fn an_authenticated_but_invalid_page_keeps_ack_and_receive_state_unchanged() {
+    for page in [[1, 0, 0], [255, 255, 255], [0, 0, 128]] {
+        let (mut ours, mut peer) = discovered_pair();
+        let before = ours.get_state();
+        let invalid = resealed_frame(&mut peer, &page, b"vauchi-multistage-data-v5");
+        ours.process_scanned_qr(&invalid);
+        assert_eq!(ours.get_state(), before);
+        assert_eq!(ours.transport_decrypt_failure_count(), 0);
+        assert_eq!(chunks_shown(&mut ours), vec![0, 1, 2]);
+
+        let valid = genuine_frame(&mut peer);
+        ours.process_scanned_qr(&format_data_qr(
+            &valid.session_id,
+            valid.chunk_idx,
+            valid.chunk_total,
+            &valid.ack,
+            &valid.payload,
+        ));
+        assert!(matches!(
+            ours.get_state(),
+            ProtocolState::Transferring {
+                chunks_received: 1,
+                peer_chunks_total: 3,
+                ..
+            }
+        ));
+    }
+}
+
+// @internal
+#[test]
+fn a_dat5_frame_does_not_accept_the_retired_v4_aead_domain() {
+    let (mut ours, mut peer) = discovered_pair();
+    let before = ours.get_state();
+    let old_domain = resealed_frame(&mut peer, &[0, 0, 7], b"vauchi-multistage-data-v4");
+    ours.process_scanned_qr(&old_domain);
+    assert_eq!(ours.get_state(), before);
+    assert_eq!(ours.transport_decrypt_failure_count(), 1);
+    assert_eq!(chunks_shown(&mut ours), vec![0, 1, 2]);
+}
+
+// @internal
+#[test]
+fn stale_and_empty_authenticated_pages_do_not_erase_previous_acknowledgements() {
+    let (mut ours, mut peer) = discovered_pair();
+    peer_receives_all_of(&mut ours, &mut peer);
+    let stale = resealed_frame(&mut peer, &[0, 0, 0], b"vauchi-multistage-data-v5");
+    let empty = resealed_frame(&mut peer, &[], b"vauchi-multistage-data-v5");
+    let complete = genuine_frame(&mut peer);
+    ours.process_scanned_qr(&format_data_qr(
+        &complete.session_id,
+        complete.chunk_idx,
+        complete.chunk_total,
+        &complete.ack,
+        &complete.payload,
+    ));
+    for frame in [&stale, &empty, &stale] {
+        ours.process_scanned_qr(frame);
+        assert_eq!(chunks_shown(&mut ours), vec![0]);
+    }
+    assert_eq!(ours.transport_decrypt_failure_count(), 0);
 }

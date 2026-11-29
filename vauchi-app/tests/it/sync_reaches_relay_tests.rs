@@ -33,6 +33,14 @@ struct World {
 fn alice_with_a_contact() -> World {
     let gateway = MockRelay::start();
     gateway.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
+    #[cfg(feature = "notice-core")]
+    {
+        gateway.answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
+        gateway.answer_ohttp_action(
+            "cohort_write",
+            serde_json::json!({"status": "ok", "written": "stored"}),
+        );
+    }
     let application = MockRelay::start();
     let dir = tempfile::tempdir().expect("tempdir");
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
@@ -59,14 +67,17 @@ fn alice_with_a_contact() -> World {
     }
 }
 
-/// How many day tokens one sync fetches is Core's catch-up plan, not the
-/// engine's contract; that it fetches at all is.
-fn assert_fetched(gateway: &MockRelay) {
-    let actions = gateway.ohttp_actions();
-    assert!(
-        actions.iter().any(|action| action == "fetch"),
-        "no fetch reached the relay: {actions:?}"
-    );
+fn assert_synced(world: &World) {
+    #[cfg(feature = "notice-core")]
+    assert_fixed_cohort_slots(world);
+    #[cfg(not(feature = "notice-core"))]
+    {
+        let actions = world.gateway.ohttp_actions();
+        assert!(
+            actions.iter().any(|action| action == "fetch"),
+            "no fetch reached the relay: {actions:?}"
+        );
+    }
 }
 
 // @internal
@@ -80,7 +91,7 @@ fn the_sync_chip_puts_a_request_on_the_relay() {
     });
 
     assert_eq!(before, Vec::<String>::new());
-    assert_fetched(&world.gateway);
+    assert_synced(&world);
 }
 
 // @internal
@@ -90,7 +101,7 @@ fn coming_to_the_foreground_puts_a_request_on_the_relay() {
 
     let _ = world.engine.handle_action(UserAction::AppForegrounded);
 
-    assert_fetched(&world.gateway);
+    assert_synced(&world);
 }
 
 // @internal
@@ -100,7 +111,7 @@ fn a_wakeup_with_a_due_sync_puts_a_request_on_the_relay() {
 
     world.engine.on_wakeup();
 
-    assert_fetched(&world.gateway);
+    assert_synced(&world);
 }
 
 // @internal
@@ -122,17 +133,7 @@ fn a_wakeup_inside_the_sync_gate_puts_nothing_on_the_relay() {
 #[cfg(feature = "notice-core")]
 #[test]
 fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use vauchi_core::notice::session::FAST;
-
     let mut world = alice_with_a_contact();
-    world
-        .gateway
-        .answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
-    world.gateway.answer_ohttp_action(
-        "cohort_write",
-        serde_json::json!({"status": "ok", "written": "stored"}),
-    );
     assert_eq!(
         world
             .engine
@@ -145,6 +146,13 @@ fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
         0,
     );
     drop(world.engine.handle_action(UserAction::AppForegrounded));
+    assert_fixed_cohort_slots(&world);
+}
+
+#[cfg(feature = "notice-core")]
+fn assert_fixed_cohort_slots(world: &World) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use vauchi_core::notice::session::FAST;
 
     let requests: Vec<serde_json::Value> = world
         .gateway

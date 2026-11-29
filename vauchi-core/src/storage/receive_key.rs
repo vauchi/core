@@ -24,6 +24,11 @@ const CHECK_INFO: &[u8] = b"Vauchi_Receive_Key_Check_v1";
 const CHECK_LABEL: &[u8] = b"vauchi receive key check";
 const MAX_SEALED_LEN: usize = 256;
 
+// INLINE_TEST_REQUIRED: hold a competing real enrollment transaction without exporting its private setup.
+#[cfg(all(test, feature = "notice-core"))]
+#[path = "receive_key_race_tests.rs"]
+mod race_tests;
+
 fn check_key(receive_key: &SymmetricKey) -> SymmetricKey {
     SymmetricKey::from_bytes(*HKDF::derive_key(None, receive_key.as_bytes(), CHECK_INFO))
 }

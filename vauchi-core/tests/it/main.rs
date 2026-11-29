@@ -233,6 +233,7 @@ mod duress_own_card_tests;
 mod duress_pin_tests;
 mod duress_pin_validation_tests;
 mod duress_real_worker_tests;
+mod duress_remote_wipe_tests;
 mod duress_sends_nothing_tests;
 mod edge_cases_tests;
 mod emergency_alert_fresh_responder_tests;

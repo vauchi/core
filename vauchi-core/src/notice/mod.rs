@@ -24,3 +24,4 @@ pub mod record;
 pub mod saved;
 pub mod seal;
 pub mod session;
+pub(crate) mod session_plan;

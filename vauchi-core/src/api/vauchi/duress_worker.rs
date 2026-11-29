@@ -45,7 +45,15 @@ impl Vauchi {
         // when it opens, so a long-lived worker would size cover from a stale
         // duress own card.
         if let Some(mut worker) = held.duress_worker()? {
-            return worker.sync_as_worker(&mut self.foreground, run);
+            let outcome = worker.sync_as_worker(&mut self.foreground, run);
+            if worker.was_wiped_by_another_device() {
+                // The app subscribes once, before any unlock
+                // (`AppEngine::new`), so its handlers are on the real
+                // engine's dispatcher, not the mask's.
+                worker.events = held.events.clone();
+                self.end_the_duress_session_wiped_by(worker);
+            }
+            return outcome;
         }
         // An in-memory profile cannot be opened again: the held engine syncs,
         // with the mask handed back so it sizes cover from the current card.
@@ -54,8 +62,23 @@ impl Vauchi {
         let events = std::mem::replace(&mut held.events, Arc::new(EventDispatcher::new()));
         let outcome = held.sync_as_worker(&mut self.foreground, run);
         held.events = events;
+        if held.was_wiped_by_another_device() {
+            if let Some(wiped) = self.held.take() {
+                self.end_the_duress_session_wiped_by(wiped);
+            }
+            return outcome;
+        }
         self.foreground.storage = held.storage.lend_mask_profile()?;
         outcome
+    }
+
+    /// A wipe another of the identity's devices sent reached the real
+    /// profile during a duress sync. Its files are gone, so the mask goes
+    /// with them and the app returns to setup in front of the coercer, as
+    /// after a wipe outside duress (ADR-080, vauchi/private#1117).
+    fn end_the_duress_session_wiped_by(&mut self, wiped: ProfileEngine) {
+        self.held = None;
+        self.foreground = wiped;
     }
 }
 

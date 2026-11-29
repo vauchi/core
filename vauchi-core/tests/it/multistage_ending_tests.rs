@@ -10,7 +10,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use vauchi_core::exchange::multistage::confirmation::Holding;
+use vauchi_core::exchange::multistage::confirmation::{
+    self, Ending, Holding, Side, TagKind, TagLabel,
+};
 use vauchi_core::exchange::multistage::qr_codec::{
     self, StageQr, format_both_qr, format_done_qr, parse_qr,
 };
@@ -377,6 +379,74 @@ fn a_late_done_does_not_revive_an_expired_receipt_window() {
     p.bob.process_scanned_qr(&waiting_done);
 
     assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+}
+
+// @internal
+#[test]
+fn a_changed_authenticated_statement_cannot_revive_an_expired_receipt_window() {
+    for poll_before_receiving in [false, true] {
+        let mut p = pair();
+        let StageQr::Init {
+            session_id: alice_id,
+            ephemeral: alice_ephemeral,
+            commitment_hash: alice_commitment,
+            ..
+        } = parse_qr(&next_frame(&mut p.alice)).unwrap()
+        else {
+            panic!("Alice starts with her opening");
+        };
+        let StageQr::Init {
+            session_id: bob_id,
+            ephemeral: bob_ephemeral,
+            commitment_hash: bob_commitment,
+            ..
+        } = parse_qr(&next_frame(&mut p.bob)).unwrap()
+        else {
+            panic!("Bob starts with his opening");
+        };
+        run(&mut p, reads_everything, reads_everything, |p| {
+            p.alice.get_state() == ProtocolState::Finalized
+                && p.bob.get_state() == ProtocolState::Finalized
+        });
+        assert!(p.alice.mark_saved());
+        assert!(p.bob.mark_saved());
+        let done = next_ending_frame(&mut p.alice);
+        p.bob.process_scanned_qr(&done);
+        next_ending_frame(&mut p.bob);
+        p.clock.advance(BOTH_LINGER + TICK);
+        if poll_before_receiving {
+            assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+        }
+
+        let alice_payload = p.bob.get_received_data().unwrap();
+        let bob_payload = p.alice.get_received_data().unwrap();
+        let sender = Side {
+            session_id: &alice_id,
+            ephemeral: &alice_ephemeral,
+            commitment_hash: &alice_commitment,
+            payload: &alice_payload,
+        };
+        let receiver = Side {
+            session_id: &bob_id,
+            ephemeral: &bob_ephemeral,
+            commitment_hash: &bob_commitment,
+            payload: &bob_payload,
+        };
+        let key = p.alice.get_transport_key().unwrap();
+        let label = TagLabel::Done(Ending::Saved(Holding::Peer));
+        let tag = confirmation::tag(&key, label, &sender, &receiver);
+        assert_eq!(
+            confirmation::read(&key, TagKind::Done, &tag, &sender, &receiver),
+            Some(label)
+        );
+        let StageQr::Done { reveal_key, .. } = parse_qr(&done).unwrap() else {
+            panic!("the saved peer shows DONE");
+        };
+        p.bob
+            .process_scanned_qr(&format_done_qr(&alice_id, &reveal_key, &tag));
+
+        assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+    }
 }
 
 // @internal

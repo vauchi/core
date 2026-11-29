@@ -21,7 +21,9 @@ use vauchi_core::exchange::multistage::confirmation::{
 use vauchi_core::exchange::multistage::qr_codec::{
     self, QrCodecError, StageQr, format_both_qr, format_done_qr, format_final_qr, parse_qr,
 };
-use vauchi_core::exchange::multistage::session::{BOTH_LINGER, MultiStageSession};
+use vauchi_core::exchange::multistage::session::{
+    BOTH_LINGER, BOTH_LINGER_AFTER_A_QUESTION, MultiStageSession,
+};
 use vauchi_core::exchange::multistage::types::ProtocolState;
 use vauchi_core::monotonic::FakeMonotonicClock;
 use vauchi_core::{ContactCard, Identity};
@@ -685,4 +687,78 @@ fn without_a_question_both_keeps_its_short_linger() {
     p.clock.advance(BOTH_LINGER);
 
     assert_eq!(p.bob.get_display_qr().map(|frame| frame.data), None);
+}
+
+fn saved_after_a_question() -> (Pair, String) {
+    let mut p = pair();
+    run(
+        &mut p,
+        Some(Holding::Peer),
+        Some(Holding::Nothing),
+        both_finalized,
+    );
+    assert!(p.alice.mark_reconnected());
+    let done = frames_shown(&mut p.alice, 20)
+        .into_iter()
+        .find(|frame| frame.starts_with("DON5"))
+        .expect("the answering phone advertises its save");
+    p.bob.process_scanned_qr(&done);
+    assert!(p.bob.mark_saved());
+    assert!(frames_shown(&mut p.bob, 1)[0].starts_with("BTH5"));
+    (p, done)
+}
+
+// @internal
+#[test]
+fn post_question_receipt_retries_are_authenticated_and_bounded() {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Traffic {
+        WaitingPeer,
+        ContinuousReplay,
+        ForgedTag,
+        ForeignSession,
+    }
+    for traffic in [
+        Traffic::WaitingPeer,
+        Traffic::ContinuousReplay,
+        Traffic::ForgedTag,
+        Traffic::ForeignSession,
+    ] {
+        let (mut p, done) = saved_after_a_question();
+        let StageQr::Done {
+            mut session_id,
+            reveal_key,
+            mut tag,
+        } = parse_qr(&done).unwrap()
+        else {
+            panic!("the answering phone shows DONE");
+        };
+        match traffic {
+            Traffic::ForgedTag => tag[0] ^= 1,
+            Traffic::ForeignSession => session_id[0] ^= 1,
+            _ => {}
+        }
+        let frame = format_done_qr(&session_id, &reveal_key, &tag);
+        let ticks = match traffic {
+            Traffic::WaitingPeer => 110,
+            Traffic::ContinuousReplay => 610,
+            _ => 100,
+        };
+        for _ in 0..ticks {
+            p.clock.advance(Duration::from_millis(100));
+            p.bob.process_scanned_qr(&frame);
+        }
+        if traffic == Traffic::WaitingPeer {
+            let receipt = p
+                .bob
+                .get_display_qr()
+                .expect("the live receipt can be retried");
+            assert!(matches!(parse_qr(&receipt.data), Ok(StageQr::Both { .. })));
+            p.alice.process_scanned_qr(&receipt.data);
+            assert!(p.alice.peer_saved());
+            p.clock.advance(BOTH_LINGER_AFTER_A_QUESTION);
+        }
+
+        assert_eq!(p.bob.get_display_qr().map(|frame| frame.data), None);
+    }
 }

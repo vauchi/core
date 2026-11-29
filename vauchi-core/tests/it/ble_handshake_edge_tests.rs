@@ -293,3 +293,36 @@ fn a_glance_displayer_refuses_an_offer_after_its_own_sixty_second_window() {
         "a responder that required no nonce keeps waiting for an offer"
     );
 }
+
+/// An initiator and the responder's reveal, both ready for the last step.
+fn initiator_awaiting_the_reveal() -> (BleHandshakeSession, Vec<u8>) {
+    let (mut alice, mut bob, _) = pair();
+    let offer = alice.create_key_offer().unwrap();
+    let (ack, bob_card) = bob.process_key_offer(&offer, T0).unwrap();
+    let (commitment, alice_card) = alice.process_key_ack(&ack, &bob_card, T0).unwrap();
+    let reveal = bob
+        .process_committed_payload(&commitment, &alice_card)
+        .unwrap();
+    (alice, reveal)
+}
+
+/// The responder's reveal is what binds its card to the commitment in its
+/// ack; an initiator that completes without one has checked nothing
+/// (vauchi/private#949, SC-22).
+// @internal
+#[test]
+fn an_empty_ble_reveal_fails_the_commitment_check() {
+    let (mut with_the_reveal, reveal) = initiator_awaiting_the_reveal();
+    let (mut without_one, _) = initiator_awaiting_the_reveal();
+
+    let completed = with_the_reveal.complete_exchange(&reveal).is_ok();
+    let refused = without_one
+        .complete_exchange(&[])
+        .map(|_| ())
+        .map_err(|error| format!("{error:?}"));
+
+    assert_eq!(
+        (completed, refused),
+        (true, Err("BleCommitmentMismatch".to_string()))
+    );
+}

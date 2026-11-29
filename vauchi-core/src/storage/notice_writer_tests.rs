@@ -64,6 +64,38 @@ fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
 }
 
 #[test]
+fn locked_background_storage_and_foreground_storage_exclude_each_other() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let mut foreground = Storage::open(&path, key()).unwrap();
+    let receive_key = SymmetricKey::generate();
+    foreground.set_receive_key(receive_key.clone()).unwrap();
+    let background = crate::storage::LockedReceiveStorage::open(&path, receive_key).unwrap();
+    let writer = foreground.try_notice_writer().unwrap().unwrap();
+    assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+    drop(writer);
+    let writer = background.try_notice_writer().unwrap().unwrap();
+    assert_eq!(foreground.try_notice_writer().unwrap().is_none(), true);
+    assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+    drop(writer);
+    assert_eq!(foreground.try_notice_writer().unwrap().is_some(), true);
+}
+
+#[test]
+fn an_unavailable_lock_fails_closed_without_latching_local_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let storage = Storage::open(&path, key()).unwrap();
+    let sidecar = directory.path().join("profile.db.notice-writer");
+    std::fs::create_dir(&sidecar).unwrap();
+    let error = storage.try_notice_writer().err().unwrap();
+    assert_eq!(error.to_string(), "Invalid data: notice writer unavailable");
+    std::fs::remove_dir(&sidecar).unwrap();
+    let retry = storage.try_notice_writer().unwrap();
+    assert_eq!(retry.is_some(), true);
+}
+
+#[test]
 fn writer_child_process() {
     let Some(path) = std::env::var_os("VAUCHI_NOTICE_WRITER_CHILD_DB") else {
         assert_eq!(std::env::var_os("VAUCHI_NOTICE_WRITER_CHILD_DB"), None);

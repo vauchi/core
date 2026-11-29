@@ -30,6 +30,12 @@ struct Meeting {
     gateway: MockRelay,
     application: MockRelay,
     _directory: tempfile::TempDir,
+    recipient: Recipient,
+    config: VauchiConfig,
+    clock: Arc<FakeClock>,
+}
+
+struct Recipient {
     receiver: vauchi_core::notice::direction::Receiver,
     owner: [u8; 32],
     device: [u8; 32],
@@ -53,10 +59,12 @@ fn meeting() -> Meeting {
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
         .with_ohttp_relay_url(gateway.url());
-    let mut alice = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None).unwrap();
+    let mut alice =
+        Vauchi::new_with(config.clone(), clock.clone(), OsSecureRng::shared(), None).unwrap();
     alice.create_identity("Alice").unwrap();
     alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
-    let mut bob = Vauchi::in_memory_with_clock_and_rng(clock, OsSecureRng::shared()).unwrap();
+    let mut bob =
+        Vauchi::in_memory_with_clock_and_rng(clock.clone(), OsSecureRng::shared()).unwrap();
     bob.create_identity("Bob").unwrap();
 
     let mut card = ContactCard::new("Alice");
@@ -122,10 +130,93 @@ fn meeting() -> Meeting {
         gateway,
         application,
         _directory: directory,
-        receiver,
-        owner,
-        device,
-        signing,
+        recipient: Recipient {
+            receiver,
+            owner,
+            device,
+            signing,
+        },
+        config,
+        clock,
+    }
+}
+
+impl Recipient {
+    fn assert_publication(
+        &mut self,
+        gateway: &MockRelay,
+        start: usize,
+        now: u64,
+        revision: u32,
+        value: &str,
+    ) {
+        let requests: Vec<serde_json::Value> = gateway
+            .ohttp_inner_requests()
+            .iter()
+            .map(|bytes| serde_json::from_slice(bytes).unwrap())
+            .collect();
+        let actions: Vec<_> = requests
+            .iter()
+            .map(|request| request["action"].as_str().unwrap())
+            .collect();
+        assert!(
+            actions.iter().all(|action| matches!(
+                *action,
+                "cohort_register" | "cohort_write" | "cohort_batch" | "cohort_chunk" | "health"
+            )),
+            "retired transport observed: {actions:?}"
+        );
+        let writes: Vec<_> = requests
+            .iter()
+            .skip(start)
+            .filter(|request| request["action"] == "cohort_write")
+            .collect();
+        assert_eq!(writes.len(), FAST.notices + FAST.contents);
+        let mut notices = Vec::new();
+        let mut contents = Vec::new();
+        for request in writes {
+            assert_eq!(request["cohort"], 1);
+            assert_eq!(request["device"], STANDARD.encode(self.device));
+            let bytes = STANDARD
+                .decode(request["record"].as_str().unwrap())
+                .unwrap();
+            match request["class"].as_str() {
+                Some("notice") => notices.push(<[u8; 96]>::try_from(bytes).unwrap()),
+                Some("content") => contents.push(<[u8; 576]>::try_from(bytes).unwrap()),
+                other => panic!("unexpected class: {other:?}"),
+            }
+        }
+        let mut pending = Pending::default();
+        for update in self.receiver.read(&notices, now) {
+            pending.note(&update.update_key, &update.commitment, now);
+        }
+        assert_eq!(self.receiver.alarms().len(), 0);
+        let verify =
+            |body: &[u8]| SignedCard::verify(body, &self.owner, &self.device, &self.signing);
+        let installed = pending.read(&contents, now, |body| verify(body).is_ok());
+        assert_eq!(
+            installed.len(),
+            1,
+            "the facade must publish a real authenticated body, not only cover"
+        );
+        let verified = verify(&installed[0]).unwrap();
+        assert_eq!(verified.revision, revision);
+        assert_eq!(verified.card.display_name(), "Alice");
+        assert_eq!(
+            verified
+                .card
+                .fields()
+                .iter()
+                .map(|field| field.value())
+                .collect::<Vec<_>>(),
+            vec![value]
+        );
+        assert_eq!(
+            std::str::from_utf8(&installed[0])
+                .unwrap()
+                .contains("private-owner-note"),
+            false
+        );
     }
 }
 
@@ -136,76 +227,43 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
         gateway,
         application,
         _directory,
-        mut receiver,
-        owner,
-        device,
-        signing,
+        mut recipient,
+        config,
+        clock,
     } = meeting();
     alice.sync().unwrap();
+    recipient.assert_publication(&gateway, 0, NOW, 1, "v@e.co");
+    drop(alice);
 
-    let requests: Vec<serde_json::Value> = gateway
-        .ohttp_inner_requests()
-        .iter()
-        .map(|bytes| serde_json::from_slice(bytes).unwrap())
-        .collect();
-    let actions: Vec<_> = requests
-        .iter()
-        .map(|request| request["action"].as_str().unwrap())
-        .collect();
-    assert!(
-        actions.iter().all(|action| matches!(
-            *action,
-            "cohort_register" | "cohort_write" | "cohort_batch" | "cohort_chunk" | "health"
-        )),
-        "retired transport observed: {actions:?}"
-    );
-    let writes: Vec<_> = requests
-        .iter()
-        .filter(|request| request["action"] == "cohort_write")
-        .collect();
-    assert_eq!(writes.len(), FAST.notices + FAST.contents);
-    let mut notices = Vec::new();
-    let mut contents = Vec::new();
-    for request in writes {
-        assert_eq!(request["cohort"], 1);
-        assert_eq!(request["device"], STANDARD.encode(device));
-        let bytes = STANDARD
-            .decode(request["record"].as_str().unwrap())
-            .unwrap();
-        match request["class"].as_str() {
-            Some("notice") => notices.push(<[u8; 96]>::try_from(bytes).unwrap()),
-            Some("content") => contents.push(<[u8; 576]>::try_from(bytes).unwrap()),
-            other => panic!("unexpected class: {other:?}"),
-        }
-    }
-    let mut pending = Pending::default();
-    for update in receiver.read(&notices, NOW) {
-        pending.note(&update.update_key, &update.commitment, NOW);
-    }
-    let verify = |body: &[u8]| SignedCard::verify(body, &owner, &device, &signing);
-    let installed = pending.read(&contents, NOW, |body| verify(body).is_ok());
+    let mut alice = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None).unwrap();
+    alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
+    alice.sync().unwrap();
     assert_eq!(
-        installed.len(),
-        1,
-        "the facade must publish a real authenticated body, not only cover"
-    );
-    let verified = verify(&installed[0]).unwrap();
-    assert_eq!(verified.revision, 1);
-    assert_eq!(verified.card.display_name(), "Alice");
-    assert_eq!(
-        verified
-            .card
-            .fields()
+        gateway
+            .ohttp_actions()
             .iter()
-            .map(|field| field.value())
-            .collect::<Vec<_>>(),
-        vec!["v@e.co"]
+            .filter(|action| action.as_str() == "cohort_write")
+            .count(),
+        FAST.notices + FAST.contents
     );
-    assert_eq!(
-        std::str::from_utf8(&installed[0])
-            .unwrap()
-            .contains("private-owner-note"),
-        false
-    );
+
+    let before = gateway.ohttp_inner_requests().len();
+    let mut changed = alice.own_card().unwrap().unwrap();
+    let id = changed
+        .fields()
+        .iter()
+        .find(|field| field.value() == "v@e.co")
+        .unwrap()
+        .id()
+        .to_owned();
+    changed
+        .update_field_value(&id, "next@e.co", NOW + 60)
+        .unwrap();
+    alice.update_own_card(&changed).unwrap();
+    assert_eq!(gateway.ohttp_inner_requests().len(), before);
+    clock.advance(Duration::from_secs(60));
+    alice.set_next_sync_allowed(std::time::Instant::now());
+    alice.sync().unwrap();
+    recipient.assert_publication(&gateway, before, NOW + 60, 2, "next@e.co");
     assert_eq!(application.received().len(), 0);
 }

@@ -149,7 +149,7 @@ impl Recipient {
         now: u64,
         revision: u32,
         value: &str,
-    ) {
+    ) -> ContactCard {
         let requests: Vec<serde_json::Value> = gateway
             .ohttp_inner_requests()
             .iter()
@@ -201,7 +201,6 @@ impl Recipient {
         );
         let verified = verify(&installed[0]).unwrap();
         assert_eq!(verified.revision, revision);
-        assert_eq!(verified.card.display_name(), "Alice");
         assert_eq!(
             verified
                 .card
@@ -217,6 +216,7 @@ impl Recipient {
                 .contains("private-owner-note"),
             false
         );
+        verified.card
     }
 }
 
@@ -232,7 +232,8 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
         clock,
     } = meeting();
     alice.sync().unwrap();
-    recipient.assert_publication(&gateway, 0, NOW, 1, "v@e.co");
+    let received = recipient.assert_publication(&gateway, 0, NOW, 1, "v@e.co");
+    assert_eq!(received.display_name(), "Alice");
     drop(alice);
 
     let mut alice = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None).unwrap();
@@ -266,4 +267,43 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
     alice.sync().unwrap();
     recipient.assert_publication(&gateway, before, NOW + 60, 2, "next@e.co");
     assert_eq!(application.received().len(), 0);
+}
+
+#[test]
+fn a_group_recipient_receives_the_pseudonym_and_bio_instead_of_profile_defaults() {
+    let mut meeting = meeting();
+    let mut own = meeting.alice.own_card().unwrap().unwrap();
+    own.set_bio("private-default-bio").unwrap();
+    meeting.alice.update_own_card(&own).unwrap();
+    let contact = meeting.alice.list_contacts().unwrap().pop().unwrap();
+    let group = meeting.alice.create_group("Pseudonymous").unwrap();
+    meeting
+        .alice
+        .add_contact_to_group(group.id(), contact.id())
+        .unwrap();
+    let field = own
+        .fields()
+        .iter()
+        .find(|field| field.value() == "v@e.co")
+        .unwrap();
+    meeting
+        .alice
+        .set_group_field_visibility(group.id(), field.id(), true)
+        .unwrap();
+    meeting
+        .alice
+        .set_group_display_name_override(group.id(), Some("Alias"))
+        .unwrap();
+    meeting
+        .alice
+        .set_group_bio_override(group.id(), Some("public-group-bio"))
+        .unwrap();
+
+    meeting.alice.sync().unwrap();
+    let received = meeting
+        .recipient
+        .assert_publication(&meeting.gateway, 0, NOW, 1, "v@e.co");
+    assert_eq!(received.display_name(), "Alias");
+    assert_eq!(received.bio(), Some("public-group-bio"));
+    assert_eq!(meeting.application.received().len(), 0);
 }

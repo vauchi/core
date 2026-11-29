@@ -360,29 +360,35 @@ fn an_unannounced_or_withdrawn_sibling_does_not_block_the_announcing_device() {
 
 // @internal
 #[test]
-fn an_unannounced_sibling_still_requires_a_usable_signing_key() {
-    let bob = Identity::create("Bob", 100);
-    let signer = SigningKeyPair::from_seed(&[0x57; 32]);
-    let sibling = Identity::create("Linked device", 100)
-        .initial_device_registry_naming([0; 32])
-        .all_devices()[0]
-        .clone();
-    let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
-    devices.add_device(sibling, bob.signing_keypair()).unwrap();
-    devices
-        .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
-        .unwrap();
-    let broadcast = RegistryBroadcast::signed_by_device(
-        &devices,
-        bob.signing_keypair(),
-        *bob.device_id(),
-        &signer,
-        100,
-    );
-    let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
+fn sibling_keys_and_capability_announcements_remain_validated() {
+    let valid_key = *SigningKeyPair::from_seed(&[0x59; 32])
+        .public_key()
+        .as_bytes();
+    for (key, cohort) in [([0; 32], None), (valid_key, Some(1))] {
+        let bob = Identity::create("Bob", 100);
+        let signer = SigningKeyPair::from_seed(&[0x57; 32]);
+        let mut sibling = Identity::create("Linked device", 100)
+            .initial_device_registry_naming(key)
+            .all_devices()[0]
+            .clone();
+        sibling.notice_cohort = cohort;
+        let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
+        devices.add_device(sibling, bob.signing_keypair()).unwrap();
+        devices
+            .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
+            .unwrap();
+        let broadcast = RegistryBroadcast::signed_by_device(
+            &devices,
+            bob.signing_keypair(),
+            *bob.device_id(),
+            &signer,
+            100,
+        );
+        let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
 
-    assert_eq!(
-        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
-        PayloadError::Registry
-    );
+        assert_eq!(
+            open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+            PayloadError::Registry
+        );
+    }
 }

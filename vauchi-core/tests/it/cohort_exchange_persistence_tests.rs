@@ -47,6 +47,87 @@ fn meeting() -> Meeting {
 
 // @internal
 #[test]
+fn a_deferred_siblings_metadata_and_key_survive_a_repeated_exchange() {
+    for withdrawn in [false, true] {
+        let Meeting {
+            alice,
+            bob,
+            contact,
+            ratchet,
+            ..
+        } = meeting();
+        let identity = bob.identity().unwrap();
+        let sibling_key = vauchi_core::crypto::SigningKeyPair::from_seed(&[0x59; 32]);
+        let sibling = vauchi_core::Identity::create("Linked device", 100)
+            .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
+            .all_devices()[0]
+            .clone();
+        let sibling_id = sibling.device_id;
+        let mut registry = bob
+            .storage()
+            .device()
+            .own_device_registry(identity)
+            .unwrap();
+        registry
+            .add_device(sibling, identity.signing_keypair())
+            .unwrap();
+        if withdrawn {
+            registry
+                .set_notice_cohort(&sibling_id, Some(1), identity.signing_keypair())
+                .unwrap();
+            registry
+                .set_notice_cohort(&sibling_id, None, identity.signing_keypair())
+                .unwrap();
+        }
+        bob.storage()
+            .device()
+            .save_device_registry(&registry)
+            .unwrap();
+        let broadcast = bob.own_registry_broadcast(identity).unwrap();
+
+        for _ in 0..2 {
+            assert!(
+                !alice
+                    .save_exchanged_cohort_contact(&contact, &ratchet, true, &broadcast, true)
+                    .unwrap()
+            );
+            let saved = alice
+                .storage()
+                .device()
+                .load_contact_device_registry(contact.id())
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.to_json(), broadcast.to_json());
+            let sibling = saved
+                .active_devices()
+                .iter()
+                .find(|device| device.device_id == sibling_id)
+                .unwrap();
+            assert_eq!(sibling.notice_cohort, None);
+            assert_eq!(
+                sibling.notice_capability_version,
+                if withdrawn { 2 } else { 0 }
+            );
+            let pins = alice
+                .storage()
+                .device()
+                .load_contact_device_pins(contact.id())
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                pins.pinned(&sibling_id),
+                Some(*sibling_key.public_key().as_bytes())
+            );
+            assert_eq!(
+                pins.pinned(identity.device_id()),
+                broadcast.active_devices()[0].signing_public_key
+            );
+        }
+    }
+}
+
+// @internal
+#[test]
 fn contact_registry_pins_and_ratchet_commit_together_or_remain_retryable() {
     for table in ["contact_device_registries", "contact_ratchets"] {
         let Meeting {

@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Feature: sync_updates.feature — one writer owns preparation and retries.
+
+use crate::crypto::SymmetricKey;
+use crate::storage::Storage;
+use std::io::{BufRead, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn key() -> SymmetricKey {
+    SymmetricKey::from_bytes([0xA7; 32])
+}
+
+#[test]
+fn a_writer_guard_excludes_the_same_handle_and_releases_on_drop() {
+    let storage = Storage::in_memory(key()).unwrap();
+    let writer = storage.try_notice_writer().unwrap().unwrap();
+    assert_eq!(storage.try_notice_writer().unwrap().is_none(), true);
+    drop(writer);
+    let next = storage.try_notice_writer().unwrap();
+    assert_eq!(next.is_some(), true);
+}
+
+#[test]
+fn independently_opened_handles_and_path_aliases_share_one_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let first = Storage::open(&path, key()).unwrap();
+    std::fs::create_dir(directory.path().join("sub")).unwrap();
+    let second = Storage::open(directory.path().join("sub/../profile.db"), key()).unwrap();
+    let writer = first.try_notice_writer().unwrap().unwrap();
+    assert_eq!(second.try_notice_writer().unwrap().is_none(), true);
+    first
+        .contacts()
+        .save_own_card(&crate::card::ContactCard::new("Allowed"))
+        .unwrap();
+    assert_eq!(
+        second
+            .contacts()
+            .load_own_card()
+            .unwrap()
+            .unwrap()
+            .display_name(),
+        "Allowed"
+    );
+    drop(writer);
+    let next = second.try_notice_writer().unwrap();
+    assert_eq!(next.is_some(), true);
+}
+
+#[test]
+fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut root = Storage::open(directory.path().join("profile.db"), key()).unwrap();
+    let mask = root.lend_mask_profile().unwrap();
+    let writer = root.try_notice_writer().unwrap().unwrap();
+    assert_eq!(mask.try_notice_writer().unwrap().is_none(), true);
+    drop(writer);
+    let next = mask.try_notice_writer().unwrap();
+    assert_eq!(next.is_some(), true);
+}
+
+#[test]
+fn writer_child_process() {
+    let Some(path) = std::env::var_os("VAUCHI_NOTICE_WRITER_CHILD_DB") else {
+        assert_eq!(std::env::var_os("VAUCHI_NOTICE_WRITER_CHILD_DB"), None);
+        return;
+    };
+    let storage = Storage::open(path, key()).unwrap();
+    let _writer = storage.try_notice_writer().unwrap().unwrap();
+    println!("NOTICE_WRITER_READY");
+    std::io::stdout().flush().unwrap();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).unwrap();
+    assert_eq!(line, "exit\n");
+    // WHY: exit without destructors proves OS cleanup, rather than the guard's Drop, releases ownership.
+    std::process::exit(0);
+}
+
+#[test]
+fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let storage = Storage::open(&path, key()).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "storage::notice_writer::tests::writer_child_process",
+            "--nocapture",
+        ])
+        .env("VAUCHI_NOTICE_WRITER_CHILD_DB", &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let output = child.stdout.take().unwrap();
+    let (ready, received) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(output).lines() {
+            if line.unwrap() == "NOTICE_WRITER_READY" {
+                ready.send(()).unwrap();
+                return;
+            }
+        }
+    });
+    let readiness = received.recv_timeout(Duration::from_secs(30));
+    if readiness.is_err() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    assert_eq!(readiness, Ok(()));
+    assert_eq!(storage.try_notice_writer().unwrap().is_none(), true);
+    child.stdin.take().unwrap().write_all(b"exit\n").unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    reader.join().unwrap();
+    let next = storage.try_notice_writer().unwrap();
+    assert_eq!(next.is_some(), true);
+}

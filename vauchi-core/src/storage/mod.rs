@@ -26,6 +26,8 @@ mod sealing;
 pub(crate) use mask_transfer::MaskTransfer;
 pub use sealing::Sealed;
 mod locked_receive;
+#[cfg(feature = "notice-core")]
+mod notice_writer;
 mod receive_key;
 pub use locked_receive::LockedReceiveStorage;
 

@@ -124,12 +124,14 @@ fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
 
 /// What a wipe from the tablet left on Alice's phone, unlocked with
 /// `credential`: whether the app was told to return to setup, whether the
-/// foreground still holds an identity, and whether the install does once
-/// it is opened again.
+/// foreground still holds an identity, whether the profile directory is
+/// still on disk, and whether the install holds an identity once opened
+/// again.
 #[derive(Debug, PartialEq)]
 struct AfterAWipeFromTheTablet {
     app_told_it_was_wiped: bool,
     foreground_holds_an_identity: bool,
+    profile_directory_on_disk: bool,
     reopened_install_holds_an_identity: bool,
 }
 
@@ -138,6 +140,7 @@ impl AfterAWipeFromTheTablet {
         AfterAWipeFromTheTablet {
             app_told_it_was_wiped: true,
             foreground_holds_an_identity: false,
+            profile_directory_on_disk: false,
             reopened_install_holds_an_identity: false,
         }
     }
@@ -164,9 +167,12 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWip
     let app_told_it_was_wiped = phone.was_wiped_by_another_device();
     let foreground_holds_an_identity = phone.has_identity();
     drop(phone);
+    // Read before the reopen, which creates the directory again.
+    let profile_directory_on_disk = phone_install.dir.path().exists();
     AfterAWipeFromTheTablet {
         app_told_it_was_wiped,
         foreground_holds_an_identity,
+        profile_directory_on_disk,
         reopened_install_holds_an_identity: phone_install.open(&relays).has_identity(),
     }
 }
@@ -179,10 +185,27 @@ fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
     assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }
 
-/// What the tablet holds after Alice's phone, unlocked with `credential`,
-/// left Vauchi with the wipe choice and the tablet synced: whether it was
-/// told it was wiped, and whether it still holds the identity.
-fn tablet_after_the_phone_left(credential: &str, expected_mode: AuthMode) -> (bool, bool) {
+/// Alice's phone, unlocked with `credential`, and her tablet, after the
+/// phone left Vauchi with the wipe choice and the tablet synced once.
+struct AfterThePhoneLeft {
+    relays: Relays,
+    phone: Vauchi,
+    tablet: Vauchi,
+    _installs: (Install, Install),
+}
+
+impl AfterThePhoneLeft {
+    /// Whether the tablet was told it was wiped, and whether it still holds
+    /// the identity.
+    fn tablet(&self) -> (bool, bool) {
+        (
+            self.tablet.was_wiped_by_another_device(),
+            self.tablet.has_identity(),
+        )
+    }
+}
+
+fn the_phone_left(credential: &str, expected_mode: AuthMode) -> AfterThePhoneLeft {
     let relays = Relays::start();
     let phone_install = Install::new();
     let mut phone = phone_install.open(&relays);
@@ -200,14 +223,19 @@ fn tablet_after_the_phone_left(credential: &str, expected_mode: AuthMode) -> (bo
     phone.tell_other_devices_to_wipe().unwrap();
     sync(&mut tablet);
 
-    (tablet.was_wiped_by_another_device(), tablet.has_identity())
+    AfterThePhoneLeft {
+        relays,
+        phone,
+        tablet,
+        _installs: (phone_install, tablet_install),
+    }
 }
 
 // @internal
 #[test]
 fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
     assert_eq!(
-        tablet_after_the_phone_left(APP_PIN, AuthMode::Normal),
+        the_phone_left(APP_PIN, AuthMode::Normal).tablet(),
         (true, false)
     );
 }
@@ -216,9 +244,28 @@ fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
 #[test]
 fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
     assert_eq!(
-        tablet_after_the_phone_left(DURESS_PIN, AuthMode::Duress),
+        the_phone_left(DURESS_PIN, AuthMode::Duress).tablet(),
         (false, true)
     );
+}
+
+// @internal
+#[test]
+fn no_later_sync_of_the_phone_delivers_a_wipe_it_asked_for_under_duress() {
+    let mut after = the_phone_left(DURESS_PIN, AuthMode::Duress);
+
+    sync(&mut after.phone);
+    sync(&mut after.tablet);
+    let after_the_duress_sync = after.tablet();
+    assert_eq!(after.phone.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
+    sync(&mut after.phone);
+    sync(&mut after.tablet);
+
+    assert_eq!(
+        (after_the_duress_sync, after.tablet()),
+        ((false, true), (false, true))
+    );
+    drop(after.relays);
 }
 
 // @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress

@@ -15,11 +15,12 @@ use crate::recording_relay::recording_relay;
 /// purges the relay received and the identity's public key.
 fn execute_scheduled_deletion(erase_guardian_set: bool) -> (Vec<serde_json::Value>, String) {
     let (relay_url, received) = recording_relay();
-    let mut config = VauchiConfig::default().with_relay_url(&relay_url);
+    let dir = tempfile::tempdir().unwrap();
+    // A profile directory, as every app install has: Leave Vauchi ends in
+    // the emergency wipe, which needs one (#1420).
+    let mut config = VauchiConfig::with_profile_directory(dir.path()).with_relay_url(&relay_url);
     config.ohttp.allow_direct = true;
     config.relay.connect_timeout_ms = 2_000;
-    let dir = tempfile::tempdir().unwrap();
-    config.storage_path = dir.path().join("deleting.db");
     let mut vauchi = Vauchi::new(config).unwrap();
     vauchi.create_identity("Alice").unwrap();
     let public_key = hex::encode(vauchi.identity().unwrap().signing_public_key());

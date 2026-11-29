@@ -509,6 +509,12 @@ impl AppEngine {
                 },
             },
             Some(GdprChoice::Execute) => {
+                // Under duress Leave Vauchi is the emergency wipe of every
+                // profile on this device and sends nothing: no revocation,
+                // purge or wipe instruction (owner 2026-11-29, #1420, #910).
+                if self.vauchi.auth_mode() == vauchi_core::AuthMode::Duress {
+                    return self.emergency_wipe();
+                }
                 // Leave Vauchi with the wipe choice tells the other devices
                 // before the identity is revoked and purged (#916).
                 if let Err(error) = self.vauchi.tell_other_devices_to_wipe() {
@@ -547,8 +553,10 @@ impl AppEngine {
                         }
                         #[cfg(not(feature = "network-http"))]
                         let _ = (&deliveries, erase_guardian_set);
-                        self.engine_cache.clear();
-                        ActionResult::WipeComplete
+                        // `execute_deletion` leaves the files to its caller;
+                        // the emergency wipe removes them and the keys
+                        // (#1420).
+                        self.emergency_wipe()
                     }
                     None => ActionResult::ShowToast {
                         message: self.t("privacy.deletion_execute_failed"),

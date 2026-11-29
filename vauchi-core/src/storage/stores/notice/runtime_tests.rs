@@ -7,6 +7,9 @@ use crate::storage::{NoticeStateKind, NoticeWrite, Storage, StorageError};
 #[path = "runtime_lifecycle_tests.rs"]
 mod lifecycle_tests;
 
+#[path = "runtime_prepare_tests.rs"]
+mod prepare_tests;
+
 const OWN_DEVICE: [u8; 32] = [0xA7; 32];
 
 // @internal

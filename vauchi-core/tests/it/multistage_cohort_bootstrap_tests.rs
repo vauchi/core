@@ -300,3 +300,89 @@ fn the_device_proof_must_use_the_active_registry_signers_key() {
         PayloadError::Registry
     );
 }
+
+// @internal
+#[test]
+fn an_unannounced_or_withdrawn_sibling_does_not_block_the_announcing_device() {
+    for withdrawn in [false, true] {
+        let bob = Identity::create("Bob", 100);
+        let signer = SigningKeyPair::from_seed(&[0x57; 32]);
+        let sibling_key = SigningKeyPair::from_seed(&[0x59; 32]);
+        let sibling = Identity::create("Linked device", 100)
+            .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
+            .all_devices()[0]
+            .clone();
+        let sibling_id = sibling.device_id;
+        let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
+        devices.add_device(sibling, bob.signing_keypair()).unwrap();
+        devices
+            .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
+            .unwrap();
+        if withdrawn {
+            devices
+                .set_notice_cohort(&sibling_id, Some(1), bob.signing_keypair())
+                .unwrap();
+            devices
+                .set_notice_cohort(&sibling_id, None, bob.signing_keypair())
+                .unwrap();
+        }
+        let broadcast = RegistryBroadcast::signed_by_device(
+            &devices,
+            bob.signing_keypair(),
+            *bob.device_id(),
+            &signer,
+            100,
+        );
+        let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
+
+        let peer = open(&payload, &SID, &EPH, None, &PEER)
+            .expect("authenticate the announcing device without inventing sibling support");
+
+        let received = peer.registry.unwrap();
+        assert_eq!(received.signer_device_id(), Some(*bob.device_id()));
+        assert_eq!(received.active_devices().len(), 2);
+        let sibling = received
+            .active_devices()
+            .iter()
+            .find(|device| device.device_id == sibling_id)
+            .unwrap();
+        assert_eq!(sibling.notice_cohort, None);
+        assert_eq!(
+            sibling.notice_capability_version,
+            if withdrawn { 2 } else { 0 }
+        );
+        assert_eq!(
+            sibling.signing_public_key,
+            Some(*sibling_key.public_key().as_bytes())
+        );
+    }
+}
+
+// @internal
+#[test]
+fn an_unannounced_sibling_still_requires_a_usable_signing_key() {
+    let bob = Identity::create("Bob", 100);
+    let signer = SigningKeyPair::from_seed(&[0x57; 32]);
+    let sibling = Identity::create("Linked device", 100)
+        .initial_device_registry_naming([0; 32])
+        .all_devices()[0]
+        .clone();
+    let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
+    devices.add_device(sibling, bob.signing_keypair()).unwrap();
+    devices
+        .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
+        .unwrap();
+    let broadcast = RegistryBroadcast::signed_by_device(
+        &devices,
+        bob.signing_keypair(),
+        *bob.device_id(),
+        &signer,
+        100,
+    );
+    let payload = signed_payload(&bob, broadcast.to_json().as_bytes());
+
+    assert_eq!(
+        open(&payload, &SID, &EPH, None, &PEER).unwrap_err(),
+        PayloadError::Registry
+    );
+}

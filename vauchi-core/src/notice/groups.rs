@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! One publication per distinct visible-field set (private#1375, B1).
+//! One publication per visible-field set and recipient presentation (#1375, B1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::content::{commitment, record_count};
@@ -86,9 +87,15 @@ struct Group {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Groups {
-    views: BTreeMap<Vec<String>, Group>,
+    views: BTreeMap<ViewKey, Group>,
     publishers: Vec<Publisher>,
     next_group: GroupId,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+struct ViewKey {
+    fields: Vec<String>,
+    presentation: [u8; 32],
 }
 
 struct Desired {
@@ -219,8 +226,8 @@ impl Groups {
     }
 }
 
-fn partition(cards: Vec<VisibleCard>) -> Result<BTreeMap<Vec<String>, Desired>, GroupsError> {
-    let mut desired: BTreeMap<Vec<String>, Desired> = BTreeMap::new();
+fn partition(cards: Vec<VisibleCard>) -> Result<BTreeMap<ViewKey, Desired>, GroupsError> {
+    let mut desired: BTreeMap<ViewKey, Desired> = BTreeMap::new();
     let mut contacts = BTreeSet::new();
     for view in cards {
         if !contacts.insert(view.contact.clone()) {
@@ -233,18 +240,30 @@ fn partition(cards: Vec<VisibleCard>) -> Result<BTreeMap<Vec<String>, Desired>, 
             .map(|field| field.id().to_string())
             .collect();
         fields.sort();
+        let presentation = Zeroizing::new(
+            serde_json::to_vec(&(
+                view.card.display_name(),
+                view.card.bio(),
+                view.card.avatar(),
+            ))
+            .map_err(|_| GroupsError::Encoding)?,
+        );
+        let key = ViewKey {
+            fields,
+            presentation: Sha256::digest(presentation.as_slice()).into(),
+        };
         let card_json =
             Zeroizing::new(serde_json::to_vec(&view.card).map_err(|_| GroupsError::Encoding)?);
         let body = view.publication.unwrap_or_else(|| card_json.clone());
         record_count(body.len()).map_err(|_| GroupsError::BodySize)?;
-        if let Some(group) = desired.get_mut(&fields) {
+        if let Some(group) = desired.get_mut(&key) {
             if group.body != body {
                 return Err(GroupsError::InconsistentView);
             }
             group.members.insert(view.contact);
         } else {
             desired.insert(
-                fields,
+                key,
                 Desired {
                     body,
                     card_json,

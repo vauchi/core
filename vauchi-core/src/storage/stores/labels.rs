@@ -20,7 +20,7 @@ use super::super::{Storage, StorageError};
 use crate::crypto::HKDF;
 
 type HmacSha256 = Hmac<Sha256>;
-use crate::contact::Group;
+use crate::contact::{Group, GroupManager};
 
 /// Scoped persistence view for the visibility-label domain.
 pub struct LabelStore<'a> {
@@ -400,6 +400,19 @@ impl LabelStore<'_> {
         )?;
 
         Ok(())
+    }
+    /// Loads every group and per-contact override as one GroupManager.
+    pub fn load_group_manager(&self) -> Result<GroupManager, StorageError> {
+        let mut manager = GroupManager::new();
+        for group in self.load_all_groups()? {
+            manager.insert_loaded_group(group);
+        }
+        for (contact_id, field_overrides) in self.load_all_contact_overrides()? {
+            for (field_id, is_visible) in field_overrides {
+                manager.set_contact_override(&contact_id, &field_id, is_visible);
+            }
+        }
+        Ok(manager)
     }
     /// Creates a label in storage.
     ///

@@ -10,6 +10,7 @@ use super::state::{PairId, unavailable};
 use crate::api::VauchiResult;
 use crate::card::ContactCard;
 use crate::contact::Contact;
+use crate::contact::labels::ResolvedPresentation;
 use crate::crypto::PublicKey;
 use crate::notice::keys::{Label, seed_epoch};
 
@@ -53,6 +54,12 @@ impl Context {
             return Err(unavailable());
         }
         let own_card = engine.storage.own_card().load()?.ok_or_else(unavailable)?;
+        let groups = engine.storage.labels().load_group_manager()?;
+        let default = ResolvedPresentation {
+            display_name: own_card.display_name().to_owned(),
+            bio: own_card.bio().map(str::to_owned),
+            avatar: own_card.avatar().map(<[u8]>::to_vec),
+        };
         let mut contacts = engine.storage.contacts().list_contacts()?;
         contacts.sort_by(|left, right| left.id().cmp(right.id()));
         let ids = contacts
@@ -77,7 +84,19 @@ impl Context {
                     fields.insert(field.id().to_owned());
                 }
             }
-            let card = crate::notice::card::shared_card(&own_card.filtered_to(&fields));
+            let presentation = groups.resolve_presentation(contact.id(), &default);
+            let mut card = own_card.filtered_to(&fields);
+            card.set_display_name(&presentation.display_name)
+                .map_err(|_| unavailable())?;
+            card.set_bio(presentation.bio.as_deref().unwrap_or_default())
+                .map_err(|_| unavailable())?;
+            match presentation.avatar {
+                Some(avatar) => card
+                    .set_received_avatar(avatar)
+                    .map_err(|_| unavailable())?,
+                None => card.clear_avatar(),
+            }
+            let card = crate::notice::card::shared_card(&card);
             views.push(View {
                 contact,
                 card,

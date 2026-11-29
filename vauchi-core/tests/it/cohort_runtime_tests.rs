@@ -229,3 +229,6 @@ impl Recipient {
 
 #[path = "cohort_runtime/scenarios.rs"]
 mod scenarios;
+
+#[path = "cohort_runtime/retry.rs"]
+mod retry;

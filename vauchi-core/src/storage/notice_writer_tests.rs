@@ -103,7 +103,9 @@ fn writer_child_process() {
     };
     let storage = Storage::open(path, key()).unwrap();
     let _writer = storage.try_notice_writer().unwrap().unwrap();
-    println!("NOTICE_WRITER_READY");
+    std::io::stdout()
+        .write_all(b"NOTICE_WRITER_READY\n")
+        .unwrap();
     std::io::stdout().flush().unwrap();
     let mut line = String::new();
     std::io::stdin().read_line(&mut line).unwrap();

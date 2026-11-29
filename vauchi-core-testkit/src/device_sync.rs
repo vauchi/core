@@ -14,6 +14,7 @@ use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
 use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity, RegistryBroadcast};
 use vauchi_core::sync::SyncItem;
+use vauchi_core::sync::device_sync::DeviceLinkIntent;
 use vauchi_core::{Storage, Vauchi};
 
 pub fn create_test_storage() -> Storage {
@@ -72,6 +73,37 @@ pub fn journal_for_tablet(
     .unwrap()
     .pending_for_device(tablet_id)
     .to_vec()
+}
+
+/// A tablet of the phone's identity, joined by the full payload a device
+/// link carries.
+pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
+    let identity = phone.identity().unwrap();
+    let seed = *identity.master_seed();
+    let now = phone.storage().clock().unix_seconds();
+    let mut tablet = Vauchi::in_memory().unwrap();
+    tablet
+        .set_identity(Identity::from_device_link(
+            seed,
+            "Alice".into(),
+            1,
+            "Alice tablet".into(),
+            now,
+        ))
+        .unwrap();
+    let phone_device = identity.create_device_info(now);
+    let registry = DeviceRegistry::new(
+        phone_device.to_registered(&seed),
+        identity.signing_keypair(),
+    );
+    let payload = DeviceSyncOrchestrator::new(phone.storage(), phone_device, registry.clone())
+        .create_full_sync_payload(DeviceLinkIntent::AddDevice)
+        .unwrap();
+    let tablet_device = tablet.identity().unwrap().create_device_info(now);
+    DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
+        .apply_full_sync(payload)
+        .unwrap();
+    tablet
 }
 
 /// The registry broadcast this identity's device sends to contacts, built

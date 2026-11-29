@@ -20,7 +20,7 @@ use vauchi_core::sync::device_sync::{
 };
 use vauchi_core::{Identity, Vauchi};
 
-use crate::common::device_sync::{journal_for_tablet, link_tablet};
+use crate::common::device_sync::{journal_for_tablet, link_tablet, tablet_joined_by_full_sync};
 use crate::common::recovered_phone::{World, recovered};
 
 /// Alice's restored phone, its offers made, before anyone answered.
@@ -32,36 +32,6 @@ fn restored_and_offered() -> World {
     world.phone.restore_from_returned_backups(None).unwrap();
     world.phone.rekey_offer_deliveries().unwrap();
     world
-}
-
-/// A tablet of the phone's identity, linked by the device-link full sync.
-fn linked_tablet(phone: &Vauchi) -> Vauchi {
-    let identity = phone.identity().unwrap();
-    let seed = *identity.master_seed();
-    let now = phone.storage().clock().unix_seconds();
-    let mut tablet = Vauchi::in_memory().unwrap();
-    tablet
-        .set_identity(Identity::from_device_link(
-            seed,
-            "Alice".into(),
-            1,
-            "Alice tablet".into(),
-            now,
-        ))
-        .unwrap();
-    let phone_device = identity.create_device_info(now);
-    let registry = DeviceRegistry::new(
-        phone_device.to_registered(&seed),
-        identity.signing_keypair(),
-    );
-    let payload = DeviceSyncOrchestrator::new(phone.storage(), phone_device, registry.clone())
-        .create_full_sync_payload(DeviceLinkIntent::AddDevice)
-        .unwrap();
-    let tablet_device = tablet.identity().unwrap().create_device_info(now);
-    DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
-        .apply_full_sync(payload)
-        .unwrap();
-    tablet
 }
 
 fn offer_blobs(device: &Vauchi) -> Vec<(String, Vec<u8>)> {
@@ -86,7 +56,7 @@ fn offer_to_dave(world: &World) -> Vec<u8> {
 fn a_device_linked_while_contacts_wait_makes_the_phones_offers() {
     let world = restored_and_offered();
 
-    let tablet = linked_tablet(&world.phone);
+    let tablet = tablet_joined_by_full_sync(&world.phone);
 
     assert_eq!(
         tablet.rekey_waiting().unwrap(),
@@ -109,7 +79,7 @@ fn a_device_linked_while_contacts_wait_never_gets_the_old_seed() {
             .is_some()
     );
 
-    let tablet = linked_tablet(&world.phone);
+    let tablet = tablet_joined_by_full_sync(&world.phone);
 
     assert!(
         tablet
@@ -126,7 +96,7 @@ fn a_device_linked_while_contacts_wait_never_gets_the_old_seed() {
 #[test]
 fn the_linked_device_completes_with_an_answer_the_phone_did_not_fetch() {
     let world = restored_and_offered();
-    let tablet = linked_tablet(&world.phone);
+    let tablet = tablet_joined_by_full_sync(&world.phone);
     let offer = offer_to_dave(&world);
     let dave = world.dave.vauchi();
     world.dave_takes_as_authorized(&offer);
@@ -146,7 +116,7 @@ fn the_linked_device_completes_with_an_answer_the_phone_did_not_fetch() {
 #[test]
 fn a_rekey_one_device_completes_reaches_the_others_with_the_new_shared_key() {
     let world = restored_and_offered();
-    let tablet = linked_tablet(&world.phone);
+    let tablet = tablet_joined_by_full_sync(&world.phone);
     let (registry, tablet_id) = link_tablet(&world.phone);
     let offer = offer_to_dave(&world);
     let dave = world.dave.vauchi();

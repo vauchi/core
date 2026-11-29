@@ -87,6 +87,11 @@ pub(super) fn draft(
             now,
         )
     };
+    state.planned_updates = pairs
+        .iter()
+        .filter(|pair| pair.pair.sender.last_written().update > 0)
+        .map(|pair| pair.pair.id.contact.clone())
+        .collect();
     state.plan = Some(
         SessionPlan::prepare(
             write,

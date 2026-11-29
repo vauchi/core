@@ -43,6 +43,7 @@ pub(super) struct Checkpoint {
     pub(super) roster: Vec<(PairId, bool)>,
     pub(super) spent: BTreeSet<[u8; 16]>,
     pub(super) plan: Option<SessionPlan>,
+    pub(super) planned_updates: BTreeSet<String>,
     pub(super) tick: Option<u64>,
     pub(super) revision: u32,
     pub(super) projection: Option<[u8; 32]>,
@@ -57,6 +58,7 @@ struct Wire {
     roster: Vec<(PairId, bool)>,
     spent: BTreeSet<[u8; 16]>,
     plan: Option<Zeroizing<Vec<u8>>>,
+    planned_updates: BTreeSet<String>,
     tick: Option<u64>,
     revision: u32,
     projection: Option<[u8; 32]>,
@@ -77,6 +79,7 @@ impl Checkpoint {
                 .map(SessionPlan::save)
                 .transpose()
                 .map_err(|_| unavailable())?,
+            planned_updates: self.planned_updates.clone(),
             tick: self.tick,
             revision: self.revision,
             projection: self.projection,
@@ -137,6 +140,13 @@ impl Checkpoint {
             .as_ref()
             .is_some_and(|plan| Some(plan.tick()) != wire.tick || wire.context.is_none())
             || (wire.revision == 0 && !groups.publications().is_empty())
+            || (plan.is_none() && !wire.planned_updates.is_empty())
+            || wire.planned_updates.iter().any(|contact| {
+                !wire
+                    .roster
+                    .iter()
+                    .any(|(id, sender)| *sender && &id.contact == contact)
+            })
         {
             return Err(unavailable());
         }
@@ -147,6 +157,7 @@ impl Checkpoint {
             roster: wire.roster,
             spent: wire.spent,
             plan,
+            planned_updates: wire.planned_updates,
             tick: wire.tick,
             revision: wire.revision,
             projection: wire.projection,

@@ -93,13 +93,7 @@ impl<'a> Prepared<'a> {
             .as_ref()
             .ok_or_else(unavailable)?
             .is_complete();
-        let sent = self
-            .pairs
-            .iter()
-            .filter(|pair| pair.pair.sender.last_written().update > 0)
-            .map(|pair| pair.pair.id.contact.as_str())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len();
+        let sent = self.state.planned_updates.len();
         if complete {
             let (mut senders, mut receivers): (Vec<_>, Vec<_>) = self
                 .pairs
@@ -113,6 +107,7 @@ impl<'a> Prepared<'a> {
                 now,
             );
             self.state.plan = None;
+            self.state.planned_updates.clear();
         }
         let states = if complete {
             self.pairs

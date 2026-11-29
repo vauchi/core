@@ -17,6 +17,11 @@ use super::seal::NOTICE_BYTES;
 use crate::crypto::random_bytes;
 use vauchi_protocol::cohort::{CHUNK_BYTES, CohortClass, CohortTier, CohortWriteRequest};
 
+// INLINE_TEST_REQUIRED: exercise crate-private roster reconciliation without widening the protocol API.
+#[cfg(test)]
+#[path = "session_roster_tests.rs"]
+mod roster_tests;
+
 pub type Notice = [u8; NOTICE_BYTES];
 
 /// The slots of one session of a tier.

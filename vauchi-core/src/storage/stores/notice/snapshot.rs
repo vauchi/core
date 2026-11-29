@@ -5,6 +5,11 @@
 
 use super::*;
 
+// INLINE_TEST_REQUIRED: exercise the crate-private checkpoint without widening the storage API for tests.
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod runtime_tests;
+
 /// One observation, including absence, bound to its contact, kind and device.
 /// The private ciphertext and version identify this exact stored generation.
 pub struct NoticeSnapshot {

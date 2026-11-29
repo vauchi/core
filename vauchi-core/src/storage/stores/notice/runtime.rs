@@ -113,25 +113,14 @@ impl NoticeStore<'_> {
         own_device_id: &[u8; 32],
         under_receive_key: bool,
     ) -> Result<SymmetricKey, StorageError> {
-        let (root, label): (&SymmetricKey, &[u8]) = if under_receive_key {
-            (
-                self.receive_key
-                    .ok_or_else(|| StorageError::Encryption("receive key unavailable".into()))?,
-                b"vauchi-notice-runtime-receive-v1:",
-            )
+        if under_receive_key {
+            let key = self
+                .receive_key
+                .ok_or(StorageError::ReceiveKeyUnavailable)?;
+            Ok(notice_runtime_key_under_receive_key(key, own_device_id))
         } else {
-            (
-                self.key
-                    .ok_or_else(|| StorageError::Encryption("storage key unavailable".into()))?,
-                b"vauchi-notice-runtime-storage-v1:",
-            )
-        };
-        let mut info = label.to_vec();
-        info.extend_from_slice(own_device_id);
-        Ok(SymmetricKey::from_bytes(*HKDF::derive_key(
-            None,
-            root.as_bytes(),
-            &info,
-        )))
+            let key = self.key.ok_or(StorageError::StorageKeyUnavailable)?;
+            Ok(notice_runtime_key_under_storage_key(key, own_device_id))
+        }
     }
 }

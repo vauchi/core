@@ -139,6 +139,45 @@ impl Storage {
         Ok(())
     }
 
+    pub(super) fn rekey_notice_runtime(
+        &self,
+        old_key: &SymmetricKey,
+        new_key: &SymmetricKey,
+    ) -> Result<(), StorageError> {
+        use super::super::stores::notice::notice_runtime_key_under_storage_key;
+        let row: Option<(Vec<u8>, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT own_device_id, state_encrypted FROM notice_runtime
+             WHERE singleton = 1 AND sealed_with_receive_key = 0",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((device, encrypted)) = row {
+            let device: [u8; 32] = device
+                .try_into()
+                .map_err(|_| StorageError::InvalidData("invalid notice runtime device".into()))?;
+            let plain = zeroize::Zeroizing::new(
+                decrypt(
+                    &notice_runtime_key_under_storage_key(old_key, &device),
+                    &encrypted,
+                )
+                .map_err(|error| StorageError::Encryption(error.to_string()))?,
+            );
+            let encrypted = encrypt(
+                &notice_runtime_key_under_storage_key(new_key, &device),
+                &plain,
+            )
+            .map_err(|error| StorageError::Encryption(error.to_string()))?;
+            self.conn.execute(
+                "UPDATE notice_runtime SET state_encrypted = ?1 WHERE singleton = 1",
+                params![encrypted],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Re-encrypt the real own card:
     /// card_json_encrypted
     pub(super) fn rekey_own_card(

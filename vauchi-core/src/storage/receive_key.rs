@@ -13,7 +13,10 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{SymmetricKey, decrypt, encrypt, hkdf::HKDF};
 
-use super::stores::notice::{notice_key_under_receive_key, notice_key_under_storage_key};
+use super::stores::notice::{
+    notice_key_under_receive_key, notice_key_under_storage_key,
+    notice_runtime_key_under_receive_key, notice_runtime_key_under_storage_key,
+};
 use super::stores::ratchet::{ratchet_key_under_receive_key, ratchet_key_under_storage_key};
 use super::{Storage, StorageError};
 
@@ -68,12 +71,12 @@ impl Storage {
             return Err(StorageError::WrongKey);
         }
         self.begin_transaction()?;
-        match self.seal_receive_state(&receive_key) {
-            Ok(()) => self.commit()?,
-            Err(e) => {
-                self.rollback();
-                return Err(e);
-            }
+        let result = self
+            .seal_receive_state(&receive_key)
+            .and_then(|()| self.commit());
+        if let Err(error) = result {
+            self.rollback();
+            return Err(error);
         }
         self.receive_key = Some(receive_key);
         Ok(())
@@ -159,6 +162,41 @@ impl Storage {
                  SET state_encrypted = ?1, sealed_with_receive_key = 1
                  WHERE contact_id = ?2 AND kind = ?3 AND peer_device_id = ?4",
                 params![under_receive_key, contact_id, kind, peer_device_id],
+            )?;
+        }
+        self.seal_notice_runtime(receive_key)
+    }
+
+    fn seal_notice_runtime(&self, receive_key: &SymmetricKey) -> Result<(), StorageError> {
+        let row: Option<(Vec<u8>, Vec<u8>)> = self
+            .conn
+            .query_row(
+                "SELECT own_device_id, state_encrypted FROM notice_runtime
+             WHERE singleton = 1 AND sealed_with_receive_key = 0",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((device, encrypted)) = row {
+            let device: [u8; 32] = device
+                .try_into()
+                .map_err(|_| StorageError::InvalidData("invalid notice runtime device".into()))?;
+            let plain = Zeroizing::new(
+                decrypt(
+                    &notice_runtime_key_under_storage_key(&self.encryption_key, &device),
+                    &encrypted,
+                )
+                .map_err(|error| StorageError::Encryption(error.to_string()))?,
+            );
+            let encrypted = encrypt(
+                &notice_runtime_key_under_receive_key(receive_key, &device),
+                &plain,
+            )
+            .map_err(|error| StorageError::Encryption(error.to_string()))?;
+            self.conn.execute(
+                "UPDATE notice_runtime SET state_encrypted = ?1,
+                 sealed_with_receive_key = 1 WHERE singleton = 1",
+                params![encrypted],
             )?;
         }
         Ok(())

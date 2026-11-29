@@ -56,7 +56,11 @@ pub(in crate::storage) fn notice_key_under_storage_key(
     storage_key: &SymmetricKey,
     contact_id: &str,
 ) -> SymmetricKey {
-    per_contact_key(storage_key, b"vauchi-notice-storage-v1:", contact_id)
+    scoped_key(
+        storage_key,
+        b"vauchi-notice-storage-v1:",
+        contact_id.as_bytes(),
+    )
 }
 
 /// The per-contact key for notice state under the Background Receive Key.
@@ -64,12 +68,38 @@ pub(in crate::storage) fn notice_key_under_receive_key(
     receive_key: &SymmetricKey,
     contact_id: &str,
 ) -> SymmetricKey {
-    per_contact_key(receive_key, b"vauchi-notice-receive-key-v1:", contact_id)
+    scoped_key(
+        receive_key,
+        b"vauchi-notice-receive-key-v1:",
+        contact_id.as_bytes(),
+    )
 }
 
-fn per_contact_key(root: &SymmetricKey, label: &[u8], contact_id: &str) -> SymmetricKey {
+pub(in crate::storage) fn notice_runtime_key_under_storage_key(
+    storage_key: &SymmetricKey,
+    own_device_id: &[u8; 32],
+) -> SymmetricKey {
+    scoped_key(
+        storage_key,
+        b"vauchi-notice-runtime-storage-v1:",
+        own_device_id,
+    )
+}
+
+pub(in crate::storage) fn notice_runtime_key_under_receive_key(
+    receive_key: &SymmetricKey,
+    own_device_id: &[u8; 32],
+) -> SymmetricKey {
+    scoped_key(
+        receive_key,
+        b"vauchi-notice-runtime-receive-v1:",
+        own_device_id,
+    )
+}
+
+fn scoped_key(root: &SymmetricKey, label: &[u8], context: &[u8]) -> SymmetricKey {
     let mut info = label.to_vec();
-    info.extend_from_slice(contact_id.as_bytes());
+    info.extend_from_slice(context);
     SymmetricKey::from_bytes(*HKDF::derive_key(None, root.as_bytes(), &info))
 }
 

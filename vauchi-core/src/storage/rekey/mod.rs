@@ -55,6 +55,7 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("identity", "backup_data_encrypted"),
     ("contact_ratchets", "ratchet_state_encrypted"),
     ("notice_states", "state_encrypted"),
+    ("notice_runtime", "state_encrypted"),
     // V4 contact extras
     ("contacts", "personal_notes_encrypted"),
     ("contacts", "avatar_encrypted"),
@@ -297,6 +298,8 @@ impl Storage {
 
         self.rekey_notice_states(old_key, new_key)?;
         report("notice_states");
+        self.rekey_notice_runtime(old_key, new_key)?;
+        report("notice_runtime");
 
         self.rekey_own_card(old_key, new_key, "own_card")?;
         report("own_card");

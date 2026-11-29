@@ -178,6 +178,7 @@ impl Storage {
         // carrying them would fork its chains or reuse its activation (B5).
         self.conn.execute_batch(
             "DELETE FROM notice_states;
+             DELETE FROM notice_runtime;
              DELETE FROM contact_ratchets;
              DELETE FROM registry_activation;
              DELETE FROM pending_updates;

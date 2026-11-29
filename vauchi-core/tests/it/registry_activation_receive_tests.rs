@@ -412,7 +412,7 @@ fn activation_transition_rearms_the_owed_card_repropagation() {
     alice_wb
         .storage()
         .ux()
-        .save_own_card_repropagate(&vauchi_core::types::OwnCardRepropagateState {
+        .save_own_card_repropagate(&vauchi_core::reminders::OwnCardRepropagateState {
             needs_repropagate: true,
             failed_attempts: 250,
         })

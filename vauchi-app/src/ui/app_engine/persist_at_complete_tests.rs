@@ -21,8 +21,8 @@ use vauchi_core::exchange::mode::ExchangeMode;
 use vauchi_core::exchange::{
     ExchangeEvent, ExchangeSession, ManualConfirmationVerifier, ProximityConfidence, key_order,
 };
+use vauchi_core::exchange_types::ExchangeTransport;
 use vauchi_core::identity::Identity;
-use vauchi_core::types::ExchangeTransport;
 
 /// Drives a real QR `ExchangeSession` to `Complete` with confirmation-escrow
 /// tokens available, mirroring the engine-level `qr_session_at_complete`

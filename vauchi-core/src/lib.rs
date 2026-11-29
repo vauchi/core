@@ -59,7 +59,6 @@ pub mod emergency;
 pub mod exchange_types;
 pub mod reminders;
 pub mod settings;
-pub mod types;
 pub mod visibility;
 
 pub mod identifiers;
@@ -68,13 +67,16 @@ pub mod text;
 
 #[cfg(feature = "storage")]
 pub mod install_id;
-pub use types::{
-    AhaMomentTracker, AhaMomentType, AudioCapability, BackupReminderState, BiometricUnlockOutcome,
-    ConsentRecord, ConsentType, DEFAULT_EMERGENCY_MESSAGE, DemoContactState,
-    EmergencyBroadcastConfig, EmergencyWipeStatus, EventOrigin, ExchangeTransport,
-    MAX_TRUSTED_CONTACTS, OnboardingProgress, OnboardingStep, OwnCardRepropagateState,
-    ProximityConfidence, ReminderFrequency,
+pub use consent::{ConsentRecord, ConsentType};
+pub use emergency::{
+    BiometricUnlockOutcome, DEFAULT_EMERGENCY_MESSAGE, EmergencyBroadcastConfig,
+    EmergencyWipeStatus, MAX_TRUSTED_CONTACTS,
 };
+pub use exchange_types::{AudioCapability, EventOrigin, ExchangeTransport, ProximityConfidence};
+pub use onboarding::{
+    AhaMomentTracker, AhaMomentType, DemoContactState, OnboardingProgress, OnboardingStep,
+};
+pub use reminders::{BackupReminderState, OwnCardRepropagateState, ReminderFrequency};
 pub mod consent;
 pub mod contact;
 pub mod contact_card;

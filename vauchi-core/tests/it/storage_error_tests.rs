@@ -140,7 +140,7 @@ fn load_replay_nonces_happy_path_returns_inserted_nonces_in_order() {
 
 use vauchi_core::Contact;
 use vauchi_core::contact_card::ContactCard;
-use vauchi_core::types::ExchangeTransport;
+use vauchi_core::exchange_types::ExchangeTransport;
 
 fn make_contact(name: &str) -> Contact {
     Contact::from_exchange(

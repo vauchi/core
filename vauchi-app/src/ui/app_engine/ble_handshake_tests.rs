@@ -386,7 +386,7 @@ fn two_device_ble_exchange_persisted_ratchets_interoperate() {
     // rule the shared helper encodes.
     assert_eq!(
         alices_bob[0].exchange_transport(),
-        Some(vauchi_core::types::ExchangeTransport::Ble),
+        Some(vauchi_core::exchange_types::ExchangeTransport::Ble),
         "BLE persist stamps its transport"
     );
     // The attempt token only schedules who dials (vauchi/private#726); the

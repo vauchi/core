@@ -452,7 +452,7 @@ fn multistage_exchange_arms_bootstrap_without_an_explicit_edit() {
     // `create_vauchi_with_card` armed the repropagate marker via `add_own_field`;
     // clear it so the EXCHANGE is the only thing that can arm a bootstrap — this
     // mirrors the device, where onboarding added no field before the exchange.
-    let clear = vauchi_core::types::OwnCardRepropagateState::default();
+    let clear = vauchi_core::reminders::OwnCardRepropagateState::default();
     p.alice
         .storage()
         .ux()

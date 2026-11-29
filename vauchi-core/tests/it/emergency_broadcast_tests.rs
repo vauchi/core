@@ -16,7 +16,7 @@ use crate::common;
 
 use std::sync::{Arc, Mutex};
 
-use vauchi_core::types::EmergencyBroadcastConfig;
+use vauchi_core::emergency::EmergencyBroadcastConfig;
 use vauchi_core::{EmergencyAlert, GeoLocation, Storage, SymmetricKey, VauchiEvent};
 
 use common::helpers::{create_vauchi_with_identity, setup_alice_bob_exchange, setup_ratchets};

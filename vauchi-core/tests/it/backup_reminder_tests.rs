@@ -5,7 +5,7 @@
 //! Integration tests for backup reminder state.
 
 use vauchi_core::Vauchi;
-use vauchi_core::types::{BackupReminderState, ReminderFrequency};
+use vauchi_core::reminders::{BackupReminderState, ReminderFrequency};
 
 const SECS_PER_DAY: u64 = 24 * 60 * 60;
 const BACKUP_PASSWORD: &str = "correct-horse-battery-staple";

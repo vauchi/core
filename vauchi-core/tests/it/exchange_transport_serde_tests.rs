@@ -8,7 +8,7 @@
 //! table below — the every-variant test fails when the table desyncs
 //! from the enum.
 
-use vauchi_core::types::ExchangeTransport;
+use vauchi_core::exchange_types::ExchangeTransport;
 
 /// Every variant round-trips through serde at the canonical snake_case
 /// payload. Adding a variant without extending this table is a

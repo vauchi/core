@@ -2187,7 +2187,7 @@ mod tests {
             has_camera: true,
             has_ble: true,
             has_nfc: true,
-            audio: vauchi_core::types::AudioCapability::Full,
+            audio: vauchi_core::exchange_types::AudioCapability::Full,
             has_accelerometer: true,
             has_internet: true,
             has_usb_port: true,

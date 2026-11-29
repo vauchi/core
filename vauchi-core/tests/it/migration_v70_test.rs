@@ -7,10 +7,10 @@
 
 use rusqlite::{Connection, params};
 use vauchi_core::crypto::{SymmetricKey, encrypt};
+use vauchi_core::onboarding::{AhaMomentTracker, AhaMomentType, DemoContactState};
 use vauchi_core::storage::Storage;
 use vauchi_core::storage::migration::{MigrationRunner, all_migrations};
 use vauchi_core::sync::VersionVector;
-use vauchi_core::types::{AhaMomentTracker, AhaMomentType, DemoContactState};
 
 const DROPPED_COLUMNS: &[(&str, &str)] = &[
     ("device_info", "device_name"),

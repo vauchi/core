@@ -273,7 +273,7 @@ impl SettingsEngine {
     }
 
     fn cycle_backup_reminders(&mut self) {
-        let current = vauchi_core::types::ReminderFrequency::from_label(
+        let current = vauchi_core::reminders::ReminderFrequency::from_label(
             &self.config.backup_reminder_frequency,
         );
         self.config.backup_reminder_frequency = current.next().label().to_string();

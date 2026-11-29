@@ -17,8 +17,8 @@ use vauchi_core::exchange::ExchangeError;
 use vauchi_core::exchange::session::{ExchangeEvent, ExchangeSession, ExchangeState};
 use vauchi_core::exchange::tcp_transport::TcpDirectTransport;
 use vauchi_core::exchange::{ManualConfirmationVerifier, ProximityConfidence, UsbRole};
+use vauchi_core::exchange_types::ExchangeTransport;
 use vauchi_core::identity::Identity;
-use vauchi_core::types::ExchangeTransport;
 use vauchi_core::{Command, Event};
 
 fn create_identity(name: &str) -> Identity {

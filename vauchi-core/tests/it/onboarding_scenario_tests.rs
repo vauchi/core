@@ -10,7 +10,7 @@
 //!
 //! Reference: features/onboarding.feature
 
-use vauchi_core::types::{OnboardingProgress, OnboardingStep};
+use vauchi_core::onboarding::{OnboardingProgress, OnboardingStep};
 
 // ============================================================
 // Scenario: Can go back to previous steps

@@ -412,7 +412,7 @@ impl SettingsEngine {
     /// `cycle_backup_reminders` parses back; only the display is localized
     /// (vauchi/private#423).
     fn backup_reminder_frequency_label(&self) -> String {
-        use vauchi_core::types::ReminderFrequency;
+        use vauchi_core::reminders::ReminderFrequency;
         let key = match ReminderFrequency::from_label(&self.config.backup_reminder_frequency) {
             ReminderFrequency::Weekly => "settings.backup_frequency_weekly",
             ReminderFrequency::Monthly => "settings.backup_frequency_monthly",

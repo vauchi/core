@@ -212,7 +212,7 @@ impl AppEngine {
     /// Persist the last-used exchange defaults (M2 S1). Best-effort: a
     /// storage failure must not block starting the exchange.
     fn persist_exchange_defaults(&self, mode: ExchangeMode, group_ids: Vec<String>) {
-        let defaults = vauchi_core::types::ExchangeDefaults { group_ids, mode };
+        let defaults = vauchi_core::exchange::ExchangeDefaults { group_ids, mode };
         if let Err(e) = self.vauchi.storage().ux().save_exchange_defaults(&defaults) {
             tracing::warn!("exchange defaults not persisted: {e}");
         }

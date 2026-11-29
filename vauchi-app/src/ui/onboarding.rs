@@ -17,7 +17,7 @@ use crate::i18n::{Locale, get_string};
 use crate::ui::*;
 use vauchi_core::contact::labels::SUGGESTED_LABELS;
 use vauchi_core::contact_card::{FieldType, validate_value};
-use vauchi_core::types::OnboardingStep as Step;
+use vauchi_core::onboarding::OnboardingStep as Step;
 use vauchi_core::{Command, FilePickPurpose};
 
 /// Body lists mirroring the overflow choices of the two onboarding steps

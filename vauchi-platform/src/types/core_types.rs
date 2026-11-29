@@ -167,7 +167,7 @@ pub enum MobileReciprocity {
 
 impl From<&Contact> for MobileContact {
     fn from(contact: &Contact) -> Self {
-        use vauchi_core::types::{ExchangeTransport, ProximityConfidence};
+        use vauchi_core::exchange_types::{ExchangeTransport, ProximityConfidence};
 
         let exchange_transport = match contact.exchange_transport() {
             Some(ExchangeTransport::Qr) | None => "qr",

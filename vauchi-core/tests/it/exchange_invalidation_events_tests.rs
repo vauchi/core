@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use common::helpers::{create_vauchi_with_card, setup_ratchets};
 use vauchi_core::api::VauchiEvent;
-use vauchi_core::types::EventOrigin;
+use vauchi_core::exchange_types::EventOrigin;
 use vauchi_core::{Contact, FieldType, SymmetricKey, Vauchi};
 
 fn capture_events(vauchi: &Vauchi) -> Arc<Mutex<Vec<VauchiEvent>>> {

@@ -43,8 +43,8 @@ use vauchi_core::exchange::reciprocity::Reciprocity;
 use vauchi_core::exchange::{
     ExchangeEvent, ExchangeSession, ExchangeState, ManualConfirmationVerifier, UsbRole,
 };
+use vauchi_core::exchange_types::ExchangeTransport;
 use vauchi_core::identity::Identity;
-use vauchi_core::types::ExchangeTransport;
 use vauchi_core::{Command, Contact, Event};
 
 /// Action id for the Cancel button (any non-terminal screen + the failed screen).

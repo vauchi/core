@@ -19,7 +19,7 @@
 
 use rstest::rstest;
 use vauchi_core::onboarding::display_name_suggestions;
-use vauchi_core::types::{OnboardingProgress, OnboardingStep};
+use vauchi_core::onboarding::{OnboardingProgress, OnboardingStep};
 
 // =============================================================================
 // =============================================================================

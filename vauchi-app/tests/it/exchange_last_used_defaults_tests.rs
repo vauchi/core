@@ -11,8 +11,8 @@
 
 use vauchi_app::ui::{AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::api::Vauchi;
+use vauchi_core::exchange::ExchangeDefaults;
 use vauchi_core::exchange::mode::ExchangeMode;
-use vauchi_core::types::ExchangeDefaults;
 
 /// In-memory Vauchi with an identity and a "Work" group. Returns the
 /// Vauchi (pre-AppEngine, so tests can seed storage) and the group id.

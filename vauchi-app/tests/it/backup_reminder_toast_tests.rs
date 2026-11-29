@@ -6,7 +6,7 @@
 
 use vauchi_app::ui::{ActionResult, AppEngine, UserAction, WorkflowEngine};
 use vauchi_core::Vauchi;
-use vauchi_core::types::{BackupReminderState, ReminderFrequency};
+use vauchi_core::reminders::{BackupReminderState, ReminderFrequency};
 use vauchi_core_testkit::device_sync::link_tablet;
 
 fn due_engine() -> AppEngine {

@@ -361,7 +361,7 @@ mod tests {
             has_camera: true,
             has_ble: true,
             has_nfc: true,
-            audio: vauchi_core::types::AudioCapability::Full,
+            audio: vauchi_core::exchange_types::AudioCapability::Full,
             has_accelerometer: true,
             has_internet: true,
             has_usb_port: true,
@@ -374,7 +374,7 @@ mod tests {
             has_camera: true,
             has_ble: false,
             has_nfc: false,
-            audio: vauchi_core::types::AudioCapability::None,
+            audio: vauchi_core::exchange_types::AudioCapability::None,
             has_accelerometer: false,
             has_internet: true,
             ..Default::default()
@@ -438,7 +438,7 @@ mod tests {
             has_camera: false,
             has_ble: false,
             has_nfc: false,
-            audio: vauchi_core::types::AudioCapability::None,
+            audio: vauchi_core::exchange_types::AudioCapability::None,
             has_accelerometer: false,
             has_internet: true,
             ..Default::default()
@@ -496,7 +496,7 @@ mod tests {
             has_nfc: true,
             has_usb_port: true,
             has_internet: false,
-            audio: vauchi_core::types::AudioCapability::None,
+            audio: vauchi_core::exchange_types::AudioCapability::None,
             ..Default::default()
         };
         let engine =

@@ -364,7 +364,7 @@ fn two_party_multi_stage_persists_qr_transport_and_role_correct_ratchet() {
     let alices_bob = &alice.vauchi().list_contacts().expect("list")[0];
     assert_eq!(
         alices_bob.exchange_transport(),
-        Some(vauchi_core::types::ExchangeTransport::Qr),
+        Some(vauchi_core::exchange_types::ExchangeTransport::Qr),
         "pin: multi-stage stamps Qr today (no MultiStage variant) — \
          Step 2 changes this deliberately"
     );

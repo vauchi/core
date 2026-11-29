@@ -23,7 +23,7 @@ use vauchi_core::exchange::capability::{
     PermissionState, RequirementReadiness, TransportReadiness,
 };
 use vauchi_core::exchange::mode::DeviceRequirement;
-use vauchi_core::types::AudioCapability;
+use vauchi_core::exchange_types::AudioCapability;
 
 /// Every requirement the ledger can key on. Kept in sync with
 /// `DeviceRequirement` by the exhaustive `oracle_present` match below.

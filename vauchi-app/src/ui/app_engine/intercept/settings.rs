@@ -126,7 +126,7 @@ impl AppEngine {
         {
             let next = state.frequency.next();
             state.frequency = next;
-            state.reminders_enabled = next != vauchi_core::types::ReminderFrequency::Never;
+            state.reminders_enabled = next != vauchi_core::reminders::ReminderFrequency::Never;
             // best-effort: reminder cadence is a UX setting; failure leaves
             // the previous cadence active until the next user change
             #[allow(clippy::let_underscore_must_use)]

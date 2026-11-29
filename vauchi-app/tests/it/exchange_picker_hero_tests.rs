@@ -11,9 +11,10 @@
 
 use vauchi_app::ui::{AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::api::Vauchi;
+use vauchi_core::exchange::ExchangeDefaults;
 use vauchi_core::exchange::capability::types::DeviceCapabilities;
 use vauchi_core::exchange::mode::ExchangeMode;
-use vauchi_core::types::{AudioCapability, ExchangeDefaults};
+use vauchi_core::exchange_types::AudioCapability;
 
 /// Every transport present, so availability never skews the picker shape.
 fn full_caps() -> DeviceCapabilities {

@@ -604,7 +604,7 @@ impl std::fmt::Debug for EngineUpdate {
 #[derive(Clone, Debug, PartialEq)]
 pub struct OnboardingSnapshot {
     pub data: OnboardingData,
-    pub step: vauchi_core::types::OnboardingStep,
+    pub step: vauchi_core::onboarding::OnboardingStep,
     pub pending_backup: Option<PendingBackup>,
 }
 

@@ -19,7 +19,7 @@ use vauchi_app::ui::{
 use vauchi_core::exchange::QrPayload;
 use vauchi_core::exchange::capability::types::{BiometricType, DeviceCapabilities, Platform};
 use vauchi_core::exchange::mode::ExchangeMode;
-use vauchi_core::types::AudioCapability;
+use vauchi_core::exchange_types::AudioCapability;
 use vauchi_core::{Command, Event, PresentationNode, SurfaceId, Vauchi};
 
 use seed::SeededWorld;

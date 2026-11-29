@@ -514,7 +514,7 @@ impl AppEngine {
         // verbatim — hex-encoded ASCII matching `export_full_backup`.
         if matches!(self.screen, AppScreen::Onboarding)
             && let Some(crate::ui::EngineOutput::Onboarding(snap)) = self.engine.engine_output()
-            && snap.step == vauchi_core::types::OnboardingStep::BackupPasswordEntry
+            && snap.step == vauchi_core::onboarding::OnboardingStep::BackupPasswordEntry
             && let Some(pending) = snap.pending_backup
         {
             // Consume the staged backup so re-submitting without

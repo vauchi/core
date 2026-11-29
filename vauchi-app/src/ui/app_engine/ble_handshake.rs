@@ -559,8 +559,8 @@ impl AppEngine {
             their_identity,
             card,
             shared_key,
-            vauchi_core::types::ProximityConfidence::Unknown,
-            vauchi_core::types::ExchangeTransport::Ble,
+            vauchi_core::exchange_types::ProximityConfidence::Unknown,
+            vauchi_core::exchange_types::ExchangeTransport::Ble,
             now,
         );
         // Confirmable but unconfirmed until the peer's ack — record Pending so

@@ -15,8 +15,8 @@
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::onboarding::{AhaMomentTracker, AhaMomentType, DemoContactState};
 use vauchi_core::storage::Storage;
-use vauchi_core::types::{AhaMomentTracker, AhaMomentType, DemoContactState};
 
 fn open_storage() -> (tempfile::TempDir, Storage) {
     let dir = tempfile::tempdir().unwrap();

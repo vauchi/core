@@ -9,7 +9,7 @@
 
 use vauchi_app::ui::{ActionResult, AppEngine, UserAction, WorkflowEngine};
 use vauchi_core::Vauchi;
-use vauchi_core::types::{BackupReminderState, ReminderFrequency};
+use vauchi_core::reminders::{BackupReminderState, ReminderFrequency};
 use vauchi_core_testkit::device_sync::link_tablet;
 use vauchi_core_testkit::helpers::create_vauchi_with_identity;
 use vauchi_core_testkit::two_recipient::add_recipient;

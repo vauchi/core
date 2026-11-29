@@ -9,17 +9,35 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-06-05"
 end = "2027-03-10"
 
+[[trusted.aead]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-06-08"
+end = "2027-11-29"
+
 [[trusted.aes]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-06-05"
 end = "2027-03-10"
 
+[[trusted.aes]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/block-ciphers"
+start = "2026-04-10"
+end = "2027-11-29"
+
 [[trusted.aes-gcm]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-08-16"
 end = "2027-03-10"
+
+[[trusted.aes-gcm]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/AEADs"
+start = "2026-08-21"
+end = "2027-11-29"
 
 [[trusted.aho-corasick]]
 criteria = "safe-to-deploy"
@@ -123,6 +141,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-06-10"
 end = "2027-03-10"
 
+[[trusted.block-buffer]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-02-24"
+end = "2027-11-29"
+
 [[trusted.bstr]]
 criteria = "safe-to-deploy"
 user-id = 189 # Andrew Gallant (BurntSushi)
@@ -171,6 +195,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-08-30"
 end = "2027-03-10"
 
+[[trusted.cipher]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-02-04"
+end = "2027-11-29"
+
 [[trusted.clap]]
 criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
@@ -201,6 +231,12 @@ user-id = 55123 # rust-lang-owner
 start = "2022-10-29"
 end = "2027-03-10"
 
+[[trusted.cmov]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-04-02"
+end = "2027-11-29"
+
 [[trusted.colorchoice]]
 criteria = "safe-to-deploy"
 user-id = 6743 # Ed Page (epage)
@@ -213,11 +249,23 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-08-04"
 end = "2027-03-10"
 
+[[trusted.const-oid]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/formats"
+start = "2026-11-10"
+end = "2027-11-29"
+
 [[trusted.cookie]]
 criteria = "safe-to-deploy"
 user-id = 3864 # Sergio Benitez (SergioBenitez)
 start = "2019-05-02"
 end = "2027-04-13"
+
+[[trusted.cpubits]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-04-28"
+end = "2027-11-29"
 
 [[trusted.cpufeatures]]
 criteria = "safe-to-deploy"
@@ -231,17 +279,41 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2021-04-30"
 end = "2027-03-10"
 
+[[trusted.crypto-bigint]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/crypto-bigint"
+start = "2026-02-12"
+end = "2027-11-29"
+
 [[trusted.crypto-common]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2021-04-28"
 end = "2027-03-10"
 
+[[trusted.crypto-common]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-02-04"
+end = "2027-11-29"
+
 [[trusted.ctr]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-06-06"
 end = "2027-03-10"
+
+[[trusted.ctr]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/block-modes"
+start = "2026-02-27"
+end = "2027-11-29"
+
+[[trusted.ctutils]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-04-02"
+end = "2027-11-29"
 
 [[trusted.curve25519-dalek]]
 criteria = "safe-to-deploy"
@@ -273,6 +345,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-06-10"
 end = "2027-03-10"
 
+[[trusted.digest]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-02-12"
+end = "2027-11-29"
+
 [[trusted.dyn-clone]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -291,6 +369,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-08-10"
 end = "2027-03-10"
 
+[[trusted.ed25519]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/signatures"
+start = "2026-05-03"
+end = "2027-11-29"
+
 [[trusted.ed25519-dalek]]
 criteria = "safe-to-deploy"
 user-id = 6979 # Michael Rosenberg (rozbb)
@@ -302,6 +386,18 @@ criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-12-05"
 end = "2027-03-10"
+
+[[trusted.elliptic-curve]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-03-10"
+end = "2027-11-29"
+
+[[trusted.ff]]
+criteria = "safe-to-deploy"
+user-id = 1244 # Sean Bowe (ebfull)
+start = "2019-10-08"
+end = "2027-11-29"
 
 [[trusted.ff]]
 criteria = "safe-to-deploy"
@@ -345,6 +441,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-09-19"
 end = "2027-03-10"
 
+[[trusted.ghash]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/universal-hashes"
+start = "2026-02-28"
+end = "2027-11-29"
+
 [[trusted.globset]]
 criteria = "safe-to-deploy"
 user-id = 189 # Andrew Gallant (BurntSushi)
@@ -353,7 +455,7 @@ end = "2027-03-10"
 
 [[trusted.group]]
 criteria = "safe-to-deploy"
-user-id = 1244
+user-id = 1244 # Sean Bowe (ebfull)
 start = "2019-10-08"
 end = "2027-03-10"
 
@@ -374,6 +476,18 @@ criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-10-19"
 end = "2027-03-10"
+
+[[trusted.hkdf]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/KDFs"
+start = "2026-03-30"
+end = "2027-11-29"
+
+[[trusted.hmac]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/MACs"
+start = "2026-03-20"
+end = "2027-11-29"
 
 [[trusted.hpke]]
 criteria = "safe-to-deploy"
@@ -398,6 +512,12 @@ criteria = "safe-to-deploy"
 user-id = 359 # Sean McArthur (seanmonstar)
 start = "2019-07-03"
 end = "2027-03-10"
+
+[[trusted.hybrid-array]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/hybrid-array"
+start = "2026-03-08"
+end = "2027-11-29"
 
 [[trusted.hyper]]
 criteria = "safe-to-deploy"
@@ -471,6 +591,12 @@ user-id = 539 # Josh Stone (cuviper)
 start = "2020-01-15"
 end = "2027-03-10"
 
+[[trusted.inout]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-10-14"
+end = "2027-11-29"
+
 [[trusted.inventory]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -512,6 +638,18 @@ criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2022-05-24"
 end = "2027-03-10"
+
+[[trusted.keccak]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/sponges"
+start = "2026-02-26"
+end = "2027-11-29"
+
+[[trusted.kem]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-02-05"
+end = "2027-11-29"
 
 [[trusted.libc]]
 criteria = "safe-to-deploy"
@@ -573,6 +711,18 @@ user-id = 6025
 start = "2019-12-17"
 end = "2027-03-10"
 
+[[trusted.ml-kem]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/KEMs"
+start = "2026-02-05"
+end = "2027-11-29"
+
+[[trusted.module-lattice]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/KEMs"
+start = "2026-02-05"
+end = "2027-11-29"
+
 [[trusted.notify]]
 criteria = "safe-to-deploy"
 user-id = 51017 # Yuki Okushi (JohnTitor)
@@ -627,17 +777,35 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-01-06"
 end = "2027-03-10"
 
+[[trusted.p256]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-04-19"
+end = "2027-11-29"
+
 [[trusted.p384]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-01-06"
 end = "2027-03-10"
 
+[[trusted.p384]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-04-19"
+end = "2027-11-29"
+
 [[trusted.p521]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2023-03-04"
 end = "2027-03-10"
+
+[[trusted.p521]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-04-19"
+end = "2027-11-29"
 
 [[trusted.parking_lot]]
 criteria = "safe-to-deploy"
@@ -705,11 +873,23 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-08-15"
 end = "2027-03-10"
 
+[[trusted.poly1305]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/universal-hashes"
+start = "2026-05-10"
+end = "2027-11-29"
+
 [[trusted.polyval]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2019-08-13"
 end = "2027-03-10"
+
+[[trusted.polyval]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/universal-hashes"
+start = "2026-02-10"
+end = "2027-11-29"
 
 [[trusted.potential_utf]]
 criteria = "safe-to-deploy"
@@ -723,11 +903,23 @@ user-id = 3618 # David Tolnay (dtolnay)
 start = "2022-01-04"
 end = "2027-03-10"
 
+[[trusted.primefield]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-04-17"
+end = "2027-11-29"
+
 [[trusted.primeorder]]
 criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2022-06-30"
 end = "2027-03-10"
+
+[[trusted.primeorder]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-04-17"
+end = "2027-11-29"
 
 [[trusted.proc-macro2]]
 criteria = "safe-to-deploy"
@@ -831,6 +1023,12 @@ user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-08-26"
 end = "2027-03-10"
 
+[[trusted.sec1]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/formats"
+start = "2026-03-10"
+end = "2027-11-29"
+
 [[trusted.semver]]
 criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
@@ -861,6 +1059,30 @@ user-id = 6743 # Ed Page (epage)
 start = "2023-01-20"
 end = "2027-03-10"
 
+[[trusted.sha2]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/hashes"
+start = "2026-03-25"
+end = "2027-11-29"
+
+[[trusted.sha3]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/hashes"
+start = "2026-02-26"
+end = "2027-11-29"
+
+[[trusted.shake]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/XOFs"
+start = "2026-05-15"
+end = "2027-11-29"
+
+[[trusted.signature]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-05-02"
+end = "2027-11-29"
+
 [[trusted.slab]]
 criteria = "safe-to-deploy"
 user-id = 6741 # Alice Ryhl (Darksonn)
@@ -884,6 +1106,12 @@ criteria = "safe-to-deploy"
 user-id = 267 # Tony Arcieri (tarcieri)
 start = "2020-12-03"
 end = "2027-03-10"
+
+[[trusted.sponge-cursor]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/utils"
+start = "2026-05-08"
+end = "2027-11-29"
 
 [[trusted.ssh-cipher]]
 criteria = "safe-to-deploy"
@@ -1011,6 +1239,12 @@ user-id = 10
 start = "2025-08-29"
 end = "2027-03-10"
 
+[[trusted.turboshake]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/XOFs"
+start = "2026-05-15"
+end = "2027-11-29"
+
 [[trusted.uncased]]
 criteria = "safe-to-deploy"
 user-id = 3864 # Sergio Benitez (SergioBenitez)
@@ -1028,6 +1262,12 @@ criteria = "safe-to-deploy"
 user-id = 3618 # David Tolnay (dtolnay)
 start = "2021-10-02"
 end = "2027-03-10"
+
+[[trusted.universal-hash]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/traits"
+start = "2026-02-27"
+end = "2027-11-29"
 
 [[trusted.url]]
 criteria = "safe-to-deploy"
@@ -1203,11 +1443,23 @@ user-id = 6743 # Ed Page (epage)
 start = "2023-02-22"
 end = "2027-03-10"
 
+[[trusted.wnaf]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/elliptic-curves"
+start = "2026-06-23"
+end = "2027-11-29"
+
 [[trusted.writeable]]
 criteria = "safe-to-deploy"
 user-id = 1139 # Manish Goregaokar (Manishearth)
 start = "2021-11-01"
 end = "2027-04-13"
+
+[[trusted.x-wing]]
+criteria = "safe-to-deploy"
+trusted-publisher = "github:RustCrypto/KEMs"
+start = "2026-02-05"
+end = "2027-11-29"
 
 [[trusted.x25519-dalek]]
 criteria = "safe-to-deploy"

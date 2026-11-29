@@ -104,10 +104,6 @@ criteria = "safe-to-deploy"
 version = "0.15.11"
 criteria = "safe-to-run"
 
-[[exemptions.const-oid]]
-version = "0.9.6"
-criteria = "safe-to-deploy"
-
 [[exemptions.cookie]]
 version = "0.18.3"
 criteria = "safe-to-deploy"
@@ -154,10 +150,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.ctor]]
 version = "0.2.9"
-criteria = "safe-to-deploy"
-
-[[exemptions.ctr]]
-version = "0.9.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.cucumber]]
@@ -541,6 +533,11 @@ criteria = "safe-to-deploy"
 version = "0.9.5"
 criteria = "safe-to-deploy"
 
+[[exemptions.rand]]
+version = "0.10.4"
+criteria = "safe-to-deploy"
+notes = "Published by github:rust-random/rand; no trusted publisher or audit recorded. Reached only through ohttp 0.8. Review with vauchi/private#1428."
+
 [[exemptions.rawpointer]]
 version = "0.2.1"
 criteria = "safe-to-deploy"
@@ -670,8 +667,9 @@ version = "0.3.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.spake2]]
-version = "0.4.0@git:e4a91c40930ecd645427094ce99f8238e01a78da"
+version = "0.5.0-pre.0@git:76d13255d0b5b7cfc9211f165db80e5c6ea2e576"
 criteria = "safe-to-deploy"
+notes = "The vauchi fork at tag v0.5.0-pre.0+vauchi.1: upstream 0.5.0-pre.0 plus zeroize support (vauchi/private#1428)."
 
 [[exemptions.spki]]
 version = "0.7.3"

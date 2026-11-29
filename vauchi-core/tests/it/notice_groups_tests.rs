@@ -51,6 +51,52 @@ fn equal_visible_fields_share_a_publication_and_an_override_gets_its_own() {
     assert_ne!(groups.for_contact("bob"), groups.for_contact("dave"));
 }
 
+#[test]
+fn equal_fields_with_distinct_recipient_presentations_have_separate_audiences() {
+    let default = card();
+    let mut alias = default.clone();
+    alias.set_display_name("Alias").unwrap();
+    alias.set_bio("Group bio").unwrap();
+    let mut groups = Groups::default();
+    groups
+        .reconcile(vec![
+            view("bob", &default, &[0]),
+            view("carol", &alias, &[0]),
+            view("dave", &alias, &[0]),
+        ])
+        .unwrap();
+    let bob = groups.for_contact("bob").unwrap();
+    let carol = groups.for_contact("carol").unwrap();
+    assert_eq!(groups.publications().len(), 2);
+    assert_ne!(bob, carol);
+    assert_eq!(groups.for_contact("dave"), Some(carol.clone()));
+    assert_eq!(
+        groups.card_for_contact("bob").unwrap().display_name(),
+        "Alice"
+    );
+    assert_eq!(
+        groups.card_for_contact("carol").unwrap().display_name(),
+        "Alias"
+    );
+    assert_eq!(
+        groups.card_for_contact("carol").unwrap().bio(),
+        Some("Group bio")
+    );
+
+    let mut loaded = Groups::load(&groups.save().unwrap()).unwrap();
+    alias.set_bio("Changed group bio").unwrap();
+    loaded
+        .reconcile(vec![
+            view("bob", &default, &[0]),
+            view("carol", &alias, &[0]),
+            view("dave", &alias, &[0]),
+        ])
+        .unwrap();
+    assert_eq!(loaded.for_contact("bob"), Some(bob));
+    assert_ne!(loaded.for_contact("carol"), Some(carol));
+    assert_eq!(loaded.for_contact("carol"), loaded.for_contact("dave"));
+}
+
 // @internal
 #[test]
 fn unchanged_views_keep_their_group_and_key_after_a_reload() {

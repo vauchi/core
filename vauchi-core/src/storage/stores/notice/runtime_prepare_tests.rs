@@ -137,3 +137,43 @@ fn an_existing_outer_transaction_refuses_before_invoking_preparation() {
         None
     );
 }
+
+#[test]
+fn a_callback_error_rolls_back_successful_context_writes_and_allows_retry() {
+    let world = World::new();
+    let storage = world.open();
+    let result: Result<(), StorageError> = storage.notices().prepare_runtime(&OWN_DEVICE, |_| {
+        storage
+            .contacts()
+            .save_own_card(&crate::card::ContactCard::new("Must roll back"))?;
+        Err(StorageError::NoticeMoved)
+    });
+    assert!(matches!(result, Err(StorageError::NoticeMoved)));
+    assert_eq!(
+        world
+            .open()
+            .contacts()
+            .load_own_card()
+            .unwrap()
+            .map(|card| card.display_name().to_owned()),
+        None
+    );
+    let retry: Result<_, StorageError> =
+        storage.notices().prepare_runtime(&OWN_DEVICE, |observed| {
+            assert_eq!(observed.state(), None);
+            assert_eq!(
+                storage
+                    .contacts()
+                    .load_own_card()
+                    .unwrap()
+                    .map(|card| card.display_name().to_owned()),
+                None
+            );
+            Ok(NoticeRuntimeDraft {
+                state: Zeroizing::new(b"retry".to_vec()),
+                writes: vec![],
+                value: "committed",
+            })
+        });
+    assert_eq!(retry.unwrap(), "committed");
+}

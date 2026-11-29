@@ -205,6 +205,33 @@ fn allow_runtime_seals(target: &Connection) {
         .unwrap();
 }
 
+#[test]
+fn a_prepared_value_cannot_escape_a_refused_physical_runtime_seal() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("profile.db");
+    let storage = sealed_profile(&path);
+    let key = storage.encryption_key.clone();
+    write_runtime(&storage.notices(), b"old").unwrap();
+    let file = Connection::open(&path).unwrap();
+    reject_runtime_seals(&file);
+    let result: Result<&str, StorageError> = storage.notices().prepare_runtime(&[0xA7; 32], |_| {
+        let direction = storage
+            .notices()
+            .snapshot("contact", NoticeStateKind::Sender, &[1; 32])?;
+        Ok(crate::storage::NoticeRuntimeDraft {
+            state: zeroize::Zeroizing::new(b"advanced".to_vec()),
+            writes: vec![(direction, zeroize::Zeroizing::new(b"advanced".to_vec()))],
+            value: "must not reach transport",
+        })
+    });
+    assert!(matches!(result, Err(StorageError::Database(_))));
+    allow_runtime_seals(&file);
+    assert_refused_seal(storage.notices().runtime_snapshot(&[0xA7; 32]));
+    drop(storage);
+    let reopened = Storage::open_mask_profile(&path, key).unwrap();
+    assert_runtime_state(&reopened, b"old");
+}
+
 fn write_runtime(
     notices: &crate::storage::NoticeStore<'_>,
     state: &[u8],

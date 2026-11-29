@@ -13,12 +13,14 @@ use vauchi_core::api::{Vauchi, VauchiConfig};
 use vauchi_core::card::{ContactCard, ContactField, FieldType};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey, X25519KeyPair};
+use vauchi_core::monotonic::FakeMonotonicClock;
 use vauchi_core::network::OhttpClient;
 use vauchi_core::notice::card::SignedCard;
 use vauchi_core::notice::pairing::open_directions;
 use vauchi_core::notice::publish::Pending;
 use vauchi_core::notice::session::FAST;
 use vauchi_core::rng::OsSecureRng;
+use vauchi_core::sleeper::FakeSleeper;
 use vauchi_core::sync::registry_activation::ActivationState;
 use vauchi_protocol::ohttp_key::window_of;
 
@@ -33,6 +35,7 @@ struct Meeting {
     recipient: Recipient,
     config: VauchiConfig,
     clock: Arc<FakeClock>,
+    monotonic: Arc<FakeMonotonicClock>,
 }
 
 struct Recipient {
@@ -59,8 +62,11 @@ fn meeting() -> Meeting {
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
         .with_ohttp_relay_url(gateway.url());
-    let mut alice =
-        Vauchi::new_with(config.clone(), clock.clone(), OsSecureRng::shared(), None).unwrap();
+    let monotonic = Arc::new(FakeMonotonicClock::new());
+    let mut alice = Vauchi::new_with(config.clone(), clock.clone(), OsSecureRng::shared(), None)
+        .unwrap()
+        .with_monotonic(monotonic.clone())
+        .with_sleeper(Arc::new(FakeSleeper::new()));
     alice.create_identity("Alice").unwrap();
     alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
     let mut bob =
@@ -138,6 +144,7 @@ fn meeting() -> Meeting {
         },
         config,
         clock,
+        monotonic,
     }
 }
 
@@ -230,13 +237,17 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
         mut recipient,
         config,
         clock,
+        monotonic,
     } = meeting();
     alice.sync().unwrap();
     let received = recipient.assert_publication(&gateway, 0, NOW, 1, "v@e.co");
     assert_eq!(received.display_name(), "Alice");
     drop(alice);
 
-    let mut alice = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None).unwrap();
+    let mut alice = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None)
+        .unwrap()
+        .with_monotonic(monotonic.clone())
+        .with_sleeper(Arc::new(FakeSleeper::new()));
     alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
     alice.sync().unwrap();
     assert_eq!(
@@ -263,7 +274,7 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
     alice.update_own_card(&changed).unwrap();
     assert_eq!(gateway.ohttp_inner_requests().len(), before);
     clock.advance(Duration::from_secs(60));
-    alice.set_next_sync_allowed(std::time::Instant::now());
+    monotonic.advance(Duration::from_secs(60));
     alice.sync().unwrap();
     recipient.assert_publication(&gateway, before, NOW + 60, 2, "next@e.co");
     assert_eq!(application.received().len(), 0);
@@ -305,5 +316,29 @@ fn a_group_recipient_receives_the_pseudonym_and_bio_instead_of_profile_defaults(
         .assert_publication(&meeting.gateway, 0, NOW, 1, "v@e.co");
     assert_eq!(received.display_name(), "Alias");
     assert_eq!(received.bio(), Some("public-group-bio"));
+    assert_eq!(meeting.application.received().len(), 0);
+}
+
+#[test]
+fn a_completed_tick_resumes_at_the_next_wall_minute_without_legacy_jitter() {
+    let mut meeting = meeting();
+    meeting.alice.sync().unwrap();
+    let wait = 60 - NOW % 60;
+    assert!(matches!(
+        meeting.alice.sync().unwrap(),
+        vauchi_core::api::VauchiSyncOutcome::TooSoon { retry_after_secs } if retry_after_secs == wait
+    ));
+    meeting.clock.advance(Duration::from_secs(wait));
+    meeting.monotonic.advance(Duration::from_secs(wait));
+    meeting.alice.sync().unwrap();
+    assert_eq!(
+        meeting
+            .gateway
+            .ohttp_actions()
+            .iter()
+            .filter(|action| action.as_str() == "cohort_write")
+            .count(),
+        2 * (FAST.notices + FAST.contents)
+    );
     assert_eq!(meeting.application.received().len(), 0);
 }

@@ -66,19 +66,23 @@ fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
 #[test]
 fn locked_background_storage_and_foreground_storage_exclude_each_other() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("profile.db");
-    let mut foreground = Storage::open(&path, key()).unwrap();
-    let receive_key = SymmetricKey::generate();
-    foreground.set_receive_key(receive_key.clone()).unwrap();
-    let background = crate::storage::LockedReceiveStorage::open(&path, receive_key).unwrap();
-    let writer = foreground.try_notice_writer().unwrap().unwrap();
-    assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
-    drop(writer);
-    let writer = background.try_notice_writer().unwrap().unwrap();
-    assert_eq!(foreground.try_notice_writer().unwrap().is_none(), true);
-    assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
-    drop(writer);
-    assert_eq!(foreground.try_notice_writer().unwrap().is_some(), true);
+    let paths = [directory.path().join("profile.db")].into_iter();
+    #[cfg(target_os = "linux")]
+    let paths = paths.chain(std::iter::once(non_utf8_path(directory.path())));
+    for path in paths {
+        let mut foreground = Storage::open(&path, key()).unwrap();
+        let receive_key = SymmetricKey::generate();
+        foreground.set_receive_key(receive_key.clone()).unwrap();
+        let background = crate::storage::LockedReceiveStorage::open(&path, receive_key).unwrap();
+        let writer = foreground.try_notice_writer().unwrap().unwrap();
+        assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+        drop(writer);
+        let writer = background.try_notice_writer().unwrap().unwrap();
+        assert_eq!(foreground.try_notice_writer().unwrap().is_none(), true);
+        assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+        drop(writer);
+        assert_eq!(foreground.try_notice_writer().unwrap().is_some(), true);
+    }
 }
 
 #[test]
@@ -99,23 +103,6 @@ fn an_unavailable_lock_fails_closed_without_latching_local_ownership() {
 fn non_utf8_path(directory: &std::path::Path) -> std::path::PathBuf {
     use std::os::unix::ffi::OsStringExt;
     directory.join(std::ffi::OsString::from_vec(b"profile-\xff.db".to_vec()))
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn locked_background_keeps_non_utf8_physical_path_identity() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = non_utf8_path(directory.path());
-    let mut foreground = Storage::open(&path, key()).unwrap();
-    let receive_key = SymmetricKey::generate();
-    foreground.set_receive_key(receive_key.clone()).unwrap();
-    let background = crate::storage::LockedReceiveStorage::open(&path, receive_key).unwrap();
-    let writer = foreground.try_notice_writer().unwrap().unwrap();
-    assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
-    drop(writer);
-    let writer = background.try_notice_writer().unwrap().unwrap();
-    assert_eq!(foreground.try_notice_writer().unwrap().is_none(), true);
-    drop(writer);
 }
 
 #[cfg(target_os = "linux")]

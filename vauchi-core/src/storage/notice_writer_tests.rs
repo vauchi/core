@@ -30,7 +30,9 @@ fn independently_opened_handles_and_path_aliases_share_one_writer() {
     let path = directory.path().join("profile.db");
     let first = Storage::open(&path, key()).unwrap();
     std::fs::create_dir(directory.path().join("sub")).unwrap();
-    let second = Storage::open(directory.path().join("sub/../profile.db"), key()).unwrap();
+    let alias = directory.path().join("sub/../profile.db");
+    let second = Storage::open(&alias, key()).unwrap();
+    assert_eq!(second.db_path(), Some(alias.as_path()));
     let writer = first.try_notice_writer().unwrap().unwrap();
     assert_eq!(second.try_notice_writer().unwrap().is_none(), true);
     first

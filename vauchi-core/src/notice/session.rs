@@ -197,7 +197,47 @@ pub struct Session {
     served_control: Vec<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectionMapRefused {
+    HistoryLength,
+    IndexOutOfBounds,
+    RepeatedIndex,
+}
+
 impl Session {
+    /// Reconciles a persisted roster before planning. Each new position names
+    /// its previous position, or None for a direction that has never had a turn.
+    /// A refused map leaves both queues unchanged.
+    pub(crate) fn remap_directions(
+        &mut self,
+        previous_count: usize,
+        mapping: &[Option<usize>],
+    ) -> Result<(), DirectionMapRefused> {
+        if self.served_update.len() != previous_count || self.served_control.len() != previous_count
+        {
+            return Err(DirectionMapRefused::HistoryLength);
+        }
+        let mut used = vec![false; previous_count];
+        for previous in mapping.iter().flatten() {
+            let seen = used
+                .get_mut(*previous)
+                .ok_or(DirectionMapRefused::IndexOutOfBounds)?;
+            if *seen {
+                return Err(DirectionMapRefused::RepeatedIndex);
+            }
+            *seen = true;
+        }
+        let remap = |served: &[u64]| {
+            mapping
+                .iter()
+                .map(|previous| previous.map_or(0, |index| served[index]))
+                .collect()
+        };
+        self.served_update = remap(&self.served_update);
+        self.served_control = remap(&self.served_control);
+        Ok(())
+    }
+
     /// Shares `slots` among directions, each queue taking turns by when
     /// it was last served, the one served longest ago first.
     pub fn plan_turns(&mut self, slots: usize, wants: &[Wants], now: u64) -> Vec<Grant> {

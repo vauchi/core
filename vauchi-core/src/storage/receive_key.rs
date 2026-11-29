@@ -72,12 +72,14 @@ impl Storage {
     /// Fails with [`StorageError::WrongKey`] when the file's receive state is
     /// under a different key; the storage then keeps none.
     pub fn set_receive_key(&mut self, receive_key: SymmetricKey) -> Result<(), StorageError> {
-        if check_receive_key(&self.conn, &receive_key)? == ReceiveKeyCheck::Refused {
-            return Err(StorageError::WrongKey);
-        }
         self.begin_transaction()?;
-        let result = self
-            .seal_receive_state(&receive_key)
+        let result = check_receive_key(&self.conn, &receive_key)
+            .and_then(|held| match held {
+                ReceiveKeyCheck::Refused => Err(StorageError::WrongKey),
+                ReceiveKeyCheck::Absent | ReceiveKeyCheck::Opens => {
+                    self.seal_receive_state(&receive_key)
+                }
+            })
             .and_then(|()| self.commit());
         if let Err(error) = result {
             self.rollback();

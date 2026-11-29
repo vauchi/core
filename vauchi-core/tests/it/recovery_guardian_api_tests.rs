@@ -9,7 +9,6 @@
 //!
 //! Traces to: features/contact_recovery.feature
 
-use rand_core::OsRng;
 use sha2::{Digest, Sha256};
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::recovery::guardian::GuardianToken;
@@ -33,7 +32,7 @@ fn test_guardian_token_seal_unseal_verify_lifecycle() {
     let alice_signing = SigningKeyPair::generate();
 
     // Guardian (Bob) has an X25519 keypair
-    let bob_x25519_secret = StaticSecret::random_from_rng(OsRng);
+    let bob_x25519_secret = StaticSecret::random();
     let bob_x25519_public = X25519PublicKey::from(&bob_x25519_secret);
 
     // Bob also has an Ed25519 identity (for the token)
@@ -70,10 +69,10 @@ fn test_guardian_token_seal_unseal_verify_lifecycle() {
 fn test_non_guardian_cannot_decrypt_sealed_entry() {
     let alice_signing = SigningKeyPair::generate();
     let bob_signing = SigningKeyPair::generate();
-    let bob_x25519_secret = StaticSecret::random_from_rng(OsRng);
+    let bob_x25519_secret = StaticSecret::random();
     let bob_x25519_public = X25519PublicKey::from(&bob_x25519_secret);
 
-    let eve_x25519_secret = StaticSecret::random_from_rng(OsRng);
+    let eve_x25519_secret = StaticSecret::random();
 
     let token = GuardianToken::create(&alice_signing, bob_signing.public_key(), 0);
     let sealed = sealed_box::seal(&token.to_bytes(), &bob_x25519_public)
@@ -137,15 +136,15 @@ fn test_multiple_guardians_isolation() {
     let alice = SigningKeyPair::generate();
 
     let bob_signing = SigningKeyPair::generate();
-    let bob_secret = StaticSecret::random_from_rng(OsRng);
+    let bob_secret = StaticSecret::random();
     let bob_public = X25519PublicKey::from(&bob_secret);
 
     let charlie_signing = SigningKeyPair::generate();
-    let charlie_secret = StaticSecret::random_from_rng(OsRng);
+    let charlie_secret = StaticSecret::random();
     let charlie_public = X25519PublicKey::from(&charlie_secret);
 
     let dave_signing = SigningKeyPair::generate();
-    let dave_secret = StaticSecret::random_from_rng(OsRng);
+    let dave_secret = StaticSecret::random();
     let dave_public = X25519PublicKey::from(&dave_secret);
 
     let sealed_entries: Vec<Vec<u8>> = [

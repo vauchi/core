@@ -20,12 +20,12 @@ description = "Shared integration-test helpers for vauchi-core and vauchi-app (d
 # own test build had them through its defaults.
 vauchi-core = { workspace = true, default-features = true, features = ["testing"] }
 vauchi-protocol.workspace = true
-ohttp = { version = "0.7", default-features = false, features = ["server", "rust-hpke"] }
+ohttp = { version = "0.8", default-features = false, features = ["server", "rust-hpke"] }
 serde_json = "1.0"
 hex = "0.4"
 flate2 = "1.0"
 base64 = "0.22"
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 sha2 = "0.10"
 proptest = "1.4"
 

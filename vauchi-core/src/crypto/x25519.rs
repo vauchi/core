@@ -18,7 +18,6 @@
     )
 )]
 
-use rand_core::OsRng;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
@@ -41,7 +40,7 @@ pub struct X25519KeyPair {
 impl X25519KeyPair {
     /// Generates a new random X25519 keypair.
     pub fn generate() -> Self {
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let secret = StaticSecret::random();
         let public = PublicKey::from(&secret);
 
         X25519KeyPair { secret, public }

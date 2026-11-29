@@ -68,7 +68,7 @@ pub(crate) fn seal_with(
     plaintext: &[u8],
     recipient_pk: &PublicKey,
 ) -> Result<Vec<u8>, RecoveryError> {
-    let ephemeral_secret = StaticSecret::random_from_rng(OsRng);
+    let ephemeral_secret = StaticSecret::random();
     let ephemeral_pk = PublicKey::from(&ephemeral_secret);
 
     // 2. DH: ephemeral_secret × recipient_pk → shared secret.
@@ -172,7 +172,7 @@ mod tests {
     // @internal: open() rejects a non-contributory (small-order) ephemeral
     #[test]
     fn open_rejects_forged_small_order_ephemeral() {
-        let recipient_secret = StaticSecret::random_from_rng(OsRng);
+        let recipient_secret = StaticSecret::random();
 
         let predictable_key = derive_sealed_box_key(&[0u8; 32]);
         let nonce_bytes = [7u8; 24];

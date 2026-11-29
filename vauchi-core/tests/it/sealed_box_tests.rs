@@ -4,7 +4,6 @@
 
 //! Integration tests for sealed-box encryption (ephemeral X25519 + XChaCha20-Poly1305).
 
-use rand_core::OsRng;
 use rstest::rstest;
 use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -14,7 +13,7 @@ use vauchi_core::recovery::{RecoveryError, sealed_box};
 // ---------------------------------------------------------------------------
 
 fn generate_keypair() -> (StaticSecret, PublicKey) {
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random();
     let public = PublicKey::from(&secret);
     (secret, public)
 }

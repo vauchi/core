@@ -75,8 +75,8 @@ pub struct ExchangeProtocol {
 impl ExchangeProtocol {
     /// Creates a new protocol instance with fresh random keys.
     pub fn new_random() -> Self {
-        let identity_secret = StaticSecret::random_from_rng(OsRng);
-        let ephemeral_secret = StaticSecret::random_from_rng(OsRng);
+        let identity_secret = StaticSecret::random();
+        let ephemeral_secret = StaticSecret::random();
 
         let mut nonce = [0u8; NONCE_SIZE];
         OsRng.fill_bytes(&mut nonce);

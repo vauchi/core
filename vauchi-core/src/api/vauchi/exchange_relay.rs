@@ -210,12 +210,11 @@ impl ProfileEngine {
         // secret after learning the initiator's exchange key.
 
         use crate::crypto::hkdf::HKDF;
-        use rand_core::OsRng;
         use x25519_dalek::{EphemeralSecret, PublicKey};
         use zeroize::Zeroize;
 
         // 1. Generate ephemeral for forward secrecy
-        let ephemeral_secret = EphemeralSecret::random_from_rng(OsRng);
+        let ephemeral_secret = EphemeralSecret::random();
         let ephemeral_public = PublicKey::from(&ephemeral_secret);
 
         // 2. Build response payload with our keys + ephemeral

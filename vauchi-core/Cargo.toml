@@ -52,8 +52,8 @@ flame = ["dep:tracing-subscriber", "dep:tracing-flame", "dep:ctor"]
 
 [dependencies]
 # Cryptography (audited libraries)
-x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
-ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+x25519-dalek = { version = "3.0", features = ["static_secrets", "getrandom"] }
+ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
@@ -61,7 +61,7 @@ hkdf = "0.12"
 # dependency because a [patch] here would not reach Core's consumers. Accepted
 # risks in the ADR-002 amendment; src/exchange/link_pake.rs fails the build if
 # this ever resolves to the crates.io crate.
-spake2 = { git = "https://gitlab.com/vauchi/utils/spake2.git", tag = "v0.4.0+vauchi.1", version = "=0.4.0" }
+spake2 = { git = "https://gitlab.com/vauchi/utils/spake2.git", tag = "v0.5.0-pre.0+vauchi.1", version = "=0.5.0-pre.0" }
 
 # XChaCha20-Poly1305 (spec-mandated cipher, outside RustCrypto primary set but spec-mandated)
 chacha20poly1305 = "0.10.1"
@@ -162,7 +162,7 @@ keyring = { version = "3", optional = true }
 ureq = { version = ">=3.3, <3.5", default-features = false, features = ["json", "rustls-no-provider", "rustls-webpki-roots", "gzip"], optional = true }
 
 # OHTTP client-side encryption (RFC 9458) for IP privacy
-ohttp = { version = "0.7", default-features = false, features = ["client", "rust-hpke"], optional = true }
+ohttp = { version = "0.8", default-features = false, features = ["client", "rust-hpke"], optional = true }
 
 # QR code decoding — used by production mobile scanner (rxing tryHarder pipeline)
 rqrr = "0.11"
@@ -185,6 +185,10 @@ ort = { version = "2.0.0-rc.9", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1.0", features = ["js"] }
 getrandom = { version = "0.2", features = ["js"] }
+# The dalek 3 crates and the spake2 fork draw from getrandom 0.4, which
+# refuses wasm32-unknown-unknown until its browser backend is named
+# (vauchi/private#1428). Two generations coexist, hence the rename.
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [target.'cfg(windows)'.dependencies]
 # #1178: safe handle link-count/reparse checks; already in the locked graph.
@@ -192,7 +196,7 @@ winapi-util = "=0.1.11"
 
 [dev-dependencies]
 # OHTTP server features for roundtrip tests (merged with optional ohttp dep)
-ohttp = { version = "0.7", default-features = false, features = ["server", "rust-hpke"] }
+ohttp = { version = "0.8", default-features = false, features = ["server", "rust-hpke"] }
 # Shared arrange helpers for tests/it (vauchi/private#1230).
 vauchi-core-testkit.workspace = true
 # Temporary directories for storage tests

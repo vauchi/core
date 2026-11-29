@@ -26,7 +26,6 @@ use crate::monotonic::{MonotonicClock, SystemMonotonicClock};
 
 use chacha20poly1305::ChaCha20Poly1305;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
-use rand_core::OsRng;
 use x25519_dalek::{PublicKey as X25519Public, StaticSecret as X25519Secret};
 use zeroize::Zeroize;
 
@@ -677,7 +676,7 @@ impl MultiStageSession {
     ) -> Self {
         let session_id: [u8; 16] = crate::crypto::random_bytes();
 
-        let ephemeral_secret = X25519Secret::random_from_rng(OsRng);
+        let ephemeral_secret = X25519Secret::random();
         let ephemeral_public = X25519Public::from(&ephemeral_secret);
         let local_card = make_payload(
             &session_id,

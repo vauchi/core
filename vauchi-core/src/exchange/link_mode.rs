@@ -14,7 +14,6 @@
 //! report results via `Event`s (ADR-031).
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use rand_core::OsRng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use x25519_dalek::{EphemeralSecret, PublicKey, SharedSecret, StaticSecret};
@@ -143,7 +142,7 @@ const LINK_NAME_MAX_BYTES: usize = 64;
 pub fn initiator_generate_named(display_name: &str) -> (LinkInitiation, Vec<Command>) {
     // Use StaticSecret (not EphemeralSecret) because we need to persist
     // the secret key bytes for later ECDH. StaticSecret supports to_bytes().
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random();
     let public = PublicKey::from(&secret);
     let nonce: [u8; 32] = crate::crypto::random_bytes();
 
@@ -556,7 +555,7 @@ pub fn responder_open(
     parsed: &ParsedLinkUrl,
     code: &LinkCode,
 ) -> Result<LinkOpening, LinkModeError> {
-    let secret = EphemeralSecret::random_from_rng(OsRng);
+    let secret = EphemeralSecret::random();
     let our_public = PublicKey::from(&secret);
     let shared_secret = secret.diffie_hellman(&PublicKey::from(parsed.initiator_public_key));
     if !shared_secret.was_contributory() {

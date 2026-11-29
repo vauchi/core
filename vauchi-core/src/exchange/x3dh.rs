@@ -24,7 +24,6 @@
 //! - **Identity binding**: The shared secret is cryptographically tied to both
 //!   parties' long-term X25519 keys, preventing key-compromise impersonation.
 
-use rand_core::OsRng;
 use x25519_dalek::{EphemeralSecret, PublicKey};
 use zeroize::Zeroize;
 
@@ -56,7 +55,7 @@ impl X3DH {
         our_keys: &X25519KeyPair,
         their_public: &[u8; 32],
     ) -> Result<(SymmetricKey, [u8; 32]), ExchangeError> {
-        let ephemeral_secret = EphemeralSecret::random_from_rng(OsRng);
+        let ephemeral_secret = EphemeralSecret::random();
         let ephemeral_public = PublicKey::from(&ephemeral_secret);
 
         let their_public_key = PublicKey::from(*their_public);

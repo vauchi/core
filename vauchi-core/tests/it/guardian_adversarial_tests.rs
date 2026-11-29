@@ -10,7 +10,6 @@
 //! Traces to: features/contact_recovery.feature
 //! - @recovery @security: adversarial input handling
 
-use rand_core::OsRng;
 use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 
 use vauchi_core::crypto::SigningKeyPair;
@@ -22,7 +21,7 @@ use vauchi_core::recovery::sealed_box;
 // ---------------------------------------------------------------------------
 
 fn generate_x25519_keypair() -> (StaticSecret, X25519PublicKey) {
-    let secret = StaticSecret::random_from_rng(OsRng);
+    let secret = StaticSecret::random();
     let public = X25519PublicKey::from(&secret);
     (secret, public)
 }

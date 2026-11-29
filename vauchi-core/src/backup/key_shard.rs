@@ -468,11 +468,10 @@ pub fn open_share_for_guardian(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::OsRng;
     use x25519_dalek::StaticSecret;
 
     fn guardian_keypair() -> (StaticSecret, PublicKey) {
-        let sk = StaticSecret::random_from_rng(OsRng);
+        let sk = StaticSecret::random();
         let pk = PublicKey::from(&sk);
         (sk, pk)
     }

@@ -37,6 +37,32 @@ fn runtime_lifecycle_storage_rekey_preserves_state_and_refuses_the_old_observati
 
 // @internal
 #[test]
+fn runtime_lifecycle_failed_rekey_preserves_the_old_key_and_checkpoint() {
+    let world = World::new();
+    let mut storage = world.open();
+    seed_runtime(&storage);
+    let before = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
+    let replacement = SymmetricKey::generate();
+    storage.arm_commit_fault();
+    let error = storage.rekey(replacement.clone()).unwrap_err();
+    assert!(matches!(
+        error,
+        StorageError::Database(rusqlite::Error::QueryReturnedNoRows)
+    ));
+    assert_runtime(&storage, Some(b"prepared-plan"));
+    assert_runtime(&world.open(), Some(b"prepared-plan"));
+    storage
+        .notices()
+        .save_runtime_many(&before, b"post-rollback", &[])
+        .unwrap();
+    storage.rekey(replacement.clone()).unwrap();
+    drop(storage);
+    let reopened = Storage::open(world.directory.path().join("profile.db"), replacement).unwrap();
+    assert_runtime(&reopened, Some(b"post-rollback"));
+}
+
+// @internal
+#[test]
 fn runtime_lifecycle_receive_key_enrollment_invalidates_the_old_observation() {
     let world = World::new();
     let mut storage = world.open();

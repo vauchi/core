@@ -239,7 +239,7 @@ fn a_refused_runtime_seal_cannot_expose_or_later_publish_advanced_state() {
     write_runtime(&initial.notices(), b"before").unwrap();
     drop(initial);
 
-    let storage = Storage::open_mask_profile(&path, key.clone()).unwrap();
+    let mut storage = Storage::open_mask_profile(&path, key.clone()).unwrap();
     let target = storage.seal_target.as_ref().unwrap();
     let notices = storage.notices();
     let before = notices.runtime_snapshot(&[0xA7; 32]).unwrap();
@@ -259,6 +259,9 @@ fn a_refused_runtime_seal_cannot_expose_or_later_publish_advanced_state() {
     assert_refused_seal(storage.reseal());
     assert_refused_seal(storage.seal_mask());
     drop(notices);
+    assert_refused_seal(storage.set_receive_key(SymmetricKey::generate()));
+    assert_refused_seal(storage.rekey(SymmetricKey::generate()));
+    assert_refused_seal(storage.mask_for_backup());
     drop(storage);
 
     let reopened = Storage::open_mask_profile(&path, key.clone()).unwrap();

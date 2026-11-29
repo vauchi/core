@@ -2,9 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A wipe sent from another of my devices runs during a duress session:
-//! the coercer sees the app wipe itself, and no profile survives on the
-//! device (ADR-080, accepted 2026-11-07; vauchi/private#1117 goal 4).
+//! Leave Vauchi with the wipe choice (#916) and duress, in both
+//! directions (ADR-080; vauchi/private#1117 goal 4):
+//!
+//! - Left on the tablet, it wipes a phone in duress: the coercer sees the
+//!   app wipe itself, and no profile survives on the phone.
+//! - Left on a phone in duress, it tells no other device to wipe: a duress
+//!   wipe is of the current device only (owner, 2026-11-29).
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
@@ -123,15 +127,15 @@ fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
 /// foreground still holds an identity, and whether the install does once
 /// it is opened again.
 #[derive(Debug, PartialEq)]
-struct AfterRemoteWipe {
+struct AfterAWipeFromTheTablet {
     app_told_it_was_wiped: bool,
     foreground_holds_an_identity: bool,
     reopened_install_holds_an_identity: bool,
 }
 
-impl AfterRemoteWipe {
+impl AfterAWipeFromTheTablet {
     fn nothing_left() -> Self {
-        AfterRemoteWipe {
+        AfterAWipeFromTheTablet {
             app_told_it_was_wiped: true,
             foreground_holds_an_identity: false,
             reopened_install_holds_an_identity: false,
@@ -139,7 +143,7 @@ impl AfterRemoteWipe {
     }
 }
 
-fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterRemoteWipe {
+fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWipeFromTheTablet {
     let relays = Relays::start();
     let phone_install = Install::new();
     let mut phone = phone_install.open(&relays);
@@ -160,7 +164,7 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterRemo
     let app_told_it_was_wiped = phone.was_wiped_by_another_device();
     let foreground_holds_an_identity = phone.has_identity();
     drop(phone);
-    AfterRemoteWipe {
+    AfterAWipeFromTheTablet {
         app_told_it_was_wiped,
         foreground_holds_an_identity,
         reopened_install_holds_an_identity: phone_install.open(&relays).has_identity(),
@@ -169,16 +173,58 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterRemo
 
 // @internal
 #[test]
-fn a_remote_wipe_received_after_a_normal_unlock_leaves_nothing() {
+fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
     let after = wiped_from_the_tablet(APP_PIN, AuthMode::Normal);
 
-    assert_eq!(after, AfterRemoteWipe::nothing_left());
+    assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }
 
-// @scenario: duress_mode :: A remote wipe applies during duress
+/// What the tablet holds after Alice's phone, unlocked with `credential`,
+/// left Vauchi with the wipe choice and the tablet synced: whether it was
+/// told it was wiped, and whether it still holds the identity.
+fn tablet_after_the_phone_left(credential: &str, expected_mode: AuthMode) -> (bool, bool) {
+    let relays = Relays::start();
+    let phone_install = Install::new();
+    let mut phone = phone_install.open(&relays);
+    phone.create_identity("Alice").unwrap();
+    let tablet_install = Install::new();
+    let mut tablet = tablet_install.open(&relays);
+    link_tablet(&phone, &mut tablet);
+    phone.setup_app_password(APP_PIN).unwrap();
+    phone
+        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .unwrap();
+    assert_eq!(phone.authenticate(credential).unwrap(), expected_mode);
+
+    phone.schedule_identity_deletion(LEAVE_AND_WIPE).unwrap();
+    phone.tell_other_devices_to_wipe().unwrap();
+    sync(&mut tablet);
+
+    (tablet.was_wiped_by_another_device(), tablet.has_identity())
+}
+
+// @internal
 #[test]
-fn a_remote_wipe_received_under_duress_leaves_no_profile_and_tells_the_app() {
+fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
+    assert_eq!(
+        tablet_after_the_phone_left(APP_PIN, AuthMode::Normal),
+        (true, false)
+    );
+}
+
+// @internal
+#[test]
+fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
+    assert_eq!(
+        tablet_after_the_phone_left(DURESS_PIN, AuthMode::Duress),
+        (false, true)
+    );
+}
+
+// @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
+#[test]
+fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
     let after = wiped_from_the_tablet(DURESS_PIN, AuthMode::Duress);
 
-    assert_eq!(after, AfterRemoteWipe::nothing_left());
+    assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }

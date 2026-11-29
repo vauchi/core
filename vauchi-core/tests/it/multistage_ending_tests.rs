@@ -292,6 +292,95 @@ fn the_session_showing_both_stops_after_the_linger_and_not_before() {
 
 // @internal
 #[test]
+fn a_waiting_saved_peer_can_retry_reading_the_receipt_after_the_short_linger() {
+    let mut p = both_saved();
+    let waiting_done = next_ending_frame(&mut p.alice);
+    p.bob.process_scanned_qr(&waiting_done);
+    let receipt = parse_qr(&next_ending_frame(&mut p.bob)).unwrap();
+    assert!(matches!(receipt, StageQr::Both { .. }));
+
+    for _ in 0..40 {
+        p.clock.advance(TICK);
+        p.bob.process_scanned_qr(&waiting_done);
+        assert_eq!(
+            p.bob.get_display_qr().map(|q| parse_qr(&q.data).unwrap()),
+            Some(receipt.clone()),
+            "the peer is still advertising its save without having read ours"
+        );
+    }
+    assert!(!p.alice.peer_saved(), "all receipt frames were dropped");
+
+    let delivered = next_ending_frame(&mut p.bob);
+    p.alice.process_scanned_qr(&delivered);
+    assert!(p.alice.peer_saved());
+    assert_eq!(p.alice.get_display_qr().map(|q| q.data), None);
+
+    p.clock.advance(BOTH_LINGER);
+    assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+}
+
+// @internal
+#[test]
+fn invalid_or_foreign_done_does_not_extend_the_receipt_window() {
+    for foreign_session in [false, true] {
+        let mut p = both_saved();
+        let waiting_done = next_ending_frame(&mut p.alice);
+        p.bob.process_scanned_qr(&waiting_done);
+        next_ending_frame(&mut p.bob);
+        let StageQr::Done {
+            mut session_id,
+            reveal_key,
+            mut tag,
+        } = parse_qr(&waiting_done).unwrap()
+        else {
+            panic!("the waiting peer advertises its saved contact");
+        };
+        if foreign_session {
+            session_id[0] ^= 1;
+        } else {
+            tag[0] ^= 1;
+        }
+        let invalid = format_done_qr(&session_id, &reveal_key, &tag);
+        p.clock.advance(BOTH_LINGER - TICK);
+        p.bob.process_scanned_qr(&invalid);
+        p.clock.advance(TICK);
+
+        assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+    }
+}
+
+// @internal
+#[test]
+fn replayed_done_cannot_extend_receipts_past_the_finalized_ceiling() {
+    let mut p = both_saved();
+    let waiting_done = next_ending_frame(&mut p.alice);
+    p.bob.process_scanned_qr(&waiting_done);
+    next_ending_frame(&mut p.bob);
+    for _ in 0..610 {
+        p.clock.advance(TICK);
+        p.bob.process_scanned_qr(&waiting_done);
+    }
+
+    assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+}
+
+// @internal
+#[test]
+fn a_late_done_does_not_revive_an_expired_receipt_window() {
+    let mut p = both_saved();
+    let waiting_done = next_ending_frame(&mut p.alice);
+    p.bob.process_scanned_qr(&waiting_done);
+    next_ending_frame(&mut p.bob);
+    p.clock.advance(BOTH_LINGER);
+    assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+
+    p.bob.process_scanned_qr(&waiting_done);
+
+    assert_eq!(p.bob.get_display_qr().map(|q| q.data), None);
+}
+
+// @internal
+#[test]
 fn without_done_a_saved_session_keeps_showing_until_the_grace_ends() {
     let mut p = alice_saved_bob_not();
 

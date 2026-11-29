@@ -1182,7 +1182,7 @@ impl ExchangeSession {
         // the second wire leg (the peer decrypts with the same shared key). Built
         // here, before `shared_key` moves into the state below.
         let usb_card_command = if self.transport == ExchangeTransport::Usb {
-            Some(self.build_card_leg_command(&shared_key)?)
+            Some(self.encrypted_card_send(&shared_key)?)
         } else {
             None
         };
@@ -1437,9 +1437,11 @@ impl ExchangeSession {
         crate::crypto::SymmetricKey::from_bytes(*derived)
     }
 
-    /// Build the card-leg `DirectSend` command — our card serialized +
-    /// AEAD-encrypted under the USB card key. The shell sees only bytes.
-    fn build_card_leg_command(
+    /// The `DirectSend` that carries our card, serialized and AEAD-encrypted
+    /// under the USB card key. The shell sees only bytes, on the same
+    /// command as the key leg: the retired card command is never built
+    /// (ADR-066, vauchi/private#623).
+    fn encrypted_card_send(
         &self,
         shared_key: &crate::crypto::SymmetricKey,
     ) -> Result<Command, ExchangeError> {

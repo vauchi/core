@@ -223,6 +223,7 @@ mod duress_cover_device_sync_tests;
 mod duress_cover_tests;
 mod duress_decoy_backup_tests;
 mod duress_decoy_payload_tests;
+mod duress_emergency_wipe_tests;
 mod duress_leave_vauchi_wipe_tests;
 mod duress_lock_policy_tests;
 mod duress_lock_screen_tests;

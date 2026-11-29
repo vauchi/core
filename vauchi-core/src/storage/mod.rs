@@ -130,6 +130,8 @@ pub struct Storage {
     seal_refused: std::cell::Cell<bool>,
     #[cfg(feature = "notice-core")]
     notice_writer_held: std::cell::Cell<bool>,
+    /// Captured physical identity; SQLite's string path can lose Unix filename bytes.
+    notice_writer_path: Option<std::path::PathBuf>,
     /// The Background Receive Key, once the caller sets it: receive state
     /// is sealed under it so a locked phone can advance it (ADR-033
     /// amendment 2026-11-07).

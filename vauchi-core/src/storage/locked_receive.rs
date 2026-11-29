@@ -29,6 +29,8 @@ pub struct LockedReceiveStorage {
     clock: Arc<dyn Clock>,
     #[cfg(feature = "notice-core")]
     notice_writer_held: std::cell::Cell<bool>,
+    #[cfg(feature = "notice-core")]
+    notice_writer_path: std::path::PathBuf,
 }
 
 impl LockedReceiveStorage {
@@ -41,8 +43,9 @@ impl LockedReceiveStorage {
     /// [`StorageError::ReceiveKeyUnavailable`]; another key is
     /// [`StorageError::WrongKey`].
     pub fn open<P: AsRef<Path>>(path: P, receive_key: SymmetricKey) -> Result<Self, StorageError> {
+        let path = Storage::absolute_database_path(path.as_ref())?;
         let conn = match Connection::open_with_flags(
-            path.as_ref(),
+            &path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         ) {
             Ok(conn) => conn,
@@ -69,6 +72,8 @@ impl LockedReceiveStorage {
             clock: crate::clock::SystemClock::shared(),
             #[cfg(feature = "notice-core")]
             notice_writer_held: std::cell::Cell::new(false),
+            #[cfg(feature = "notice-core")]
+            notice_writer_path: Storage::canonical_database_path(&path)?,
         })
     }
 
@@ -79,7 +84,7 @@ impl LockedReceiveStorage {
     ) -> Result<Option<super::notice_writer::NoticeWriter<'_>>, StorageError> {
         super::notice_writer::NoticeWriter::acquire(
             &self.notice_writer_held,
-            self.conn.path().map(Path::new),
+            Some(&self.notice_writer_path),
         )
     }
 

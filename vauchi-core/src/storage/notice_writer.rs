@@ -51,13 +51,12 @@ impl Storage {
     /// receipt commits. Busy callers defer; dropping or exiting releases it.
     pub(crate) fn try_notice_writer(&self) -> Result<Option<NoticeWriter<'_>>, StorageError> {
         self.ensure_seal_usable()?;
-        let path = self.db_path.as_deref().or_else(|| {
-            self.seal_target
-                .as_ref()
-                .and_then(|file| file.path())
-                .map(Path::new)
-        });
-        NoticeWriter::acquire(&self.notice_writer_held, path)
+        if self.notice_writer_path.is_none()
+            && (self.db_path.is_some() || self.seal_target.is_some())
+        {
+            return Err(unavailable());
+        }
+        NoticeWriter::acquire(&self.notice_writer_held, self.notice_writer_path.as_deref())
     }
 }
 

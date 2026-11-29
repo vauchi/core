@@ -44,6 +44,7 @@ impl Storage {
         let mut staged = Self::empty_mask_profile(current.encryption_key.clone(), None)?;
         staged.clock = current.clock.clone();
         staged.receive_key = current.receive_key.clone();
+        staged.notice_writer_path = current.notice_writer_path.clone();
         staged.load_body(&body, &current.encryption_key)?;
         self.begin_transaction()?;
         // The embedded database commits independently of the real file.

@@ -18,9 +18,10 @@ impl Storage {
         path: P,
         encryption_key: SymmetricKey,
     ) -> Result<Self, StorageError> {
-        let path_buf = path.as_ref().to_path_buf();
+        let path_buf = Self::absolute_database_path(path.as_ref())?;
         let _is_new = !path_buf.exists();
         let conn = Connection::open(&path_buf)?;
+        let path_buf = Self::canonical_database_path(&path_buf)?;
 
         // Restrict database file permissions to owner-only (0600).
         // SQLite creates files with default umask (typically 0644), which
@@ -47,8 +48,8 @@ impl Storage {
         key_check::verify(&conn, &encryption_key)?;
         let mask =
             Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
-        let mut storage = Self::from_connection(conn, encryption_key, Some(path_buf));
-        storage.mask = Some(Box::new(mask));
+        let storage =
+            Self::from_connection(conn, encryption_key, Some(path_buf), Some(Box::new(mask)));
         storage.run_migrations()?;
         // T2-12: Clean up old terminal delivery records on startup —
         // best-effort: maintenance failure leaves stale rows that will
@@ -69,8 +70,7 @@ impl Storage {
         Self::configure_pragmas(&conn)?;
         let mask =
             Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
-        let mut storage = Self::from_connection(conn, encryption_key, None);
-        storage.mask = Some(Box::new(mask));
+        let storage = Self::from_connection(conn, encryption_key, None, Some(Box::new(mask)));
         storage.run_migrations()?;
         Ok(storage)
     }
@@ -79,12 +79,18 @@ impl Storage {
         conn: Connection,
         encryption_key: SymmetricKey,
         db_path: Option<std::path::PathBuf>,
+        mask: Option<Box<Storage>>,
     ) -> Self {
+        let mask = mask.map(|mut mask| {
+            mask.notice_writer_path = db_path.clone();
+            mask
+        });
         Self {
             conn,
             encryption_key,
+            notice_writer_path: db_path.clone(),
             db_path,
-            mask: None,
+            mask,
             seal_target: None,
             seal_refused: std::cell::Cell::new(false),
             #[cfg(feature = "notice-core")]
@@ -95,6 +101,16 @@ impl Storage {
             #[cfg(any(test, feature = "testing"))]
             commit_fault: std::cell::Cell::new(false),
         }
+    }
+
+    pub(super) fn absolute_database_path(path: &Path) -> Result<std::path::PathBuf, StorageError> {
+        std::path::absolute(path)
+            .map_err(|_| StorageError::InvalidData("storage path unavailable".into()))
+    }
+
+    pub(super) fn canonical_database_path(path: &Path) -> Result<std::path::PathBuf, StorageError> {
+        path.canonicalize()
+            .map_err(|_| StorageError::InvalidData("storage path unavailable".into()))
     }
 
     /// Configures SQLite PRAGMAs for performance and security.

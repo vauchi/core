@@ -113,6 +113,7 @@ impl Storage {
             .replace(Box::new(stand_in))
             .expect("checked above");
         mask.seal_target = seal_target;
+        mask.notice_writer_path = self.notice_writer_path.clone();
         self.mask_lent = true;
         Ok(*mask)
     }
@@ -134,6 +135,7 @@ impl Storage {
             SealedSlot::of(&self.conn).remember(observed.as_deref())?;
         }
         mask.seal_target = None;
+        mask.notice_writer_path = self.notice_writer_path.clone();
         self.mask = Some(Box::new(mask));
         self.mask_lent = false;
         self.seal_mask()
@@ -147,7 +149,7 @@ impl Storage {
     ) -> Result<Storage, StorageError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_pragmas(&conn)?;
-        let mut storage = Self::from_connection(conn, mask_key, None);
+        let mut storage = Self::from_connection(conn, mask_key, None, None);
         storage.seal_target = seal_target;
         super::migration::MigrationRunner::run(
             &storage.conn,
@@ -164,10 +166,12 @@ impl Storage {
     /// `mask_key`. It holds the file only through the sealed row and never
     /// the storage key; a key that does not open the seal is refused.
     pub fn open_mask_profile(path: &Path, mask_key: SymmetricKey) -> Result<Storage, StorageError> {
-        let file = Connection::open(path)?;
+        let path = Self::absolute_database_path(path)?;
+        let file = Connection::open(&path)?;
         Self::configure_pragmas(&file)?;
         let sealed = SealedSlot::of(&file).read_observed()?;
-        let mask = Self::empty_mask_profile(mask_key, Some(file))?;
+        let mut mask = Self::empty_mask_profile(mask_key, Some(file))?;
+        mask.notice_writer_path = Some(Self::canonical_database_path(&path)?);
         if let Some(sealed) = sealed {
             let body = open_seal(&mask.encryption_key, &sealed)?;
             if mask.load_body(&body, mask.mask_key())? {

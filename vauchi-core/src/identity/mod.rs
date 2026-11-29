@@ -430,6 +430,9 @@ impl Identity {
         let device_index = reader.u32_le().ok_or_else(failed)?;
         let device_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
+        if !reader.is_at_end() {
+            return Err(failed());
+        }
 
         Ok(Self::from_seed_with_device(
             master_seed,

@@ -518,7 +518,7 @@ impl BleHandshakeSession {
             ));
         }
 
-        if their_offer.len() < KEY_OFFER_SIZE {
+        if their_offer.len() != KEY_OFFER_SIZE {
             return Err(ExchangeError::InvalidBleFormat);
         }
 

@@ -580,6 +580,12 @@ impl CekWrappedPayload {
                 DeltaError::CekDecodeError("invalid ciphertext length field".into())
             })?) as usize;
 
+        if after_header.len() > ct_len {
+            return Err(DeltaError::CekDecodeError(format!(
+                "{} bytes after the ciphertext",
+                after_header.len().saturating_sub(ct_len)
+            )));
+        }
         let cek_ciphertext = after_header
             .get(..ct_len)
             .ok_or_else(|| {

@@ -145,10 +145,11 @@ impl DeviceLinkQR {
             .decode(data)
             .map_err(|_| ExchangeError::InvalidQRFormat)?;
 
-        // Minimum length: MAGIC(4) + version(1) + identity_key(32) + link_key(32) + timestamp(8) + sig(64) = 141
-        let (header, _) = bytes
-            .split_first_chunk::<141>()
-            .ok_or(ExchangeError::InvalidQRFormat)?;
+        // MAGIC(4) + version(1) + identity_key(32) + link_key(32) + timestamp(8) + sig(64) = 141
+        let header: &[u8; 141] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| ExchangeError::InvalidQRFormat)?;
 
         if &header[0..4] != DEVICE_LINK_MAGIC {
             return Err(ExchangeError::InvalidQRFormat);

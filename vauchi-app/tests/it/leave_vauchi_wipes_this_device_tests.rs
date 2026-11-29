@@ -60,6 +60,20 @@ struct AfterLeaving {
 
 fn left_vauchi(credential: &str, expected_mode: AuthMode) -> AfterLeaving {
     let (relay_url, received) = recording_relay();
+    let after = left_vauchi_with_the_relay_at(relay_url, credential, expected_mode);
+    AfterLeaving {
+        relay_heard_from_the_phone: received.try_iter().count() > 0,
+        ..after
+    }
+}
+
+/// Leave Vauchi run to its end against the relay at `relay_url`; whether
+/// that relay heard anything is for the caller to read.
+fn left_vauchi_with_the_relay_at(
+    relay_url: String,
+    credential: &str,
+    expected_mode: AuthMode,
+) -> AfterLeaving {
     let install = Install::new(relay_url);
     let mut vauchi = install.open();
     vauchi.create_identity("Alice").unwrap();
@@ -89,7 +103,6 @@ fn left_vauchi(credential: &str, expected_mode: AuthMode) -> AfterLeaving {
         ActionResult::WipeComplete
     );
     drop(engine);
-    let relay_heard_from_the_phone = received.try_iter().count() > 0;
     // Read before the reopen, which creates the directory again.
     let profile_directory_on_disk = install.dir.path().exists();
 
@@ -97,7 +110,7 @@ fn left_vauchi(credential: &str, expected_mode: AuthMode) -> AfterLeaving {
         wipe_complete,
         profile_directory_on_disk,
         reopened_install_holds_an_identity: install.open().has_identity(),
-        relay_heard_from_the_phone,
+        relay_heard_from_the_phone: false,
     }
 }
 
@@ -120,6 +133,24 @@ fn leaving_vauchi_tells_the_relay_then_wipes_this_device() {
 fn leaving_vauchi_under_duress_wipes_every_profile_and_sends_nothing() {
     assert_eq!(
         left_vauchi(DURESS_PIN, AuthMode::Duress),
+        AfterLeaving {
+            wipe_complete: true,
+            profile_directory_on_disk: false,
+            reopened_install_holds_an_identity: false,
+            relay_heard_from_the_phone: false,
+        }
+    );
+}
+
+/// Telling the others is best-effort; the wipe always runs (owner,
+/// 2026-11-29, vauchi/private#1420).
+// @internal
+#[test]
+fn leaving_vauchi_wipes_this_device_when_nothing_it_sends_arrives() {
+    let nothing_listens_here = "http://127.0.0.1:9".to_string();
+
+    assert_eq!(
+        left_vauchi_with_the_relay_at(nothing_listens_here, APP_PIN, AuthMode::Normal),
         AfterLeaving {
             wipe_complete: true,
             profile_directory_on_disk: false,

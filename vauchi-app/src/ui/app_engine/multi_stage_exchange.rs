@@ -460,7 +460,14 @@ impl AppEngine {
             .ok()
             .flatten()
             .unwrap_or_else(|| ContactCard::new(identity.display_name()));
-        Some(MultiStageSession::for_identity(identity, &card, None))
+        #[cfg(feature = "notice-core")]
+        {
+            self.vauchi.cohort_exchange_session(&card).ok()
+        }
+        #[cfg(not(feature = "notice-core"))]
+        {
+            Some(MultiStageSession::for_identity(identity, &card, None))
+        }
     }
 
     /// Persist the just-finalized peer as an exchanged contact + ratchet.
@@ -583,6 +590,31 @@ impl AppEngine {
             .multi_stage_session
             .as_ref()
             .is_some_and(|h| h.machine.peer_saved());
+        #[cfg(feature = "notice-core")]
+        let persisted = {
+            let registry = self
+                .multi_stage_session
+                .as_ref()?
+                .machine
+                .received_peer()?
+                .registry
+                .as_ref()?;
+            let (ratchet, is_initiator) = ratchet?;
+            self.vauchi
+                .save_exchanged_cohort_contact(
+                    contact,
+                    &ratchet,
+                    is_initiator,
+                    registry,
+                    peer_saved,
+                )
+                .map(|awaiting| {
+                    if awaiting && let Some(holder) = self.multi_stage_session.as_mut() {
+                        holder.rekey_awaiting_peer = Some(contact.clone());
+                    }
+                })
+        };
+        #[cfg(not(feature = "notice-core"))]
         let persisted = match ratchet {
             Some((ratchet, is_initiator)) if peer_saved => {
                 self.vauchi
@@ -600,8 +632,8 @@ impl AppEngine {
             // channel can't be (re)keyed without the session.
             None => self.vauchi.save_exchanged_card(contact),
         };
-        if let Err(e) = persisted {
-            tracing::warn!("multi-stage: failed to persist exchanged contact: {e}");
+        if persisted.is_err() {
+            tracing::warn!("multi-stage: failed to persist exchanged contact");
             return None;
         }
         // Dev instrumentation (no PII): the persist landed. Pairs with the
@@ -632,10 +664,8 @@ impl AppEngine {
         });
         let adopted = match ratchet {
             Some((ratchet, is_initiator)) => self
-                .vauchi
-                .save_exchanged_contact(&contact, &ratchet, is_initiator)
-                .map_err(|e| tracing::warn!("multi-stage: restored contact's rekey failed: {e}"))
-                .is_ok(),
+                .save_exchange_material(&contact, Some((ratchet, is_initiator)))
+                .is_some(),
             None => {
                 tracing::warn!("multi-stage: no ratchet for the restored contact's rekey");
                 false

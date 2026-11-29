@@ -27,13 +27,35 @@ impl ProfileEngine {
     /// Every mutation method (card updates, contact changes, notes,
     /// visibility) calls this, so all frontends get sync recording for free.
     pub(crate) fn record_sync_item(&self, item: crate::sync::SyncItem) {
+        let deferred = self.stage_sync_item(item);
+        self.finish_staged_sync_item(deferred);
+    }
+
+    // SQLite rollback cannot undo the mask's session-only cover queue.
+    pub(super) fn stage_sync_item(
+        &self,
+        item: crate::sync::SyncItem,
+    ) -> Option<crate::sync::SyncItem> {
         if !self.in_duress_mode() {
-            return self.journal_sync_item(item);
+            self.journal_sync_item(item);
+            return None;
         }
         match crate::sync::SyncItem::cover_of(&item, |bytes| self.rng.fill_bytes(bytes)) {
-            Ok(cover) if self.is_mask() => self.concealed_duress().owed_journal_cover.push(cover),
-            Ok(cover) => self.journal_sync_item(cover),
-            Err(error) => tracing::warn!(%error, "[DeviceSync] sizing a cover item failed"),
+            Ok(cover) if self.is_mask() => Some(cover),
+            Ok(cover) => {
+                self.journal_sync_item(cover);
+                None
+            }
+            Err(error) => {
+                tracing::warn!(%error, "[DeviceSync] sizing a cover item failed");
+                None
+            }
+        }
+    }
+
+    pub(super) fn finish_staged_sync_item(&self, deferred: Option<crate::sync::SyncItem>) {
+        if let Some(cover) = deferred {
+            self.concealed_duress().owed_journal_cover.push(cover);
         }
     }
 

@@ -11,8 +11,8 @@ use crate::exchange::{ExchangeEvent, ExchangeSession, ManualConfirmationVerifier
 
 use super::super::contact_manager::ContactManager;
 use super::super::error::{VauchiError, VauchiResult};
-use super::super::events::VauchiEvent;
 use super::ProfileEngine;
+use super::contacts::ContactUpsert;
 
 /// Exchange QR data with expiration info.
 #[derive(Debug, Clone)]
@@ -44,6 +44,64 @@ impl ExchangeQrData {
 }
 
 impl ProfileEngine {
+    pub(super) fn save_exchange_registry(
+        &self,
+        contact: &Contact,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<()> {
+        if let Some(registry) = registry {
+            let identity = contact.public_key().ok_or_else(|| {
+                VauchiError::InvalidState("an exchange bootstrap requires a peer identity".into())
+            })?;
+            let store = self.storage.device();
+            if let Some(held) = store.load_contact_device_registry(contact.id())?
+                && held.version() == registry.version()
+            {
+                if held.active_devices() != registry.active_devices() {
+                    return Err(VauchiError::InvalidState(
+                        "exchange registry changed without a newer version".into(),
+                    ));
+                }
+                let pins = store
+                    .load_contact_device_pins(contact.id())?
+                    .ok_or_else(|| {
+                        VauchiError::InvalidState(
+                            "held cohort registry has no pinned device keys".into(),
+                        )
+                    })?;
+                if registry.active_devices().iter().any(|device| {
+                    device.signing_public_key.is_none()
+                        || pins.pinned(&device.device_id) != device.signing_public_key
+                }) {
+                    return Err(VauchiError::InvalidState(
+                        "held cohort registry is not fully pinned".into(),
+                    ));
+                }
+                let owner = crate::crypto::PublicKey::from_bytes(*identity);
+                registry
+                    .verify_against_pinned(&owner, &pins)
+                    .and_then(|()| {
+                        registry.verify_with_freshness(
+                            &owner,
+                            held.version().saturating_sub(1),
+                            self.clock.unix_seconds(),
+                            u64::MAX,
+                        )
+                    })
+                    .map_err(|_| {
+                        VauchiError::InvalidState("invalid repeated exchange registry".into())
+                    })?;
+                return Ok(());
+            }
+            self.storage.device().save_contact_device_registry(
+                contact.id(),
+                registry,
+                identity,
+                u64::MAX,
+            )?;
+        }
+        Ok(())
+    }
     /// Generates exchange QR data for contact exchange.
     ///
     /// Uses ExchangeSession state machine with ManualConfirmationVerifier.
@@ -104,7 +162,7 @@ impl ProfileEngine {
             None => contact.clone(),
         };
         if let Some(event) = self.persist_exchanged_card(&contact)? {
-            self.events.dispatch(event);
+            self.finish_contact_upsert(event);
         }
         Ok(())
     }
@@ -126,7 +184,10 @@ impl ProfileEngine {
         self.save_exchanged_card(&stored)
     }
 
-    fn persist_exchanged_card(&self, contact: &Contact) -> VauchiResult<Option<VauchiEvent>> {
+    pub(super) fn persist_exchanged_card(
+        &self,
+        contact: &Contact,
+    ) -> VauchiResult<Option<ContactUpsert>> {
         let blocked = self
             .storage
             .contacts()
@@ -159,6 +220,16 @@ impl ProfileEngine {
         ratchet: &DoubleRatchetState,
         is_initiator: bool,
     ) -> VauchiResult<()> {
+        self.save_exchanged_contact_bootstrapped(contact, ratchet, is_initiator, None)
+    }
+
+    pub(super) fn save_exchanged_contact_bootstrapped(
+        &self,
+        contact: &Contact,
+        ratchet: &DoubleRatchetState,
+        is_initiator: bool,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<()> {
         let mut first_contact_name = None;
         let mut contact_event = None;
         self.storage.with_transaction(|| -> VauchiResult<()> {
@@ -171,6 +242,7 @@ impl ProfileEngine {
                 // (vauchi/private#796, D20).
                 if !self.restored_waiting_for_rekey(contact.id())? {
                     contact_event = self.persist_exchanged_card(&stored)?;
+                    self.save_exchange_registry(contact, registry)?;
                     return Ok(());
                 }
                 self.adopt_exchange_key(&mut stored, contact)?;
@@ -180,6 +252,7 @@ impl ProfileEngine {
                 contact_event = self.persist_exchanged_card(contact)?;
                 first_contact_name = Some(contact.card().display_name().to_owned());
             }
+            self.save_exchange_registry(contact, registry)?;
             self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
             // Bootstrap card-update sync to the freshly-exchanged contact. The
             // initiator's first send establishes the responder's Double-Ratchet
@@ -201,7 +274,7 @@ impl ProfileEngine {
             Ok(())
         })?;
         if let Some(event) = contact_event {
-            self.events.dispatch(event);
+            self.finish_contact_upsert(event);
         }
         if let Some(name) = first_contact_name {
             ContactManager::new(&self.storage, self.events.clone())
@@ -264,6 +337,16 @@ impl ProfileEngine {
         ratchet: &DoubleRatchetState,
         is_initiator: bool,
     ) -> VauchiResult<()> {
+        self.reconnect_exchanged_contact_bootstrapped(contact, ratchet, is_initiator, None)
+    }
+
+    pub(super) fn reconnect_exchanged_contact_bootstrapped(
+        &self,
+        contact: &Contact,
+        ratchet: &DoubleRatchetState,
+        is_initiator: bool,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<()> {
         let mut contact_event = None;
         self.storage.with_transaction(|| -> VauchiResult<()> {
             let mut stored = self
@@ -274,6 +357,7 @@ impl ProfileEngine {
             stored.update_card(contact.card().clone(), self.clock.unix_seconds());
             self.adopt_exchange_key(&mut stored, contact)?;
             contact_event = self.persist_exchanged_card(&stored)?;
+            self.save_exchange_registry(contact, registry)?;
             self.drop_single_device_sessions(contact.id())?;
             self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
             self.mark_own_card_repropagate()?;
@@ -281,7 +365,7 @@ impl ProfileEngine {
             Ok(())
         })?;
         if let Some(event) = contact_event {
-            self.events.dispatch(event);
+            self.finish_contact_upsert(event);
         }
         Ok(())
     }
@@ -305,7 +389,7 @@ impl ProfileEngine {
             .map_err(|e| VauchiError::InvalidState(e.to_string()))
     }
 
-    fn restored_waiting_for_rekey(&self, contact_id: &str) -> VauchiResult<bool> {
+    pub(super) fn restored_waiting_for_rekey(&self, contact_id: &str) -> VauchiResult<bool> {
         let recovery = self.storage.recovery();
         Ok(recovery.rekey_pending()?.iter().any(|id| id == contact_id)
             && !recovery.rekey_met_again(contact_id)?)

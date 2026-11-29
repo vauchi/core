@@ -13,6 +13,11 @@ use super::super::error::{VauchiError, VauchiResult};
 use super::super::events::{EventOrigin, VauchiEvent};
 use super::ProfileEngine;
 
+pub(super) struct ContactUpsert {
+    event: VauchiEvent,
+    deferred_cover: Option<crate::sync::SyncItem>,
+}
+
 impl ProfileEngine {
     // === Contact Operations ===
 
@@ -240,8 +245,8 @@ impl ProfileEngine {
     /// acquired via exchange still reaches the user's other linked devices
     /// (2026-06-27-repeat-exchange-sync-propagation, journal gap).
     pub fn update_contact(&self, contact: &Contact) -> VauchiResult<()> {
-        if let Some(event) = self.persist_contact_upsert(contact)? {
-            self.events.dispatch(event);
+        if let Some(upsert) = self.persist_contact_upsert(contact)? {
+            self.finish_contact_upsert(upsert);
         }
         Ok(())
     }
@@ -249,32 +254,37 @@ impl ProfileEngine {
     pub(super) fn persist_contact_upsert(
         &self,
         contact: &Contact,
-    ) -> VauchiResult<Option<VauchiEvent>> {
+    ) -> VauchiResult<Option<ContactUpsert>> {
         let manager = ContactManager::new(&self.storage, self.events.clone());
         match manager.persist_contact_update(contact) {
-            Ok(changed_fields) => {
-                Ok(
-                    (!changed_fields.is_empty()).then(|| VauchiEvent::ContactUpdated {
-                        contact_id: contact.id().to_owned(),
-                        changed_fields,
-                    }),
-                )
-            }
+            Ok(changed_fields) => Ok((!changed_fields.is_empty()).then(|| ContactUpsert {
+                event: VauchiEvent::ContactUpdated {
+                    contact_id: contact.id().to_owned(),
+                    changed_fields,
+                },
+                deferred_cover: None,
+            })),
             Err(VauchiError::ContactNotFound(_)) => {
-                if let Some(sync_data) = crate::sync::ContactSyncData::from_contact(contact) {
-                    self.record_sync_item(crate::sync::SyncItem::ContactAdded {
-                        contact_data: sync_data,
-                        timestamp: self.now_timestamp(),
+                let deferred_cover =
+                    crate::sync::ContactSyncData::from_contact(contact).and_then(|sync_data| {
+                        self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
+                            contact_data: sync_data,
+                            timestamp: self.now_timestamp(),
+                        })
                     });
-                }
                 self.storage.contacts().save_contact(contact)?;
-                Ok(Some(VauchiEvent::contact_added(
-                    contact.id().to_string(),
-                    EventOrigin::Local,
-                )))
+                Ok(Some(ContactUpsert {
+                    event: VauchiEvent::contact_added(contact.id().to_string(), EventOrigin::Local),
+                    deferred_cover,
+                }))
             }
             Err(e) => Err(e),
         }
+    }
+
+    pub(super) fn finish_contact_upsert(&self, upsert: ContactUpsert) {
+        self.finish_staged_sync_item(upsert.deferred_cover);
+        self.events.dispatch(upsert.event);
     }
 
     /// Returns the contact limit.

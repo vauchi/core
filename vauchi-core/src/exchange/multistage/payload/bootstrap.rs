@@ -49,11 +49,15 @@ pub(super) fn open(
     registry
         .verify_device_signed(&PublicKey::from_bytes(*identity))
         .map_err(|_| PayloadError::Registry)?;
+    let signer = registry.signer_device_id().ok_or(PayloadError::Registry)?;
     let mut ids = HashSet::new();
     if registry.active_devices().iter().any(|device| {
+        let signer_has_no_cohort = device.device_id == signer && device.notice_cohort.is_none();
+        let unversioned_announcement =
+            device.notice_cohort.is_some() && device.notice_capability_version == 0;
         !ids.insert(device.device_id)
-            || device.notice_cohort.is_none()
-            || device.notice_capability_version == 0
+            || signer_has_no_cohort
+            || unversioned_announcement
             || device
                 .signing_public_key
                 .is_none_or(|key| !crate::crypto::signing::is_usable_public_key(&key))

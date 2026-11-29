@@ -693,7 +693,7 @@ impl PinnedDeviceKeys {
 }
 
 /// A device entry in the broadcast (minimal info for contacts).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BroadcastDevice {
     /// Device ID.
     pub device_id: [u8; 32],

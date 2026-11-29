@@ -165,11 +165,31 @@ impl AppEngine {
         else {
             return self.fail_the_save();
         };
-        if let Err(e) = self
+        #[cfg(not(feature = "notice-core"))]
+        let persisted = self
             .vauchi
-            .reconnect_exchanged_contact(&contact, &ratchet, is_initiator)
-        {
-            tracing::warn!("multi-stage: failed to reconnect the contact: {e}");
+            .reconnect_exchanged_contact(&contact, &ratchet, is_initiator);
+        #[cfg(feature = "notice-core")]
+        let persisted = self
+            .multi_stage_session
+            .as_ref()
+            .and_then(|holder| holder.machine.received_peer())
+            .and_then(|peer| peer.registry.as_ref())
+            .ok_or_else(|| {
+                vauchi_core::api::VauchiError::InvalidState(
+                    "exchange has no cohort bootstrap".into(),
+                )
+            })
+            .and_then(|registry| {
+                self.vauchi.reconnect_exchanged_cohort_contact(
+                    &contact,
+                    &ratchet,
+                    is_initiator,
+                    registry,
+                )
+            });
+        if persisted.is_err() {
+            tracing::warn!("multi-stage: failed to reconnect the contact");
             return self.fail_the_save();
         }
         self.stop_waiting();
@@ -186,8 +206,8 @@ impl AppEngine {
         let Some(ExchangeMaterial { contact, .. }) = self.finalized_exchange_material() else {
             return self.fail_the_save();
         };
-        if let Err(e) = self.vauchi.refresh_exchanged_card(&contact) {
-            tracing::warn!("multi-stage: failed to refresh the kept contact's card: {e}");
+        if self.vauchi.refresh_exchanged_card(&contact).is_err() {
+            tracing::warn!("multi-stage: failed to refresh the kept contact's card");
             return self.fail_the_save();
         }
         self.end_repeat_with_nothing_new(ending)

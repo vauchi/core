@@ -8,6 +8,8 @@
 
 mod block;
 mod builder;
+#[cfg(feature = "notice-core")]
+mod cohort_exchange;
 mod contact_annotations;
 mod contacts;
 mod deletion_sync;

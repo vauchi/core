@@ -271,6 +271,7 @@ pub struct MultiStageSession {
     /// Our identity key when the payload is signed (`for_identity`): the
     /// peer's payload must then verify, and must not carry it.
     own_identity: Option<[u8; 32]>,
+    require_registry: bool,
     /// The peer's payload once opened and verified.
     peer_payload: Option<PeerPayload>,
     /// What the app said this phone holds for the verified peer: the
@@ -480,6 +481,23 @@ impl MultiStageSession {
         session
     }
 
+    pub fn for_identity_with_registry(
+        identity: &Identity,
+        card: &ContactCard,
+        relay_url: Option<String>,
+        registry: &crate::identity::RegistryBroadcast,
+        device_key: &crate::crypto::SigningKeyPair,
+    ) -> Self {
+        let mut session = Self::build(relay_url, |session_id, ephemeral, relay| {
+            payload::build_with_registry(
+                identity, session_id, ephemeral, relay, card, registry, device_key,
+            )
+        });
+        session.own_identity = Some(*identity.signing_public_key());
+        session.require_registry = true;
+        session
+    }
+
     /// A session committing to opaque bytes, whose peer's payload is not
     /// checked. Tests only: production sessions are built with
     /// [`Self::for_identity`].
@@ -684,6 +702,7 @@ impl MultiStageSession {
         MultiStageSession {
             local_card,
             own_identity: None,
+            require_registry: false,
             peer_payload: None,
             own_holding: None,
             ending: None,
@@ -1867,8 +1886,10 @@ impl MultiStageSession {
                         self.peer_relay_url.as_deref(),
                         &own,
                     ) {
-                        Ok(peer) => self.peer_payload = Some(peer),
-                        Err(_) => {
+                        Ok(peer) if !self.require_registry || peer.registry.is_some() => {
+                            self.peer_payload = Some(peer)
+                        }
+                        Ok(_) | Err(_) => {
                             // No confirm leaves this phone for a payload it
                             // could not verify (vauchi/private#1217).
                             self.fail_and_tell_peer("peer payload did not verify");

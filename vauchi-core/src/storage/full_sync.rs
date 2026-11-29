@@ -53,6 +53,7 @@ impl super::Storage {
     where
         E: From<StorageError>,
     {
+        self.ensure_seal_usable().map_err(E::from)?;
         if !self.conn.is_autocommit()
             || self
                 .seal_target

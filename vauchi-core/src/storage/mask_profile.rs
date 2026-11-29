@@ -62,7 +62,15 @@ impl Storage {
             ));
         }
         match &self.mask {
-            Some(mask) => SealedSlot::of(&self.conn).write_observed(&mask.sealed_mask()?),
+            Some(mask) => {
+                let result = mask
+                    .sealed_mask()
+                    .and_then(|sealed| SealedSlot::of(&self.conn).write_observed(&sealed));
+                if result.is_err() {
+                    mask.seal_refused.set(true);
+                }
+                result
+            }
             None => self.reseal(),
         }
     }
@@ -88,6 +96,7 @@ impl Storage {
                 "no embedded mask profile to lend".into(),
             ));
         }
+        self.mask_profile().ensure_seal_usable()?;
         let seal_target = match &self.db_path {
             Some(path) => {
                 let file = Connection::open(path)?;
@@ -143,6 +152,7 @@ impl Storage {
             mask: None,
             encryption_key: mask_key,
             seal_target,
+            seal_refused: std::cell::Cell::new(false),
             mask_lent: false,
             receive_key: None,
             db_path: None,
@@ -205,6 +215,7 @@ impl Storage {
 
     /// The mask profile's rows, as a seal's body.
     pub(super) fn sealed_body(&self) -> Result<Vec<u8>, StorageError> {
+        self.ensure_seal_usable()?;
         let mut stmt = self.conn.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table'
              AND name NOT LIKE 'sqlite_%' ORDER BY name",

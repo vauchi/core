@@ -75,7 +75,6 @@ fn per_contact_key(root: &SymmetricKey, label: &[u8], contact_id: &str) -> Symme
 
 /// Scoped persistence view for the notice core's state.
 pub struct NoticeStore<'a> {
-    #[cfg(feature = "notice-core")]
     storage: &'a Storage,
     conn: &'a Connection,
     key: Option<&'a SymmetricKey>,
@@ -87,7 +86,6 @@ impl Storage {
     /// Scoped persistence view for the notice core's state.
     pub fn notices(&self) -> crate::storage::Sealed<'_, NoticeStore<'_>> {
         self.sealed(NoticeStore {
-            #[cfg(feature = "notice-core")]
             storage: self,
             conn: &self.conn,
             key: Some(&self.encryption_key),
@@ -129,6 +127,7 @@ impl NoticeStore<'_> {
         seen: i64,
         previous: &[u8],
     ) -> Result<(), StorageError> {
+        self.storage.ensure_seal_usable()?;
         let (key, sealed_with_receive_key) = self.sealing_key(contact_id)?;
         let state_encrypted = crate::crypto::encrypt(&key, state)
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
@@ -204,6 +203,7 @@ impl NoticeStore<'_> {
         kind: NoticeStateKind,
         peer_device_id: &[u8; 32],
     ) -> Result<Option<NoticeRow>, StorageError> {
+        self.storage.ensure_seal_usable()?;
         self.conn
             .query_row(
                 "SELECT state_encrypted, sealed_with_receive_key, row_version

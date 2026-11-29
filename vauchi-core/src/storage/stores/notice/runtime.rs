@@ -24,6 +24,7 @@ impl NoticeStore<'_> {
         &self,
         own_device_id: &[u8; 32],
     ) -> Result<NoticeRuntimeSnapshot, StorageError> {
+        self.storage.ensure_seal_usable()?;
         let row: Option<RuntimeRow> = self
             .conn
             .query_row(

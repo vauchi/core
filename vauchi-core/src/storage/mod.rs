@@ -124,6 +124,8 @@ pub struct Storage {
     /// The file holding this database sealed in one row, for a database that
     /// lives only in memory and in that seal (the mask profile, ADR-080).
     seal_target: Option<Connection>,
+    /// A failed physical seal must not later publish committed memory (#1375).
+    seal_refused: std::cell::Cell<bool>,
     /// The Background Receive Key, once the caller sets it: receive state
     /// is sealed under it so a locked phone can advance it (ADR-033
     /// amendment 2026-11-07).

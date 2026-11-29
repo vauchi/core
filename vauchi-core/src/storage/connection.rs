@@ -53,6 +53,7 @@ impl Storage {
             )?)),
             encryption_key,
             seal_target: None,
+            seal_refused: std::cell::Cell::new(false),
             mask_lent: false,
             receive_key: None,
             db_path: Some(path_buf),
@@ -86,6 +87,7 @@ impl Storage {
             )?)),
             encryption_key,
             seal_target: None,
+            seal_refused: std::cell::Cell::new(false),
             mask_lent: false,
             receive_key: None,
             db_path: None,
@@ -188,6 +190,7 @@ impl Storage {
     /// Use `BEGIN IMMEDIATE` to acquire a write lock immediately,
     /// preventing deadlocks when multiple writes are planned.
     pub fn begin_transaction(&self) -> Result<(), StorageError> {
+        self.ensure_seal_usable()?;
         self.conn
             .execute_batch("BEGIN IMMEDIATE TRANSACTION")
             .map_err(StorageError::from)
@@ -195,6 +198,7 @@ impl Storage {
 
     /// Commits the current transaction.
     pub fn commit(&self) -> Result<(), StorageError> {
+        self.ensure_seal_usable()?;
         // Test-only fault injection: return an error WITHOUT committing and
         // WITHOUT rolling back, so the transaction stays open exactly as a real
         // failed COMMIT leaves it — the caller must roll back or the next
@@ -210,10 +214,26 @@ impl Storage {
     /// Writes this database into its seal target's row; nothing for a
     /// database that is its own file.
     pub(super) fn reseal(&self) -> Result<(), StorageError> {
+        self.ensure_seal_usable()?;
         let Some(file) = &self.seal_target else {
             return Ok(());
         };
-        super::mask::SealedSlot::of(file).write_observed(&self.sealed_mask()?)
+        let result = self
+            .sealed_mask()
+            .and_then(|sealed| super::mask::SealedSlot::of(file).write_observed(&sealed));
+        if result.is_err() {
+            self.seal_refused.set(true);
+        }
+        result
+    }
+
+    pub(super) fn ensure_seal_usable(&self) -> Result<(), StorageError> {
+        if self.seal_refused.get() {
+            return Err(StorageError::InvalidData(
+                "storage requires reopening after a refused seal".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Arm a one-shot commit fault: the next [`Self::commit`] fails with the

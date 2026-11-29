@@ -12,20 +12,11 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
-use std::sync::Arc;
-use std::time::{Duration, Instant, UNIX_EPOCH};
-
-use crate::common::mock_relay::MockRelay;
-use crate::common::signed_gateway::{NOW, SignedGateway};
+use crate::common::relay_installs::{Install, Relays, sync};
+use crate::common::signed_gateway::NOW;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi, VauchiConfig, VauchiSyncOutcome};
-use vauchi_core::clock::FakeClock;
-use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi};
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
-use vauchi_core::network::OhttpClient;
-use vauchi_core::rng::OsSecureRng;
-use vauchi_core::sleeper::FakeSleeper;
-use vauchi_protocol::ohttp_key::window_of;
 
 const APP_PIN: &str = "real-pin-2468";
 const DURESS_PIN: &str = "135791";
@@ -34,64 +25,6 @@ const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
     erase_guardian_set: false,
     wipe_other_devices: true,
 };
-
-struct Relays {
-    outer: MockRelay,
-    application: MockRelay,
-    clock: Arc<FakeClock>,
-}
-
-impl Relays {
-    fn start() -> Self {
-        let outer = MockRelay::start();
-        let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
-        outer.enable_ohttp_gateway(&SignedGateway::new(0x71), window_of(NOW));
-        outer.enable_gateway_mailboxes(clock.clone(), 4);
-        Relays {
-            outer,
-            application: MockRelay::start(),
-            clock,
-        }
-    }
-}
-
-struct Install {
-    dir: tempfile::TempDir,
-    key: SymmetricKey,
-}
-
-impl Install {
-    fn new() -> Self {
-        Install {
-            dir: tempfile::tempdir().unwrap(),
-            key: SymmetricKey::generate(),
-        }
-    }
-
-    fn open(&self, relays: &Relays) -> Vauchi {
-        let config = VauchiConfig::with_profile_directory(self.dir.path())
-            .with_relay_url(relays.application.url())
-            .with_ohttp_relay_url(relays.outer.url())
-            .with_storage_key(self.key.clone());
-        let mut client =
-            Vauchi::new_with(config, relays.clock.clone(), OsSecureRng::shared(), None)
-                .unwrap()
-                .with_sleeper(Arc::new(FakeSleeper::new()));
-        client
-            .set_ohttp_key_for_testing(OhttpClient::new(relays.outer.ohttp_key_config()).unwrap());
-        client
-    }
-}
-
-fn sync(client: &mut Vauchi) -> VauchiSyncOutcome {
-    client.set_next_sync_allowed(Instant::now());
-    let outcome = client.sync().unwrap();
-    assert!(
-        matches!(&outcome, VauchiSyncOutcome::Ok { errors, .. } if errors.is_empty()),
-        "{outcome:?}"
-    );
-    outcome
-}
 
 /// Links a fresh install to `phone`'s identity the way the app does: the
 /// phone confirms the link and saves the new registry
@@ -122,6 +55,49 @@ fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
         .unwrap();
 }
 
+/// Alice's phone and tablet on file-backed installs, linked; the phone has
+/// an app password and a duress PIN.
+struct Alice {
+    relays: Relays,
+    phone_install: Install,
+    phone: Vauchi,
+    _tablet_install: Install,
+    tablet: Vauchi,
+}
+
+impl Alice {
+    /// Whether the tablet was told it was wiped, and whether it still holds
+    /// the identity.
+    fn tablet(&self) -> (bool, bool) {
+        (
+            self.tablet.was_wiped_by_another_device(),
+            self.tablet.has_identity(),
+        )
+    }
+}
+
+fn alice_with_the_phone_unlocked(credential: &str, expected_mode: AuthMode) -> Alice {
+    let relays = Relays::start();
+    let phone_install = Install::new();
+    let mut phone = phone_install.open(&relays);
+    phone.create_identity("Alice").unwrap();
+    let tablet_install = Install::new();
+    let mut tablet = tablet_install.open(&relays);
+    link_tablet(&phone, &mut tablet);
+    phone.setup_app_password(APP_PIN).unwrap();
+    phone
+        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .unwrap();
+    assert_eq!(phone.authenticate(credential).unwrap(), expected_mode);
+    Alice {
+        relays,
+        phone_install,
+        phone,
+        _tablet_install: tablet_install,
+        tablet,
+    }
+}
+
 /// What a wipe from the tablet left on Alice's phone, unlocked with
 /// `credential`: whether the app was told to return to setup, whether the
 /// foreground still holds an identity, whether the profile directory is
@@ -147,18 +123,13 @@ impl AfterAWipeFromTheTablet {
 }
 
 fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWipeFromTheTablet {
-    let relays = Relays::start();
-    let phone_install = Install::new();
-    let mut phone = phone_install.open(&relays);
-    phone.create_identity("Alice").unwrap();
-    let tablet_install = Install::new();
-    let mut tablet = tablet_install.open(&relays);
-    link_tablet(&phone, &mut tablet);
-    phone.setup_app_password(APP_PIN).unwrap();
-    phone
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-        .unwrap();
-    assert_eq!(phone.authenticate(credential).unwrap(), expected_mode);
+    let Alice {
+        relays,
+        phone_install,
+        mut phone,
+        mut tablet,
+        ..
+    } = alice_with_the_phone_unlocked(credential, expected_mode);
 
     tablet.schedule_identity_deletion(LEAVE_AND_WIPE).unwrap();
     assert!(tablet.tell_other_devices_to_wipe().unwrap());
@@ -185,50 +156,26 @@ fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
     assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }
 
-/// Alice's phone, unlocked with `credential`, and her tablet, after the
-/// phone left Vauchi with the wipe choice and the tablet synced once.
-struct AfterThePhoneLeft {
-    relays: Relays,
-    phone: Vauchi,
-    tablet: Vauchi,
-    _installs: (Install, Install),
+// @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
+#[test]
+fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
+    let after = wiped_from_the_tablet(DURESS_PIN, AuthMode::Duress);
+
+    assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }
 
-impl AfterThePhoneLeft {
-    /// Whether the tablet was told it was wiped, and whether it still holds
-    /// the identity.
-    fn tablet(&self) -> (bool, bool) {
-        (
-            self.tablet.was_wiped_by_another_device(),
-            self.tablet.has_identity(),
-        )
-    }
-}
+/// Alice after her phone, unlocked with `credential`, left Vauchi with the
+/// wipe choice and the tablet synced once.
+fn the_phone_left(credential: &str, expected_mode: AuthMode) -> Alice {
+    let mut alice = alice_with_the_phone_unlocked(credential, expected_mode);
 
-fn the_phone_left(credential: &str, expected_mode: AuthMode) -> AfterThePhoneLeft {
-    let relays = Relays::start();
-    let phone_install = Install::new();
-    let mut phone = phone_install.open(&relays);
-    phone.create_identity("Alice").unwrap();
-    let tablet_install = Install::new();
-    let mut tablet = tablet_install.open(&relays);
-    link_tablet(&phone, &mut tablet);
-    phone.setup_app_password(APP_PIN).unwrap();
-    phone
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+    alice
+        .phone
+        .schedule_identity_deletion(LEAVE_AND_WIPE)
         .unwrap();
-    assert_eq!(phone.authenticate(credential).unwrap(), expected_mode);
-
-    phone.schedule_identity_deletion(LEAVE_AND_WIPE).unwrap();
-    phone.tell_other_devices_to_wipe().unwrap();
-    sync(&mut tablet);
-
-    AfterThePhoneLeft {
-        relays,
-        phone,
-        tablet,
-        _installs: (phone_install, tablet_install),
-    }
+    alice.phone.tell_other_devices_to_wipe().unwrap();
+    sync(&mut alice.tablet);
+    alice
 }
 
 // @internal
@@ -252,26 +199,17 @@ fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
 // @internal
 #[test]
 fn no_later_sync_of_the_phone_delivers_a_wipe_it_asked_for_under_duress() {
-    let mut after = the_phone_left(DURESS_PIN, AuthMode::Duress);
+    let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
 
-    sync(&mut after.phone);
-    sync(&mut after.tablet);
-    let after_the_duress_sync = after.tablet();
-    assert_eq!(after.phone.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
-    sync(&mut after.phone);
-    sync(&mut after.tablet);
+    sync(&mut alice.phone);
+    sync(&mut alice.tablet);
+    let after_the_duress_sync = alice.tablet();
+    assert_eq!(alice.phone.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
+    sync(&mut alice.phone);
+    sync(&mut alice.tablet);
 
     assert_eq!(
-        (after_the_duress_sync, after.tablet()),
+        (after_the_duress_sync, alice.tablet()),
         ((false, true), (false, true))
     );
-    drop(after.relays);
-}
-
-// @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
-#[test]
-fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
-    let after = wiped_from_the_tablet(DURESS_PIN, AuthMode::Duress);
-
-    assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
 }

@@ -8,103 +8,16 @@
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::common::linked_peer::link_contacts;
-use crate::common::mock_relay::MockRelay;
-use crate::common::signed_gateway::{NOW, SignedGateway};
+use crate::common::relay_installs::{Install, Relays, sync};
+use crate::common::signed_gateway::NOW;
 use vauchi_core::activity_log::RETENTION_SECS;
-use vauchi_core::api::{AuthMode, Vauchi, VauchiConfig, VauchiSyncOutcome};
-use vauchi_core::clock::FakeClock;
+use vauchi_core::api::{AuthMode, Vauchi, VauchiSyncOutcome};
 use vauchi_core::contact_card::{ContactField, FieldType};
-use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::network::OhttpClient;
-use vauchi_core::rng::OsSecureRng;
-use vauchi_core::sleeper::FakeSleeper;
-use vauchi_core::storage::{MemoryKeyStorage, SecureStorage};
-use vauchi_protocol::ohttp_key::window_of;
 
 const APP_PIN: &str = "real-pin-2468";
 const DURESS_PIN: &str = "135791";
-
-struct Relays {
-    outer: MockRelay,
-    application: MockRelay,
-    clock: Arc<FakeClock>,
-}
-
-impl Relays {
-    fn start() -> Self {
-        let outer = MockRelay::start();
-        let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
-        outer.enable_ohttp_gateway(&SignedGateway::new(0x71), window_of(NOW));
-        outer.enable_gateway_mailboxes(clock.clone(), 4);
-        Relays {
-            outer,
-            application: MockRelay::start(),
-            clock,
-        }
-    }
-}
-
-struct Install {
-    dir: tempfile::TempDir,
-    key: SymmetricKey,
-    /// With a keychain the install keeps its keys there, the Background
-    /// Receive Key among them, as a phone does (vauchi/private#1093).
-    keychain: Option<Arc<MemoryKeyStorage>>,
-}
-
-impl Install {
-    fn new() -> Self {
-        Install {
-            dir: tempfile::tempdir().unwrap(),
-            key: SymmetricKey::generate(),
-            keychain: None,
-        }
-    }
-
-    fn with_keychain() -> Self {
-        Install {
-            keychain: Some(Arc::new(MemoryKeyStorage::new())),
-            ..Install::new()
-        }
-    }
-
-    fn open(&self, relays: &Relays) -> Vauchi {
-        let mut config = VauchiConfig::with_storage_path(self.dir.path().join("vauchi.db"))
-            .with_relay_url(relays.application.url())
-            .with_ohttp_relay_url(relays.outer.url());
-        if self.keychain.is_none() {
-            config = config.with_storage_key(self.key.clone());
-        }
-        let keychain = self
-            .keychain
-            .clone()
-            .map(|keychain| keychain as Arc<dyn SecureStorage>);
-        let mut client = Vauchi::new_with(
-            config,
-            relays.clock.clone(),
-            OsSecureRng::shared(),
-            keychain,
-        )
-        .unwrap()
-        .with_sleeper(Arc::new(FakeSleeper::new()));
-        client
-            .set_ohttp_key_for_testing(OhttpClient::new(relays.outer.ohttp_key_config()).unwrap());
-        client
-    }
-}
-
-fn sync(client: &mut Vauchi) -> VauchiSyncOutcome {
-    client.set_next_sync_allowed(Instant::now());
-    let outcome = client.sync().unwrap();
-    assert!(
-        matches!(&outcome, VauchiSyncOutcome::Ok { errors, .. } if errors.is_empty()),
-        "{outcome:?}"
-    );
-    outcome
-}
 
 /// Bob shares an email with Alice and sends it.
 fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {

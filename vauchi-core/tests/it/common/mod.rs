@@ -17,3 +17,5 @@ pub use vauchi_core_testkit::{
 
 pub mod avatars;
 pub mod notice_pair;
+#[cfg(feature = "network-http")]
+pub mod relay_installs;

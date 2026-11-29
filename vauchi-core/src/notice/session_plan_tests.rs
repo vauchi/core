@@ -130,6 +130,37 @@ fn saved_plans_refuse_trailing_truncated_oversized_and_wrong_kind_bytes() {
     }
 }
 
+#[test]
+fn malformed_saved_slot_routes_and_receipt_vectors_are_refused() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+
+    for (pointer, replacement) in [
+        ("/requests", json!([])),
+        ("/accepted", json!([])),
+        ("/requests/1/slot", json!(0)),
+        ("/requests/1/cohort", json!(2)),
+        ("/requests/1/tier", json!("background")),
+        ("/requests/0/class", json!("content")),
+        ("/requests/0/device", json!(STANDARD.encode([0; 33]))),
+        ("/requests/1/device", json!(STANDARD.encode([0; 32]))),
+        ("/requests/0/record", json!("!".repeat(128))),
+        ("/requests/0/record", json!(STANDARD.encode([0; 95]))),
+        ("/requests/40/record", json!(STANDARD.encode([0; 575]))),
+    ] {
+        let mut fixture = serde_json::to_value(prepare(CohortTier::Fast)).unwrap();
+        *fixture.pointer_mut(pointer).unwrap() = replacement;
+        let malformed: SessionPlan = serde_json::from_value(fixture).unwrap();
+        let bytes = crate::notice::saved::save(crate::notice::saved::Kind::SessionPlan, &malformed)
+            .unwrap();
+        assert_eq!(
+            SessionPlan::load(&bytes).err(),
+            Some(crate::notice::saved::SavedError),
+            "{pointer}"
+        );
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 

@@ -59,6 +59,12 @@ fn notice_subkey(sek: &SymmetricKey, contact_id: &str) -> SymmetricKey {
     SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
 }
 
+fn runtime_subkey(sek: &SymmetricKey) -> SymmetricKey {
+    let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
+    info.extend_from_slice(&[0xA7; 32]);
+    SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
+}
+
 fn label_hmac(sek: &SymmetricKey, plain_name: &[u8]) -> Vec<u8> {
     let key_bytes = HKDF::derive_key(None, sek.as_bytes(), b"Vauchi_Label_Name_HMAC_v1");
     let mut mac = HmacSha256::new_from_slice(&*key_bytes).unwrap();
@@ -209,6 +215,18 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
          (contact_id, kind, peer_device_id, state_encrypted, updated_at) \
          VALUES (?1, 1, ?2, ?3, ?4)",
         params![CONTACT_ID, [7u8; 32].as_slice(), notice_blob, now],
+    )
+    .unwrap();
+
+    let runtime_blob = encrypt(
+        &runtime_subkey(key),
+        &fx("notice_runtime", "state_encrypted"),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO notice_runtime (singleton, own_device_id, state_encrypted)
+         VALUES (1, ?1, ?2)",
+        params![[0xA7u8; 32].as_slice(), runtime_blob],
     )
     .unwrap();
 
@@ -670,6 +688,19 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
         decrypt(&notice_subkey(new_key, CONTACT_ID), &blob).unwrap(),
         fx("notice_states", "state_encrypted"),
         "notice state plaintext through new per-contact key"
+    );
+
+    let runtime_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT state_encrypted FROM notice_runtime WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(&runtime_subkey(new_key), &runtime_blob).unwrap(),
+        fx("notice_runtime", "state_encrypted"),
+        "runtime checkpoint plaintext through new device-derived key",
     );
 
     // ── contact_field_notes ─────────────────────────────────

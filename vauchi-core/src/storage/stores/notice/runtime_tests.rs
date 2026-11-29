@@ -4,6 +4,9 @@
 use crate::crypto::SymmetricKey;
 use crate::storage::{NoticeStateKind, NoticeWrite, Storage, StorageError};
 
+#[path = "runtime_lifecycle_tests.rs"]
+mod lifecycle_tests;
+
 const OWN_DEVICE: [u8; 32] = [0xA7; 32];
 
 // @internal

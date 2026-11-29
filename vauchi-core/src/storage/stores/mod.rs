@@ -71,6 +71,8 @@ pub use labels::LabelStore;
 pub use mask_public_values::{MaskPublicValues, MaskPublicValuesStore};
 pub use mask_seed::{MaskSeed, MaskSeedStore};
 #[cfg(feature = "notice-core")]
+pub(crate) use notice::NoticeRuntimeDraft;
+#[cfg(feature = "notice-core")]
 pub use notice::{NoticeSnapshot, NoticeWrite};
 pub use notice::{NoticeStateKind, NoticeStore};
 pub use ohttp_cache::OhttpCacheStore;

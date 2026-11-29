@@ -5,6 +5,13 @@ use super::*;
 
 type RuntimeRow = (Vec<u8>, Vec<u8>, bool, i64);
 
+/// State and observable output prepared while the owned FULL transaction is held.
+pub(crate) struct NoticeRuntimeDraft<T> {
+    pub(crate) state: Zeroizing<Vec<u8>>,
+    pub(crate) writes: Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
+    pub(crate) value: T,
+}
+
 /// An immutable observation of the device's global session and exact slot plan.
 pub(crate) struct NoticeRuntimeSnapshot {
     own_device_id: [u8; 32],
@@ -20,6 +27,31 @@ impl NoticeRuntimeSnapshot {
 }
 
 impl NoticeStore<'_> {
+    /// Reads runtime and caller context under one write lock, then releases the
+    /// prepared value only after checkpoint and direction writes commit durably.
+    pub(crate) fn prepare_runtime<T, E>(
+        &self,
+        own_device_id: &[u8; 32],
+        prepare: impl FnOnce(&NoticeRuntimeSnapshot) -> Result<NoticeRuntimeDraft<T>, E>,
+    ) -> Result<T, E>
+    where
+        E: From<StorageError>,
+    {
+        self.storage.with_notice_transaction(|| {
+            let observed = self.runtime_snapshot(own_device_id).map_err(E::from)?;
+            let draft = prepare(&observed)?;
+            self.save_runtime_observed(&observed, &draft.state)
+                .map_err(E::from)?;
+            let writes: Vec<_> = draft
+                .writes
+                .iter()
+                .map(|(observed, state)| NoticeWrite::new(observed, state))
+                .collect();
+            self.save_many_inner(&writes).map_err(E::from)?;
+            Ok(draft.value)
+        })
+    }
+
     pub(crate) fn runtime_snapshot(
         &self,
         own_device_id: &[u8; 32],

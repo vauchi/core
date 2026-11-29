@@ -30,6 +30,8 @@ pub(in crate::storage) use runtime_keys::runtime_for_rekey;
 #[cfg(feature = "notice-core")]
 mod runtime;
 #[cfg(feature = "notice-core")]
+pub(crate) use runtime::NoticeRuntimeDraft;
+#[cfg(feature = "notice-core")]
 mod snapshot;
 #[cfg(feature = "notice-core")]
 pub use snapshot::{NoticeSnapshot, NoticeWrite};

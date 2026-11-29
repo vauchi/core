@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use super::{AuthMode, BiometricUnlockOutcome, ProfileEngine, Vauchi};
+use super::{AuthMode, BiometricUnlockOutcome, DeviceRemoval, ProfileEngine, Vauchi};
 use crate::api::{AppPasswordConfig, EventDispatcher, VauchiError, VauchiResult};
 use crate::storage::Storage;
 
@@ -35,6 +35,38 @@ impl Vauchi {
             self.bring_the_real_engine_back()?;
         }
         Ok(outcome)
+    }
+
+    /// [`ProfileEngine::perform_emergency_wipe`] of every profile on this
+    /// device. Under duress the real engine wipes, not the mask in front:
+    /// its profile directory holds the sealed mask too, so nothing survives
+    /// (ADR-080 decision 9, vauchi/private#1420).
+    pub fn perform_emergency_wipe(&mut self, confirm: bool) -> VauchiResult<()> {
+        if confirm {
+            self.drop_the_mask();
+        }
+        self.foreground.perform_emergency_wipe(confirm)
+    }
+
+    /// [`ProfileEngine::remove_identity_from_this_device`]. Under duress it
+    /// is the emergency wipe of every profile on this device and sends
+    /// nothing (#910, #1420).
+    pub fn remove_identity_from_this_device(
+        &mut self,
+        wipe_if_not_told: bool,
+    ) -> VauchiResult<DeviceRemoval> {
+        if self.held.is_some() {
+            self.perform_emergency_wipe(true)?;
+            return Ok(DeviceRemoval::Wiped);
+        }
+        self.foreground
+            .remove_identity_from_this_device(wipe_if_not_told)
+    }
+
+    fn drop_the_mask(&mut self) {
+        if let Some(real) = self.held.take() {
+            drop(std::mem::replace(&mut self.foreground, real));
+        }
     }
 
     pub(super) fn real_engine_mut(&mut self) -> &mut ProfileEngine {

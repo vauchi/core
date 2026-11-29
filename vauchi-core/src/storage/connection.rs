@@ -18,7 +18,8 @@ impl Storage {
         path: P,
         encryption_key: SymmetricKey,
     ) -> Result<Self, StorageError> {
-        let path_buf = Self::absolute_database_path(path.as_ref())?;
+        let caller_path = path.as_ref().to_path_buf();
+        let path_buf = Self::absolute_database_path(&caller_path)?;
         let _is_new = !path_buf.exists();
         let conn = Connection::open(&path_buf)?;
         let path_buf = Self::canonical_database_path(&path_buf)?;
@@ -48,8 +49,13 @@ impl Storage {
         key_check::verify(&conn, &encryption_key)?;
         let mask =
             Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
-        let storage =
-            Self::from_connection(conn, encryption_key, Some(path_buf), Some(Box::new(mask)));
+        let storage = Self::from_connection(
+            conn,
+            encryption_key,
+            Some(caller_path),
+            Some(path_buf),
+            Some(Box::new(mask)),
+        );
         storage.run_migrations()?;
         // T2-12: Clean up old terminal delivery records on startup —
         // best-effort: maintenance failure leaves stale rows that will
@@ -70,7 +76,7 @@ impl Storage {
         Self::configure_pragmas(&conn)?;
         let mask =
             Storage::empty_mask_profile(super::duress_content::mask_key(&encryption_key), None)?;
-        let storage = Self::from_connection(conn, encryption_key, None, Some(Box::new(mask)));
+        let storage = Self::from_connection(conn, encryption_key, None, None, Some(Box::new(mask)));
         storage.run_migrations()?;
         Ok(storage)
     }
@@ -79,16 +85,17 @@ impl Storage {
         conn: Connection,
         encryption_key: SymmetricKey,
         db_path: Option<std::path::PathBuf>,
+        notice_writer_path: Option<std::path::PathBuf>,
         mask: Option<Box<Storage>>,
     ) -> Self {
         let mask = mask.map(|mut mask| {
-            mask.notice_writer_path = db_path.clone();
+            mask.notice_writer_path = notice_writer_path.clone();
             mask
         });
         Self {
             conn,
             encryption_key,
-            notice_writer_path: db_path.clone(),
+            notice_writer_path,
             db_path,
             mask,
             seal_target: None,

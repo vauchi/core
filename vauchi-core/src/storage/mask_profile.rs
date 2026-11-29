@@ -97,7 +97,7 @@ impl Storage {
             ));
         }
         self.mask_profile().ensure_seal_usable()?;
-        let seal_target = match &self.db_path {
+        let seal_target = match self.notice_writer_path.as_ref().or(self.db_path.as_ref()) {
             Some(path) => {
                 let file = Connection::open(path)?;
                 Self::configure_pragmas(&file)?;
@@ -149,7 +149,7 @@ impl Storage {
     ) -> Result<Storage, StorageError> {
         let conn = Connection::open_in_memory()?;
         Self::configure_pragmas(&conn)?;
-        let mut storage = Self::from_connection(conn, mask_key, None, None);
+        let mut storage = Self::from_connection(conn, mask_key, None, None, None);
         storage.seal_target = seal_target;
         super::migration::MigrationRunner::run(
             &storage.conn,

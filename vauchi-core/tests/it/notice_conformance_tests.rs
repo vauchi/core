@@ -129,8 +129,10 @@ fn the_direction_decides_as_the_independent_implementation_does() {
         .map(|schedule| run(schedule, &inputs, start))
         .collect();
 
-    let out =
-        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("notice-conformance-rust.json");
+    // Kept for a person to diff against the other implementation. CI runs
+    // this binary from an archive in another runner slot, where the
+    // compile-time CARGO_TARGET_TMPDIR may be gone (vauchi/private#1424).
+    let out = std::env::temp_dir().join("notice-conformance-rust.json");
     std::fs::write(&out, serde_json::to_string_pretty(&actual).expect("json")).expect("written");
 
     let expected: Vec<Value> = serde_json::from_str(

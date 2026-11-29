@@ -7,7 +7,7 @@
 
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::exchange::multistage::payload::{PayloadError, build_with_registry, open};
-use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::identity::{DeviceRegistry, RegistryBroadcast};
 use vauchi_core::{ContactCard, Identity};
 
 const SID: [u8; 16] = [0x21; 16];
@@ -27,6 +27,23 @@ fn registry(identity: &Identity) -> RegistryBroadcast {
         &device_key,
         100,
     )
+}
+
+fn registry_with_sibling(
+    identity: &Identity,
+    signer: &SigningKeyPair,
+    sibling_key: &SigningKeyPair,
+) -> (DeviceRegistry, [u8; 32]) {
+    let sibling = Identity::create("Linked device", 100)
+        .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
+        .all_devices()[0]
+        .clone();
+    let sibling_id = sibling.device_id;
+    let mut devices = identity.initial_device_registry_naming(*signer.public_key().as_bytes());
+    devices
+        .add_device(sibling, identity.signing_keypair())
+        .unwrap();
+    (devices, sibling_id)
 }
 
 fn signed_payload(identity: &Identity, registry: &[u8]) -> Vec<u8> {
@@ -308,13 +325,7 @@ fn an_unannounced_or_withdrawn_sibling_does_not_block_the_announcing_device() {
         let bob = Identity::create("Bob", 100);
         let signer = SigningKeyPair::from_seed(&[0x57; 32]);
         let sibling_key = SigningKeyPair::from_seed(&[0x59; 32]);
-        let sibling = Identity::create("Linked device", 100)
-            .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
-            .all_devices()[0]
-            .clone();
-        let sibling_id = sibling.device_id;
-        let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
-        devices.add_device(sibling, bob.signing_keypair()).unwrap();
+        let (mut devices, sibling_id) = registry_with_sibling(&bob, &signer, &sibling_key);
         devices
             .set_notice_cohort(bob.device_id(), Some(1), bob.signing_keypair())
             .unwrap();
@@ -400,13 +411,7 @@ fn an_announced_sibling_cannot_replace_the_signers_assignment_or_proof() {
         let bob = Identity::create("Bob", 100);
         let signer = SigningKeyPair::from_seed(&[0x57; 32]);
         let sibling_key = SigningKeyPair::from_seed(&[0x59; 32]);
-        let sibling = Identity::create("Linked device", 100)
-            .initial_device_registry_naming(*sibling_key.public_key().as_bytes())
-            .all_devices()[0]
-            .clone();
-        let sibling_id = sibling.device_id;
-        let mut devices = bob.initial_device_registry_naming(*signer.public_key().as_bytes());
-        devices.add_device(sibling, bob.signing_keypair()).unwrap();
+        let (mut devices, sibling_id) = registry_with_sibling(&bob, &signer, &sibling_key);
         devices
             .set_notice_cohort(&sibling_id, Some(1), bob.signing_keypair())
             .unwrap();

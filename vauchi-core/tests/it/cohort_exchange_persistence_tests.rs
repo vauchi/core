@@ -7,9 +7,10 @@
 
 #![cfg(feature = "notice-core")]
 
+use crate::common::cohort_peer::{Peer, peer};
 use crate::common::helpers::create_vauchi_with_identity;
 use vauchi_core::crypto::{DoubleRatchetState, X25519KeyPair};
-use vauchi_core::{Contact, ContactCard, SymmetricKey};
+use vauchi_core::{Contact, ContactCard};
 
 struct Meeting {
     alice: vauchi_core::Vauchi,
@@ -21,21 +22,12 @@ struct Meeting {
 
 fn meeting() -> Meeting {
     let alice = create_vauchi_with_identity("Alice");
-    let bob = create_vauchi_with_identity("Bob");
-    bob.cohort_exchange_session(&ContactCard::new("Bob"))
-        .unwrap();
-    let identity = bob.identity().unwrap();
-    let registry = bob.own_registry_broadcast(identity).unwrap();
-    let shared = SymmetricKey::generate();
-    let contact = Contact::from_exchange(
-        *identity.signing_public_key(),
-        ContactCard::new("Bob"),
-        shared.clone(),
-        0,
-    );
-    let ratchet =
-        DoubleRatchetState::initialize_initiator(&shared, *X25519KeyPair::generate().public_key())
-            .unwrap();
+    let Peer {
+        profile: bob,
+        contact,
+        ratchet,
+        registry,
+    } = peer("Bob");
     Meeting {
         alice,
         bob,

@@ -4,13 +4,13 @@
 
 #![cfg(feature = "notice-core")]
 
+use crate::common::cohort_peer::{Peer, peer};
 use crate::common::device_sync::link_tablet;
 use crate::common::helpers::create_vauchi_with_identity;
+use vauchi_core::Vauchi;
 use vauchi_core::api::{AuthMode, DeviceSyncOrchestrator};
-use vauchi_core::crypto::{DoubleRatchetState, X25519KeyPair};
 use vauchi_core::identity::DeviceRegistry;
 use vauchi_core::sync::SyncItem;
-use vauchi_core::{Contact, ContactCard, SymmetricKey, Vauchi};
 
 fn covers(profile: &Vauchi, registry: &DeviceRegistry, tablet: &[u8; 32]) -> usize {
     DeviceSyncOrchestrator::load(
@@ -39,23 +39,12 @@ fn a_failed_mask_exchange_owes_no_journal_cover_and_a_retry_owes_one() {
         let before = covers(&alice, &own_registry, &tablet);
         assert_eq!(alice.authenticate("654321").unwrap(), AuthMode::Duress);
 
-        let bob = create_vauchi_with_identity("Bob");
-        bob.cohort_exchange_session(&ContactCard::new("Bob"))
-            .unwrap();
-        let identity = bob.identity().unwrap();
-        let registry = bob.own_registry_broadcast(identity).unwrap();
-        let shared = SymmetricKey::generate();
-        let contact = Contact::from_exchange(
-            *identity.signing_public_key(),
-            ContactCard::new("Bob"),
-            shared.clone(),
-            0,
-        );
-        let ratchet = DoubleRatchetState::initialize_initiator(
-            &shared,
-            *X25519KeyPair::generate().public_key(),
-        )
-        .unwrap();
+        let Peer {
+            contact,
+            ratchet,
+            registry,
+            ..
+        } = peer("Bob");
         alice.storage().connection().execute_batch(&format!(
             "CREATE TRIGGER reject_mask_bootstrap BEFORE INSERT ON {table} BEGIN SELECT RAISE(ABORT, 'injected bootstrap failure'); END;"
         )).unwrap();

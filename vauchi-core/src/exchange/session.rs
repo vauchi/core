@@ -1303,9 +1303,7 @@ impl ExchangeSession {
             }
         };
 
-        if qr.is_expired(self.clock.unix_seconds()) {
-            return Err(ExchangeError::QRExpired);
-        }
+        qr.check_usable_at(self.clock.unix_seconds())?;
         if !qr.verify_signature() {
             return Err(ExchangeError::InvalidSignature);
         }
@@ -1391,9 +1389,7 @@ impl ExchangeSession {
         // Parse their payload (same format as QR data string)
         let qr = ExchangeQR::from_data_string(&their_payload)?;
 
-        if qr.is_expired(self.clock.unix_seconds()) {
-            return Err(ExchangeError::QRExpired);
-        }
+        qr.check_usable_at(self.clock.unix_seconds())?;
         if !qr.verify_signature() {
             return Err(ExchangeError::InvalidSignature);
         }

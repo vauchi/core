@@ -210,6 +210,20 @@ impl ExchangeQR {
             .is_none_or(|expires_at| now > expires_at)
     }
 
+    /// Whether a scanner whose clock reads `now` may use this code: not
+    /// expired, and not dated ahead of `now` by more than the clock drift
+    /// two phones may have. The signer chooses the timestamp, so a future
+    /// one would outlive the expiry window (vauchi/private#949).
+    pub fn check_usable_at(&self, now: u64) -> Result<(), ExchangeError> {
+        if self.timestamp > now {
+            check_clock_drift(self.timestamp, now)?;
+        }
+        if self.is_expired(now) {
+            return Err(ExchangeError::QRExpired);
+        }
+        Ok(())
+    }
+
     /// Verifies the signature on the QR code.
     pub fn verify_signature(&self) -> bool {
         let message = build_signed_message(
@@ -334,6 +348,12 @@ impl ExchangeQR {
         }
 
         let [flags] = tail.array::<1>().ok_or_else(invalid)?;
+        // The signature covers the flags the verifier rebuilds from the
+        // relay URL, so a bit with no meaning would ride unsigned
+        // (vauchi/private#949).
+        if flags & !FLAG_HAS_RELAY_URL != 0 {
+            return Err(invalid());
+        }
 
         let relay_url = if flags & FLAG_HAS_RELAY_URL != 0 {
             let url_len = usize::from(u16::from_be_bytes(tail.array().ok_or_else(invalid)?));

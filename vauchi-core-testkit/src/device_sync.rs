@@ -13,8 +13,8 @@ use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
 use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity, RegistryBroadcast};
-use vauchi_core::sync::SyncItem;
 use vauchi_core::sync::device_sync::DeviceLinkIntent;
+use vauchi_core::sync::{DeviceSyncPayload, SyncItem};
 use vauchi_core::{Storage, Vauchi};
 
 pub fn create_test_storage() -> Storage {
@@ -99,6 +99,8 @@ pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
     let payload = DeviceSyncOrchestrator::new(phone.storage(), phone_device, registry.clone())
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)
         .unwrap();
+    // Through its wire form, as the link response carries it.
+    let payload = DeviceSyncPayload::from_json(&payload.to_json()).unwrap();
     let tablet_device = tablet.identity().unwrap().create_device_info(now);
     DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
         .apply_full_sync(payload)

@@ -133,12 +133,12 @@ impl ProfileEngine {
             self.relay().ohttp_key = Some(client);
 
             let outcome = self.sync_inner()?;
-            self.update_timing_after_sync();
+            self.update_timing_after_outcome(&outcome);
             return Ok(outcome);
         }
         match first {
             Ok(outcome) => {
-                self.update_timing_after_sync();
+                self.update_timing_after_outcome(&outcome);
                 Ok(outcome)
             }
             Err(e) => Err(e),
@@ -972,6 +972,27 @@ impl ProfileEngine {
     /// is also computed and the MAX of C1 and C2 is used. Also captures the
     /// wall-clock unix timestamp for `last_sync_time()` so MyInfoEngine can
     /// render a "Last synced X ago" caption (humble-UI follow-up to ios!472).
+    fn update_timing_after_outcome(&mut self, outcome: &VauchiSyncOutcome) {
+        #[cfg(feature = "notice-core")]
+        {
+            let now = self.clock.unix_seconds();
+            let wait = match outcome {
+                VauchiSyncOutcome::Ok { .. } => {
+                    self.last_sync_unix_seconds = Some(now);
+                    60 - now % 60
+                }
+                VauchiSyncOutcome::TooSoon { retry_after_secs } => (*retry_after_secs).max(1),
+                _ => return,
+            };
+            self.relay().next_sync_allowed = Some(self.monotonic.now() + Duration::from_secs(wait));
+        }
+        #[cfg(not(feature = "notice-core"))]
+        {
+            let _ = outcome;
+            self.update_timing_after_sync();
+        }
+    }
+
     pub(super) fn update_timing_after_sync(&mut self) {
         let c2_deadline =
             self.monotonic.now() + self.config.sync.next_sync_interval(self.rng.as_ref());

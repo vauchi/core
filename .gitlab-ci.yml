@@ -39,9 +39,9 @@ include:
   - project: 'vauchi/scripts'
     # Pin the commit: ci-templates tags are protected and cut by the
     # maintainer; a SHA needs none (private#994). This revision provisions
-    # Git for the quality scanner so ignored dependency caches stay outside
-    # the first-party scan (scripts!801).
-    ref: befd917ad4a162d66514134b89e1809b2fad205f
+    # Git for the quality scanner and scopes ADR checks to project files,
+    # excluding ignored dependency caches (scripts!801, scripts!802).
+    ref: 55a83a0a59273e8e2bc2cde9acf10ffc17061331
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
@@ -187,7 +187,8 @@ variables:
   # MUST match the include: ref above. The templates come from that ref and
   # the scripts this variable fetches at job runtime come from this one; two
   # different commits would mix template and script versions silently.
-  # Updated 2026-11-28 for the Git-provisioned quality scan (scripts!801).
+  # Updated 2026-11-29 for project-scoped ADR checks (scripts!802), retaining
+  # the Git-provisioned quality scan (scripts!801).
   # Bumped 2026-11-17 to 69c69a3 (in ci-templates-v2026.11.17.1) so shell
   # jobs print the sha they check out, which shows a train car tests the
   # train tree (vauchi/private#1214). Previously 5cee77a (core!2356,
@@ -222,7 +223,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "befd917ad4a162d66514134b89e1809b2fad205f"
+  VAUCHI_SCRIPTS_REF: "55a83a0a59273e8e2bc2cde9acf10ffc17061331"
   # cargo audit runs with --deny warnings; every entry here is an
   # advisory with no fix available to us, not one we chose to skip.
   #   RUSTSEC-2026-0192  ttf-parser unmaintained, reached through

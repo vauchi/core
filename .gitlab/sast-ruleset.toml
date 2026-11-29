@@ -26,5 +26,5 @@
 
   [[semgrep.passthrough]]
     type = "url"
-    value = "https://gitlab.com/api/v4/projects/77957857/repository/files/semgrep-rules%2Fvauchi-security.yml/raw?ref=befd917ad4a162d66514134b89e1809b2fad205f"
+    value = "https://gitlab.com/api/v4/projects/77957857/repository/files/semgrep-rules%2Fvauchi-security.yml/raw?ref=55a83a0a59273e8e2bc2cde9acf10ffc17061331"
     target = "semgrep-vauchi-security.yml"

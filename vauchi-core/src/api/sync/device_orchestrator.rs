@@ -359,29 +359,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .collect::<Result<Vec<_>, crate::storage::StorageError>>()
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
 
-        // F4: activation snapshots ride along so the joining device inherits
-        // handshake progress instead of restarting every contact (ADR-064
-        // Amendment 2026-07-25, review F2).
-        let contact_activations = self
-            .storage
-            .registry_activation()
-            .list_activations()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .into_iter()
-            .map(|(contact_id, tracker)| {
-                let (push_nonce, pushed_version) = match tracker.outstanding_push() {
-                    Some((nonce, version)) => (Some(nonce.to_vec()), Some(version)),
-                    None => (None, None),
-                };
-                crate::sync::device_sync::ContactActivationSyncData {
-                    contact_id,
-                    push_nonce,
-                    pushed_version,
-                    our_version_acked: tracker.our_version_acked(),
-                    peer_version_held: tracker.peer_version_held(),
-                }
-            })
-            .collect();
+        let contact_activations = super::activation_snapshot::activation_snapshot(self.storage)
+            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
 
         // Get current version
         let version = self.version_vector.get(self.current_device.device_id());

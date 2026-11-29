@@ -30,6 +30,7 @@ pub mod registry_handshake;
 #[cfg(not(feature = "testing"))]
 mod registry_handshake;
 
+mod activation_snapshot;
 mod rekey_journal;
 mod rekey_snapshot;
 mod visibility_override_snapshot;

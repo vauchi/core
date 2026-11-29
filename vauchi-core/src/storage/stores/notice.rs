@@ -25,6 +25,8 @@ use super::super::{Storage, StorageError};
 type NoticeRow = (Vec<u8>, bool, i64);
 
 #[cfg(feature = "notice-core")]
+mod runtime;
+#[cfg(feature = "notice-core")]
 mod snapshot;
 #[cfg(feature = "notice-core")]
 pub use snapshot::{NoticeSnapshot, NoticeWrite};

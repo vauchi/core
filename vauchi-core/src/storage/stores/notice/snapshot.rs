@@ -72,19 +72,22 @@ impl NoticeStore<'_> {
     /// Commits every advanced state durably or refuses the entire batch.
     /// A newer read through the same connection cannot authorize an old copy.
     pub fn save_many(&self, writes: &[NoticeWrite<'_>]) -> Result<(), StorageError> {
-        self.storage.with_notice_transaction(|| {
-            for write in writes {
-                let observed = write.observed;
-                self.save_observed(
-                    &observed.contact_id,
-                    observed.kind,
-                    &observed.peer_device_id,
-                    write.state,
-                    observed.version,
-                    &observed.encrypted,
-                )?;
-            }
-            Ok(())
-        })
+        self.storage
+            .with_notice_transaction(|| self.save_many_inner(writes))
+    }
+
+    pub(super) fn save_many_inner(&self, writes: &[NoticeWrite<'_>]) -> Result<(), StorageError> {
+        for write in writes {
+            let observed = write.observed;
+            self.save_observed(
+                &observed.contact_id,
+                observed.kind,
+                &observed.peer_device_id,
+                write.state,
+                observed.version,
+                &observed.encrypted,
+            )?;
+        }
+        Ok(())
     }
 }

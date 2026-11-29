@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 120] = [
+const MIGRATIONS: [Migration; 121] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -890,7 +890,23 @@ const MIGRATIONS: [Migration; 120] = [
         name: "notice_states",
         action: MigrationAction::Sql(MIGRATION_V120_NOTICE_STATES),
     },
+    Migration {
+        version: 121,
+        name: "notice_runtime",
+        action: MigrationAction::Sql(MIGRATION_V121_NOTICE_RUNTIME),
+    },
 ];
+
+const MIGRATION_V121_NOTICE_RUNTIME: &str = "
+CREATE TABLE IF NOT EXISTS notice_runtime (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    own_device_id BLOB NOT NULL CHECK (length(own_device_id) = 32),
+    state_encrypted BLOB NOT NULL,
+    sealed_with_receive_key INTEGER NOT NULL DEFAULT 0
+        CHECK (sealed_with_receive_key IN (0, 1)),
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0)
+);
+";
 
 /// v118 (vauchi/private#1093): a version on each ratchet row, so a save from
 /// a connection that read the session before another saved it is refused

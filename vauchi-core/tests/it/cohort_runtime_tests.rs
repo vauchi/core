@@ -232,3 +232,6 @@ mod scenarios;
 
 #[path = "cohort_runtime/retry.rs"]
 mod retry;
+
+#[path = "cohort_runtime/enrollment.rs"]
+mod enrollment;

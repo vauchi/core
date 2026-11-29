@@ -7,27 +7,36 @@ use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::crypto::DoubleRatchetState;
 use crate::exchange::MultiStageSession;
-use crate::identity::RegistryBroadcast;
+use crate::identity::{DeviceRegistry, Identity, RegistryBroadcast};
 
 impl ProfileEngine {
+    pub(super) fn enroll_own_notice_cohort(
+        &self,
+        identity: &Identity,
+    ) -> VauchiResult<DeviceRegistry> {
+        let store = self.storage.device();
+        let mut registry = store.own_device_registry(identity)?;
+        if registry
+            .find_device(identity.device_id())
+            .is_some_and(|device| device.notice_cohort.is_none())
+        {
+            // ADR-081: alpha and beta have one cohort. An assigned device
+            // keeps its cohort; expansion needs directory assignment.
+            registry
+                .set_notice_cohort(identity.device_id(), Some(1), identity.signing_keypair())
+                .map_err(|_| {
+                    VauchiError::InvalidState("device cannot advertise a cohort".into())
+                })?;
+        }
+        store.save_device_registry(&registry)?;
+        Ok(registry)
+    }
+
     pub fn cohort_exchange_session(&self, card: &ContactCard) -> VauchiResult<MultiStageSession> {
         let identity = self.identity().ok_or(VauchiError::IdentityNotInitialized)?;
         self.storage.with_transaction(|| {
             let store = self.storage.device();
-            let mut registry = store.own_device_registry(identity)?;
-            if registry
-                .find_device(identity.device_id())
-                .is_some_and(|device| device.notice_cohort.is_none())
-            {
-                // ADR-081: alpha and beta have one cohort. An assigned device
-                // keeps its cohort; expansion needs directory assignment.
-                registry
-                    .set_notice_cohort(identity.device_id(), Some(1), identity.signing_keypair())
-                    .map_err(|_| {
-                        VauchiError::InvalidState("device cannot advertise a cohort".into())
-                    })?;
-            }
-            store.save_device_registry(&registry)?;
+            let registry = self.enroll_own_notice_cohort(identity)?;
             let device_key = store.load_or_create_device_signing_key(identity)?;
             let broadcast = RegistryBroadcast::signed_by_device(
                 &registry,

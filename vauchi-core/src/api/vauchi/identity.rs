@@ -86,6 +86,8 @@ impl ProfileEngine {
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             self.storage.device().clear_device_signing_key()?;
             self.storage.identity().save(&identity)?;
+            #[cfg(feature = "notice-core")]
+            self.enroll_own_notice_cohort(&identity)?;
             Ok(())
         })?;
         self.start_receiving_today(&identity)?;

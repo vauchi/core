@@ -38,6 +38,7 @@ fn cek_wrapped_payload_decode_never_panics_and_reads_each_field_at_its_offset() 
             assert_eq!(payload.signature[..], input[32..96]);
             assert_eq!(payload.nonce[..], input[96..128]);
             let ct_len = declared_ciphertext_len(input);
+            assert_eq!(ct_len, len - HEADER_LEN, "nothing follows the ciphertext");
             assert_eq!(
                 payload.cek_ciphertext[..],
                 input[HEADER_LEN..HEADER_LEN + ct_len]
@@ -45,7 +46,10 @@ fn cek_wrapped_payload_decode_never_panics_and_reads_each_field_at_its_offset() 
             kani::cover!(true, "an accepted payload is reachable");
         }
         Err(_) => {
-            assert!(len < HEADER_LEN || declared_ciphertext_len(input) > len - HEADER_LEN);
+            // Refused exactly when the header is short or the declared
+            // length is not what follows it: truncated, or trailing bytes
+            // (vauchi/private#949).
+            assert!(len < HEADER_LEN || declared_ciphertext_len(input) != len - HEADER_LEN);
             kani::cover!(true, "a refused payload is reachable");
         }
     }

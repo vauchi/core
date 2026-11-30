@@ -291,3 +291,6 @@ mod locked_fixture;
 
 #[path = "cohort_runtime/locked_failures.rs"]
 mod locked_failures;
+
+#[path = "cohort_runtime/locked_atomicity.rs"]
+mod locked_atomicity;

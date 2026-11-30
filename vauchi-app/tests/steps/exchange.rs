@@ -251,9 +251,6 @@ fn party_scanning_noop(_world: &mut VauchiWorld, _party: String) {}
 #[when(expr = "{word}'s QR code is generated")]
 fn qr_already_generated(_world: &mut VauchiWorld, _party: String) {}
 
-#[when("I confirm the exchange")]
-fn confirm_exchange(_world: &mut VauchiWorld) {}
-
 #[when("contact cards are received")]
 fn contact_cards_received(world: &mut VauchiWorld) {
     qr_exchange(world.party("Alice"), world.party("Bob"));

@@ -600,15 +600,6 @@ fn field_visibility_fallback(world: &mut VauchiWorld) {
 
 // ── Setup / UI no-ops ─────────────────────────────────────────────
 
-#[given("I have not created any labels yet")]
-fn no_labels_yet(_world: &mut VauchiWorld) {}
-
-#[when("I open the label management screen")]
-fn open_label_screen(_world: &mut VauchiWorld) {}
-
-#[then("I should be able to create them with one tap")]
-fn can_create_with_one_tap(_world: &mut VauchiWorld) {}
-
 // ── Two-Mode Visibility (visibility_labels.feature §Two-Mode) ──────────────
 // Note: `Given I have a group {string}` and `When I create a group {string}` are
 // already bound in contacts.rs — intentionally absent here to avoid ambiguity.
@@ -727,8 +718,6 @@ fn email_still_shown(world: &mut VauchiWorld) {
 }
 
 /// UI concern: core has no "prompt" concept at this layer.
-#[then("I should be prompted to assign shown fields to groups")]
-fn prompted_to_assign(_world: &mut VauchiWorld) {}
 
 /// The first group leaves the email entry outside every group, so its own
 /// Visible/Hidden toggle still decides who sees it.

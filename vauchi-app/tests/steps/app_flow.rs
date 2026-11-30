@@ -215,9 +215,6 @@ fn should_not_see(world: &mut VauchiWorld, text: String) {
 
 use cucumber::given;
 
-#[when(expr = "I choose {string}")]
-fn choose_option(_world: &mut VauchiWorld, _option: String) {}
-
 #[given("I am creating my card")]
 fn creating_my_card(_world: &mut VauchiWorld) {}
 

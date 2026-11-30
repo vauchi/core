@@ -105,15 +105,6 @@ fn am_offline(_world: &mut VauchiWorld) {
 #[given("both devices support BLE")]
 fn both_devices_support_ble(_world: &mut VauchiWorld) {}
 
-#[given("my device supports BLE")]
-fn device_supports_ble(_world: &mut VauchiWorld) {}
-
-#[given("my device supports NFC")]
-fn device_supports_nfc(_world: &mut VauchiWorld) {}
-
-#[given("my device supports WiFi Aware")]
-fn device_supports_wifi_aware(_world: &mut VauchiWorld) {}
-
 // ── OS contacts / device peripherals ────────────────────────────────────────
 
 #[given("I have contacts in my real contact list")]

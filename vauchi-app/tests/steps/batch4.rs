@@ -11,30 +11,6 @@ use crate::VauchiWorld;
 
 // ── Remaining locale / device-language no-ops ─────────────────────────────────
 
-#[given("my device is set to Japanese")]
-fn device_set_to_japanese(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Hebrew")]
-fn device_set_to_hebrew(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Chinese (Simplified)")]
-fn device_set_to_chinese_simplified(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Chinese (Traditional)")]
-fn device_set_to_chinese_traditional(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Korean")]
-fn device_set_to_korean(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Hindi")]
-fn device_set_to_hindi(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to Swedish")]
-fn device_set_to_swedish(_world: &mut VauchiWorld) {}
-
-#[given("my device is set to German (Germany)")]
-fn device_set_to_german_germany(_world: &mut VauchiWorld) {}
-
 #[given("my device is set to a supported language")]
 fn device_set_to_supported_language(_world: &mut VauchiWorld) {}
 
@@ -158,9 +134,6 @@ fn bob_has_linked_devices(_world: &mut VauchiWorld, _n: u32) {}
 #[given(expr = "Alice has {int} contacts")]
 fn alice_has_n_contacts(_world: &mut VauchiWorld, _n: u32) {}
 
-#[given(expr = "Alice has {int} contacts: {string}")]
-fn alice_has_contacts_list(_world: &mut VauchiWorld, _n: u32, _list: String) {}
-
 #[given(expr = "Alice has Bob in her contacts with phone {string}")]
 fn alice_has_bob_with_phone(world: &mut VauchiWorld, _phone: String) {
     if !world.contacts.contains_key("Bob") {
@@ -200,49 +173,16 @@ fn alice_has_my_contact(world: &mut VauchiWorld) {
     }
 }
 
-#[given("Alice is using Android")]
-fn alice_is_using_android(_world: &mut VauchiWorld) {}
-
-#[given("Alice is using Desktop")]
-fn alice_is_using_desktop(_world: &mut VauchiWorld) {}
-
 #[given("Alice is using desktop without microphone")]
 fn alice_is_using_desktop_without_microphone(_world: &mut VauchiWorld) {}
 
-#[given("Bob is using Android")]
-fn bob_is_using_android(_world: &mut VauchiWorld) {}
-
-#[given("Bob is using Desktop")]
-fn bob_is_using_desktop(_world: &mut VauchiWorld) {}
-
-#[given("Bob is using iOS")]
-fn bob_is_using_ios(_world: &mut VauchiWorld) {}
-
 #[given("I am using the mobile app")]
 fn using_mobile_app(_world: &mut VauchiWorld) {}
-
-#[given("I have Device A running Android")]
-fn device_a_running_android(_world: &mut VauchiWorld) {}
-
-#[given("I am on Android 11 or later")]
-fn on_android_11(_world: &mut VauchiWorld) {}
-
-#[given("the user is on iOS")]
-fn user_on_ios(_world: &mut VauchiWorld) {}
-
-#[given("the user is on Android")]
-fn user_on_android(_world: &mut VauchiWorld) {}
-
-#[given("the user is on Desktop")]
-fn user_on_desktop(_world: &mut VauchiWorld) {}
 
 #[given("the user is on the settings page")]
 fn user_on_settings_page(_world: &mut VauchiWorld) {}
 
 // ── BLE / exchange state machine no-ops ───────────────────────────────────────
-
-#[given(expr = "a BLE session in {string} state")]
-fn ble_session_in_state(_world: &mut VauchiWorld, _state: String) {}
 
 #[given("the handshake session is in Idle state")]
 fn handshake_session_idle(_world: &mut VauchiWorld) {}
@@ -265,20 +205,8 @@ fn alice_and_bob_mid_exchange(_world: &mut VauchiWorld) {}
 #[given("an exchange between Alice and Bob was interrupted")]
 fn exchange_interrupted(_world: &mut VauchiWorld) {}
 
-#[given("an attacker is relaying BLE signals")]
-fn attacker_relaying_ble(_world: &mut VauchiWorld) {}
-
 #[given("Alice sees Bob in the nearby users list")]
 fn alice_sees_bob_nearby(_world: &mut VauchiWorld) {}
-
-#[given("I see Bob in my nearby users list")]
-fn i_see_bob_nearby(_world: &mut VauchiWorld) {}
-
-#[given("I have initiated mesh exchange with Bob")]
-fn initiated_mesh_exchange(_world: &mut VauchiWorld) {}
-
-#[given("mesh mode is enabled")]
-fn mesh_mode_enabled(_world: &mut VauchiWorld) {}
 
 #[given("I am in duress mode (unlocked with duress PIN)")]
 fn in_duress_mode_pin(world: &mut VauchiWorld) {
@@ -297,17 +225,8 @@ fn unlocked_with_duress_credential(world: &mut VauchiWorld) {
     super::duress::enter(world);
 }
 
-#[given("I have configured trusted contacts for duress alerts")]
-fn configured_trusted_contacts_duress(_world: &mut VauchiWorld) {}
-
 #[given("I send an emergency broadcast")]
 fn send_emergency_broadcast(_world: &mut VauchiWorld) {}
-
-#[given("I am setting up duress mode")]
-fn setting_up_duress_mode(_world: &mut VauchiWorld) {}
-
-#[given("I am configuring the decoy profile")]
-fn configuring_decoy_profile(_world: &mut VauchiWorld) {}
 
 #[given("I have configured duress mode and decoy profile")]
 fn configured_duress_with_decoy(world: &mut VauchiWorld) {
@@ -326,12 +245,6 @@ fn was_in_duress_mode(world: &mut VauchiWorld) {
 
 #[given("duress mode is disabled")]
 fn duress_mode_disabled(_world: &mut VauchiWorld) {}
-
-#[given("I have tapped the widget with confirmation mode enabled")]
-fn tapped_widget_confirm_mode(_world: &mut VauchiWorld) {}
-
-#[given(expr = "Bob has configured me as a duress alert recipient")]
-fn bob_configured_me_duress_recipient(_world: &mut VauchiWorld) {}
 
 // ── Recovery no-ops ───────────────────────────────────────────────────────────
 
@@ -365,9 +278,6 @@ fn alice_has_new_identity_pk(_world: &mut VauchiWorld, _pk: String) {}
 #[given("Alice has a valid recovery proof")]
 fn alice_has_valid_recovery_proof(_world: &mut VauchiWorld) {}
 
-#[given("Alice has stored blobs and recovery proofs on the relay")]
-fn alice_stored_blobs_relay(_world: &mut VauchiWorld) {}
-
 // ── Identity / account no-ops ─────────────────────────────────────────────────
 
 #[given(expr = "I created my identity {int} days ago")]
@@ -391,16 +301,7 @@ fn device_b_is_linked(_world: &mut VauchiWorld) {}
 #[given("Device A is showing a linking QR code")]
 fn device_a_showing_qr(_world: &mut VauchiWorld) {}
 
-#[given("I have self-attested my phone field")]
-fn have_self_attested_phone(_world: &mut VauchiWorld) {}
-
 // ── Contacts / pending contacts no-ops ────────────────────────────────────────
-
-#[given("a pending contact has been recorded")]
-fn pending_contact_recorded(_world: &mut VauchiWorld) {}
-
-#[given("no pending contact exists for a given ID")]
-fn no_pending_contact(_world: &mut VauchiWorld) {}
 
 #[given(expr = "I have exchanged contact {string} and imported contact {string}")]
 fn have_exchanged_and_imported_contact(
@@ -438,9 +339,6 @@ fn alice_not_connected_to_bob(_world: &mut VauchiWorld) {}
 
 // ── Remote content / content server no-ops ────────────────────────────────────
 
-#[given("updates are available for networks and locales")]
-fn updates_available_networks_locales(_world: &mut VauchiWorld) {}
-
 #[given("the content cache is empty")]
 fn content_cache_empty(_world: &mut VauchiWorld) {}
 
@@ -452,29 +350,11 @@ fn remote_manifest_checksum(_world: &mut VauchiWorld, _checksum: String) {}
 
 // ── Theming / display no-ops ──────────────────────────────────────────────────
 
-#[given("the system is set to dark mode")]
-fn system_dark_mode(_world: &mut VauchiWorld) {}
-
 #[given("the system is in light mode")]
 fn system_light_mode(_world: &mut VauchiWorld) {}
 
-#[given("the user has enabled high contrast mode")]
-fn user_enabled_high_contrast(_world: &mut VauchiWorld) {}
-
 #[given("I zoom to 200% in the desktop app")]
 fn zoom_200_percent(_world: &mut VauchiWorld) {}
-
-#[given("I am reading any text in the app")]
-fn reading_any_text(_world: &mut VauchiWorld) {}
-
-#[given("I navigate through different screens")]
-fn navigate_through_screens(_world: &mut VauchiWorld) {}
-
-#[given("I am performing any action in the app")]
-fn performing_any_action(_world: &mut VauchiWorld) {}
-
-#[given("the app uses swipe gestures")]
-fn app_uses_swipe_gestures(_world: &mut VauchiWorld) {}
 
 #[given("an error occurs")]
 fn error_occurs(_world: &mut VauchiWorld) {}
@@ -484,26 +364,14 @@ fn error_occurs(_world: &mut VauchiWorld) {}
 #[when(expr = "I long-press on the {word}")]
 fn long_press_element(_world: &mut VauchiWorld, _element: String) {}
 
-#[when(expr = "I long-press on {string}")]
-fn long_press_labeled(_world: &mut VauchiWorld, _label: String) {}
-
 #[when(expr = "I tap on the {word}")]
 fn tap_element(_world: &mut VauchiWorld, _element: String) {}
 
 #[when(expr = "I tap on the phone number")]
 fn tap_phone_number(_world: &mut VauchiWorld) {}
 
-#[when(expr = "I long-press on Bob's contact")]
-fn long_press_bob_contact(_world: &mut VauchiWorld) {}
-
-#[when(expr = "I long-press and select {string}")]
-fn long_press_and_select(_world: &mut VauchiWorld, _option: String) {}
-
 #[when("I press Tab repeatedly")]
 fn press_tab_repeatedly(_world: &mut VauchiWorld) {}
-
-#[when("I press Ctrl+N (or Cmd+N on Mac)")]
-fn press_ctrl_n(_world: &mut VauchiWorld) {}
 
 #[when("I press Up or Down arrow keys")]
 fn press_arrow_keys(_world: &mut VauchiWorld) {}
@@ -513,9 +381,6 @@ fn open_contact_detail(_world: &mut VauchiWorld) {}
 
 #[when("I export my data")]
 fn export_my_data(_world: &mut VauchiWorld) {}
-
-#[when("I add a Vauchi widget to my home screen")]
-fn add_vauchi_widget(_world: &mut VauchiWorld) {}
 
 #[when("a shred operation completes")]
 fn shred_operation_completes(_world: &mut VauchiWorld) {}
@@ -529,23 +394,11 @@ fn advertising_started(_world: &mut VauchiWorld) {}
 #[when("scanning is started")]
 fn scanning_started(_world: &mut VauchiWorld) {}
 
-#[when("I activate the context menu via accessibility action")]
-fn activate_context_menu_a11y(_world: &mut VauchiWorld) {}
-
 #[when("I view the field details")]
 fn view_field_details(_world: &mut VauchiWorld) {}
 
 #[when("I change the language to Spanish")]
 fn change_language_to_spanish(_world: &mut VauchiWorld) {}
-
-#[when("I go to Settings > Language")]
-fn go_to_settings_language(_world: &mut VauchiWorld) {}
-
-#[when("I select French")]
-fn select_french(_world: &mut VauchiWorld) {}
-
-#[when("I view a date in the app")]
-fn view_date_in_app(_world: &mut VauchiWorld) {}
 
 #[when("I navigate to Privacy settings in normal mode")]
 fn navigate_privacy_settings_normal(_world: &mut VauchiWorld) {}
@@ -553,35 +406,11 @@ fn navigate_privacy_settings_normal(_world: &mut VauchiWorld) {}
 #[when("I view the contact")]
 fn view_contact(_world: &mut VauchiWorld) {}
 
-#[when("I view a number like 1234.56")]
-fn view_number(_world: &mut VauchiWorld) {}
-
-#[when("the contact is from Germany")]
-fn contact_from_germany(_world: &mut VauchiWorld) {}
-
 #[when("a screen reader reads the card")]
 fn screen_reader_reads_card(_world: &mut VauchiWorld) {}
 
-#[when("a screen reader is active")]
-fn screen_reader_active(_world: &mut VauchiWorld) {}
-
-#[when("I try to delete a contact")]
-fn try_to_delete_contact(_world: &mut VauchiWorld) {}
-
-#[when("a new BLE exchange session is created")]
-fn new_ble_session_created(_world: &mut VauchiWorld) {}
-
-#[when("a new BLE rollback manager is created")]
-fn new_ble_rollback_manager(_world: &mut VauchiWorld) {}
-
 #[when("each BLE error variant is formatted")]
 fn each_ble_error_formatted(_world: &mut VauchiWorld) {}
-
-#[when("the BLE timer fires")]
-fn ble_timer_fires(_world: &mut VauchiWorld) {}
-
-#[when("I link Device B running Android")]
-fn link_device_b_android(_world: &mut VauchiWorld) {}
 
 // ── Then no-ops ───────────────────────────────────────────────────────────────
 
@@ -600,26 +429,11 @@ fn status_indicated_not_just_color(_world: &mut VauchiWorld) {}
 #[then("all actions should be accessible via keyboard")]
 fn actions_accessible_keyboard(_world: &mut VauchiWorld) {}
 
-#[then("VoiceOver should announce the current screen title")]
-fn voiceover_announces_title(_world: &mut VauchiWorld) {}
-
-#[then("TalkBack should announce the current screen title")]
-fn talkback_announces_title(_world: &mut VauchiWorld) {}
-
 #[then("the screen reader should announce the window title")]
 fn screen_reader_announces_title(_world: &mut VauchiWorld) {}
 
 #[then("each contact should be announced with their name")]
 fn contacts_announced_by_name(_world: &mut VauchiWorld) {}
-
-#[then(expr = "the display should show {string}")]
-fn display_should_show(_world: &mut VauchiWorld, _text: String) {}
-
-#[then("a notice should offer to help translate")]
-fn notice_offer_translate(_world: &mut VauchiWorld) {}
-
-#[then("the app should display in French")]
-fn display_in_french(_world: &mut VauchiWorld) {}
 
 #[then("the UI should update immediately")]
 fn ui_updates_immediately(_world: &mut VauchiWorld) {}
@@ -630,27 +444,6 @@ fn no_restart_needed(_world: &mut VauchiWorld) {}
 #[then("all screens should reflect the new language")]
 fn all_screens_reflect_language(_world: &mut VauchiWorld) {}
 
-#[then("the layout should be mirrored (RTL)")]
-fn layout_mirrored_rtl(_world: &mut VauchiWorld) {}
-
-#[then("each text block should use appropriate direction")]
-fn text_block_direction(_world: &mut VauchiWorld) {}
-
-#[then("the layout should handle mixed content gracefully")]
-fn handles_mixed_content(_world: &mut VauchiWorld) {}
-
-#[then("email addresses should remain LTR")]
-fn emails_remain_ltr(_world: &mut VauchiWorld) {}
-
-#[then("directional icons (back, forward) should be mirrored")]
-fn directional_icons_mirrored(_world: &mut VauchiWorld) {}
-
-#[then("non-directional icons should not be mirrored")]
-fn non_directional_icons_not_mirrored(_world: &mut VauchiWorld) {}
-
-#[then("the visual flow should be consistent")]
-fn visual_flow_consistent(_world: &mut VauchiWorld) {}
-
 #[then(expr = "the password strength indicator should show {string}")]
 fn password_strength_shows(_world: &mut VauchiWorld, _strength: String) {}
 
@@ -660,11 +453,5 @@ fn see_profile_url(_world: &mut VauchiWorld, _url: String) {}
 #[then("I should be able to open the profile link")]
 fn can_open_profile_link(_world: &mut VauchiWorld) {}
 
-#[then(expr = "I should see a toast {string}")]
-fn should_see_toast(_world: &mut VauchiWorld, _message: String) {}
-
 #[then(expr = "{string} should be listed as an option")]
 fn should_be_listed_as_option(_world: &mut VauchiWorld, _option: String) {}
-
-#[then("the app should warn me about the connection issue")]
-fn warn_connection_issue(_world: &mut VauchiWorld) {}

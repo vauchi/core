@@ -219,3 +219,27 @@ fn is_near_includes_radius_boundary_and_excludes_beyond() {
         "a point ~7.5 km away must not be within a 50 m radius"
     );
 }
+
+/// Two places at the same spot: the one listed first is the answer, on
+/// every call, so the suggestion does not flip between them
+/// (vauchi/private#1444).
+// @internal
+#[test]
+fn find_place_near_keeps_the_first_listed_of_two_equally_near_places() {
+    let storage = open_storage();
+    for name in ["Upstairs Cafe", "Downstairs Bar"] {
+        storage
+            .places()
+            .create_place(name, ANCHOR_LAT + 0.0001, ANCHOR_LON)
+            .unwrap();
+    }
+    let first_listed = storage.places().list_places().unwrap()[0].id.clone();
+
+    let found = storage
+        .places()
+        .find_place_near(ANCHOR_LAT, ANCHOR_LON)
+        .unwrap()
+        .map(|place| place.id);
+
+    assert_eq!(found, Some(first_listed));
+}

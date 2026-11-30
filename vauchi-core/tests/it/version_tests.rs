@@ -258,6 +258,35 @@ fn from_cdn_json_rejects_missing_required_fields() {
     assert!(result.is_err());
 }
 
+/// Months after February take the other branch of the day count, which
+/// the January deadlines above never reach (vauchi/private#1444).
+// @internal
+#[test]
+fn from_cdn_json_reads_iso8601_deadlines_in_every_part_of_the_year() {
+    let deadline = |date: &str| {
+        VersionPolicy::from_cdn_json(&format!(
+            r#"{{"min_version": 1, "warn_version": 1, "grace_deadline": "{date}"}}"#
+        ))
+        .expect("valid JSON")
+        .grace_deadline
+    };
+
+    assert_eq!(
+        [
+            deadline("2024-02-29T00:00:00Z"),
+            deadline("2024-03-01T00:00:00Z"),
+            deadline("2024-07-15T12:00:00Z"),
+            deadline("2024-12-31T23:59:59Z"),
+        ],
+        [
+            Some(1_709_164_800),
+            Some(1_709_251_200),
+            Some(1_721_044_800),
+            Some(1_735_689_599),
+        ]
+    );
+}
+
 // @internal
 #[test]
 fn from_cdn_json_iso8601_epoch_parses_to_zero() {

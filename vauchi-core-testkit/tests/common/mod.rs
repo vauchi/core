@@ -16,7 +16,7 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 /// `check` must panic with a message holding `expected`: a refusal for
 /// another reason (an `.expect`, a missing fixture) fails the test.
-pub fn refuses_with(check: impl FnOnce(), expected: &str) {
+pub fn assert_refuses_with(check: impl FnOnce(), expected: &str) {
     match catch_unwind(AssertUnwindSafe(check)) {
         Ok(()) => panic!("the assertion accepted a state that lacks: {expected}"),
         Err(payload) => {

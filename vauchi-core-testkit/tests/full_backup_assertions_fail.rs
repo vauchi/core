@@ -11,7 +11,7 @@ mod common;
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use common::refuses_with;
+use common::assert_refuses_with;
 use vauchi_core::identity::Identity;
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, Vauchi};
 use vauchi_core_testkit::scenarios::full_backup::{AtomicImport, LegacyFullBackup, WeakPassword};
@@ -53,7 +53,7 @@ fn the_version_assertion_names_the_byte_that_differs() {
     let (_, file) = real();
 
     file.assert_version(0x02);
-    refuses_with(|| file.assert_version(0x03), "the version byte differs");
+    assert_refuses_with(|| file.assert_version(0x03), "the version byte differs");
 }
 
 #[test]
@@ -62,12 +62,12 @@ fn the_kdf_assertion_refuses_another_algorithm_or_password() {
     let seed = *identity.master_seed();
 
     file.assert_key_derived_with_argon2id(PASSWORD);
-    refuses_with(
+    assert_refuses_with(
         || file.assert_key_derived_with_argon2id(ANOTHER_PASSWORD),
         "does not open under an Argon2id key",
     );
     let under_argon2d = laid_out_like_v2(Algorithm::Argon2d, &seed);
-    refuses_with(
+    assert_refuses_with(
         || under_argon2d.assert_key_derived_with_argon2id(PASSWORD),
         "does not open under an Argon2id key",
     );
@@ -81,18 +81,18 @@ fn the_cipher_assertion_refuses_another_tag_password_or_plaintext() {
 
     file.assert_encrypted_with_xchacha20poly1305(PASSWORD, &seed);
     let without_the_seed = laid_out_like_v2(Algorithm::Argon2id, b"not the seed, just words");
-    refuses_with(
+    assert_refuses_with(
         || without_the_seed.assert_encrypted_with_xchacha20poly1305(PASSWORD, &seed),
         "does not hold the secret",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_encrypted_with_xchacha20poly1305(ANOTHER_PASSWORD, &seed),
         "an XChaCha20-Poly1305 open under the Argon2id key",
     );
     let mut other_tag = hex::decode(file.to_hex()).unwrap();
     other_tag[17] = 0x03;
     let other_tag = IdentityBackupFile::new(other_tag);
-    refuses_with(
+    assert_refuses_with(
         || other_tag.assert_encrypted_with_xchacha20poly1305(PASSWORD, &seed),
         "the algorithm tag is not XChaCha20-Poly1305",
     );
@@ -103,15 +103,15 @@ fn the_salt_assertions_refuse_a_salt_that_is_reused_or_unused() {
     let (_, file) = real();
     let same_salt = file.clone();
 
-    refuses_with(
+    assert_refuses_with(
         || file.assert_salt_is_fresh_against(&same_salt),
         "the salt repeats",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_salt_follows_version_and_precedes_ciphertext(&same_salt, PASSWORD),
         "the restore was not refused",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_salt_feeds_the_key_derivation(&same_salt, PASSWORD),
         "another salt derives the same key",
     );
@@ -124,7 +124,7 @@ fn the_salt_assertions_refuse_a_salt_that_is_reused_or_unused() {
     let mut zeroed = file.to_hex().into_bytes();
     zeroed.splice(2..34, std::iter::repeat_n(b'0', 32));
     let zero_salt = IdentityBackupFile::from_hex(&zeroed);
-    refuses_with(
+    assert_refuses_with(
         || zero_salt.assert_salt_is_fresh_against(&other),
         "the salt is all zeros",
     );
@@ -136,19 +136,19 @@ fn the_restore_assertions_refuse_a_different_identity() {
     let stranger = Identity::create("Stranger", 0);
 
     file.assert_restores_to(PASSWORD, &identity);
-    refuses_with(
+    assert_refuses_with(
         || file.assert_restores_to(PASSWORD, &stranger),
         "the restored public id differs",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_master_seed_recovered(PASSWORD, &stranger),
         "the restored master seed differs",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_display_name_recovered(PASSWORD, &stranger),
         "the restored display name differs",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_keypairs_rederive_from_the_seed(PASSWORD, &stranger),
         "the restored master seed differs",
     );
@@ -158,19 +158,19 @@ fn the_restore_assertions_refuse_a_different_identity() {
 fn the_restore_assertions_refuse_a_password_or_format_that_does_not_fit() {
     let (_, file) = real();
 
-    refuses_with(
+    assert_refuses_with(
         || file.assert_restores_for(ANOTHER_PASSWORD),
         "the backup should restore",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.with_first_byte(0x01).assert_restores_for(PASSWORD),
         "the backup should restore",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_restore_refused(PASSWORD),
         "the restore was not refused",
     );
-    refuses_with(
+    assert_refuses_with(
         || file.assert_authentication_fails_for(PASSWORD),
         "the restore was not refused",
     );
@@ -189,7 +189,7 @@ fn a_backup_that_carries_the_seed_in_the_clear_is_refused() {
     leaking.extend_from_slice(identity.master_seed());
     let leaking = IdentityBackupFile::new(leaking);
 
-    refuses_with(
+    assert_refuses_with(
         || leaking.assert_holds_no_plaintext_of(identity.master_seed()),
         "a secret appears verbatim in the backup",
     );
@@ -225,19 +225,19 @@ fn the_legacy_backup_assertions_refuse_what_the_backup_lacks() {
     full.assert_holds_identity_and_display_name();
     full.assert_holds_own_card_and_labels();
     full.assert_unreadable_without_the_password();
-    refuses_with(|| full.assert_version(0x07), "the version byte differs");
-    refuses_with(
+    assert_refuses_with(|| full.assert_version(0x07), "the version byte differs");
+    assert_refuses_with(
         || full.assert_holds_imported_and_exchanged_contacts(),
         "no imported contact went in",
     );
 
     let no_labels = LegacyFullBackup::export_from(&install_with(true, false));
-    refuses_with(
+    assert_refuses_with(
         || no_labels.assert_holds_own_card_and_labels(),
         "no label went in",
     );
     let no_contacts = LegacyFullBackup::export_from(&install_with(false, false));
-    refuses_with(
+    assert_refuses_with(
         || no_contacts.assert_holds_imported_and_exchanged_contacts(),
         "no imported contact went in",
     );
@@ -248,7 +248,7 @@ fn a_legacy_backup_with_a_readable_name_is_not_unreadable() {
     let mut leaking = LegacyFullBackup::export_from(&install_with(true, true));
     leaking.blob.extend_from_slice(b"TestUser");
 
-    refuses_with(
+    assert_refuses_with(
         || leaking.assert_unreadable_without_the_password(),
         "is readable in the backup without the password",
     );
@@ -266,7 +266,7 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
         full_refusal: "Something else".into(),
         strong_full_backup: exports.strong_full_backup.clone(),
     };
-    refuses_with(
+    assert_refuses_with(
         || differing.assert_refused_as_the_identity_backup_refuses_it(),
         "the full backup refuses with another error than the identity backup",
     );
@@ -275,11 +275,11 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
         full_refusal: "refused".into(),
         strong_full_backup: None,
     };
-    refuses_with(
+    assert_refuses_with(
         || unnamed.assert_refused_as_the_identity_backup_refuses_it(),
         "the refusal must name the weak password",
     );
-    refuses_with(
+    assert_refuses_with(
         || unnamed.assert_a_strong_password_still_exports(),
         "a strong password does not export",
     );
@@ -287,7 +287,7 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
         strong_full_backup: Some("03aabb".into()),
         ..unnamed
     };
-    refuses_with(
+    assert_refuses_with(
         || old_format.assert_a_strong_password_still_exports(),
         "the strong password's export is not a v7 file",
     );
@@ -296,11 +296,11 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
 #[test]
 fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
     let untried = AtomicImport::on_a_fresh_install();
-    refuses_with(
+    assert_refuses_with(
         || untried.assert_nothing_restored(),
         "no import was refused",
     );
-    refuses_with(
+    assert_refuses_with(
         || untried.assert_restored_whole(),
         "no identity was restored",
     );
@@ -310,7 +310,7 @@ fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
     failed.assert_nothing_restored();
     failed.restore_the_valid_backup_later();
     failed.assert_restored_whole();
-    refuses_with(
+    assert_refuses_with(
         || failed.assert_nothing_restored(),
         "an identity remains in memory",
     );
@@ -320,7 +320,7 @@ fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
 fn the_restored_install_assertions_refuse_old_values_and_revealed_fields() {
     let mut install = RestoredInstall::exchanged(true);
     install.share_old_values_and_keep_one_hidden();
-    refuses_with(
+    assert_refuses_with(
         || install.assert_both_received_the_updated_shared_values(),
         "Bob did not receive Alice's updated value",
     );
@@ -331,7 +331,7 @@ fn the_restored_install_assertions_refuse_old_values_and_revealed_fields() {
     install.assert_hidden_fields_stayed_absent();
 
     install.reveal_the_hidden_fields();
-    refuses_with(
+    assert_refuses_with(
         || install.assert_hidden_fields_stayed_absent(),
         "Bob received Alice's hidden field",
     );

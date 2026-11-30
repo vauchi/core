@@ -9,7 +9,7 @@ pub(super) fn serve_publication(gateway: &MockRelay, period: u64) {
     serve_publication_since(gateway, period, 0);
 }
 
-fn serve_publication_since(gateway: &MockRelay, period: u64, start: usize) {
+pub(super) fn serve_publication_since(gateway: &MockRelay, period: u64, start: usize) {
     let writes: Vec<serde_json::Value> = gateway
         .ohttp_inner_requests()
         .iter()

@@ -288,3 +288,6 @@ mod locked;
 
 #[path = "cohort_runtime/locked_fixture.rs"]
 mod locked_fixture;
+
+#[path = "cohort_runtime/locked_failures.rs"]
+mod locked_failures;

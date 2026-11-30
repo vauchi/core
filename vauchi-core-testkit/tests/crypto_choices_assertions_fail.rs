@@ -60,6 +60,11 @@ fn cores_own_primitives_satisfy_every_algorithm_assertion() {
     assert_key_derivation_is_argon2id(argon2id);
     assert_hashing_is_sha256(hkdf_sha256);
     assert_key_is_256_bits("symmetric key", SymmetricKey::generate().as_bytes().len());
+    assert_eq!(
+        xchacha(&[0x31; 32], b"tagged")[0],
+        0x02,
+        "Core's sealed bytes carry the XChaCha20-Poly1305 tag"
+    );
 }
 
 // @internal

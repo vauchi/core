@@ -5,4 +5,4 @@
 # Core's empty cucumber `then` bodies, held by
 # scripts/check-empty-then-steps.py (vauchi/private#862). Lower it in the
 # MR that implements or removes empty steps; never raise it.
-101
+51

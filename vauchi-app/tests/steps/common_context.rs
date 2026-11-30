@@ -132,9 +132,6 @@ fn configured_duress_mode(world: &mut VauchiWorld) {
     super::duress::configure(world);
 }
 
-#[given("I have triggered panic via the widget")]
-fn triggered_panic_via_widget(_world: &mut VauchiWorld) {}
-
 // ── Bob contact details ───────────────────────────────────────────────────────
 
 #[given("I am viewing Bob's contact details")]

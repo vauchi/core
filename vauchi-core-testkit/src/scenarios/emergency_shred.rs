@@ -15,8 +15,9 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use tempfile::TempDir;
 use vauchi_core::api::{
-    DeletionError, DeletionManager, PreSignedPurgeRequest, PurgeSender, RevocationSender,
-    ShredError, ShredManager, ShredReport, ShredToken, ShredVerification, widget_panic_shred,
+    AppPasswordConfig, AuthResult, DeletionError, DeletionManager, PreSignedPurgeRequest,
+    PurgeSender, RevocationSender, ShredError, ShredManager, ShredReport, ShredToken,
+    ShredVerification, widget_panic_shred,
 };
 use vauchi_core::clock::{Clock, FakeClock};
 use vauchi_core::contact::Contact;
@@ -31,6 +32,7 @@ pub const START: u64 = 1_700_000_000;
 pub const GRACE_PERIOD: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 pub const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const IDENTITY_FILE_CONTENT: &[u8] = b"identity backup";
+const APP_PASSWORD: &str = "an app password nobody types";
 const KEY_FILE_NAMES: [&str; 2] = ["key1", "key2"];
 
 /// What the network was asked to carry, and whether the SMK still existed
@@ -111,6 +113,7 @@ pub struct ShredDevice {
     pub refusal: Option<Result<ShredReport, ShredError>>,
     expected_refusal: Option<Refusal>,
     deletion_scheduled_before_panic: Option<bool>,
+    app_locked_when_widget_ran: Option<bool>,
     clock_when_built: u64,
 }
 
@@ -164,6 +167,7 @@ impl ShredDevice {
             refusal: None,
             expected_refusal: None,
             deletion_scheduled_before_panic: None,
+            app_locked_when_widget_ran: None,
             clock_when_built: START,
         }
     }
@@ -514,8 +518,64 @@ impl ShredDevice {
         );
     }
 
+    /// The app asks for a password: one is set on this device's storage
+    /// and nothing ever offers it.
+    pub fn lock_the_app(&mut self) {
+        self.storage.identity().save(&self.me).unwrap();
+        let lock = AppPasswordConfig::create(APP_PASSWORD).unwrap();
+        self.storage
+            .identity()
+            .save_app_password(lock.password_hash(), lock.password_salt())
+            .unwrap();
+    }
+
+    /// A lock that opens for its password and turns a guess away.
+    fn app_lock_holds(&self) -> bool {
+        self.storage
+            .identity()
+            .load_password_config()
+            .unwrap()
+            .is_some_and(|lock| {
+                lock.verify(APP_PASSWORD) == AuthResult::Normal
+                    && lock.verify("a guess") == AuthResult::Invalid
+            })
+    }
+
+    /// The shred the home-screen widget runs: it is given a data directory
+    /// and a keychain, and no password.
     pub fn widget_shred(&mut self) {
+        self.deletion_scheduled_before_panic = Some(matches!(
+            self.deletion_state(),
+            DeletionState::Scheduled { .. }
+        ));
+        self.app_locked_when_widget_ran = Some(self.app_lock_holds());
         self.report = Some(widget_panic_shred(self.dir.path(), &self.keys).unwrap());
+    }
+
+    /// The widget shred ran against an app whose lock was set and holding,
+    /// and it finished without being handed the password.
+    pub fn assert_widget_needed_no_unlock(&self) {
+        assert!(
+            self.app_locked_when_widget_ran.is_some() && self.report.is_some(),
+            "the widget shred did not run"
+        );
+        assert_eq!(
+            self.app_locked_when_widget_ran,
+            Some(true),
+            "the app was not locked when the widget ran"
+        );
+    }
+
+    /// The lock stood in the widget's way no further than a password the
+    /// widget never had: everything it protected is gone.
+    pub fn assert_lock_did_not_hold_back_the_widget_shred(&self) {
+        assert_eq!(
+            self.app_locked_when_widget_ran,
+            Some(true),
+            "the app was not locked when the widget ran"
+        );
+        self.assert_every_key_destroyed();
+        self.assert_all_local_data_wiped();
     }
 
     pub fn verify_shred(&self) -> ShredVerification {

@@ -18,6 +18,7 @@ pub mod exchange;
 pub mod i18n;
 pub mod identity_management;
 pub mod more_context;
+pub mod panic_widget;
 pub mod pre_signed;
 pub mod scenario_context;
 pub mod visibility;

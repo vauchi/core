@@ -613,3 +613,87 @@ fn quiet_clone() -> vauchi_core_testkit::scenarios::emergency_wipe::WipeTraffic 
         identity_removed: true,
     }
 }
+
+fn widget_shredded() -> ShredDevice {
+    let mut device = ShredDevice::with_stored_data();
+    device.lock_the_app();
+    device.widget_shred();
+    device
+}
+
+// @internal
+#[test]
+fn a_widget_shred_that_never_ran_satisfies_none_of_its_assertions() {
+    let mut idle = ShredDevice::with_stored_data();
+    idle.lock_the_app();
+
+    assert_refuses_with(
+        || idle.assert_widget_needed_no_unlock(),
+        "the widget shred did not run",
+    );
+    assert_refuses_with(
+        || idle.assert_panic_shred_sends_nothing(),
+        "a panic shred ran",
+    );
+}
+
+// @internal
+#[test]
+fn a_widget_shred_on_an_unlocked_app_does_not_show_it_needed_no_unlock() {
+    let mut unlocked = ShredDevice::with_stored_data();
+    unlocked.widget_shred();
+
+    assert_refuses_with(
+        || unlocked.assert_widget_needed_no_unlock(),
+        "the app was not locked when the widget ran",
+    );
+    assert_refuses_with(
+        || unlocked.assert_lock_did_not_hold_back_the_widget_shred(),
+        "the app was not locked when the widget ran",
+    );
+}
+
+// @internal
+#[test]
+fn a_widget_shred_on_a_locked_app_satisfies_every_widget_assertion() {
+    let device = widget_shredded();
+
+    device.assert_widget_needed_no_unlock();
+    device.assert_panic_shred_sends_nothing();
+    device.assert_panic_shred_needed_no_grace_period();
+    device.assert_every_key_destroyed();
+    device.assert_all_local_data_wiped();
+    device.assert_lock_did_not_hold_back_the_widget_shred();
+}
+
+// @internal
+#[test]
+fn a_widget_shred_that_followed_a_schedule_had_a_grace_period() {
+    let mut device = ShredDevice::with_stored_data();
+    device.lock_the_app();
+    device.soft_shred();
+    device.widget_shred();
+
+    assert_refuses_with(
+        || device.assert_panic_shred_needed_no_grace_period(),
+        "a deletion was scheduled before the panic shred",
+    );
+}
+
+// @internal
+#[test]
+fn a_lock_that_left_something_behind_is_refused() {
+    let device = widget_shredded();
+    leave_behind(&device, "vauchi.db");
+    assert_refuses_with(
+        || device.assert_lock_did_not_hold_back_the_widget_shred(),
+        "remains",
+    );
+
+    let key_left = widget_shredded();
+    key_left.hold_a_shredding_master_key();
+    assert_refuses_with(
+        || key_left.assert_lock_did_not_hold_back_the_widget_shred(),
+        "the SMK is still in the keychain",
+    );
+}

@@ -11,7 +11,7 @@ use crate::api::relay_transport::{
 };
 use crate::api::{RelayConfig, VauchiResult};
 use crate::clock::Clock;
-use crate::network::{OhttpClient, request_pacer::RequestPacer};
+use crate::network::{DelayWindowAdvert, OhttpClient, request_pacer::RequestPacer};
 use crate::notice::{direction::Receiver, publish::Pending};
 use crate::storage::{
     LockedReceiveStorage, NoticeSnapshot, NoticeStateKind, NoticeWrite, StorageError,
@@ -71,7 +71,13 @@ pub(in crate::api) fn receive(
         clock.clone(),
     )
     .with_request_window(clock.clone(), lease.unlocked_at, 86_400);
-    let window = match BatchWindow::download(&transport, &lease.cursors, lease.created_at, now) {
+    let downloaded = BatchWindow::download(&transport, &lease.cursors, lease.created_at, now);
+    if let Some(DelayWindowAdvert::Advertised(window)) = transport.delay_window_advert() {
+        storage
+            .ohttp_cache()
+            .save_delay_window(&relay.ohttp_endpoint(), window)?;
+    }
+    let window = match downloaded {
         Ok(window) => window,
         Err(_) if !lease.valid_at(clock.unix_seconds()) => {
             return Ok(LockedRunOutcome::WindowEnded);

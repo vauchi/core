@@ -12,12 +12,10 @@
 pub use vauchi_core_testkit::{
     card_update, checked_locales_dir, device_sync, field_validation_helpers, fixtures, helpers,
     linked_peer, locales_dir, lost_phone, meeting, mock_relay, per_device, qr_sessions,
-    recovered_phone, signed_gateway, strategies, two_recipient, verifiers,
+    recovered_phone, relay_installs, signed_gateway, strategies, two_recipient, verifiers,
 };
 
 pub mod avatars;
 #[cfg(feature = "notice-core")]
 pub mod cohort_peer;
 pub mod notice_pair;
-#[cfg(feature = "network-http")]
-pub mod relay_installs;

@@ -9,8 +9,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::common::mock_relay::MockRelay;
-use crate::common::signed_gateway::{NOW, SignedGateway};
+use crate::mock_relay::MockRelay;
+use crate::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SymmetricKey;

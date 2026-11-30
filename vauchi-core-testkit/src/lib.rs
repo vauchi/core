@@ -62,6 +62,7 @@ pub mod per_device;
 pub mod qr_sessions;
 #[allow(dead_code)]
 pub mod recovered_phone;
+pub mod relay_installs;
 pub mod scenarios;
 #[allow(dead_code)]
 pub mod signed_gateway;

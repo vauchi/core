@@ -14,6 +14,7 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
         config,
         clock,
         monotonic,
+        ..
     } = meeting();
     alice.sync().unwrap();
     let received = recipient.assert_publication(&gateway, 0, NOW, 1, "v@e.co");

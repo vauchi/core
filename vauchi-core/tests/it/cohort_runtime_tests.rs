@@ -29,11 +29,13 @@ use crate::common::signed_gateway::{NOW, SignedGateway};
 
 struct Meeting {
     alice: Vauchi,
+    bob: Vauchi,
     gateway: MockRelay,
     application: MockRelay,
     _directory: tempfile::TempDir,
     recipient: Recipient,
     config: VauchiConfig,
+    bob_config: VauchiConfig,
     clock: Arc<FakeClock>,
     monotonic: Arc<FakeMonotonicClock>,
 }
@@ -69,9 +71,21 @@ fn meeting() -> Meeting {
         .with_sleeper(Arc::new(FakeSleeper::new()));
     alice.create_identity("Alice").unwrap();
     alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
-    let mut bob =
-        Vauchi::in_memory_with_clock_and_rng(clock.clone(), OsSecureRng::shared()).unwrap();
+    let bob_config = VauchiConfig::with_storage_path(directory.path().join("bob.db"))
+        .with_storage_key(SymmetricKey::generate())
+        .with_relay_url(application.url())
+        .with_ohttp_relay_url(gateway.url());
+    let mut bob = Vauchi::new_with(
+        bob_config.clone(),
+        clock.clone(),
+        OsSecureRng::shared(),
+        None,
+    )
+    .unwrap()
+    .with_monotonic(monotonic.clone())
+    .with_sleeper(Arc::new(FakeSleeper::new()));
     bob.create_identity("Bob").unwrap();
+    bob.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
 
     let mut card = ContactCard::new("Alice");
     let visible = ContactField::new(FieldType::Email, "Email", "v@e.co", NOW);
@@ -95,9 +109,8 @@ fn meeting() -> Meeting {
         shared.clone(),
         NOW,
     );
-    let ratchet =
-        DoubleRatchetState::initialize_initiator(&shared, *X25519KeyPair::generate().public_key())
-            .unwrap();
+    let bob_dh = X25519KeyPair::generate();
+    let ratchet = DoubleRatchetState::initialize_initiator(&shared, *bob_dh.public_key()).unwrap();
     let registry = bob.own_registry_broadcast(bob.identity().unwrap()).unwrap();
     assert_eq!(
         alice
@@ -113,6 +126,26 @@ fn meeting() -> Meeting {
             .unwrap()
             .map(|tracker| tracker.state()),
         Some(ActivationState::Active)
+    );
+    let alice_contact = Contact::from_exchange(
+        *alice.identity().unwrap().signing_public_key(),
+        ContactCard::new("Old Alice"),
+        shared.clone(),
+        NOW,
+    );
+    let registry = alice
+        .own_registry_broadcast(alice.identity().unwrap())
+        .unwrap();
+    assert_eq!(
+        bob.save_exchanged_cohort_contact(
+            &alice_contact,
+            &DoubleRatchetState::initialize_responder(&shared, bob_dh),
+            false,
+            &registry,
+            true,
+        )
+        .unwrap(),
+        false
     );
 
     let identity = alice.identity().unwrap();
@@ -133,6 +166,7 @@ fn meeting() -> Meeting {
     );
     Meeting {
         alice,
+        bob,
         gateway,
         application,
         _directory: directory,
@@ -143,6 +177,7 @@ fn meeting() -> Meeting {
             signing,
         },
         config,
+        bob_config,
         clock,
         monotonic,
     }
@@ -235,3 +270,6 @@ mod retry;
 
 #[path = "cohort_runtime/enrollment.rs"]
 mod enrollment;
+
+#[path = "cohort_runtime/install.rs"]
+mod install;

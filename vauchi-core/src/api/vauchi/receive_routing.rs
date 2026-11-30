@@ -110,27 +110,6 @@ pub struct BlobOutcome {
     pub resync_requested_by: Option<String>,
 }
 
-impl BlobOutcome {
-    /// Whether the receive loop may ACK this blob to the relay. An ACKed
-    /// blob is deleted server-side, so a locally rolled-back receive
-    /// (storage failure) must NOT ACK — the blob stays on the relay and the
-    /// next fetch retries it. ACKing it would turn a transient local failure
-    /// into permanent silent loss (the alert/nonce transaction was rolled
-    /// back, so nothing local remembers the blob existed). A rate-limited
-    /// genesis attempt is likewise retriable — the blob is retained until the
-    /// window resets (plan §REVISION F6). A delta whose signing device the
-    /// contact has never seen is retained too: the sender's registry push
-    /// can still name that device, and only a holder of the identity key
-    /// reaches that check at all. A bad device signature or a revoked
-    /// signer is final and is acknowledged (SC-62, vauchi/private#970).
-    pub(crate) fn should_ack(&self) -> bool {
-        !matches!(
-            self.reject_reason,
-            Some("storage") | Some("genesis_rate") | Some("device_unknown")
-        )
-    }
-}
-
 /// Integration-test seam for the recent-day contact routing window.
 ///
 /// Each blob is resolved via its mailbox token in a local
@@ -483,42 +462,6 @@ mod tests {
     const OWN_PK: [u8; 32] = [0xAA; 32];
     const OWN_DEVICE: [u8; 32] = [0xBB; 32];
 
-    fn rejected(reason: &'static str) -> BlobOutcome {
-        BlobOutcome {
-            message_id: "m".into(),
-            token_resolved: true,
-            decrypted: true,
-            reject_reason: Some(reason),
-            contact_id: None,
-            device_fanout_contact_id: None,
-            alert: None,
-            registry_reply: None,
-            reciprocity_answer: None,
-            resync_requested_by: None,
-        }
-    }
-
-    /// A refusal the next receive can still resolve keeps the blob on the
-    /// relay; a terminal one lets it go (SC-62, vauchi/private#970).
-    // @scenario: sync_updates :: Relay stores updates for offline contacts
-    // @internal
-    #[test]
-    fn only_resolvable_refusals_keep_the_blob_on_the_relay() {
-        for retried in ["storage", "genesis_rate", "device_unknown"] {
-            assert!(!rejected(retried).should_ack(), "{retried} is retried");
-        }
-        for terminal in [
-            "signature",
-            "device_signature",
-            "replay",
-            "bad_delta",
-            "stale",
-            "blocked",
-        ] {
-            assert!(rejected(terminal).should_ack(), "{terminal} is final");
-        }
-    }
-
     // @scenario: receive_phase :: token map resolves contact mailbox tokens
     #[test]
     fn test_build_token_to_contact_map_resolves_today_and_yesterday() {
@@ -594,27 +537,6 @@ mod tests {
             reciprocity_answer: None,
             resync_requested_by: None,
         }
-    }
-
-    // @scenario: receive_phase :: a rolled-back receive must not ACK the blob
-    #[test]
-    fn test_storage_failure_outcome_is_not_ackable() {
-        let mut storage_failed = outcome(false, None);
-        storage_failed.reject_reason = Some("storage");
-        assert!(
-            !storage_failed.should_ack(),
-            "an ACKed blob is deleted by the relay — a rolled-back receive \
-             must leave it for refetch or the alert is silently lost"
-        );
-
-        assert!(outcome(true, Some("c")).should_ack());
-        let mut rejected = outcome(false, None);
-        rejected.reject_reason = Some("decrypt");
-        assert!(
-            rejected.should_ack(),
-            "non-storage rejects are deterministic — refetching cannot fix \
-             them, so they still ACK"
-        );
     }
 
     // @scenario: receive_phase :: an applied update yields one IncomingUpdate

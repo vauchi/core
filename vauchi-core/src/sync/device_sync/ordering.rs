@@ -35,58 +35,6 @@ pub(crate) fn validate_sequences(sequences: &[Option<u64>]) -> Result<(), Device
     Ok(())
 }
 
-pub(crate) fn decode(
-    bytes: &[u8],
-    sender: &[u8; 32],
-    recipient: &[u8; 32],
-) -> Result<Vec<(SyncItem, Option<u64>)>, DeviceSyncError> {
-    let mut values: Vec<Value> = serde_json::from_slice(bytes).map_err(|_| invalid())?;
-    if values.len() > MAX_SYNC_ITEMS_PER_BATCH {
-        return Err(invalid());
-    }
-    let markers: Vec<usize> = values
-        .iter()
-        .enumerate()
-        .filter_map(|(index, value)| value.get(SENTINEL).map(|_| index))
-        .collect();
-    let sequences = if markers.is_empty() {
-        vec![None; values.len()]
-    } else {
-        if markers != [0] {
-            return Err(invalid());
-        }
-        let mut entries = values.into_iter();
-        let Some(Value::Object(mut object)) = entries.next() else {
-            return Err(invalid());
-        };
-        if object.len() != 1 {
-            return Err(invalid());
-        }
-        let metadata_value = object.remove(SENTINEL).ok_or_else(invalid)?;
-        let metadata: OrderMetadata =
-            serde_json::from_value(metadata_value).map_err(|_| invalid())?;
-        values = entries.collect();
-        if metadata.version != 1
-            || &metadata.sender != sender
-            || &metadata.recipient != recipient
-            || metadata.sequences.len() != values.len()
-        {
-            return Err(invalid());
-        }
-        validate_sequences(&metadata.sequences)?;
-        metadata.sequences
-    };
-    Ok(values
-        .into_iter()
-        .zip(sequences)
-        .filter_map(|(value, sequence)| {
-            serde_json::from_value(value)
-                .ok()
-                .map(|item| (item, sequence))
-        })
-        .collect())
-}
-
 fn encode(
     items: &[Value],
     sequences: &[Option<u64>],

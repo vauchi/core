@@ -29,23 +29,6 @@ impl DeviceSyncOrchestrator<'_> {
         )
     }
 
-    pub(crate) fn decode_incoming_batch(
-        &self,
-        bytes: &[u8],
-        sender: &[u8; 32],
-    ) -> Result<Vec<(SyncItem, Option<u64>)>, DeviceSyncError> {
-        ordering::decode(bytes, sender, self.current_device.device_id())
-    }
-
-    pub(crate) fn apply_incoming_batch(
-        &mut self,
-        items: Vec<(SyncItem, Option<u64>)>,
-        sender: &[u8; 32],
-        apply: impl FnOnce(Vec<SyncItem>) -> Result<usize, DeviceSyncError>,
-    ) -> Result<usize, DeviceSyncError> {
-        self.receive_transaction(items, sender, apply)
-    }
-
     pub(super) fn process_ordered_items(
         &mut self,
         items: Vec<(SyncItem, Option<u64>)>,

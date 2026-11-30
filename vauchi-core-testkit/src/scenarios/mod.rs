@@ -9,4 +9,6 @@ pub mod card_fields;
 pub mod duress;
 pub mod emergency_shred;
 pub mod emergency_wipe;
+pub mod guardian_backup;
+pub mod offline_backup;
 pub mod presentation;

@@ -111,7 +111,7 @@ fn app_offers_delete_now_only_after_grace(_world: &mut VauchiWorld) {
         .schedule_deletion()
         .unwrap();
     let mut engine = AppEngine::new(vauchi);
-    let mut privacy_actions = |engine: &mut AppEngine| -> Vec<String> {
+    let privacy_actions = |engine: &mut AppEngine| -> Vec<String> {
         engine
             .navigate_to(AppScreen::Privacy)
             .contextual_actions

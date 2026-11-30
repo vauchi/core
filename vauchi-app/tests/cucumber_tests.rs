@@ -66,6 +66,13 @@ pub struct VauchiWorld {
     pub shred: Option<vauchi_core_testkit::scenarios::emergency_shred::ShredDevice>,
     /// A second install whose keys the widget shred destroys.
     pub widget_shred: Option<vauchi_core_testkit::scenarios::emergency_shred::ShredDevice>,
+    /// Guardians holding shares of a backup key, and the backup itself.
+    pub guardian_backup:
+        Option<Box<vauchi_core_testkit::scenarios::guardian_backup::GuardianBackup>>,
+    /// The guardians who answered a recovery request.
+    pub guardians_who_returned: Vec<String>,
+    /// A full backup round trip made with Offline mode on.
+    pub offline_backup: Option<Box<vauchi_core_testkit::scenarios::offline_backup::OfflineBackup>>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -108,6 +115,9 @@ impl VauchiWorld {
             system_locale: None,
             shred: None,
             widget_shred: None,
+            guardian_backup: None,
+            guardians_who_returned: Vec::new(),
+            offline_backup: None,
         }
     }
 
@@ -248,7 +258,9 @@ fn main() {
     // 127 after the card, group and appearance step corrections (#1448).
     // 140 since 2026-11-30: the 13 Emergency Shred scenarios run on a real device
     // directory and keychain (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 140;
+    // 145 since 2026-11-30: the five Guardian Key Shard Backup Recovery scenarios
+    // run on real guardians and a real Offline-mode round trip (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 145;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

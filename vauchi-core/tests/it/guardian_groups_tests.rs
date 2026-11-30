@@ -8,6 +8,7 @@
 
 use vauchi_core::backup::{GuardianGroups, KeyShardError};
 use vauchi_core::{Contact, ContactCard, Vauchi, VauchiError};
+use vauchi_core_testkit::scenarios::guardian_backup::GuardianBackup;
 
 fn alice() -> Vauchi {
     let mut alice = Vauchi::in_memory().unwrap();
@@ -44,127 +45,51 @@ fn recovering() -> (Vauchi, [u8; 32]) {
     (wb, pk)
 }
 
-/// Alice's backup for groups {G0}, {G1, G2}, {G3}: the sealed shares per
-/// group, and the guardians in that order.
-struct GroupedBackup {
-    backup_hex: String,
-    sealed: Vec<Vec<Vec<u8>>>,
-    guardians: Vec<Vauchi>,
+fn bob_charlie_dave_eve() -> GuardianBackup {
+    let mut backup =
+        GuardianBackup::with_guardians_in_groups(&[&["Bob"], &["Charlie", "Dave"], &["Eve"]]);
+    backup.back_up_for_groups(&alice());
+    backup
 }
 
-fn grouped_backup() -> GroupedBackup {
-    let guardians = guardians(4);
-    let pk = |index: usize| signing_pk(&guardians[index]);
-    let groups = GuardianGroups::new(vec![vec![pk(0)], vec![pk(1), pk(2)], vec![pk(3)]]).unwrap();
-    let (backup_hex, sealed) = alice().export_guardian_backup_for_groups(&groups).unwrap();
-    GroupedBackup {
-        backup_hex,
-        sealed,
-        guardians,
-    }
-}
-
-impl GroupedBackup {
-    /// `responders` as (group, member) pairs re-seal their share to `to`.
-    fn responses(&self, responders: &[(usize, usize)], to: &[u8; 32]) -> Vec<Vec<u8>> {
-        let member_offsets = [0usize, 1, 3];
-        responders
-            .iter()
-            .map(|&(group, member)| {
-                self.guardians[member_offsets[group] + member]
-                    .respond_to_recovery(&self.sealed[group][member], to)
-                    .unwrap()
-            })
-            .collect()
-    }
-}
+const FAILED: &str = "Guardian backup recovery failed";
 
 // @scenario: backup_recovery :: Recover with one guardian from each group
 #[test]
 fn one_member_from_each_group_recovers() {
-    let backup = grouped_backup();
-    let bytes = hex::decode(&backup.backup_hex).unwrap();
-    assert_eq!(
-        (bytes[1], bytes[2]),
-        (3, 3),
-        "one share per group, all needed"
-    );
-    assert_eq!(
-        backup.sealed.iter().map(Vec::len).collect::<Vec<_>>(),
-        [1, 2, 1],
-        "one sealed share per member"
-    );
-    let (recovering, pk) = recovering();
+    let backup = bob_charlie_dave_eve();
 
-    let envelope = recovering
-        .recover_guardian_backup(
-            &backup.backup_hex,
-            &backup.responses(&[(0, 0), (1, 1), (2, 0)], &pk),
-        )
-        .unwrap();
-
-    assert_eq!(envelope.sections.identity.display_name, "Alice Smith");
+    backup.assert_one_share_per_group_sealed_to_each_member();
+    backup.assert_recovers_with(&["Bob", "Dave", "Eve"]);
+    backup.assert_recovers_with(&["Bob", "Charlie", "Eve"]);
 }
 
 // @scenario: backup_recovery :: Two guardians of one group count as one
 #[test]
 fn members_of_one_group_count_as_one() {
-    let backup = grouped_backup();
-    let (recovering, pk) = recovering();
+    let backup = bob_charlie_dave_eve();
 
-    let only_two_groups = backup.responses(&[(0, 0), (1, 0), (1, 1)], &pk);
-    let result = recovering.recover_guardian_backup(&backup.backup_hex, &only_two_groups);
-    assert!(
-        matches!(result, Err(VauchiError::Configuration(_))),
-        "two members of a group are one group: {result:?}"
-    );
-
-    let all_groups_one_twice = backup.responses(&[(0, 0), (1, 0), (1, 1), (2, 0)], &pk);
-    let envelope = recovering
-        .recover_guardian_backup(&backup.backup_hex, &all_groups_one_twice)
-        .unwrap();
-    assert_eq!(envelope.sections.identity.display_name, "Alice Smith");
+    backup.assert_recovery_fails_with(&["Bob", "Charlie", "Dave"], FAILED);
+    backup.assert_recovers_with(&["Bob", "Charlie", "Dave", "Eve"]);
 }
 
 // @scenario: backup_recovery :: A whole group missing blocks recovery
 #[test]
 fn a_whole_group_missing_blocks_recovery() {
-    let backup = grouped_backup();
-    let (recovering, pk) = recovering();
+    let backup = bob_charlie_dave_eve();
 
-    let group_two_silent = backup.responses(&[(0, 0), (1, 0), (1, 1)], &pk);
-    let result = recovering.recover_guardian_backup(&backup.backup_hex, &group_two_silent);
-
-    assert!(
-        matches!(result, Err(VauchiError::Configuration(_))),
-        "got {result:?}"
-    );
+    backup.assert_recovery_fails_with(&["Bob", "Charlie", "Dave"], FAILED);
 }
 
 // @scenario: backup_recovery :: A guardian backup may need every guardian
 #[test]
 fn all_of_three_needs_all_three() {
-    let alice = alice();
-    let guardians = guardians(3);
-    let pks: Vec<[u8; 32]> = guardians.iter().map(signing_pk).collect();
-    let (backup_hex, sealed) = alice.export_guardian_backup_with_shards(&pks, 3).unwrap();
-    let (recovering, pk) = recovering();
-    let respond = |index: usize| {
-        guardians[index]
-            .respond_to_recovery(&sealed[index], &pk)
-            .unwrap()
-    };
+    let mut backup = GuardianBackup::with_single_guardians(3);
+    backup.back_up_needing(&alice(), 3);
 
-    let two = recovering.recover_guardian_backup(&backup_hex, &[respond(0), respond(1)]);
-    assert!(
-        matches!(two, Err(VauchiError::Configuration(_))),
-        "got {two:?}"
-    );
-
-    let envelope = recovering
-        .recover_guardian_backup(&backup_hex, &[respond(0), respond(1), respond(2)])
-        .unwrap();
-    assert_eq!(envelope.sections.identity.display_name, "Alice Smith");
+    backup.assert_split_into_shards(3);
+    backup.assert_recovery_fails_with(&["Guardian1", "Guardian2"], FAILED);
+    backup.assert_recovers_with(&["Guardian1", "Guardian2", "Guardian3"]);
 }
 
 /// Nine guardians as 3 + 2 + 2 + 2: four groups, each with a spare, is the

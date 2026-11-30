@@ -44,7 +44,7 @@ include:
     # Git-provisioned quality scan, the
     # project-scoped ADR checks (scripts!801, scripts!802) and the advisory
     # exceptions in deny.toml (scripts!803).
-    ref: 546952135dd3f8a474f4ecf06d89aeb211b63f3d
+    ref: e0eaec44ebbed346fe95c9a53d1a5ead6242af43
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
@@ -228,7 +228,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "546952135dd3f8a474f4ecf06d89aeb211b63f3d"
+  VAUCHI_SCRIPTS_REF: "e0eaec44ebbed346fe95c9a53d1a5ead6242af43"
   # Every shell job of a runner slot shares the slot's target/. The runner's
   # own fetch runs `git clean` with these flags, and its default -ffdx
   # removed target/ and .cargo/ whenever lint:typos or test:packaging-matrix

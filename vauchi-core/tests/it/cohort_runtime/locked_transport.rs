@@ -6,6 +6,45 @@
 use super::locked_fixture::Cold;
 use super::*;
 use vauchi_core::api::{BiometricUnlockOutcome, locked_receive::LockedRunOutcome};
+use vauchi_core::storage::{LockedReceiveStorage, MemoryKeyStorage, SecureStorage};
+
+#[test]
+fn a_phone_that_never_synced_unlocked_makes_no_locked_requests() {
+    let gateway = MockRelay::start();
+    let application = MockRelay::start();
+    let directory = tempfile::tempdir().unwrap();
+    let config = VauchiConfig::with_storage_path(directory.path().join("profile.db"))
+        .with_relay_url(application.url())
+        .with_ohttp_relay_url(gateway.url());
+    let clock = Arc::new(FakeClock::new(
+        SystemTime::UNIX_EPOCH + Duration::from_secs(NOW),
+    ));
+    let keys = Arc::new(MemoryKeyStorage::new());
+    let mut profile = Vauchi::new_with(
+        config.clone(),
+        clock.clone(),
+        OsSecureRng::shared(),
+        Some(keys.clone()),
+    )
+    .unwrap();
+    profile.create_identity("Never synced").unwrap();
+    drop(profile);
+    let key: [u8; 32] = keys.load_key("brk").unwrap().unwrap().try_into().unwrap();
+    let locked =
+        LockedReceiveStorage::open(&config.storage_path, SymmetricKey::from_bytes(key)).unwrap();
+    assert_eq!(
+        vauchi_core::api::locked_receive::receive_while_locked(
+            &locked,
+            &config.relay,
+            clock,
+            OsSecureRng::shared().as_ref(),
+        )
+        .unwrap(),
+        LockedRunOutcome::NothingStored
+    );
+    assert_eq!(gateway.received().len(), 0);
+    assert_eq!(application.received().len(), 0);
+}
 
 #[test]
 fn repeated_locked_reads_store_one_card_without_mailbox_or_publication_requests() {

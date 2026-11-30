@@ -147,7 +147,7 @@ fn a_save_of_a_notice_state_another_connection_moved_is_refused() {
         .notices()
         .load(&world.contact, NoticeStateKind::Sender, &DEVICE_A)
         .unwrap();
-    assert!(read_before.is_some());
+    assert_eq!(read_before.unwrap().as_slice(), state(1).as_slice());
 
     let second = world.open();
     second

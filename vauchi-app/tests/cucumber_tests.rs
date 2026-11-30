@@ -84,17 +84,12 @@ pub struct VauchiWorld {
     /// A password backup restored on a fresh install.
     pub identity_restore:
         Option<Box<vauchi_core_testkit::scenarios::identity_restore::IdentityRestore>>,
-    /// The code Device A showed for linking a new device.
-    pub link_code: Option<Box<vauchi_core_testkit::scenarios::device_link::LinkCode>>,
     /// A card kept on disk by a real `Vauchi`.
     pub stored_card: Option<Box<vauchi_core_testkit::scenarios::stored_card::StoredCard>>,
     /// Alice and Bob about to run their key exchange.
     pub introduction: Option<vauchi_core_testkit::scenarios::secure_channel::Introduction>,
     /// Alice and Bob after their key exchange.
     pub secure_channel: Option<Box<vauchi_core_testkit::scenarios::secure_channel::SecureChannel>>,
-    /// Someone scanning a screenshot of Alice's exchange QR code.
-    pub screenshot_attack:
-        Option<Box<vauchi_core_testkit::scenarios::screenshot_attack::ScreenshotAttack>>,
     /// The audit log of a device.
     pub security_log: Option<Box<vauchi_core_testkit::scenarios::security_log::SecurityLog>>,
     /// Bob's fingerprint as Alice and Bob's device show it.
@@ -152,11 +147,9 @@ impl VauchiWorld {
             restored_install: None,
             backup_engine: None,
             identity_restore: None,
-            link_code: None,
             stored_card: None,
             introduction: None,
             secure_channel: None,
-            screenshot_attack: None,
             security_log: None,
             contact_fingerprint: None,
         }

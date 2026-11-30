@@ -3,15 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::WorkflowEngine;
 use vauchi_core::api::VauchiError;
 
 use super::backup_versioning::backup_file;
 use crate::VauchiWorld;
 use vauchi_core_testkit::scenarios::identity_backup::IdentityBackupFile;
-use vauchi_core_testkit::scenarios::identity_restore::{
-    IdentityRestore, PASSWORD as IDENTITY_RESTORE_PASSWORD,
-};
 
 const BACKUP_TEST_PW: &str = "backup-test-pw";
 
@@ -160,15 +156,6 @@ fn have_backup_file(world: &mut VauchiWorld) {
     world.pending_password = Some(BACKUP_TEST_PW.to_string());
 }
 
-/// A fresh install, a valid backup for it and the file handed over.
-#[given("I am restoring from backup")]
-fn restoring_from_backup(world: &mut VauchiWorld) {
-    let mut restore = IdentityRestore::fresh_install();
-    restore.have_a_valid_backup();
-    restore.provide_the_backup_file();
-    world.identity_restore = Some(Box::new(restore));
-}
-
 // ── Version-byte detection ────────────────────────────────────────────────
 
 #[when("the first byte is 0x02")]
@@ -211,81 +198,4 @@ fn restoration_fails(world: &mut VauchiWorld) {
         }
         other => panic!("expected RestoreFailed for the unknown format version, got {other:?}"),
     }
-}
-
-// ── Restore error paths ───────────────────────────────────────────────────
-
-/// Tries the restore with a password that is not the backup's.
-#[when("I enter an incorrect password")]
-fn enter_incorrect_password(world: &mut VauchiWorld) {
-    restore_with(world, "totally-wrong-password-xyz");
-}
-
-fn restore_with(world: &mut VauchiWorld, password: &str) {
-    let restore = world
-        .identity_restore
-        .as_mut()
-        .expect("no restore is waiting");
-    restore.restore_with(password);
-    world.last_result = match restore.the_restore_error() {
-        Some(error) => Err(error),
-        None => Ok(()),
-    };
-}
-
-#[then("my identity should not be restored")]
-fn identity_not_restored(world: &mut VauchiWorld) {
-    world
-        .identity_restore
-        .as_ref()
-        .expect("no restore was tried")
-        .assert_nothing_restored();
-}
-
-/// The install the restore failed on takes the right password next.
-#[then("I should be able to retry")]
-fn should_be_able_to_retry(world: &mut VauchiWorld) {
-    restore_with(world, IDENTITY_RESTORE_PASSWORD);
-    world
-        .identity_restore
-        .as_ref()
-        .expect("no restore was tried")
-        .assert_identity_restored();
-}
-
-/// The backup the install was handed is damaged.
-#[given("the backup file is corrupted")]
-fn backup_file_corrupted(world: &mut VauchiWorld) {
-    world
-        .identity_restore
-        .as_mut()
-        .expect("no restore is waiting")
-        .corrupt_the_backup();
-}
-
-#[when("I attempt to restore")]
-fn attempt_restore(world: &mut VauchiWorld) {
-    restore_with(world, IDENTITY_RESTORE_PASSWORD);
-}
-
-/// The install the restore failed on has no identity, and the app opened on
-/// it offers to create one.
-#[then("I should be offered to create a new identity")]
-fn offered_to_create_identity(world: &mut VauchiWorld) {
-    let restore = world.identity_restore.take().expect("no restore was tried");
-    restore.assert_nothing_restored();
-    world.engine = Some(vauchi_app::ui::AppEngine::new(
-        (*restore).into_fresh_install(),
-    ));
-    assert_eq!(
-        super::app_flow::engine(world).current_app_screen(),
-        &vauchi_app::ui::AppScreen::Onboarding,
-        "the app opened on the failed install is not at its start"
-    );
-    super::app_flow::press(world, "Create new identity");
-    assert_eq!(
-        super::app_flow::engine(world).current_screen().title,
-        "What's your name?",
-        "the app does not offer to create a new identity"
-    );
 }

@@ -24,7 +24,6 @@ pub const PHONE: &str = "+41 79 555 01 02";
 pub const CONTACT: &str = "Bob Builder";
 const SMK: &str = "smk";
 const XCHACHA20_TAG: u8 = 0x02;
-const XCHACHA20_AD_TAG: u8 = 0x03;
 const NONCE_AT: std::ops::Range<usize> = 1..25;
 const CIPHERTEXT_AT: usize = 25;
 
@@ -149,10 +148,36 @@ impl StoredCard {
             "the stored card opens to something other than the card"
         );
         let contact = self.contact_card_blob();
+        let contact_key = self.contact_card_key();
+        let opened = open(&contact_key, &contact)
+            .expect("a contact's stored card does not open under XChaCha20-Poly1305 and its key");
         assert!(
-            [XCHACHA20_TAG, XCHACHA20_AD_TAG].contains(&contact[0]),
-            "a contact's stored card is not tagged as XChaCha20-Poly1305"
+            contains(&opened, CONTACT.as_bytes()),
+            "a contact's stored card opens to something other than the contact's card"
         );
+    }
+
+    /// The key a contact's card is sealed under: the contact's own key,
+    /// which the storage key seals in turn, or the storage key itself for a
+    /// contact without one.
+    fn contact_card_key(&self) -> [u8; 32] {
+        let sealed_key: Option<Vec<u8>> = self
+            .vauchi
+            .storage()
+            .connection()
+            .query_row("SELECT cek_encrypted FROM contacts LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        match sealed_key {
+            None => *self.storage_key().as_bytes(),
+            Some(sealed) => open(self.storage_key().as_bytes(), &sealed)
+                .expect(
+                    "a contact's key does not open under XChaCha20-Poly1305 and the storage key",
+                )
+                .try_into()
+                .expect("a contact's key is not 32 bytes"),
+        }
     }
 
     /// The key the database is opened with comes from the identity's master
@@ -317,15 +342,26 @@ impl StoredCard {
         self.replace_own_card(blob);
     }
 
-    /// Breaks one property for the tests that show an assertion refusing
-    /// it: a contact's stored card is not tagged as XChaCha20-Poly1305.
-    pub fn retag_the_contacts_card(&self) {
-        let mut blob = self.contact_card_blob();
-        blob[0] = 0x7f;
+    fn replace_contact_card(&self, blob: Vec<u8>) {
         self.vauchi
             .storage()
             .connection()
             .execute("UPDATE contacts SET card_encrypted = ?1", [blob])
             .unwrap();
+    }
+
+    /// Breaks one property for the tests that show an assertion refusing
+    /// it: a contact's stored card is not tagged as XChaCha20-Poly1305.
+    pub fn retag_the_contacts_card(&self) {
+        let mut blob = self.contact_card_blob();
+        blob[0] = 0x7f;
+        self.replace_contact_card(blob);
+    }
+
+    /// Breaks one property for the tests that show an assertion refusing
+    /// it: a contact's stored card is something else, sealed under its key.
+    pub fn seal_something_else_as_the_contacts_card(&self) {
+        let key = SymmetricKey::from_bytes(self.contact_card_key());
+        self.replace_contact_card(vauchi_core::crypto::encrypt(&key, b"not the card").unwrap());
     }
 }

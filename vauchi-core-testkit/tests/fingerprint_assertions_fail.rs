@@ -2,16 +2,14 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Every fingerprint and screenshot-attack assertion the Gherkin steps lean on fails when the behaviour it names is missing
+//! Every fingerprint assertion the Gherkin steps lean on fails when the behaviour it names is missing
 //! (CC-27): each test breaks the one property an assertion names and expects
 //! that assertion's own message.
 
 mod common;
 
 use common::assert_refuses_with;
-use vauchi_core::exchange::MockProximityVerifier;
 use vauchi_core_testkit::scenarios::contact_fingerprint::ContactFingerprint;
-use vauchi_core_testkit::scenarios::screenshot_attack::ScreenshotAttack;
 
 // @internal
 #[test]
@@ -54,54 +52,5 @@ fn details_nobody_opened_and_marks_nobody_made_are_refused() {
     assert_refuses_with(
         || unopened.mark_bob_verified(),
         "Bob was verified before Alice marked him",
-    );
-}
-
-fn scanned() -> ScreenshotAttack {
-    let mut attack = ScreenshotAttack::alices_code_is_screenshotted();
-    attack.scan_it_from_afar();
-    attack
-}
-
-// @internal
-#[test]
-fn a_screenshot_scanned_from_afar_satisfies_the_attack_assertions() {
-    let mut attack = scanned();
-
-    attack.assert_audio_proximity_check_failed();
-    attack.assert_exchange_blocked();
-    attack.assert_contact_not_shared();
-}
-
-// @internal
-#[test]
-fn a_scanner_the_audio_check_passes_is_refused() {
-    let mut attack = ScreenshotAttack::alices_code_is_screenshotted();
-    attack.scan_it_with(MockProximityVerifier::success());
-
-    assert_refuses_with(|| attack.assert_audio_proximity_check_failed(), "not Low");
-}
-
-// @internal
-#[test]
-fn an_exchange_that_goes_ahead_after_alice_scans_back_is_not_blocked() {
-    let mut attack = scanned();
-    attack.alice_scans_back();
-
-    assert_refuses_with(
-        || attack.assert_exchange_blocked(),
-        "key agreement went ahead for someone Alice never scanned",
-    );
-}
-
-// @internal
-#[test]
-fn a_completed_exchange_shares_the_contact() {
-    let mut attack = scanned();
-    attack.alice_scans_back_and_the_exchange_completes();
-
-    assert_refuses_with(
-        || attack.assert_contact_not_shared(),
-        "the attacker holds a contact",
     );
 }

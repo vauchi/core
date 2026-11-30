@@ -8,6 +8,7 @@
 
 use vauchi_core::ContactCard;
 use vauchi_core::contact_card::{ContactField, FieldType};
+use vauchi_core::crypto::padding;
 use vauchi_core::crypto::ratchet::SerializedRatchetState;
 use vauchi_core::crypto::{DoubleRatchetState, RatchetMessage, SymmetricKey};
 use vauchi_core::exchange::{X3DH, X25519KeyPair};
@@ -24,14 +25,6 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 fn state_of(side: &DoubleRatchetState) -> Vec<u8> {
     serde_json::to_vec(&side.serialize()).unwrap()
-}
-
-fn secrets_of(side: &DoubleRatchetState) -> Vec<[u8; 32]> {
-    let state = side.serialize();
-    let mut secrets = vec![state.root_key, state.our_dh_secret];
-    secrets.extend(state.send_chain.map(|(key, _)| key));
-    secrets.extend(state.recv_chain.map(|(key, _)| key));
-    secrets
 }
 
 fn copy_of(key: &X25519KeyPair) -> X25519KeyPair {
@@ -67,10 +60,10 @@ pub struct SecureChannel {
     pub third_party: X25519KeyPair,
     /// An observer holding every public value and a key pair of their own.
     pub observer: X25519KeyPair,
-    /// Everything the relay holds besides what it was handed on the wire.
-    pub relay_knows: Vec<Vec<u8>>,
-    /// The ratchet states a relay could start from what it holds.
-    pub relay_ratchets: Vec<DoubleRatchetState>,
+    /// The ratchet a stranger tries the update with, once someone hands
+    /// them one.
+    pub stranger_holds: Option<SerializedRatchetState>,
+    bob_when_the_update_left: Option<SerializedRatchetState>,
 }
 
 /// Alice and Bob before their key exchange: each holds a static key and
@@ -122,8 +115,8 @@ impl Introduction {
             thief_reads: Vec::new(),
             third_party: X25519KeyPair::generate(),
             observer: X25519KeyPair::generate(),
-            relay_knows: Vec::new(),
-            relay_ratchets: Vec::new(),
+            stranger_holds: None,
+            bob_when_the_update_left: None,
         }
     }
 }
@@ -136,6 +129,7 @@ impl SecureChannel {
     /// Alice sends her card update to Bob.
     pub fn send_the_update(&mut self) {
         let message = self.alice.encrypt(&self.update).unwrap();
+        self.bob_when_the_update_left = Some(self.bob.serialize());
         self.to_bob.push(message);
     }
 
@@ -257,16 +251,44 @@ impl SecureChannel {
         );
     }
 
+    /// What the relay holds is not the update, padded or not: stripped of
+    /// its padding as the receiver would, it neither is nor reads as the
+    /// update, Bob's ratchet opens it to the update, and a stranger's does
+    /// not.
     pub fn assert_relay_sees_only_an_encrypted_blob(&self) {
-        let blob = &self.the_update_on_the_wire().ciphertext;
+        let message = self.the_update_on_the_wire();
+        let blob = &message.ciphertext;
         assert_ne!(blob, &self.update, "the blob is the update itself");
-        assert!(
-            serde_json::from_slice::<ContactCard>(blob).is_err(),
-            "the blob reads as a card"
+        if let Some(stripped) = padding::unpad(blob) {
+            assert_ne!(stripped, self.update, "the blob unpads to the update");
+            assert!(
+                serde_json::from_slice::<ContactCard>(&stripped).is_err(),
+                "the blob unpads to a card"
+            );
+        }
+        let mut bob = DoubleRatchetState::deserialize(
+            self.bob_when_the_update_left
+                .clone()
+                .expect("no update was sent"),
+        )
+        .unwrap();
+        let opened = bob
+            .decrypt(message)
+            .expect("Bob's ratchet cannot open the blob");
+        assert_eq!(
+            opened, self.update,
+            "Bob's ratchet opens the blob to something else than the update"
         );
+        let mut stranger = match self.stranger_holds.clone() {
+            Some(state) => DoubleRatchetState::deserialize(state).unwrap(),
+            None => DoubleRatchetState::initialize_responder(
+                &SymmetricKey::generate(),
+                X25519KeyPair::generate(),
+            ),
+        };
         assert!(
-            blob.len() > self.update.len(),
-            "the blob carries nothing beyond the update, so no authentication tag"
+            stranger.decrypt(message).is_err(),
+            "a stranger's ratchet opens the blob"
         );
     }
 
@@ -285,78 +307,10 @@ impl SecureChannel {
         }
     }
 
-    pub fn assert_relay_holds_no_key(&self) {
-        let message = self.the_update_on_the_wire();
-        let mut relay_holds = vec![
-            message.ciphertext.clone(),
-            message.dh_public.to_vec(),
-            serde_json::to_vec(message).unwrap(),
-        ];
-        relay_holds.extend(self.relay_knows.clone());
-        let mut keys = vec![("shared secret", *self.alice_secret.as_bytes())];
-        for side in [&self.alice, &self.bob] {
-            keys.extend(
-                secrets_of(side)
-                    .into_iter()
-                    .map(|key| ("ratchet secret", key)),
-            );
-        }
-        for (what, key) in keys {
-            for bytes in &relay_holds {
-                assert!(
-                    !contains(bytes, &key),
-                    "the relay's copy of the update carries the {what}"
-                );
-            }
-        }
-    }
-
-    /// A relay starts ratchets from every public value it was handed.
-    pub fn assert_compromised_relay_learns_nothing(&mut self) {
-        let message = self.the_update_on_the_wire().clone();
-        for public in [
-            *self.alice_static.public_key(),
-            *self.bob_static.public_key(),
-            self.alice_ephemeral,
-            message.dh_public,
-        ] {
-            self.relay_ratchets
-                .push(DoubleRatchetState::initialize_responder(
-                    &SymmetricKey::from_bytes(public),
-                    X25519KeyPair::from_bytes(public),
-                ));
-        }
-        let relay_key = X25519KeyPair::generate();
-        let relay_secret = X3DH::respond(
-            &relay_key,
-            self.alice_static.public_key(),
-            &self.alice_ephemeral,
-        )
-        .unwrap();
-        self.relay_ratchets
-            .push(DoubleRatchetState::initialize_responder(
-                &relay_secret,
-                relay_key,
-            ));
-        for relay in &mut self.relay_ratchets {
-            assert!(
-                relay.decrypt(&message).is_err(),
-                "a ratchet the relay can start opens the update"
-            );
-        }
-    }
-
     /// Breaks one property for the tests that show an assertion refusing
-    /// it: Bob's ratchet, as it stood before the update, is the relay's.
-    pub fn relay_is_handed_bobs_ratchet(&mut self) {
-        self.relay_ratchets
-            .push(DoubleRatchetState::deserialize(self.bob.serialize()).unwrap());
-    }
-
-    /// Breaks one property for the tests that show an assertion refusing
-    /// it: the relay holds the shared secret.
-    pub fn relay_is_handed_the_secret(&mut self) {
-        self.relay_knows.push(self.alice_secret.as_bytes().to_vec());
+    /// it: a stranger holds Bob's ratchet as it stood before the update.
+    pub fn a_stranger_holds_bobs_ratchet(&mut self) {
+        self.stranger_holds = self.bob_when_the_update_left.clone();
     }
 
     /// Breaks one property for the tests that show an assertion refusing
@@ -374,6 +328,7 @@ impl SecureChannel {
     pub fn send_the_update_with_ciphertext(&mut self, ciphertext: Vec<u8>) {
         let mut message = self.alice.encrypt(&self.update).unwrap();
         message.ciphertext = ciphertext;
+        self.bob_when_the_update_left = Some(self.bob.serialize());
         self.to_bob.push(message);
     }
 

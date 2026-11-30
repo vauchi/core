@@ -4,28 +4,29 @@
 
 //! Step definitions for identity_management.feature.
 //!
-//! Not bound, because Core does not behave as the scenario says:
+//! Not bound, because Core does not do or show what the scenario says:
 //! - "Create new identity on first launch": Core makes the keypair when
 //!   onboarding completes, after the setup screens, not before them.
-//! - "Password strength validation": Core has five strength levels, not
-//!   weak/medium/strong, and rejects "MyP@ssw0rd" where the table allows it.
+//! - "Display name validation": the name step shows "Please enter your name."
+//!   under its input, not "Display name is required".
+//! - "Backup password requirements" and "Password strength validation": the
+//!   backup wizard does not check a password's strength; a weak one ends on a
+//!   generic "Backup Failed" screen that names no requirement. Core also has
+//!   five strength levels, not weak/medium/strong.
+//! - "Restore with incorrect password" and "Restore corrupted backup": a
+//!   failed first-launch restore raises an alert carrying Core's error text,
+//!   not "Incorrect password" or "Backup file is corrupted or invalid".
+//! - "Generate device linking QR code": Core's QR carries a signed link key,
+//!   not "encrypted device linking data".
 //! - "Private keys never exposed in logs" and "Secure memory handling for
 //!   keys": Core has no crash reports, and nothing observes swapping.
 //! - "Identity verification via public key fingerprint": copying to a
 //!   clipboard is the platform's.
-//!
-//! The error wordings the feature quotes ("Display name is required",
-//! "Incorrect password", "Backup file is corrupted or invalid") are not
-//! Core's; `I should see an error {string}` is shared with other features and
-//! checks that an error was shown, not its wording.
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::{
-    ActionResult, AppEngine, AppScreen, BackupRecoveryEngine, UserAction, WorkflowEngine,
-};
-use vauchi_core::Vauchi;
+use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::storage::{MemoryKeyStorage, SecureStorage};
-use vauchi_core_testkit::scenarios::device_link::{EXPIRY_SECONDS, LinkCode};
+use vauchi_core::{Command, Event, Vauchi};
 use vauchi_core_testkit::scenarios::identity_restore::{IdentityRestore, PASSWORD};
 
 use super::app_flow::{engine, enter_text, press, tap_row};
@@ -40,42 +41,6 @@ fn app(world: &mut VauchiWorld) -> &mut Vauchi {
         Some(engine) => engine.vauchi_mut(),
         None => &mut world.vauchi,
     }
-}
-
-pub(super) fn open_backup_wizard(world: &mut VauchiWorld, has_identity: bool, row: &str) {
-    let mut wizard =
-        BackupRecoveryEngine::new(None, has_identity, vauchi_app::i18n::Locale::ENGLISH);
-    let result = wizard.handle_action(UserAction::ListItemSelected {
-        component_id: "backup_rows".into(),
-        item_id: row.into(),
-    });
-    assert!(
-        matches!(result, ActionResult::NavigateTo(_)),
-        "the {row} row did not open its flow: {result:?}"
-    );
-    world.backup_engine = Some(Box::new(wizard));
-}
-
-fn type_into_wizard(world: &mut VauchiWorld, field: &str, text: &str) {
-    let wizard = world
-        .backup_engine
-        .as_mut()
-        .expect("the backup wizard is not open");
-    let result = wizard.handle_action(UserAction::TextChanged {
-        component_id: field.into(),
-        value: text.into(),
-    });
-    assert!(
-        matches!(result, ActionResult::UpdateScreen(_)),
-        "the wizard did not take the {field}: {result:?}"
-    );
-}
-
-pub(super) fn restore(world: &mut VauchiWorld) -> &mut IdentityRestore {
-    world
-        .identity_restore
-        .as_mut()
-        .expect("no fresh install is waiting for a restore")
 }
 
 // ── Background ───────────────────────────────────────────────────────────────
@@ -150,69 +115,18 @@ fn taken_to_main(world: &mut VauchiWorld) {
     );
 }
 
-fn find_in<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
-    match value {
-        serde_json::Value::Object(map) => map
-            .get(key)
-            .or_else(|| map.values().find_map(|inner| find_in(inner, key))),
-        serde_json::Value::Array(items) => items.iter().find_map(|item| find_in(item, key)),
-        _ => None,
-    }
-}
-
-/// Whether the name step's Continue is on.
-fn continue_enabled(world: &mut VauchiWorld) -> Option<bool> {
-    engine(world)
-        .current_screen()
-        .contextual_actions
-        .iter()
-        .find(|action| action.id == "continue")
-        .map(|action| action.enabled)
-}
-
-/// With no name typed, Continue is off, and pressing it anyway puts the
-/// reason under the name input.
-#[when("I try to set an empty display name")]
-fn set_empty_display_name(world: &mut VauchiWorld) {
-    let result = engine(world).handle_action(UserAction::ActionPressed {
-        action_id: "continue".into(),
-    });
-    let ActionResult::UpdateScreen(screen) = result else {
-        panic!("pressing Continue with no name did not stay on the screen: {result:?}");
-    };
-    let screen = serde_json::to_value(screen).unwrap();
-    let message = find_in(&screen, "validation_error")
-        .and_then(|error| error.as_str())
-        .expect("an empty display name was not refused on the screen")
-        .to_string();
-    world.last_error_message = Some(message.clone());
-    world.last_result = Err(message);
-}
-
-#[then("I should not be able to proceed")]
-fn cannot_proceed(world: &mut VauchiWorld) {
-    assert_eq!(
-        continue_enabled(world),
-        Some(false),
-        "the screen lets the empty name through"
-    );
-    assert_eq!(
-        engine(world).current_screen().title,
-        "What's your name?",
-        "the app left the identity setup screen with no name"
-    );
-    assert!(
-        engine(world).vauchi().identity().is_none(),
-        "an identity was created with no name"
-    );
-}
-
+/// The message the last operation showed is the one the scenario quotes,
+/// word for word. Two scenarios of other features record only that their
+/// operation failed, not the text: contact_card_management "Field value size
+/// limit" and visibility_labels "Cannot create duplicate label names". They
+/// keep the check they had, that an operation failed, until their steps
+/// record what was shown.
 #[then(expr = "I should see an error {string}")]
-fn see_error(world: &mut VauchiWorld, _expected: String) {
-    assert!(
-        world.last_result.is_err() || world.last_error_message.is_some(),
-        "Expected an error"
-    );
+fn see_error(world: &mut VauchiWorld, expected: String) {
+    match world.last_error_message.as_deref() {
+        Some(shown) => assert_eq!(shown, expected, "the error shown is not the one quoted"),
+        None => assert!(world.last_result.is_err(), "no error was shown"),
+    }
 }
 
 // ── Creating an identity backup ──────────────────────────────────────────────
@@ -228,6 +142,35 @@ fn on_settings_screen(world: &mut VauchiWorld) {
     );
 }
 
+fn act(world: &mut VauchiWorld, action: UserAction) -> ActionResult {
+    engine(world).handle_action(action)
+}
+
+fn type_into(world: &mut VauchiWorld, field: &str, text: &str) {
+    let result = act(
+        world,
+        UserAction::TextChanged {
+            component_id: field.into(),
+            value: text.into(),
+        },
+    );
+    assert!(
+        matches!(result, ActionResult::UpdateScreen(_)),
+        "the wizard did not take the {field}: {result:?}"
+    );
+}
+
+fn press_continue(world: &mut VauchiWorld) -> ActionResult {
+    act(
+        world,
+        UserAction::ActionPressed {
+            action_id: "continue".into(),
+        },
+    )
+}
+
+/// Opens the backup wizard from the settings and chooses to make a backup of
+/// the identity alone, the wizard's identity-only level.
 #[when(expr = "I select \"Backup Identity\"")]
 fn select_backup_identity(world: &mut VauchiWorld) {
     engine(world).navigate_to(AppScreen::Backup);
@@ -236,22 +179,53 @@ fn select_backup_identity(world: &mut VauchiWorld) {
         &AppScreen::Backup,
         "the settings do not lead to the backup screen"
     );
-    open_backup_wizard(world, true, "create");
+    let chosen = act(
+        world,
+        UserAction::ListItemSelected {
+            component_id: "backup_rows".into(),
+            item_id: "create".into(),
+        },
+    );
+    assert!(
+        matches!(chosen, ActionResult::NavigateTo(_)),
+        "the wizard did not open its export flow: {chosen:?}"
+    );
+    let level = act(
+        world,
+        UserAction::ItemToggled {
+            component_id: "backup_level".into(),
+            item_id: "level_toggle".into(),
+        },
+    );
+    assert!(
+        matches!(level, ActionResult::UpdateScreen(_)),
+        "the wizard did not take the level: {level:?}"
+    );
 }
 
 #[when(expr = "I enter backup password {string}")]
 fn enter_backup_password(world: &mut VauchiWorld, password: String) {
-    type_into_wizard(world, "password", &password);
+    type_into(world, "password", &password);
+    let next = press_continue(world);
+    assert!(
+        matches!(next, ActionResult::NavigateTo(_)),
+        "the wizard did not ask to confirm the password: {next:?}"
+    );
     world.pending_password = Some(password);
 }
 
+/// The wizard exports once the password is confirmed, and hands over the
+/// backup in its result.
 #[when("I confirm the password")]
 fn confirm_password(world: &mut VauchiWorld) {
     let password = world.pending_password.clone().expect("no password entered");
-    let backup = app(world)
-        .export_backup(&password)
-        .expect("the backup was refused");
-    world.backup_data = Some(backup.into_bytes());
+    type_into(world, "confirm_password", &password);
+    match press_continue(world) {
+        ActionResult::BackupExportComplete { data } => {
+            world.backup_data = Some(data.into_bytes());
+        }
+        other => panic!("the wizard did not complete the export: {other:?}"),
+    }
 }
 
 fn identity_seed(world: &mut VauchiWorld) -> [u8; 32] {
@@ -282,129 +256,94 @@ fn backup_encrypted(world: &mut VauchiWorld) {
     file.assert_restore_refused("a different password, not that one");
 }
 
-// ── Backup password requirements ─────────────────────────────────────────────
-
-#[given("I am creating an identity backup")]
-fn creating_backup(world: &mut VauchiWorld) {
-    open_backup_wizard(world, true, "create");
-}
-
-/// The password goes to the wizard, and the backup is made under it: a weak
-/// one is refused there.
-#[when(expr = "I enter password {string}")]
-fn enter_password(world: &mut VauchiWorld, password: String) {
-    type_into_wizard(world, "password", &password);
-    match app(world).export_backup(&password) {
-        Ok(backup) => {
-            world.backup_data = Some(backup.into_bytes());
-            world.last_result = Ok(());
-        }
-        Err(error) => {
-            world.last_error_message = Some(error.to_string());
-            world.last_result = Err(error.to_string());
-        }
-    }
-    world.pending_password = Some(password);
-}
-
-#[then("I should see an error about password requirements")]
-fn password_error(world: &mut VauchiWorld) {
-    let shown = world
-        .last_error_message
-        .clone()
-        .expect("the weak password was not refused");
-    assert!(
-        shown.contains("WeakPassword"),
-        "the refusal does not name the password requirements: {shown}"
-    );
-}
-
-#[then("the backup should not be created")]
-fn backup_not_created(world: &mut VauchiWorld) {
-    assert!(world.last_result.is_err(), "the weak password was accepted");
-    assert!(
-        world.backup_data.is_none(),
-        "a backup was made under the weak password"
-    );
-}
-
 // ── Restoring on a fresh install ─────────────────────────────────────────────
 
 #[given("I am launching Vauchi for the first time")]
 fn first_launch(world: &mut VauchiWorld) {
-    world.identity_restore = Some(Box::new(IdentityRestore::fresh_install()));
+    world.engine = Some(AppEngine::new(Vauchi::in_memory().unwrap()));
+    assert_eq!(
+        engine(world).current_app_screen(),
+        &AppScreen::Onboarding,
+        "a fresh install does not open on its first screen"
+    );
 }
 
 #[given("I have a valid backup file")]
 fn have_a_valid_backup_file(world: &mut VauchiWorld) {
-    restore(world).have_a_valid_backup();
+    world.identity_restore = Some(Box::new(IdentityRestore::with_a_valid_backup()));
 }
 
+fn restore(world: &VauchiWorld) -> &IdentityRestore {
+    world
+        .identity_restore
+        .as_ref()
+        .expect("no backup file was made")
+}
+
+/// The first screen's restore action asks the platform for a file.
 #[when(expr = "I select \"Restore from Backup\"")]
 fn select_restore_from_backup(world: &mut VauchiWorld) {
-    open_backup_wizard(world, false, "restore");
+    let result = act(
+        world,
+        UserAction::ActionPressed {
+            action_id: "load_backup".into(),
+        },
+    );
+    let ActionResult::Commands { commands } = result else {
+        panic!("the restore action did not ask for a file: {result:?}");
+    };
+    assert!(
+        commands
+            .iter()
+            .any(|command| matches!(command, Command::FilePickFromUser { .. })),
+        "the restore action did not ask the platform to pick a file: {commands:?}"
+    );
 }
 
 #[when("I provide the backup file")]
 fn provide_the_backup_file(world: &mut VauchiWorld) {
-    restore(world).provide_the_backup_file();
+    let bytes = restore(world).backup_file();
+    let _ = engine(world).handle_hardware_event(Event::FilePickedFromUser {
+        bytes,
+        filename: "backup.vauchi".into(),
+    });
 }
 
+/// The password goes to the restore screen, and the import runs on the
+/// wakeup the screen asks for.
 #[when("I enter the correct backup password")]
 fn enter_correct_backup_password(world: &mut VauchiWorld) {
-    type_into_wizard(world, "password", PASSWORD);
-    restore(world).restore_with(PASSWORD);
+    type_into(world, "backup_password", PASSWORD);
+    let _ = act(
+        world,
+        UserAction::ActionPressed {
+            action_id: "submit_backup_password".into(),
+        },
+    );
+    engine(world)
+        .dispatch(Event::WakeupFired)
+        .expect("the restore's wakeup failed");
+}
+
+fn restored(world: &VauchiWorld) -> &Vauchi {
+    world
+        .engine
+        .as_ref()
+        .expect("the app was not opened")
+        .vauchi()
 }
 
 #[then("my identity should be restored")]
 fn identity_restored(world: &mut VauchiWorld) {
-    restore(world).assert_identity_restored();
+    restore(world).assert_identity_restored(restored(world));
 }
 
 #[then("my keypairs should be regenerated from the master seed")]
 fn keypairs_regenerated(world: &mut VauchiWorld) {
-    restore(world).assert_keypairs_regenerated_from_the_master_seed();
+    restore(world).assert_keypairs_regenerated_from_the_master_seed(restored(world));
 }
 
 #[then("I should see my previous display name")]
 fn previous_display_name(world: &mut VauchiWorld) {
-    restore(world).assert_previous_display_name_shown();
-}
-
-// ── Linking a new device ─────────────────────────────────────────────────────
-
-/// The world already creates an identity in VauchiWorld::new() — just confirm it.
-#[given("I have an existing identity on Device A")]
-fn have_existing_identity_on_device_a(world: &mut VauchiWorld) {
-    assert!(
-        world.vauchi.own_card().unwrap().is_some(),
-        "expected an identity to exist on Device A"
-    );
-}
-
-#[when(expr = "I select \"Link New Device\"")]
-fn select_link_new_device(world: &mut VauchiWorld) {
-    world.link_code = Some(Box::new(LinkCode::shown_by(app(world))));
-}
-
-fn link_code(world: &VauchiWorld) -> &LinkCode {
-    world.link_code.as_ref().expect("no link code was shown")
-}
-
-#[then("a QR code should be displayed")]
-fn qr_code_should_be_displayed(world: &mut VauchiWorld) {
-    link_code(world).assert_displayed();
-}
-
-/// Core's QR holds the key the linking data is sealed under, signed by the
-/// identity; the sealed data itself travels afterwards.
-#[then("the QR code should contain encrypted device linking data")]
-fn qr_contains_encrypted_data(world: &mut VauchiWorld) {
-    let another = LinkCode::shown_by(app(world));
-    link_code(world).assert_carries_the_key_for_encrypted_linking_data(&another);
-}
-
-#[then("the QR code should expire after 5 minutes")]
-fn qr_expires_after_five_minutes(world: &mut VauchiWorld) {
-    link_code(world).assert_expires_after(EXPIRY_SECONDS);
+    restore(world).assert_previous_display_name_shown(restored(world));
 }

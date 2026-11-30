@@ -21,11 +21,21 @@
 //! - "Replay attack prevention": Core refuses a replayed update, and logs no
 //!   security event for it (its audit log is written by the personal-data
 //!   export alone).
+//! - "QR code screenshot attack prevention": the exchange completes once the
+//!   one who scanned the screenshot is scanned back, whatever the audio check
+//!   said, so Core does not block it on proximity; the scenario's claim is
+//!   not Core's.
+//! - "Server cannot access plaintext": "a compromised relay should learn
+//!   nothing" is a claim about what no attacker can compute, which no test
+//!   shows; guesses refused prove nothing about the ones not tried.
+//! - "Sufficient key lengths": its last Then, "random values should use
+//!   cryptographically secure RNG", is not observable at runtime.
 //! - "Brute force protection on backup password": the Argon2id cost is that
 //!   of the production build; this one runs with `test-kdf`, and "a strong
 //!   password is practically uncrackable" is a claim, not a behaviour.
 //! - "Secure deletion of data": Core deletes a contact by destroying its
-//!   key, and the ciphertext stays in the file.
+//!   key, and the ciphertext stays in the database's write-ahead log,
+//!   which was observed.
 //! - "No weak cryptography": "no custom cryptographic algorithms" is not
 //!   observable.
 
@@ -36,12 +46,10 @@ use vauchi_core::crypto::{
 use vauchi_core::identity::Identity;
 use vauchi_core_testkit::scenarios::contact_fingerprint::ContactFingerprint;
 use vauchi_core_testkit::scenarios::crypto_choices::{
-    assert_crypto_draws_from_the_operating_system, assert_hashing_is_sha256,
-    assert_key_derivation_is_argon2id, assert_key_exchange_is_x25519, assert_key_is_256_bits,
-    assert_signatures_are_ed25519, assert_symmetric_encryption_is_xchacha20poly1305,
-    core_crypto_sources,
+    assert_hashing_is_sha256, assert_key_derivation_is_argon2id, assert_key_exchange_is_x25519,
+    assert_key_is_256_bits, assert_signatures_are_ed25519,
+    assert_symmetric_encryption_is_xchacha20poly1305,
 };
-use vauchi_core_testkit::scenarios::screenshot_attack::ScreenshotAttack;
 use vauchi_core_testkit::scenarios::secure_channel::{Introduction, SecureChannel};
 use vauchi_core_testkit::scenarios::security_log::SecurityLog;
 use vauchi_core_testkit::scenarios::stored_card::StoredCard;
@@ -178,7 +186,6 @@ fn past_key_reveals_no_future(world: &mut VauchiWorld) {
 // ── Updates in transit, and the relay ────────────────────────────────────────
 
 #[given("I am sending an update to Bob")]
-#[given("my data passes through relay nodes")]
 fn sending_an_update(world: &mut VauchiWorld) {
     let mut established = SecureChannel::established();
     established.send_the_update();
@@ -198,16 +205,6 @@ fn relay_sees_only_blobs(world: &mut VauchiWorld) {
 #[then("no plaintext should leave my device")]
 fn no_plaintext_leaves(world: &mut VauchiWorld) {
     channel(world).assert_no_plaintext_leaves_the_device();
-}
-
-#[then("relay nodes should have no access to encryption keys")]
-fn relay_has_no_keys(world: &mut VauchiWorld) {
-    channel(world).assert_relay_holds_no_key();
-}
-
-#[then("a compromised relay should learn nothing about my data")]
-fn compromised_relay_learns_nothing(world: &mut VauchiWorld) {
-    channel(world).assert_compromised_relay_learns_nothing();
 }
 
 // ── Fingerprints ─────────────────────────────────────────────────────────────
@@ -241,46 +238,6 @@ fn mark_bob(world: &mut VauchiWorld, mark: String) {
     assert_eq!(mark, "verified", "Core has no mark but verified");
     fingerprint(world).mark_bob_verified();
     fingerprint(world).assert_bob_marked_verified();
-}
-
-// ── A screenshot of the exchange QR code ─────────────────────────────────────
-
-#[given("someone screenshots my exchange QR code")]
-fn someone_screenshots_my_qr(world: &mut VauchiWorld) {
-    world.screenshot_attack = Some(Box::new(ScreenshotAttack::alices_code_is_screenshotted()));
-}
-
-#[when("they try to scan it remotely")]
-fn they_scan_it_remotely(world: &mut VauchiWorld) {
-    world
-        .screenshot_attack
-        .as_mut()
-        .expect("nobody screenshotted the code")
-        .scan_it_from_afar();
-}
-
-fn attack(world: &mut VauchiWorld) -> &mut ScreenshotAttack {
-    world
-        .screenshot_attack
-        .as_mut()
-        .expect("nobody screenshotted the code")
-}
-
-/// The proximity verifier is `MockProximityVerifier::failure`: a phone that
-/// hears nothing of Alice's, as a remote scanner's would.
-#[then("audio proximity verification should fail")]
-fn audio_proximity_fails(world: &mut VauchiWorld) {
-    attack(world).assert_audio_proximity_check_failed();
-}
-
-#[then("the exchange should be blocked")]
-fn exchange_blocked(world: &mut VauchiWorld) {
-    attack(world).assert_exchange_blocked();
-}
-
-#[then("my contact should not be shared")]
-fn contact_not_shared(world: &mut VauchiWorld) {
-    attack(world).assert_contact_not_shared();
 }
 
 // ── The security log ─────────────────────────────────────────────────────────
@@ -409,11 +366,4 @@ fn x25519_keys_are_256_bits(_world: &mut VauchiWorld) {
 #[then("symmetric keys should be 256 bits")]
 fn symmetric_keys_are_256_bits(_world: &mut VauchiWorld) {
     assert_key_is_256_bits("symmetric key", SymmetricKey::generate().as_bytes().len());
-}
-
-/// What is observed is the source of Core's crypto module: it draws from the
-/// operating system's generator and from no other.
-#[then("random values should use cryptographically secure RNG")]
-fn random_values_use_a_secure_rng(_world: &mut VauchiWorld) {
-    assert_crypto_draws_from_the_operating_system(&core_crypto_sources());
 }

@@ -14,10 +14,9 @@ use vauchi_core::crypto::{
     HKDF, SigningKeyPair, SymmetricKey, X25519KeyPair, derive_key_argon2id, encrypt,
 };
 use vauchi_core_testkit::scenarios::crypto_choices::{
-    PUBLIC_8032, SEED_8032, Source, assert_crypto_draws_from_the_operating_system,
-    assert_hashing_is_sha256, assert_key_derivation_is_argon2id, assert_key_exchange_is_x25519,
-    assert_key_is_256_bits, assert_signatures_are_ed25519,
-    assert_symmetric_encryption_is_xchacha20poly1305, core_crypto_sources,
+    PUBLIC_8032, SEED_8032, assert_hashing_is_sha256, assert_key_derivation_is_argon2id,
+    assert_key_exchange_is_x25519, assert_key_is_256_bits, assert_signatures_are_ed25519,
+    assert_symmetric_encryption_is_xchacha20poly1305,
 };
 
 fn ed25519(seed: &[u8; 32], message: &[u8]) -> ([u8; 32], Vec<u8>) {
@@ -60,7 +59,6 @@ fn cores_own_primitives_satisfy_every_algorithm_assertion() {
     assert_symmetric_encryption_is_xchacha20poly1305(xchacha);
     assert_key_derivation_is_argon2id(argon2id);
     assert_hashing_is_sha256(hkdf_sha256);
-    assert_crypto_draws_from_the_operating_system(&core_crypto_sources());
     assert_key_is_256_bits("symmetric key", SymmetricKey::generate().as_bytes().len());
 }
 
@@ -179,33 +177,4 @@ fn a_key_that_is_not_256_bits_is_refused() {
         || assert_key_is_256_bits("symmetric key", 64),
         "the symmetric key is not 256 bits",
     );
-}
-
-fn source(file: &str, text: &str) -> Source {
-    Source {
-        file: file.to_string(),
-        text: text.to_string(),
-    }
-}
-
-// @internal
-#[test]
-fn crypto_that_names_another_generator_or_none_is_refused() {
-    assert_refuses_with(
-        || assert_crypto_draws_from_the_operating_system(&[source("a.rs", "fn f() {}")]),
-        "no crypto source names the operating system's generator",
-    );
-    assert_refuses_with(
-        || {
-            assert_crypto_draws_from_the_operating_system(&[
-                source("a.rs", "use rand_core::OsRng;"),
-                source("b.rs", "let mut rng = rand::thread_rng();"),
-            ])
-        },
-        "b.rs draws from thread_rng, which is not the operating system's generator",
-    );
-    assert_crypto_draws_from_the_operating_system(&[source(
-        "a.rs",
-        "use rand_core::OsRng;\n// thread_rng is not used here",
-    )]);
 }

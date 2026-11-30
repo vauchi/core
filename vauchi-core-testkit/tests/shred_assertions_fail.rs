@@ -640,16 +640,37 @@ fn a_widget_shred_that_never_ran_satisfies_none_of_its_assertions() {
 // @internal
 #[test]
 fn a_widget_shred_on_an_unlocked_app_does_not_show_it_needed_no_unlock() {
-    let mut unlocked = ShredDevice::with_stored_data();
-    unlocked.widget_shred();
+    let mut no_lock = ShredDevice::with_stored_data();
+    no_lock.widget_shred();
+    assert_refuses_with(
+        || no_lock.assert_widget_needed_no_unlock(),
+        "the app was not locked when the widget ran",
+    );
+    assert_refuses_with(
+        || no_lock.assert_lock_did_not_hold_back_the_widget_shred(),
+        "the app was not locked when the widget ran",
+    );
 
+    let mut unlocked = ShredDevice::with_stored_data();
+    unlocked.lock_the_app();
+    unlocked.unlock_the_app();
+    unlocked.widget_shred();
     assert_refuses_with(
         || unlocked.assert_widget_needed_no_unlock(),
         "the app was not locked when the widget ran",
     );
+}
+
+// @internal
+#[test]
+fn a_widget_shred_that_leaves_the_app_unlocked_is_refused() {
+    let mut device = ShredDevice::with_stored_data();
+    device.lock_the_app();
+    device.widget_shred_while_the_app_unlocks();
+
     assert_refuses_with(
-        || unlocked.assert_lock_did_not_hold_back_the_widget_shred(),
-        "the app was not locked when the widget ran",
+        || device.assert_widget_needed_no_unlock(),
+        "the lock state changed while the widget shred ran",
     );
 }
 

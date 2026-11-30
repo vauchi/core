@@ -10,10 +10,20 @@ use vauchi_core_testkit::scenarios::emergency_shred::ShredDevice;
 
 use crate::VauchiWorld;
 
+/// The install a scenario step sets up for the widget to shred.
 fn widget_device(world: &mut VauchiWorld) -> &mut ShredDevice {
     world
         .widget_shred
         .get_or_insert_with(ShredDevice::with_stored_data)
+}
+
+/// The install the widget shredded, which a Then observes; it is never made
+/// here, so a Then runs only after a step that triggered the widget.
+fn shredded_device(world: &VauchiWorld) -> &ShredDevice {
+    world
+        .widget_shred
+        .as_ref()
+        .expect("the panic widget was not triggered on any install")
 }
 
 #[given("I have triggered panic via the widget")]
@@ -33,35 +43,35 @@ fn trigger_panic_widget(world: &mut VauchiWorld) {
 
 #[then("the panic shred process should execute per emergency_shred.feature")]
 fn widget_ran_the_panic_shred(world: &mut VauchiWorld) {
-    let device = widget_device(world);
+    let device = shredded_device(world);
     device.assert_panic_shred_sends_nothing();
     device.assert_panic_shred_needed_no_grace_period();
 }
 
 #[then("all cryptographic keys should be destroyed")]
 fn widget_destroyed_every_key(world: &mut VauchiWorld) {
-    widget_device(world).assert_every_key_destroyed();
+    shredded_device(world).assert_every_key_destroyed();
 }
 
-/// Observes the install the panic widget shredded; privacy_compliance.feature's
-/// "Deletion is thorough" shares the phrase and stays unbound until its own
-/// steps exist.
+/// Observes the install the panic widget shredded and panics when none was:
+/// privacy_compliance.feature's "Deletion is thorough" shares the phrase and
+/// stays unbound until its own steps exist.
 #[then("all local data should be wiped")]
 fn widget_wiped_all_local_data(world: &mut VauchiWorld) {
-    widget_device(world).assert_all_local_data_wiped();
+    shredded_device(world).assert_all_local_data_wiped();
 }
 
 #[then("the widget should NOT require unlocking the app")]
 fn widget_needed_no_unlock(world: &mut VauchiWorld) {
-    widget_device(world).assert_widget_needed_no_unlock();
+    shredded_device(world).assert_widget_needed_no_unlock();
 }
 
 #[then("panic shred should proceed immediately")]
 fn panic_shred_proceeded_at_once(world: &mut VauchiWorld) {
-    widget_device(world).assert_panic_shred_needed_no_grace_period();
+    shredded_device(world).assert_panic_shred_needed_no_grace_period();
 }
 
 #[then("this is intentional for emergency scenarios")]
 fn lock_did_not_hold_back_the_shred(world: &mut VauchiWorld) {
-    widget_device(world).assert_lock_did_not_hold_back_the_widget_shred();
+    shredded_device(world).assert_lock_did_not_hold_back_the_widget_shred();
 }

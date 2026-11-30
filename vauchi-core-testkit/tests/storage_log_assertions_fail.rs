@@ -66,7 +66,14 @@ fn a_card_not_sealed_as_xchacha20poly1305_is_refused() {
     contact.retag_the_contacts_card();
     assert_refuses_with(
         || contact.assert_card_sealed_with_xchacha20poly1305(),
-        "a contact's stored card is not tagged as XChaCha20-Poly1305",
+        "a contact's stored card does not open under XChaCha20-Poly1305 and its key",
+    );
+
+    let other_contact_card = StoredCard::on_disk();
+    other_contact_card.seal_something_else_as_the_contacts_card();
+    assert_refuses_with(
+        || other_contact_card.assert_card_sealed_with_xchacha20poly1305(),
+        "a contact's stored card opens to something other than the contact's card",
     );
 }
 

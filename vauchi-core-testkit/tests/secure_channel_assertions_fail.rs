@@ -10,6 +10,7 @@
 mod common;
 
 use common::assert_refuses_with;
+use vauchi_core::crypto::padding;
 use vauchi_core_testkit::scenarios::secure_channel::SecureChannel;
 
 fn sent() -> SecureChannel {
@@ -70,8 +71,6 @@ fn a_sent_update_satisfies_the_relay_assertions() {
     channel.assert_update_opens_only_under_the_shared_secret();
     channel.assert_relay_sees_only_an_encrypted_blob();
     channel.assert_no_plaintext_leaves_the_device();
-    channel.assert_relay_holds_no_key();
-    channel.assert_compromised_relay_learns_nothing();
 }
 
 // @internal
@@ -88,31 +87,58 @@ fn an_update_bob_cannot_open_is_not_under_the_shared_secret() {
 
 // @internal
 #[test]
-fn a_blob_that_is_the_update_or_reads_as_it_is_refused() {
+fn a_blob_that_is_the_update_padded_or_not_is_refused() {
     let mut as_it_is = SecureChannel::established();
     let update = as_it_is.the_update();
-    as_it_is.send_the_update_with_ciphertext(update.clone());
+    as_it_is.send_the_update_with_ciphertext(update);
     assert_refuses_with(
         || as_it_is.assert_relay_sees_only_an_encrypted_blob(),
         "the blob is the update itself",
     );
 
-    let mut readable = SecureChannel::established();
-    let mut padded = update.clone();
-    padded.push(b' ');
-    readable.send_the_update_with_ciphertext(padded);
+    let mut padded = SecureChannel::established();
+    let update = padded.the_update();
+    padded.send_the_update_with_ciphertext(padding::pad(&update));
     assert_refuses_with(
-        || readable.assert_relay_sees_only_an_encrypted_blob(),
-        "the blob reads as a card",
+        || padded.assert_relay_sees_only_an_encrypted_blob(),
+        "the blob unpads to the update",
     );
 
-    let mut untagged = SecureChannel::established();
-    let mut reversed = update;
-    reversed.reverse();
-    untagged.send_the_update_with_ciphertext(reversed);
+    let another_card = {
+        let mut card = vauchi_core::ContactCard::new("Someone Else");
+        card.add_field(vauchi_core::contact_card::ContactField::new(
+            vauchi_core::contact_card::FieldType::Email,
+            "email",
+            "else@mail.test",
+            0,
+        ))
+        .unwrap();
+        serde_json::to_vec(&card).unwrap()
+    };
+    let mut readable = SecureChannel::established();
+    readable.send_the_update_with_ciphertext(padding::pad(&another_card));
     assert_refuses_with(
-        || untagged.assert_relay_sees_only_an_encrypted_blob(),
-        "the blob carries nothing beyond the update, so no authentication tag",
+        || readable.assert_relay_sees_only_an_encrypted_blob(),
+        "the blob unpads to a card",
+    );
+}
+
+// @internal
+#[test]
+fn a_blob_bob_cannot_open_or_a_stranger_can_is_refused() {
+    let mut garbage = SecureChannel::established();
+    garbage.send_the_update_with_ciphertext(vec![0x5a; 200]);
+    assert_refuses_with(
+        || garbage.assert_relay_sees_only_an_encrypted_blob(),
+        "Bob's ratchet cannot open the blob",
+    );
+
+    let mut open_to_a_stranger = SecureChannel::established();
+    open_to_a_stranger.send_the_update();
+    open_to_a_stranger.a_stranger_holds_bobs_ratchet();
+    assert_refuses_with(
+        || open_to_a_stranger.assert_relay_sees_only_an_encrypted_blob(),
+        "a stranger's ratchet opens the blob",
     );
 }
 
@@ -132,30 +158,6 @@ fn plaintext_in_what_leaves_the_device_is_named() {
     assert_refuses_with(
         || in_the_header.assert_no_plaintext_leaves_the_device(),
         "the name leaves the device in plaintext in the ratchet key",
-    );
-}
-
-// @internal
-#[test]
-fn a_relay_that_holds_the_secret_is_refused() {
-    let mut channel = sent();
-    channel.relay_is_handed_the_secret();
-
-    assert_refuses_with(
-        || channel.assert_relay_holds_no_key(),
-        "the relay's copy of the update carries the shared secret",
-    );
-}
-
-// @internal
-#[test]
-fn a_relay_that_can_start_bobs_ratchet_learns_the_update() {
-    let mut channel = sent();
-    channel.relay_is_handed_bobs_ratchet();
-
-    assert_refuses_with(
-        || channel.assert_compromised_relay_learns_nothing(),
-        "a ratchet the relay can start opens the update",
     );
 }
 

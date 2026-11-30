@@ -2,48 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::*;
+pub(super) use crate::common::cohort_relay::serve_publication_since;
 use vauchi_core::api::VauchiSyncOutcome;
-use vauchi_protocol::cohort::CHUNK_BYTES;
 
 pub(super) fn serve_publication(gateway: &MockRelay, period: u64) {
     serve_publication_since(gateway, period, 0);
-}
-
-pub(super) fn serve_publication_since(gateway: &MockRelay, period: u64, start: usize) {
-    let writes: Vec<serde_json::Value> = gateway
-        .ohttp_inner_requests()
-        .iter()
-        .skip(start)
-        .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
-        .filter(|request| request["action"] == "cohort_write")
-        .collect();
-    for class in ["notice", "content"] {
-        let records: Vec<_> = writes
-            .iter()
-            .filter(|request| request["class"] == class)
-            .collect();
-        assert_eq!(
-            records.len(),
-            if class == "notice" {
-                FAST.notices
-            } else {
-                FAST.contents
-            }
-        );
-        gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60}),
-            serde_json::json!({"status":"ok", "period":period, "records":records.len(), "chunks":1}),
-        );
-        let mut chunk = Vec::new();
-        for record in records {
-            chunk.extend(STANDARD.decode(record["record"].as_str().unwrap()).unwrap());
-        }
-        chunk.resize(CHUNK_BYTES, 0);
-        gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),
-            serde_json::json!({"status":"ok", "chunk":STANDARD.encode(chunk)}),
-        );
-    }
 }
 
 pub(super) fn reopen(

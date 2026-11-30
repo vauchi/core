@@ -40,6 +40,7 @@
 
 #[allow(dead_code)]
 pub mod card_update;
+pub mod cohort_relay;
 #[allow(dead_code)]
 pub mod device_sync;
 #[allow(dead_code)]

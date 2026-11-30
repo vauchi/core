@@ -10,9 +10,10 @@
 
 #[allow(unused_imports)]
 pub use vauchi_core_testkit::{
-    card_update, checked_locales_dir, device_sync, field_validation_helpers, fixtures, helpers,
-    linked_peer, locales_dir, lost_phone, meeting, mock_relay, per_device, qr_sessions,
-    recovered_phone, relay_installs, signed_gateway, strategies, two_recipient, verifiers,
+    card_update, checked_locales_dir, cohort_relay, device_sync, field_validation_helpers,
+    fixtures, helpers, linked_peer, locales_dir, lost_phone, meeting, mock_relay, per_device,
+    qr_sessions, recovered_phone, relay_installs, signed_gateway, strategies, two_recipient,
+    verifiers,
 };
 
 pub mod avatars;

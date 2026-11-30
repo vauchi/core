@@ -55,11 +55,7 @@ fn cold_start_world_ordered(
     let alice_contact_id = alice_contact.id().to_string();
     bob_wb.add_contact(alice_contact).unwrap();
 
-    let registry_version = alice_wb
-        .identity()
-        .unwrap()
-        .initial_device_registry()
-        .version();
+    let registry_version = device_signed_broadcast(&alice_wb).version();
     (alice_wb, bob_wb, alice_contact_id, registry_version)
 }
 

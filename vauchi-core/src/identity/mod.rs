@@ -10,6 +10,17 @@
 //! Backup format:
 //! - v2 (current): Argon2id KDF + XChaCha20-Poly1305 encryption
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )
+)]
+
 #[cfg(feature = "testing")]
 pub mod backup;
 #[cfg(not(feature = "testing"))]
@@ -291,9 +302,14 @@ impl Identity {
 
         // Sized exactly up front: a growing Vec would reallocate and leave
         // an unwiped copy of the master seed behind (vauchi/private#1216).
-        let mut buf = Zeroizing::new(Vec::with_capacity(
-            4 + name_bytes.len() + 32 + 4 + 4 + device_name_bytes.len(),
-        ));
+        let mut buf = Zeroizing::new(Vec::with_capacity(crate::capacity::capacity(&[
+            4,
+            name_bytes.len(),
+            32,
+            4,
+            4,
+            device_name_bytes.len(),
+        ])));
         buf.extend_from_slice(&name_len);
         buf.extend_from_slice(name_bytes);
         buf.extend_from_slice(&self.master_seed);
@@ -345,9 +361,14 @@ impl Identity {
         let device_index = self.device_info.device_index().to_le_bytes();
 
         // Wrap in Zeroizing to ensure master_seed bytes are zeroized after encryption
-        let mut plaintext = Zeroizing::new(Vec::with_capacity(
-            4 + name_bytes.len() + 32 + 4 + 4 + device_name_bytes.len(),
-        ));
+        let mut plaintext = Zeroizing::new(Vec::with_capacity(crate::capacity::capacity(&[
+            4,
+            name_bytes.len(),
+            32,
+            4,
+            4,
+            device_name_bytes.len(),
+        ])));
         plaintext.extend_from_slice(&name_len);
         plaintext.extend_from_slice(name_bytes);
         plaintext.extend_from_slice(&self.master_seed);
@@ -359,7 +380,8 @@ impl Identity {
             encrypt(&encryption_key, &plaintext).map_err(|_| IdentityError::BackupFailed)?;
 
         // Backup format: version_byte || salt (16 bytes) || ciphertext
-        let mut backup_data = Vec::with_capacity(1 + 16 + ciphertext.len());
+        let mut backup_data =
+            Vec::with_capacity(crate::capacity::capacity(&[1, 16, ciphertext.len()]));
         backup_data.push(BACKUP_VERSION_V2);
         backup_data.extend_from_slice(&salt);
         backup_data.extend_from_slice(&ciphertext);
@@ -384,12 +406,8 @@ impl Identity {
     ) -> Result<Self, IdentityError> {
         let data = backup.as_bytes();
 
-        if data.is_empty() {
-            return Err(IdentityError::RestoreFailed);
-        }
-
-        match data[0] {
-            BACKUP_VERSION_V2 => Self::import_backup_v2(&data[1..], password, now),
+        match data.split_first() {
+            Some((&BACKUP_VERSION_V2, sealed)) => Self::import_backup_v2(sealed, password, now),
             _ => Err(IdentityError::RestoreFailed),
         }
     }
@@ -403,17 +421,17 @@ impl Identity {
             return Err(IdentityError::RestoreFailed);
         }
 
-        let salt: [u8; 16] = data[..16]
-            .try_into()
-            .map_err(|_| IdentityError::RestoreFailed)?;
+        let (salt, ciphertext) = data
+            .split_first_chunk::<16>()
+            .ok_or(IdentityError::RestoreFailed)?;
 
-        let decryption_key = derive_key_argon2id(password.as_bytes(), &salt)
+        let decryption_key = derive_key_argon2id(password.as_bytes(), salt)
             .map_err(|_| IdentityError::RestoreFailed)?;
 
         // Decrypt (auto-detects tagged XChaCha20-Poly1305)
         // Wrap in Zeroizing to ensure plaintext (containing master_seed) is zeroized on drop
         let plaintext = Zeroizing::new(
-            decrypt(&decryption_key, &data[16..]).map_err(|_| IdentityError::RestoreFailed)?,
+            decrypt(&decryption_key, ciphertext).map_err(|_| IdentityError::RestoreFailed)?,
         );
 
         Self::parse_backup_plaintext(&plaintext, now)

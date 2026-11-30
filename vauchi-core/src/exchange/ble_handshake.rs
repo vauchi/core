@@ -56,6 +56,17 @@
 //! - **Self-exchange prevention**: Identity key comparison rejects
 //!   attempts to exchange with yourself.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic
+    )
+)]
+
 use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
@@ -528,28 +539,19 @@ impl BleHandshakeSession {
             return Err(ExchangeError::InvalidBleFormat);
         }
 
-        let version = their_offer[0];
+        let mut fields = crate::byte_reader::ByteReader::new(their_offer);
+        let [version] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
         if version != BLE_HANDSHAKE_VERSION {
             return Err(ExchangeError::InvalidProtocolVersion);
         }
 
-        let their_identity: [u8; 32] = their_offer[1..33]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_exchange: [u8; 32] = their_offer[33..65]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_ephemeral: [u8; 32] = their_offer[65..97]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_nonce: [u8; NONCE_SIZE] = their_offer[97..113]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_timestamp = u64::from_be_bytes(
-            their_offer[113..121]
-                .try_into()
-                .map_err(|_| ExchangeError::InvalidBleFormat)?,
-        );
+        let their_identity: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_exchange: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_ephemeral: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_nonce: [u8; NONCE_SIZE] =
+            fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_timestamp =
+            u64::from_be_bytes(fields.array().ok_or(ExchangeError::InvalidBleFormat)?);
 
         if their_identity == self.our_identity_key {
             return Err(ExchangeError::SelfExchange);
@@ -569,9 +571,8 @@ impl BleHandshakeSession {
         {
             return Err(ExchangeError::ExchangeKeyMismatch);
         }
-        let their_oob_echo: [u8; NONCE_SIZE] = their_offer[121..137]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
+        let their_oob_echo: [u8; NONCE_SIZE] =
+            fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
         if let Some(required) = self.required_oob_nonce
             && !bool::from(their_oob_echo.ct_eq(&required))
         {
@@ -709,14 +710,13 @@ impl BleHandshakeSession {
             return Err(ExchangeError::InvalidBleFormat);
         }
 
-        let version = their_ack[0];
+        let mut fields = crate::byte_reader::ByteReader::new(their_ack);
+        let [version] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
         if version != BLE_HANDSHAKE_VERSION {
             return Err(ExchangeError::InvalidProtocolVersion);
         }
 
-        let their_identity: [u8; 32] = their_ack[1..33]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
+        let their_identity: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
 
         // Self-exchange check (mirror of `process_key_offer:340`).
         // Without this, a reflection attack reaches the
@@ -734,9 +734,7 @@ impl BleHandshakeSession {
             return Err(ExchangeError::IdentityMismatch);
         }
 
-        let their_exchange: [u8; 32] = their_ack[33..65]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
+        let their_exchange: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
         // Pin the DH input (see process_key_offer): the scanner pinned the
         // displayer's QR-authenticated exchange key; a foreign one is a MITM
         // presenting the public identity but its own key-agreement key.
@@ -745,20 +743,12 @@ impl BleHandshakeSession {
         {
             return Err(ExchangeError::ExchangeKeyMismatch);
         }
-        let their_ephemeral: [u8; 32] = their_ack[65..97]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_nonce: [u8; NONCE_SIZE] = their_ack[97..113]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_commitment: [u8; 32] = their_ack[113..145]
-            .try_into()
-            .map_err(|_| ExchangeError::InvalidBleFormat)?;
-        let their_ack_timestamp = u64::from_be_bytes(
-            their_ack[145..153]
-                .try_into()
-                .map_err(|_| ExchangeError::InvalidBleFormat)?,
-        );
+        let their_ephemeral: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_nonce: [u8; NONCE_SIZE] =
+            fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_commitment: [u8; 32] = fields.array().ok_or(ExchangeError::InvalidBleFormat)?;
+        let their_ack_timestamp =
+            u64::from_be_bytes(fields.array().ok_or(ExchangeError::InvalidBleFormat)?);
 
         // Freshness check on the peer-supplied timestamp (mirror of
         // `process_key_offer:345`). Without this, a v3 ack carrying an

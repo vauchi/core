@@ -169,3 +169,8 @@ impl Checkpoint {
 pub(super) fn unavailable() -> VauchiError {
     VauchiError::InvalidState("cohort session state unavailable".into())
 }
+
+// INLINE_TEST_REQUIRED: malformed checkpoint fixtures need the private wire representation.
+#[cfg(test)]
+#[path = "state_tests.rs"]
+mod tests;

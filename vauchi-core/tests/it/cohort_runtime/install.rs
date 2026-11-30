@@ -5,7 +5,7 @@ use super::*;
 use vauchi_core::api::VauchiSyncOutcome;
 use vauchi_protocol::cohort::CHUNK_BYTES;
 
-fn serve_publication(gateway: &MockRelay, period: u64) {
+pub(super) fn serve_publication(gateway: &MockRelay, period: u64) {
     let writes: Vec<serde_json::Value> = gateway
         .ohttp_inner_requests()
         .iter()

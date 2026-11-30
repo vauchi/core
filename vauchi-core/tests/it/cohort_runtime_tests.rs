@@ -273,3 +273,6 @@ mod enrollment;
 
 #[path = "cohort_runtime/install.rs"]
 mod install;
+
+#[path = "cohort_runtime/fetch_failures.rs"]
+mod fetch_failures;

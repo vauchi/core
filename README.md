@@ -96,7 +96,7 @@ cargo fmt                         # Format
 
 The `vauchi-platform` crate produces UniFFI bindings consumed by:
 
-- **Android**: Clone [vauchi/android](https://gitlab.com/vauchi/android), run `./gradlew build`
+- **Android**: Clone [vauchi/android-app](https://gitlab.com/vauchi/android-app), run `./gradlew build`
 - **iOS**: Clone [vauchi/ios](https://gitlab.com/vauchi/ios), open in Xcode
 
 See each platform repo for detailed setup instructions.

@@ -11,6 +11,6 @@
     { "repo": "vauchi-platform-swift", "kind": "swift-let-version", "file": "Package.swift", "bumped_by": "update:swift-bindings" },
     { "repo": "ios", "kind": "xcode-spm", "file": "Vauchi.xcodeproj/project.pbxproj", "bumped_by": "trigger:ios" },
     { "repo": "macos", "kind": "xcode-spm", "file": "Vauchi.xcodeproj/project.pbxproj", "bumped_by": "trigger:macos" },
-    { "repo": "android", "kind": "gradle", "file": "app/build.gradle.kts", "bumped_by": "trigger:android" }
+    { "repo": "android-app", "kind": "gradle", "file": "app/build.gradle.kts", "bumped_by": "trigger:android" }
   ]
 }

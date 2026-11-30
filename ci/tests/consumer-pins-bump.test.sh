@@ -29,6 +29,10 @@ assert not repos & {"linux-gtk", "linux-qt"}, "GitLab's API does not find a proj
 assert "windows-app" in repos and "windows" not in repos, "the Windows app's CABI pin is bumped under its project name (ADR-078 step 4)"
 assert "cli-display" in repos and "cli" not in repos, "the CLI is bumped under its project name until #381 removes its root crate (ADR-078 step 3, private#1233)"
 assert not {"tui", "tui-display"} & repos, "tui-display holds only its display library, which links no Core (owner, 2026-11-24, private#1233)"
+android = {entry["repo"] for entry in consumers if entry["kind"] == "gradle"}
+assert android == {"android-app"}, "the renamed Android application is the Gradle Core consumer"
+trigger = Path(sys.argv[2]).read_text().split("trigger:android:\n", 1)[1]
+assert "    project: vauchi/android-app\n" in trigger, "Android release notification must use the current project path"
 matrix = [line for line in Path(sys.argv[2]).read_text().splitlines() if "DOWNSTREAM:" in line]
 assert all("vauchi/gtk-display" not in line for line in matrix), "Core RC verification must not target the display"
 PY

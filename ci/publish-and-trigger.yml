@@ -793,7 +793,7 @@ trigger:android:
   variables:
     BINDINGS_VERSION: $CI_COMMIT_TAG
   trigger:
-    project: vauchi/android
+    project: vauchi/android-app
     branch: main
     strategy: depend
   rules:

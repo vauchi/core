@@ -3,19 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use crate::VauchiWorld;
-use vauchi_core_testkit::scenarios::duress::{self, DuressSession};
+use vauchi_core_testkit::scenarios::duress;
 
-fn install_profile(world: &mut VauchiWorld, session: DuressSession) {
-    world.vauchi = session.vauchi;
-    world.engine = None;
-    world.contacts.clear();
-    world.contacts.insert("Bob".into(), session.real_contact_id);
-}
-
+/// Configures duress on the identity the scenario already has; earlier
+/// steps' contacts and card stay.
 pub fn configure(world: &mut VauchiWorld) {
-    install_profile(world, duress::configured_profile());
+    duress::configure(&mut world.vauchi);
 }
 
 pub fn enter(world: &mut VauchiWorld) {
-    install_profile(world, duress::duress_session());
+    configure(world);
+    duress::unlock(&mut world.vauchi);
 }

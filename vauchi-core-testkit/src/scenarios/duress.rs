@@ -14,19 +14,24 @@ pub struct DuressSession {
     pub real_contact_id: String,
 }
 
-/// Alice has exchanged with Bob, listed him for the emergency broadcast and set a decoy.
+/// Sets the app password, the duress PIN and one decoy contact on this identity.
+pub fn configure(vauchi: &mut Vauchi) {
+    vauchi
+        .setup_app_password("normal-pin-1234")
+        .expect("app password");
+    vauchi
+        .setup_duress_pin_with_biometric_unlock("112233")
+        .expect("duress PIN");
+    vauchi
+        .add_decoy_contact("decoy-dana", "Decoy Dana", &ContactCard::new("Decoy Dana"))
+        .expect("decoy");
+}
+
+/// Alice has exchanged with Bob, configured duress and listed him for the emergency broadcast.
 pub fn configured_profile() -> DuressSession {
     let (mut alice, _bob, _secret, bob_id, _alice_id) = setup_alice_bob_exchange();
     let real_public_id = alice.public_id().expect("public id");
-    alice
-        .setup_app_password("normal-pin-1234")
-        .expect("app password");
-    alice
-        .setup_duress_pin_with_biometric_unlock("112233")
-        .expect("duress PIN");
-    alice
-        .add_decoy_contact("decoy-dana", "Decoy Dana", &ContactCard::new("Decoy Dana"))
-        .expect("decoy");
+    configure(&mut alice);
     alice
         .configure_emergency_broadcast(vec![bob_id.clone()], REAL_ALERT.into(), false)
         .expect("emergency broadcast");

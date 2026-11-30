@@ -239,13 +239,18 @@ impl ProfileEngine {
         &mut self,
         budget: Option<crate::api::BackgroundBudget>,
     ) -> VauchiResult<VauchiSyncOutcome> {
+        // A due tick can still meet TooSoon from the cohort writer when this
+        // minute's tick already ran; it tried to sync, so it draws the
+        // background gap like any other (private#1375).
+        let tried_to_sync = self.sync_due();
         let outcome = self.periodic_sync_tick()?;
-        if matches!(
-            outcome,
-            VauchiSyncOutcome::NoIdentity
-                | VauchiSyncOutcome::NotConnected
-                | VauchiSyncOutcome::TooSoon { .. }
-        ) {
+        let early = matches!(outcome, VauchiSyncOutcome::TooSoon { .. }) && !tried_to_sync;
+        if early
+            || matches!(
+                outcome,
+                VauchiSyncOutcome::NoIdentity | VauchiSyncOutcome::NotConnected
+            )
+        {
             return Ok(outcome);
         }
         let gap = self.draw_background_sync_gap(budget);

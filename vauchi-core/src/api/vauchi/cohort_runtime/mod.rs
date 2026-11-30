@@ -39,6 +39,7 @@ impl ProfileEngine {
             .notices()
             .runtime_snapshot(identity.device_id())?;
         let saved = Checkpoint::decode(observed.state())?;
+        context::check_scope(saved.scope, &self.config.relay)?;
         let registry = self
             .storage
             .device()

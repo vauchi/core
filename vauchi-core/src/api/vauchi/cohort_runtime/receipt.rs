@@ -35,7 +35,7 @@ impl<'a> Prepared<'a> {
         if observed.state() != Some(value.state.encode()?.as_slice()) {
             return Err(StorageError::NoticeMoved.into());
         }
-        let lease = allow_locked.then(|| Lease::new(&value, now));
+        let lease = allow_locked.then(|| Lease::new(&value, now)).transpose()?;
         let mut pairs = Vec::new();
         for pair in value.pairs {
             let sender =

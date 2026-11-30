@@ -52,6 +52,7 @@ pub(super) struct Checkpoint {
     pub(super) context: Option<[u8; 32]>,
     pub(super) cursors: Cursors,
     pub(super) inboxes: Vec<Inbox>,
+    pub(super) scope: Option<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +70,7 @@ struct Wire {
     context: Option<[u8; 32]>,
     cursors: Cursors,
     inboxes: Vec<Inbox>,
+    scope: [u8; 32],
 }
 
 impl Checkpoint {
@@ -92,6 +94,7 @@ impl Checkpoint {
             context: self.context,
             cursors: self.cursors.clone(),
             inboxes: self.inboxes.clone(),
+            scope: self.scope.ok_or_else(unavailable)?,
         };
         let bytes = save(Kind::Runtime, &wire).map_err(|_| unavailable())?;
         if bytes.len() > MAX_CHECKPOINT_BYTES {
@@ -187,6 +190,7 @@ impl Checkpoint {
             context: wire.context,
             cursors: wire.cursors,
             inboxes: wire.inboxes,
+            scope: Some(wire.scope),
         })
     }
 }

@@ -9,7 +9,10 @@ use proptest::prelude::*;
 use vauchi_protocol::cohort::CohortTier;
 
 fn checkpoint(contacts: usize) -> Checkpoint {
-    let mut state = Checkpoint::default();
+    let mut state = Checkpoint {
+        scope: Some([5; 32]),
+        ..Checkpoint::default()
+    };
     for index in 0..contacts {
         let id = PairId {
             contact: format!("contact-{index}"),

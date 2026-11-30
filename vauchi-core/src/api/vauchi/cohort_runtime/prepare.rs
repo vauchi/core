@@ -37,6 +37,8 @@ pub(super) fn draft(
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut state = Checkpoint::decode(observed.state())?;
     let context = Context::read(engine)?.ok_or_else(unavailable)?;
+    super::context::check_scope(state.scope, &engine.config.relay)?;
+    state.scope = Some(context.scope);
     validate_plan(&state, &context)?;
     let tick = now / 60;
     if state.tick.is_some_and(|previous| previous >= tick) {

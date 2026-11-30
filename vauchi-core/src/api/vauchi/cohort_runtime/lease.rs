@@ -23,12 +23,13 @@ pub(super) struct Lease {
     pub(super) unlocked_at: u64,
     pub(super) cursors: Cursors,
     pub(super) pairs: Vec<PairId>,
+    pub(super) scope: [u8; 32],
 }
 
 impl Lease {
-    pub(super) fn new(value: &Value, now: u64) -> Self {
-        Self {
-            format: 1,
+    pub(super) fn new(value: &Value, now: u64) -> VauchiResult<Self> {
+        Ok(Self {
+            format: 2,
             generation: crate::crypto::random_bytes(),
             device: value.device,
             cohort: value.cohort,
@@ -36,7 +37,8 @@ impl Lease {
             unlocked_at: now,
             cursors: value.state.cursors.clone(),
             pairs: value.pairs.iter().map(|pair| pair.id.clone()).collect(),
-        }
+            scope: value.state.scope.ok_or_else(unavailable)?,
+        })
     }
 
     pub(super) fn valid_at(&self, now: u64) -> bool {
@@ -56,7 +58,7 @@ impl Lease {
         let lease: Self = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
         lease.cursors.validate()?;
         let mut pairs = std::collections::BTreeSet::new();
-        if lease.format != 1
+        if lease.format != 2
             || lease.cohort != 1
             || lease.unlocked_at / 86_400 != day
             || lease.created_at > lease.unlocked_at

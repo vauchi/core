@@ -34,6 +34,7 @@ pub(in crate::api) fn receive(
     if !lease.valid_at(now) {
         return Ok(LockedRunOutcome::WindowEnded);
     }
+    super::context::check_scope(Some(lease.scope), relay)?;
     if relay.ohttp_delayed
         || storage
             .ohttp_cache()

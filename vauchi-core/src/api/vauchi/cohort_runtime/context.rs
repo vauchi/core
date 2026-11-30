@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 
 use super::super::ProfileEngine;
 use super::state::{PairId, unavailable};
-use crate::api::VauchiResult;
+use crate::api::{RelayConfig, VauchiError, VauchiResult};
 use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::contact::labels::ResolvedPresentation;
@@ -36,6 +36,7 @@ pub(super) struct Context {
     pub(super) contacts: std::collections::BTreeSet<String>,
     pub(super) projection: [u8; 32],
     pub(super) digest: [u8; 32],
+    pub(super) scope: [u8; 32],
 }
 
 impl Context {
@@ -119,7 +120,9 @@ impl Context {
                     .map(|peer| (&peer.id, peer.capability, peer.registry))
             })
             .collect();
+        let scope = relay_scope(&engine.config.relay)?;
         let digest = digest(&(
+            scope,
             identity.device_id(),
             own.notice_capability_version,
             registry.version(),
@@ -134,6 +137,7 @@ impl Context {
             contacts: ids,
             projection,
             digest,
+            scope,
         }))
     }
 }
@@ -198,4 +202,24 @@ fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
 pub(super) fn digest(value: &impl Serialize) -> VauchiResult<[u8; 32]> {
     let encoded = Zeroizing::new(serde_json::to_vec(value).map_err(|_| unavailable())?);
     Ok(Sha256::digest(encoded.as_slice()).into())
+}
+
+pub(super) fn relay_scope(relay: &RelayConfig) -> VauchiResult<[u8; 32]> {
+    digest(&(
+        "vauchi-cohort-relay-scope-v1",
+        &relay.server_url,
+        relay.ohttp_endpoint(),
+    ))
+}
+
+pub(super) fn check_scope(saved: Option<[u8; 32]>, relay: &RelayConfig) -> VauchiResult<()> {
+    let Some(saved) = saved else {
+        return Ok(());
+    };
+    if saved != relay_scope(relay)? {
+        return Err(VauchiError::InvalidState(
+            "cohort relay change requires explicit migration".into(),
+        ));
+    }
+    Ok(())
 }

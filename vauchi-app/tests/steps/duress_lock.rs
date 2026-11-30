@@ -284,11 +284,6 @@ fn disable_duress_mode(world: &mut VauchiWorld) {
     press_action(world, "confirm_pin");
 }
 
-#[then("the decoy database should be deleted")]
-fn decoy_database_deleted(world: &mut VauchiWorld) {
-    vauchi_core_testkit::scenarios::duress_mode::setup::assert_no_decoy_profile(vauchi(world));
-}
-
 #[then("the duress credential should no longer work")]
 fn duress_credential_no_longer_works(world: &mut VauchiWorld) {
     let refused = vauchi(world).authenticate(DURESS_PIN);

@@ -13,8 +13,9 @@ use crate::common::linked_peer::link_contacts;
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
 use vauchi_core::activity_log::RETENTION_SECS;
-use vauchi_core::api::{AuthMode, Vauchi, VauchiSyncOutcome};
+use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core::contact_card::{ContactField, FieldType};
+use vauchi_core_testkit::scenarios::duress_mode::worker as duress_worker;
 
 const APP_PIN: &str = "real-pin-2468";
 const DURESS_PIN: &str = "135791";
@@ -84,9 +85,11 @@ fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -
 // @scenario: duress_mode :: Duress mode with notification
 #[test]
 fn a_real_update_received_under_duress_is_applied_and_reaches_no_foreground_event() {
-    let seen = a_real_update_received_under_duress(world(DURESS_PIN, AuthMode::Duress));
+    let update = duress_worker::a_real_update_arrives_under_duress();
 
-    assert_eq!(seen, UpdateUnderDuress::applied_unseen());
+    duress_worker::assert_no_notification_was_shown(&update);
+    duress_worker::assert_the_update_was_processed_silently(&update);
+    duress_worker::assert_the_update_is_visible_in_real_mode(&update);
 }
 
 // @scenario: duress_mode :: Duress mode with notification
@@ -141,33 +144,13 @@ fn a_real_update_received_under_duress(mut world: World) -> UpdateUnderDuress {
     }
 }
 
-/// How many messages Alice's next sync sends after she adds a public field,
-/// unlocked with `credential`.
-fn sent_by_an_edit_and_sync(credential: &str, expected_mode: AuthMode) -> usize {
-    let mut world = world(credential, expected_mode);
-    // Alice holds the responder's ratchet, which sends once Bob has.
-    bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
-    sync(&mut world.alice);
-    let field = ContactField::new(FieldType::Email, "Work", "alice@work.invalid", 0);
-    let field_id = field.id().to_string();
-    world.alice.add_own_field(field).unwrap();
-    world.alice.set_own_field_public(&field_id).unwrap();
-
-    match sync(&mut world.alice) {
-        VauchiSyncOutcome::Ok { sent, .. } => sent,
-        other => panic!("{other:?}"),
-    }
-}
-
 // @scenario: duress_mode :: Duress mode looks identical to normal mode
 // @scenario: duress_mode :: Duress mode sync is real but carries nothing real
 #[test]
 fn the_cover_a_duress_edit_owes_leaves_with_the_workers_sync() {
-    let real = sent_by_an_edit_and_sync(APP_PIN, AuthMode::Normal);
-    let duress = sent_by_an_edit_and_sync(DURESS_PIN, AuthMode::Duress);
+    let sent = duress_worker::the_same_edit_and_sync_in_both_modes();
 
-    assert_eq!(real, 1);
-    assert_eq!(duress, real);
+    duress_worker::assert_the_sync_runs_as_in_normal_mode(&sent);
 }
 
 // @scenario: duress_mode :: Duress mode with notification

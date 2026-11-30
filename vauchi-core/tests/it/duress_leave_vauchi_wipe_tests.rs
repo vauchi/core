@@ -17,6 +17,7 @@ use crate::common::signed_gateway::NOW;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi};
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+use vauchi_core_testkit::scenarios::duress_mode::worker as duress_worker;
 
 const APP_PIN: &str = "real-pin-2468";
 const DURESS_PIN: &str = "135791";
@@ -159,9 +160,12 @@ fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
 // @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
 #[test]
 fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
-    let after = wiped_from_the_tablet(DURESS_PIN, AuthMode::Duress);
+    let after = duress_worker::leave_vauchi_on_the_tablet_and_wipe(
+        duress_worker::phone_in_duress_with_a_linked_tablet(),
+    );
 
-    assert_eq!(after, AfterAWipeFromTheTablet::nothing_left());
+    duress_worker::assert_the_real_profile_in_the_background_applied_the_wipe(&after);
+    duress_worker::assert_every_profile_on_the_device_was_destroyed(&after);
 }
 
 /// Alice after her phone, unlocked with `credential`, left Vauchi with the

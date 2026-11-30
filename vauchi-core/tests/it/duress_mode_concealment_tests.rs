@@ -12,6 +12,7 @@ use super::common::helpers::create_vauchi_with_identity;
 
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::{AuthMode, BiometricUnlockOutcome, Vauchi};
+use vauchi_core_testkit::scenarios::duress_mode::conceal;
 
 const APP_PIN: &str = "app-pin-1234";
 const DURESS_PIN: &str = "135790";
@@ -40,9 +41,10 @@ fn decoy_names(wb: &Vauchi) -> Vec<String> {
 // @internal
 #[test]
 fn duress_mode_reads_the_duress_setup_as_not_set_up() {
-    let wb = in_duress_mode();
-    assert!(!wb.is_duress_enabled().unwrap());
-    assert!(decoy_names(&wb).is_empty());
+    let read = conceal::read_the_setup(&in_duress_mode());
+
+    conceal::assert_duress_pin_reads_as_not_set_up(&read);
+    conceal::assert_decoys_not_named(&read);
 }
 
 // @scenario: duress_mode :: The duress setup cannot be changed in duress mode

@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use vauchi_core::api::AuthMode;
 use vauchi_core::storage::Storage;
 use vauchi_core::{AppPasswordConfig, ContactCard, SymmetricKey, Vauchi, VauchiConfig};
+use vauchi_core_testkit::scenarios::duress_mode::at_rest;
 
 const APP_PASSWORD: &str = "my-pin-1234";
 const DURESS_PIN: &str = "654321";
@@ -102,21 +103,7 @@ fn identity_rows_with_and_without_a_duress_pin_are_indistinguishable_without_the
 // @scenario: duress_mode :: No trace of duress mode after logout
 #[test]
 fn a_duress_session_leaves_the_rows_shaped_as_without_a_duress_pin() {
-    let without = alice(false);
-    let with = alice(true);
-    {
-        let mut vauchi = with.open();
-        assert_eq!(vauchi.authenticate(DURESS_PIN).unwrap(), AuthMode::Duress);
-        vauchi.own_card().unwrap();
-    }
-
-    for table in ["identity", "duress_content"] {
-        assert_eq!(
-            row_shapes(&with.path, table),
-            row_shapes(&without.path, table),
-            "{table} tells a duress session apart"
-        );
-    }
+    at_rest::assert_a_duress_session_and_disabling_leave_them_alike(&at_rest::TwoInstalls::set_up());
 }
 
 // @internal

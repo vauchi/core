@@ -21,4 +21,5 @@ pub mod more_context;
 pub mod panic_widget;
 pub mod pre_signed;
 pub mod scenario_context;
+pub mod security;
 pub mod visibility;

@@ -19,16 +19,24 @@ impl Storage {
         encryption_key: SymmetricKey,
     ) -> Result<Self, StorageError> {
         let caller_path = path.as_ref().to_path_buf();
-        let path_buf = Self::absolute_database_path(&caller_path)?;
-        let _is_new = !path_buf.exists();
-        let conn = Connection::open(&path_buf)?;
-        let path_buf = Self::canonical_database_path(&path_buf)?;
+        let conn = Connection::open(&caller_path)?;
+        // SQLite resolves `file:` URIs and relative names itself (#1178), so
+        // its resolved filename, not the caller's string, is the physical
+        // identity the writer lock keys on.
+        let resolved = conn
+            .path()
+            .filter(|name| !name.is_empty())
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| StorageError::InvalidData("storage path unavailable".into()))?;
+        // A file SQLite has just created is empty; an existing database is not.
+        let is_new = std::fs::metadata(&resolved).map_or(true, |meta| meta.len() == 0);
+        let path_buf = Self::canonical_database_path(&resolved)?;
 
         // Restrict database file permissions to owner-only (0600).
         // SQLite creates files with default umask (typically 0644), which
         // would make encrypted contact data world-readable on shared systems.
         #[cfg(unix)]
-        if _is_new {
+        if is_new {
             use std::os::unix::fs::PermissionsExt;
             // best-effort: chmod can fail on FUSE/exotic filesystems where
             // POSIX permissions aren't supported; refusing to open would

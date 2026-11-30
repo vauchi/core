@@ -5,7 +5,9 @@
 
 use super::*;
 use vauchi_core::api::BiometricUnlockOutcome;
-use vauchi_core::api::locked_receive::{LockedRunOutcome, receive_while_locked_with_ohttp};
+use vauchi_core::api::locked_receive::{
+    LockedRunOutcome, receive_while_locked_with_ohttp_and_pacer,
+};
 use vauchi_core::storage::{LockedReceiveStorage, MemoryKeyStorage, SecureStorage, StorageError};
 
 fn open_unlocked(
@@ -61,12 +63,17 @@ fn a_cold_locked_cohort_receive_survives_reopen_and_installs_once_after_normal_u
         locked.receive_inbox().items(),
         Err(StorageError::StorageKeyUnavailable)
     ));
-    let outcome = receive_while_locked_with_ohttp(
+    let outcome = receive_while_locked_with_ohttp_and_pacer(
         &locked,
         &relay,
         meeting.clock.clone(),
-        &OsSecureRng,
         OhttpClient::new(meeting.gateway.ohttp_key_config()).unwrap(),
+        Arc::new(
+            vauchi_core::network::request_pacer::RequestPacer::ohttp_with(
+                meeting.monotonic.clone(),
+                Arc::new(FakeSleeper::new()),
+            ),
+        ),
     )
     .unwrap();
     assert_eq!(outcome, LockedRunOutcome::Received { stored: 1, left: 0 });

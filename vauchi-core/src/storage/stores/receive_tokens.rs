@@ -52,6 +52,17 @@ fn day_key(receive_key: &SymmetricKey, day: u64) -> SymmetricKey {
 }
 
 impl ReceiveTokenStore<'_> {
+    pub(crate) fn save_cohort_lease(&self, day: u64, bytes: &[u8]) -> Result<(), StorageError> {
+        let day = i64::try_from(day)
+            .map_err(|_| StorageError::InvalidData("invalid receive lease day".into()))?;
+        let encrypted = encrypt(&day_key(self.key()?, day as u64), bytes)
+            .map_err(|e| StorageError::Encryption(e.to_string()))?;
+        self.conn
+            .execute("DELETE FROM receive_tokens_ahead WHERE day != ?1", [day])?;
+        self.conn.execute("INSERT INTO receive_tokens_ahead(day, registration_encrypted) VALUES (?1, ?2) ON CONFLICT(day) DO UPDATE SET registration_encrypted = excluded.registration_encrypted", params![day, encrypted])?;
+        Ok(())
+    }
+
     fn key(&self) -> Result<&SymmetricKey, StorageError> {
         self.receive_key.ok_or(StorageError::ReceiveKeyUnavailable)
     }

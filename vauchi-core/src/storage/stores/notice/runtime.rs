@@ -43,7 +43,7 @@ impl NoticeStore<'_> {
     where
         E: From<StorageError>,
     {
-        self.storage.with_notice_transaction(|| {
+        self.with_notice_transaction(|| {
             let observed = self.runtime_snapshot(own_device_id).map_err(E::from)?;
             let draft = prepare(&observed)?;
             self.save_runtime_observed(&observed, &draft.state)
@@ -62,7 +62,7 @@ impl NoticeStore<'_> {
         &self,
         own_device_id: &[u8; 32],
     ) -> Result<NoticeRuntimeSnapshot, StorageError> {
-        self.storage.ensure_seal_usable()?;
+        self.ensure_seal_usable()?;
         let row: Option<RuntimeRow> = self
             .conn
             .query_row(
@@ -102,7 +102,7 @@ impl NoticeStore<'_> {
         state: &[u8],
         writes: &[NoticeWrite<'_>],
     ) -> Result<(), StorageError> {
-        self.storage.with_notice_transaction(|| {
+        self.with_notice_transaction(|| {
             self.save_runtime_observed(observed, state)?;
             self.save_many_inner(writes)
         })

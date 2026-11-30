@@ -23,6 +23,10 @@ impl Vauchi {
         if mode == AuthMode::Duress {
             self.put_the_mask_in_front()?;
         }
+        #[cfg(all(feature = "notice-core", feature = "network-http"))]
+        if mode == AuthMode::Normal {
+            self.foreground.merge_cohort_inbox()?;
+        }
         Ok(mode)
     }
 
@@ -33,6 +37,8 @@ impl Vauchi {
         let outcome = self.real_engine_mut().biometric_unlock_check()?;
         if outcome == BiometricUnlockOutcome::Unlocked {
             self.bring_the_real_engine_back()?;
+            #[cfg(all(feature = "notice-core", feature = "network-http"))]
+            self.foreground.merge_cohort_inbox()?;
         }
         Ok(outcome)
     }

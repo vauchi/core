@@ -20,6 +20,7 @@ pub(super) struct Value {
     pub(super) pairs: Vec<Pair>,
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
+    pub(super) created_at: u64,
     pub(super) read: ReadResult,
 }
 
@@ -254,6 +255,7 @@ fn finish_draft(
             pairs: ready,
             device: context.device,
             cohort: context.cohort,
+            created_at: context.created_at,
             read,
         })),
     })

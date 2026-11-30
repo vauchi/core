@@ -26,6 +26,8 @@ use super::super::{Storage, StorageError};
 type NoticeRow = (Vec<u8>, bool, i64);
 
 mod runtime_keys;
+#[cfg(feature = "notice-core")]
+mod transaction;
 pub(in crate::storage) use runtime_keys::runtime_for_rekey;
 
 #[cfg(feature = "notice-core")]
@@ -100,7 +102,7 @@ fn scoped_key(root: &SymmetricKey, label: &[u8], context: &[u8]) -> SymmetricKey
 
 /// Scoped persistence view for the notice core's state.
 pub struct NoticeStore<'a> {
-    storage: &'a Storage,
+    storage: Option<&'a Storage>,
     conn: &'a Connection,
     key: Option<&'a SymmetricKey>,
     receive_key: Option<&'a SymmetricKey>,
@@ -111,7 +113,7 @@ impl Storage {
     /// Scoped persistence view for the notice core's state.
     pub fn notices(&self) -> crate::storage::Sealed<'_, NoticeStore<'_>> {
         self.sealed(NoticeStore {
-            storage: self,
+            storage: Some(self),
             conn: &self.conn,
             key: Some(&self.encryption_key),
             receive_key: self.receive_key(),
@@ -121,6 +123,24 @@ impl Storage {
 }
 
 impl NoticeStore<'_> {
+    pub(in crate::storage) fn under_receive_key<'a>(
+        conn: &'a Connection,
+        receive_key: &'a SymmetricKey,
+        clock: &'a Arc<dyn Clock>,
+    ) -> NoticeStore<'a> {
+        NoticeStore {
+            storage: None,
+            conn,
+            key: None,
+            receive_key: Some(receive_key),
+            clock,
+        }
+    }
+
+    fn ensure_seal_usable(&self) -> Result<(), StorageError> {
+        self.storage.map_or(Ok(()), Storage::ensure_seal_usable)
+    }
+
     /// Saves `state` for `contact_id`'s `kind` on `peer_device_id`.
     ///
     /// [`StorageError::NoticeMoved`] when another connection saved the row
@@ -152,7 +172,7 @@ impl NoticeStore<'_> {
         seen: i64,
         previous: &[u8],
     ) -> Result<(), StorageError> {
-        self.storage.ensure_seal_usable()?;
+        self.ensure_seal_usable()?;
         let (key, sealed_with_receive_key) = self.sealing_key(contact_id, kind)?;
         let state_encrypted = crate::crypto::encrypt(&key, state)
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
@@ -228,7 +248,7 @@ impl NoticeStore<'_> {
         kind: NoticeStateKind,
         peer_device_id: &[u8; 32],
     ) -> Result<Option<NoticeRow>, StorageError> {
-        self.storage.ensure_seal_usable()?;
+        self.ensure_seal_usable()?;
         self.conn
             .query_row(
                 "SELECT state_encrypted, sealed_with_receive_key, row_version

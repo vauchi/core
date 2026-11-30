@@ -5,11 +5,16 @@
 
 mod context;
 mod fetch;
+mod inbox;
+mod lease;
+mod locked;
 mod pairs;
 mod prepare;
 mod receipt;
 mod receive;
 mod state;
+
+pub(in crate::api) use locked::receive as receive_locked;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortRegisterRequest;
@@ -77,7 +82,10 @@ impl ProfileEngine {
         for event in value.read.events.drain(..) {
             self.finish_contact_upsert(event);
         }
-        let mut prepared = Prepared::capture(&self.storage, writer, value)?;
+        let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
+            && !self.is_mask()
+            && self.storage.has_receive_key();
+        let mut prepared = Prepared::capture(&self.storage, writer, value, allow_locked, now)?;
         let sent = (|| -> VauchiResult<()> {
             let registration = transport.cohort_register(&CohortRegisterRequest {
                 cohort: prepared.cohort,

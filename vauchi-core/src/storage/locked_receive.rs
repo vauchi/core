@@ -88,6 +88,11 @@ impl LockedReceiveStorage {
         )
     }
 
+    #[cfg(feature = "notice-core")]
+    pub(crate) fn notices(&self) -> super::NoticeStore<'_> {
+        super::NoticeStore::under_receive_key(&self.conn, &self.receive_key, &self.clock)
+    }
+
     /// Runs `writes` in one transaction: all of them commit, or none.
     pub fn in_transaction<T>(
         &self,

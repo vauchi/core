@@ -187,215 +187,63 @@ pub fn receive_while_locked_with_ohttp(
     network::receive(storage, relay, clock, rng, Some(ohttp))
 }
 
+#[cfg(all(feature = "network-http", feature = "testing"))]
+/// The real locked receive path with explicit request pacing for deterministic tests.
+pub fn receive_while_locked_with_ohttp_and_pacer(
+    storage: &LockedReceiveStorage,
+    relay: &crate::api::RelayConfig,
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
+    ohttp: crate::network::OhttpClient,
+    pacer: std::sync::Arc<crate::network::request_pacer::RequestPacer>,
+) -> Result<LockedRunOutcome, crate::api::VauchiError> {
+    network::receive_with_pacer(storage, relay, clock, Some(ohttp), pacer)
+}
+
 #[cfg(feature = "network-http")]
 mod network {
-    use std::collections::HashMap;
-    use std::sync::Arc;
-
-    use super::{LockedReceipt, LockedRunOutcome, store_locked_update};
-    use crate::api::relay_transport::{
-        TransportOhttpKey, gateway_still_holds, http_relay_url, relay_transport,
-    };
-    use crate::api::vauchi::RegistrationDay;
+    use super::LockedRunOutcome;
     use crate::api::{RelayConfig, VauchiError};
     use crate::clock::Clock;
-    use crate::network::mailbox_context::{MailboxContext, MailboxRoute};
-    use crate::network::mailbox_token::current_day_epoch;
-    use crate::network::request_pacer::RequestPacer;
-    use crate::network::{
-        AckStatus, Acknowledgment, DelayWindowAdvert, HttpTransportAdapter, MessagePayload,
-        OhttpClient, RegisterMailbox, Transport, TransportConfig, create_envelope,
-    };
-    use crate::rng::{SecureRng, SecureRngExt};
+    use crate::network::{OhttpClient, request_pacer::RequestPacer};
+    use crate::rng::SecureRng;
     use crate::storage::LockedReceiveStorage;
-
-    /// The same bound as an unlocked receive: a page that acknowledges
-    /// nothing cannot loop forever.
-    const MAX_RECEIVE_PAGES: usize = 64;
+    use std::sync::Arc;
 
     pub(super) fn receive(
         storage: &LockedReceiveStorage,
         relay: &RelayConfig,
         clock: Arc<dyn Clock>,
-        rng: &dyn SecureRng,
+        _rng: &dyn SecureRng,
         unanchored: Option<OhttpClient>,
     ) -> Result<LockedRunOutcome, VauchiError> {
-        let now = clock.unix_seconds();
-        let today = current_day_epoch(now);
-        let Some(today_registration) = stored_day(storage, today)? else {
-            return Ok(LockedRunOutcome::NothingStored);
-        };
-        if !today_registration.locked_window_covers(now) {
-            return Ok(LockedRunOutcome::WindowEnded);
-        }
-        if relay.ohttp_delayed
-            || storage
-                .ohttp_cache()
-                .load_delay_window(&relay.ohttp_endpoint())?
-                .is_some()
-        {
-            return Ok(LockedRunOutcome::DelayedFetchesOffered);
-        }
-        let key = match (relay.ohttp_trust_anchor(), unanchored) {
-            (Some(_), _) => held_key(storage, relay, now)?,
-            (None, Some(client)) => TransportOhttpKey::Unanchored(client),
-            (None, None) => TransportOhttpKey::None,
-        };
-        if matches!(key, TransportOhttpKey::None) {
-            return Ok(LockedRunOutcome::NoOhttpKey);
-        }
-
-        let mut days = vec![today_registration];
-        days.extend(stored_day(storage, today.saturating_sub(1))?);
-        let mut routes = HashMap::new();
-        for day in &days {
-            routes.extend(
-                day.routes()
-                    .iter()
-                    .map(|(token, route)| (token.clone(), route.clone())),
-            );
-        }
-
-        let transport = relay_transport(
+        receive_with_pacer(
+            storage,
             relay,
-            &relay.server_url,
-            relay.connect_timeout_ms,
+            clock,
+            unanchored,
             Arc::new(RequestPacer::ohttp()),
-            key,
-            clock.clone(),
-        );
-        let mut adapter = HttpTransportAdapter::new(transport);
-        adapter
-            .connect(&TransportConfig::default())
-            .map_err(VauchiError::Network)?;
-        adapter.set_mailbox_context(Arc::new(MailboxContext {
-            identity: [0; 32],
-            device: [0; 32],
-            application_relay: relay.server_url.clone(),
-            ohttp_relay: relay.ohttp_endpoint(),
-            routes: routes.clone(),
-        }));
-        for day in days.iter().rev() {
-            for batch in day.batches() {
-                let mut tokens = batch.clone();
-                rng.shuffle(&mut tokens);
-                let envelope = create_envelope(
-                    MessagePayload::RegisterMailbox(RegisterMailbox { tokens }),
-                    clock.unix_seconds(),
-                    rng.uuid_v4().into(),
-                );
-                adapter.send(&envelope).map_err(VauchiError::Network)?;
-            }
-        }
-
-        let (mut stored, mut left) = (0, 0);
-        for _ in 0..MAX_RECEIVE_PAGES {
-            let mut fetched = 0;
-            let mut acks = Vec::new();
-            while let Some(envelope) = adapter.receive().map_err(VauchiError::Network)? {
-                let MessagePayload::EncryptedUpdate(update) = envelope.payload else {
-                    continue;
-                };
-                fetched += 1;
-                // An earlier run kept it and its ack was lost: acknowledge
-                // it again rather than try a session that moved past it.
-                if storage
-                    .kept_blobs()
-                    .was_kept(envelope.message_id.as_str())?
-                {
-                    acks.push(envelope.message_id);
-                    continue;
-                }
-                let receipt = match routes.get(update.recipient_id.as_str()) {
-                    Some(MailboxRoute::Contact { id, .. }) => store_locked_update(
-                        storage,
-                        envelope.message_id.as_str(),
-                        id,
-                        &update.ciphertext,
-                        clock.unix_seconds(),
-                    )?,
-                    // Device-sync tokens derive from the master seed; the
-                    // unlock receives them (ADR-033 amendment point 3).
-                    Some(MailboxRoute::DeviceSync { .. }) | None => LockedReceipt::LeftForUnlock,
-                };
-                match receipt {
-                    LockedReceipt::Stored => {
-                        stored += 1;
-                        acks.push(envelope.message_id);
-                    }
-                    LockedReceipt::LeftForUnlock => left += 1,
-                }
-            }
-            for message_id in acks {
-                let ack = create_envelope(
-                    MessagePayload::Acknowledgment(Acknowledgment {
-                        message_id,
-                        status: AckStatus::ReceivedByRecipient,
-                        error: None,
-                    }),
-                    clock.unix_seconds(),
-                    rng.uuid_v4().into(),
-                );
-                // A lost ack leaves the blob on the relay; the session
-                // already moved past it, so the unlock acknowledges it as
-                // one it cannot open.
-                if let Err(e) = adapter.send(&ack) {
-                    tracing::warn!(target: "vauchi.locked_receive", error = %e, "ack not sent");
-                }
-            }
-            if fetched == 0 || !adapter.last_fetch_truncated() {
-                break;
-            }
-            adapter.allow_refetch();
-        }
-        // The adapter sends queued acks on its next receive; nothing is
-        // fetched again, the last page was drained.
-        if let Err(e) = adapter.receive() {
-            tracing::warn!(target: "vauchi.locked_receive", error = %e, "acks not sent");
-        }
-        keep_delay_window(storage, relay, adapter.delay_window_advert());
-        Ok(LockedRunOutcome::Received { stored, left })
+        )
     }
 
-    /// A relay may start delaying after the last unlocked sync; the run
-    /// learns it only from an answer, so it keeps the window for the next
-    /// locked run to skip (Socratic discussion 2026-11-09).
-    fn keep_delay_window(
+    pub(super) fn receive_with_pacer(
         storage: &LockedReceiveStorage,
         relay: &RelayConfig,
-        advert: Option<DelayWindowAdvert>,
-    ) {
-        let Some(DelayWindowAdvert::Advertised(window)) = advert else {
-            return;
-        };
-        if let Err(e) = storage
-            .ohttp_cache()
-            .save_delay_window(&relay.ohttp_endpoint(), window)
+        clock: Arc<dyn Clock>,
+        unanchored: Option<OhttpClient>,
+        pacer: Arc<RequestPacer>,
+    ) -> Result<LockedRunOutcome, VauchiError> {
+        #[cfg(feature = "notice-core")]
         {
-            tracing::warn!(target: "vauchi.locked_receive", error = %e, "delay window not kept");
+            crate::api::vauchi::cohort_runtime::receive_locked(
+                storage, relay, clock, unanchored, pacer,
+            )
         }
-    }
-
-    fn stored_day(
-        storage: &LockedReceiveStorage,
-        day: u64,
-    ) -> Result<Option<RegistrationDay>, VauchiError> {
-        let Some(bytes) = storage.receive_tokens().load_day(day)? else {
-            return Ok(None);
-        };
-        Ok(Some(RegistrationDay::decode(&bytes)?))
-    }
-
-    fn held_key(
-        storage: &LockedReceiveStorage,
-        relay: &RelayConfig,
-        now: u64,
-    ) -> Result<TransportOhttpKey, VauchiError> {
-        let current = vauchi_protocol::ohttp_key::window_of(now);
-        Ok(storage
-            .ohttp_cache()
-            .load_held_ohttp_key(&http_relay_url(relay))?
-            .filter(|held| gateway_still_holds(held.window, current))
-            .map_or(TransportOhttpKey::None, TransportOhttpKey::Signed))
+        #[cfg(not(feature = "notice-core"))]
+        {
+            let _ = (storage, relay, clock, unanchored, pacer);
+            Err(VauchiError::InvalidState(
+                "cohort receive is unavailable".into(),
+            ))
+        }
     }
 }

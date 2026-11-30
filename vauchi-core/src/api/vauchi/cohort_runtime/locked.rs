@@ -1,0 +1,128 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use std::sync::Arc;
+use zeroize::Zeroizing;
+
+use super::{fetch::BatchWindow, inbox::CohortInboxItem, lease::Lease, state::unavailable};
+use crate::api::locked_receive::LockedRunOutcome;
+use crate::api::relay_transport::{
+    TransportOhttpKey, gateway_still_holds, http_relay_url, relay_transport,
+};
+use crate::api::{RelayConfig, VauchiResult};
+use crate::clock::Clock;
+use crate::network::{OhttpClient, request_pacer::RequestPacer};
+use crate::notice::{direction::Receiver, publish::Pending};
+use crate::storage::{
+    LockedReceiveStorage, NoticeSnapshot, NoticeStateKind, NoticeWrite, StorageError,
+};
+
+pub(in crate::api) fn receive(
+    storage: &LockedReceiveStorage,
+    relay: &RelayConfig,
+    clock: Arc<dyn Clock>,
+    unanchored: Option<OhttpClient>,
+    pacer: Arc<RequestPacer>,
+) -> VauchiResult<LockedRunOutcome> {
+    let Some(_writer) = storage.try_notice_writer()? else {
+        return Err(StorageError::InvalidData("cohort receiver is busy".into()).into());
+    };
+    let now = clock.unix_seconds();
+    let Some((lease, observed)) = Lease::load(&storage.receive_tokens(), now)? else {
+        return Ok(LockedRunOutcome::NothingStored);
+    };
+    if !lease.valid_at(now) {
+        return Ok(LockedRunOutcome::WindowEnded);
+    }
+    if relay.ohttp_delayed
+        || storage
+            .ohttp_cache()
+            .load_delay_window(&relay.ohttp_endpoint())?
+            .is_some()
+    {
+        return Ok(LockedRunOutcome::DelayedFetchesOffered);
+    }
+    let key = match (relay.ohttp_trust_anchor(), unanchored) {
+        (Some(_), _) => {
+            match storage
+                .ohttp_cache()
+                .load_held_ohttp_key(&http_relay_url(relay))?
+            {
+                Some(key)
+                    if gateway_still_holds(
+                        key.window,
+                        vauchi_protocol::ohttp_key::window_of(now),
+                    ) =>
+                {
+                    TransportOhttpKey::Signed(key)
+                }
+                _ => return Ok(LockedRunOutcome::NoOhttpKey),
+            }
+        }
+        (None, Some(client)) => TransportOhttpKey::Unanchored(client),
+        _ => return Ok(LockedRunOutcome::NoOhttpKey),
+    };
+    let transport = relay_transport(
+        relay,
+        &relay.server_url,
+        relay.connect_timeout_ms,
+        pacer,
+        key,
+        clock.clone(),
+    );
+    let window = BatchWindow::download(&transport, &lease.cursors, lease.created_at, now)?;
+    commit(storage, lease, observed, window, clock.as_ref())
+}
+
+type Advanced = (NoticeSnapshot, Zeroizing<Vec<u8>>);
+
+fn commit(
+    storage: &LockedReceiveStorage,
+    mut lease: Lease,
+    observed: Zeroizing<Vec<u8>>,
+    window: BatchWindow,
+    clock: &dyn Clock,
+) -> VauchiResult<LockedRunOutcome> {
+    let notices = storage.notices();
+    notices.with_notice_transaction(|| {
+        let now = clock.unix_seconds();
+        let current = storage
+            .receive_tokens()
+            .load_day(lease.unlocked_at / 86_400)?;
+        if current.as_deref().map(Vec::as_slice) != Some(observed.as_slice()) {
+            return Err(StorageError::NoticeMoved.into());
+        }
+        if !lease.valid_at(now) {
+            return Ok(LockedRunOutcome::WindowEnded);
+        }
+        let mut writes: Vec<Advanced> = Vec::new();
+        let mut stored = 0;
+        for id in &lease.pairs {
+            let receiver = notices.snapshot(&id.contact, NoticeStateKind::Receiver, &id.peer)?;
+            let pending = notices.snapshot(&id.contact, NoticeStateKind::Pending, &id.peer)?;
+            let (Some(receiving), Some(reading)) = (receiver.state(), pending.state()) else {
+                continue;
+            };
+            let mut receiving = Receiver::load(receiving, now).map_err(|_| unavailable())?;
+            let mut reading = Pending::load(reading, now).map_err(|_| unavailable())?;
+            for update in receiving.read(&window.notices, now) {
+                reading.note(&update.update_key, &update.commitment, now);
+            }
+            for body in reading.read(&window.contents, now, |_| true) {
+                let item = CohortInboxItem::new(id.clone(), body, now).encode()?;
+                storage.receive_inbox().put(&item)?;
+                stored += 1;
+            }
+            writes.push((receiver, receiving.save().map_err(|_| unavailable())?));
+            writes.push((pending, reading.save().map_err(|_| unavailable())?));
+        }
+        let writes: Vec<_> = writes
+            .iter()
+            .map(|(held, state)| NoticeWrite::new(held, state))
+            .collect();
+        notices.save_many_inner(&writes)?;
+        lease.cursors = window.cursors;
+        lease.store(&storage.receive_tokens())?;
+        Ok(LockedRunOutcome::Received { stored, left: 0 })
+    })
+}

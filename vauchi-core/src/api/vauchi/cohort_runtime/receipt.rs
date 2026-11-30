@@ -1,15 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use super::lease::Lease;
 use super::pairs::ObservedPair;
 use super::prepare::Value;
 use super::state::{Checkpoint, unavailable};
 use crate::api::{VauchiError, VauchiResult};
 use crate::network::{HttpTransport, NetworkError};
 use crate::notice::session::Session;
-use crate::storage::{
-    NoticeRuntimeSnapshot, NoticeStateKind, NoticeWrite, NoticeWriter, Storage, StorageError,
-};
+use crate::storage::{NoticeRuntimeSnapshot, NoticeStateKind, NoticeWriter, Storage, StorageError};
 use vauchi_protocol::cohort::CohortResponse;
 
 pub(super) struct Prepared<'a> {
@@ -18,6 +17,7 @@ pub(super) struct Prepared<'a> {
     state: Checkpoint,
     pairs: Vec<ObservedPair>,
     observed: NoticeRuntimeSnapshot,
+    lease: Option<Lease>,
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
 }
@@ -27,12 +27,15 @@ impl<'a> Prepared<'a> {
         storage: &'a Storage,
         writer: NoticeWriter<'a>,
         value: Value,
+        allow_locked: bool,
+        now: u64,
     ) -> VauchiResult<Self> {
         let notices = storage.notices();
         let observed = notices.runtime_snapshot(&value.device)?;
         if observed.state() != Some(value.state.encode()?.as_slice()) {
             return Err(StorageError::NoticeMoved.into());
         }
+        let lease = allow_locked.then(|| Lease::new(&value, now));
         let mut pairs = Vec::new();
         for pair in value.pairs {
             let sender =
@@ -62,6 +65,7 @@ impl<'a> Prepared<'a> {
             state: value.state,
             pairs,
             observed,
+            lease,
             device: value.device,
             cohort: value.cohort,
         })
@@ -131,19 +135,32 @@ impl<'a> Prepared<'a> {
         };
         let writes: Vec<_> = self
             .pairs
-            .iter()
-            .zip(&states)
+            .into_iter()
+            .zip(states)
             .flat_map(|(pair, (sender, receiver, pending))| {
                 [
-                    NoticeWrite::new(&pair.sender, sender),
-                    NoticeWrite::new(&pair.receiver, receiver),
-                    NoticeWrite::new(&pair.pending, pending),
+                    (pair.sender, sender),
+                    (pair.receiver, receiver),
+                    (pair.pending, pending),
                 ]
             })
             .collect();
+        let encoded = self.state.encode()?;
         self.storage
             .notices()
-            .save_runtime_many(&self.observed, &self.state.encode()?, &writes)?;
+            .prepare_runtime(&self.device, |current| -> VauchiResult<_> {
+                if !current.same_observation(&self.observed) {
+                    return Err(StorageError::NoticeMoved.into());
+                }
+                if complete && let Some(lease) = self.lease {
+                    lease.store(&self.storage.receive_tokens())?;
+                }
+                Ok(crate::storage::NoticeRuntimeDraft {
+                    state: encoded,
+                    writes,
+                    value: (),
+                })
+            })?;
         Ok(if complete { sent } else { 0 })
     }
 }

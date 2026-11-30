@@ -69,7 +69,7 @@ impl ProfileEngine {
             Preparation::Deferred(retry_after_secs) => {
                 return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
             }
-            Preparation::Ready(value) => value,
+            Preparation::Ready(value) => *value,
         };
         let mut value = value;
         let received = value.read.received;

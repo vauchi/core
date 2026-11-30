@@ -24,7 +24,7 @@ pub(super) struct Value {
 }
 
 pub(super) enum Preparation {
-    Ready(Value),
+    Ready(Box<Value>),
     Deferred(u64),
 }
 
@@ -249,12 +249,12 @@ fn finish_draft(
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes,
-        value: Preparation::Ready(Value {
+        value: Preparation::Ready(Box::new(Value {
             state,
             pairs: ready,
             device: context.device,
             cohort: context.cohort,
             read,
-        }),
+        })),
     })
 }

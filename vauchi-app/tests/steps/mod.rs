@@ -16,6 +16,7 @@ pub mod duress;
 pub mod duress_lock;
 pub mod duress_mode;
 pub mod duress_session;
+pub mod duress_storage;
 pub mod emergency_shred;
 pub mod exchange;
 pub mod i18n;

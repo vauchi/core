@@ -31,6 +31,8 @@ proptest = "1.4"
 tempfile = "3.0"
 argon2 = "0.5.3"
 chacha20poly1305 = "0.10.1"
+# Reads a profile file the way an imager would, without the storage key.
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 
 [lints]
 workspace = true

@@ -6,7 +6,7 @@
 //! session leaves behind once it is over (vauchi/private#1448).
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::{ActionResult, AppScreen, Component, WorkflowEngine};
+use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::{AuthMode, Event};
 use vauchi_core_testkit::scenarios::duress::{APP_PIN, DURESS_PIN};
 use vauchi_core_testkit::scenarios::duress_mode::{conceal, decoy_use, edits, session};
@@ -468,4 +468,130 @@ fn changes_persist_in_decoy_database(world: &mut VauchiWorld) {
     let id = decoy_use::the_listed_decoy_id(vauchi(world));
     let group = world.group_id("decoy visibility");
     decoy_use::assert_group_edit_persists_after_a_second_unlock(vauchi(world), &group, &id);
+}
+
+// ── A wrong credential ──────────────────────────────────────────────────────
+
+const ATTEMPTS_TO_THE_LIMIT: usize = 6;
+
+fn pin_error(engine: &AppEngine) -> Option<String> {
+    engine
+        .current_screen()
+        .components
+        .iter()
+        .find_map(|component| match component {
+            Component::TextInput {
+                id,
+                validation_error,
+                ..
+            } if id == "pin" => validation_error.clone(),
+            _ => None,
+        })
+}
+
+/// What the lock screen says after each of `attempts` wrong PINs.
+fn answers_to_wrong_pins(engine: &mut AppEngine, from: usize, attempts: usize) -> Vec<String> {
+    (from..=attempts)
+        .map(|n| {
+            let _ = engine.handle_action(UserAction::TextChanged {
+                component_id: "pin".into(),
+                value: format!("wrong-pin-{n}"),
+            });
+            let _ = engine.handle_action(UserAction::ActionPressed {
+                action_id: "unlock".into(),
+            });
+            pin_error(engine).unwrap_or_else(|| panic!("wrong PIN {n} drew no error"))
+        })
+        .collect()
+}
+
+/// An install with an app password and no duress, on a device with
+/// biometrics, holding the contacts the scenario's install holds.
+fn plain_locked_app(contacts: &[String]) -> AppEngine {
+    let mut vauchi = vauchi_core::Vauchi::in_memory().expect("install");
+    vauchi.create_identity("TestUser").expect("identity");
+    for (n, name) in contacts.iter().enumerate() {
+        let contact = vauchi_core::Contact::from_exchange(
+            [n as u8 + 1; 32],
+            vauchi_core::ContactCard::new(name),
+            vauchi_core::SymmetricKey::generate(),
+            0,
+        );
+        vauchi.add_contact(contact).expect("contact");
+    }
+    vauchi.setup_app_password(APP_PIN).expect("app password");
+    let mut app = AppEngine::new(vauchi);
+    app.set_device_capabilities(vauchi_core::exchange::capability::DeviceCapabilities {
+        has_biometrics: true,
+        ..Default::default()
+    });
+    app.bootstrap();
+    app
+}
+
+#[when("I enter an incorrect credential")]
+fn enter_incorrect_credential(world: &mut VauchiWorld) {
+    locked_app(world);
+    let first = answers_to_wrong_pins(engine(world), 1, 1);
+    world.duress.seen_text = first;
+}
+
+#[then("normal lockout behavior should apply")]
+fn normal_lockout_applies(world: &mut VauchiWorld) {
+    let mut answers = world.duress.seen_text.clone();
+    answers.extend(answers_to_wrong_pins(
+        engine(world),
+        2,
+        ATTEMPTS_TO_THE_LIMIT,
+    ));
+    let held = world.contacts.keys().cloned().collect::<Vec<_>>();
+    let ordinary = answers_to_wrong_pins(&mut plain_locked_app(&held), 1, ATTEMPTS_TO_THE_LIMIT);
+    assert_eq!(
+        answers, ordinary,
+        "the lock screen answers wrong PINs differently with duress set up"
+    );
+    assert_eq!(
+        engine(world).current_screen().screen_id,
+        "lock_screen",
+        "wrong PINs left the lock screen"
+    );
+    assert_eq!(
+        vauchi(world).auth_mode(),
+        AuthMode::Unauthenticated,
+        "a wrong PIN opened a profile"
+    );
+    let first = answers.first().expect("an answer to the first wrong PIN");
+    let last = answers.last().expect("an answer to the last wrong PIN");
+    assert_ne!(first, last, "the lock screen never counted the attempts");
+}
+
+#[then("no indication of duress mode existence should be shown")]
+fn no_indication_of_duress_on_lock_screen(world: &mut VauchiWorld) {
+    let shown = super::duress::screen_strings(world);
+    let held = world.contacts.keys().cloned().collect::<Vec<_>>();
+    let mut ordinary = plain_locked_app(&held);
+    let _ = answers_to_wrong_pins(&mut ordinary, 1, ATTEMPTS_TO_THE_LIMIT);
+    let ordinary_json = serde_json::to_string(&ordinary.current_screen()).expect("screen");
+    let mut ordinary_strings = Vec::new();
+    collect_strings(
+        &serde_json::from_str(&ordinary_json).expect("json"),
+        &mut ordinary_strings,
+    );
+    let giveaways: Vec<&String> = shown
+        .iter()
+        .filter(|text| !ordinary_strings.contains(text))
+        .collect();
+    assert!(
+        giveaways.is_empty(),
+        "the lock screen shows what an install without duress does not: {giveaways:?}"
+    );
+}
+
+fn collect_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+    match value {
+        serde_json::Value::String(text) => out.push(text.clone()),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
+        serde_json::Value::Object(map) => map.values().for_each(|item| collect_strings(item, out)),
+        _ => {}
+    }
 }

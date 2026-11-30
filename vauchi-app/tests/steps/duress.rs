@@ -48,6 +48,7 @@ pub fn enter(world: &mut VauchiWorld) {
     add_decoy(world);
     let before = edits::Footprint::of(vauchi(world));
     world.duress.real_footprint = Some(before);
+    world.duress.real_public_id = Some(vauchi(world).public_id().expect("public id"));
     duress::unlock(vauchi(world));
 }
 

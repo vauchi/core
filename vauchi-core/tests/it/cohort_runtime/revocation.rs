@@ -86,7 +86,7 @@ fn pending_content_installs_only_while_its_sender_device_remains_active() {
         super::install::serve_publication(&meeting.gateway, NOW / 60);
         super::install::serve_publication(&meeting.gateway, NOW / 60 + 1);
         meeting.gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":"content", "at":NOW / 60 * 60}),
+            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":"content", "at":NOW / 60 * 60}),
             serde_json::json!({"status":"ok", "period":NOW / 60, "records":0, "chunks":0}),
         );
         meeting.clock.advance(Duration::from_secs(60));

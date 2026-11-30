@@ -31,7 +31,7 @@ pub(super) fn serve_publication_since(gateway: &MockRelay, period: u64, start: u
             }
         );
         gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60}),
+            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60}),
             serde_json::json!({"status":"ok", "period":period, "records":records.len(), "chunks":1}),
         );
         let mut chunk = Vec::new();
@@ -40,7 +40,7 @@ pub(super) fn serve_publication_since(gateway: &MockRelay, period: u64, start: u
         }
         chunk.resize(CHUNK_BYTES, 0);
         gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),
+            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),
             serde_json::json!({"status":"ok", "chunk":STANDARD.encode(chunk)}),
         );
     }

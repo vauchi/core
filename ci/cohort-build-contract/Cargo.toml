@@ -12,7 +12,7 @@ publish = false
 standalone-contract = []
 cohort = ["vauchi-core/notice-core"]
 
-[dependencies]
+[dev-dependencies]
 vauchi-core = { path = "../../vauchi-core", features = ["test-kdf"] }
 tempfile = "3.0"
 

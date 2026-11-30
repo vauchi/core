@@ -294,3 +294,6 @@ mod locked_failures;
 
 #[path = "cohort_runtime/locked_atomicity.rs"]
 mod locked_atomicity;
+
+#[path = "cohort_runtime/locked_transport.rs"]
+mod locked_transport;

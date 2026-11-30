@@ -232,7 +232,7 @@ fn notice_state_saved_before_the_receive_key_moves_under_it() {
         .notices()
         .save(
             &world.contact,
-            NoticeStateKind::Sender,
+            NoticeStateKind::Receiver,
             &DEVICE_A,
             &state(1),
         )
@@ -251,6 +251,66 @@ fn notice_state_saved_before_the_receive_key_moves_under_it() {
         )
         .unwrap();
     assert_eq!(under_receive_key, 1);
+}
+
+#[test]
+fn the_background_key_opens_receive_state_but_never_outgoing_state() {
+    for enroll_first in [false, true] {
+        let world = World::new();
+        let mut storage = world.open();
+        let receive = SymmetricKey::generate();
+        if enroll_first {
+            storage.set_receive_key(receive.clone()).unwrap();
+        }
+        for kind in [
+            NoticeStateKind::Sender,
+            NoticeStateKind::Receiver,
+            NoticeStateKind::Publisher,
+            NoticeStateKind::Pending,
+        ] {
+            storage
+                .notices()
+                .save(&world.contact, kind, &DEVICE_A, MARKER)
+                .unwrap();
+        }
+        if !enroll_first {
+            storage.set_receive_key(receive.clone()).unwrap();
+        }
+        let disk = rusqlite::Connection::open(world.dir.path().join("vauchi.db")).unwrap();
+        let mut info = b"vauchi-notice-receive-key-v1:".to_vec();
+        info.extend_from_slice(world.contact.as_bytes());
+        let attack_key = SymmetricKey::from_bytes(*vauchi_core::crypto::HKDF::derive_key(
+            None,
+            receive.as_bytes(),
+            &info,
+        ));
+        for (code, kind) in [
+            NoticeStateKind::Sender,
+            NoticeStateKind::Receiver,
+            NoticeStateKind::Publisher,
+            NoticeStateKind::Pending,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let encrypted: Vec<u8> = disk
+                .query_row(
+                    "SELECT state_encrypted FROM notice_states WHERE contact_id = ?1 AND kind = ?2",
+                    rusqlite::params![world.contact, code + 1],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let result = vauchi_core::crypto::decrypt(&attack_key, &encrypted);
+            if matches!(kind, NoticeStateKind::Receiver | NoticeStateKind::Pending) {
+                assert_eq!(result.unwrap(), MARKER);
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(vauchi_core::crypto::encryption::EncryptionError::DecryptionFailed)
+                ));
+            }
+        }
+    }
 }
 
 // Gate 16 (Claude; checked: storage runs WAL with synchronous=NORMAL): a

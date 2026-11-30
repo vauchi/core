@@ -98,7 +98,7 @@ fn runtime_lifecycle_failed_receive_key_commit_rolls_back_and_allows_retry() {
 
 // @internal
 #[test]
-fn runtime_lifecycle_an_enrolled_checkpoint_requires_its_receive_key_after_reopen() {
+fn runtime_lifecycle_an_enrolled_publication_checkpoint_remains_storage_key_owned() {
     let world = World::new();
     let mut storage = world.open();
     seed_runtime(&storage);
@@ -109,14 +109,49 @@ fn runtime_lifecycle_an_enrolled_checkpoint_requires_its_receive_key_after_reope
     drop(storage);
     let mut reopened =
         Storage::open(world.directory.path().join("profile.db"), replacement).unwrap();
-    let refused = reopened.notices().runtime_snapshot(&OWN_DEVICE);
-    assert!(matches!(refused, Err(StorageError::ReceiveKeyUnavailable)));
+    assert_runtime(&reopened, Some(b"prepared-plan"));
     assert!(matches!(
         reopened.set_receive_key(SymmetricKey::generate()),
         Err(StorageError::WrongKey)
     ));
     reopened.set_receive_key(receive).unwrap();
     assert_runtime(&reopened, Some(b"prepared-plan"));
+}
+
+#[test]
+fn runtime_lifecycle_the_receive_key_cannot_decrypt_outgoing_publication_state() {
+    for enroll_first in [false, true] {
+        let world = World::new();
+        let mut storage = world.open();
+        let receive = SymmetricKey::generate();
+        if enroll_first {
+            storage.set_receive_key(receive.clone()).unwrap();
+        }
+        seed_runtime(&storage);
+        if !enroll_first {
+            storage.set_receive_key(receive.clone()).unwrap();
+        }
+        let encrypted: Vec<u8> = storage
+            .conn
+            .query_row(
+                "SELECT state_encrypted FROM notice_runtime WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let mut info = b"vauchi-notice-runtime-receive-v1:".to_vec();
+        info.extend_from_slice(&OWN_DEVICE);
+        let attack_key = SymmetricKey::from_bytes(*crate::crypto::HKDF::derive_key(
+            None,
+            receive.as_bytes(),
+            &info,
+        ));
+        assert!(matches!(
+            crate::crypto::decrypt(&attack_key, &encrypted),
+            Err(crate::crypto::encryption::EncryptionError::DecryptionFailed)
+        ));
+        assert_runtime(&storage, Some(b"prepared-plan"));
+    }
 }
 
 // @internal

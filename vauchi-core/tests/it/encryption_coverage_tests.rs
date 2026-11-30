@@ -267,12 +267,14 @@ fn test_decrypt_with_ad_unknown_tag_rejected() {
 // @scenario: security :: Contact cards are encrypted in transit
 // @internal
 #[test]
-fn test_encrypt_with_ad_empty_ad() {
+fn test_encrypt_with_ad_refuses_empty_ad() {
     let key = SymmetricKey::generate();
-    let plaintext = b"message";
-    let ciphertext = encrypt_with_ad(&key, plaintext, b"").unwrap();
-    let decrypted = decrypt_with_ad(&key, &ciphertext, b"").unwrap();
-    assert_eq!(plaintext.to_vec(), decrypted);
+
+    let sealed = encrypt_with_ad(&key, b"message", b"").map_err(|error| format!("{error:?}"));
+
+    // Empty associated data would let the unauthenticated tag byte be
+    // swapped (aead_tag_byte_tests.rs, vauchi/private#949).
+    assert_eq!(sealed, Err("EncryptionFailed".to_string()));
 }
 
 // @scenario: security :: Contact cards are encrypted at rest

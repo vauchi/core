@@ -171,11 +171,20 @@ pub fn encrypt(key: &SymmetricKey, plaintext: &[u8]) -> Result<Vec<u8>, Encrypti
 /// header manipulation and message reuse attacks.
 ///
 /// Output format: `0x03 || nonce (24 bytes) || ciphertext || tag (16 bytes)`
+///
+/// An empty `ad` is refused. The leading tag byte is outside the AEAD;
+/// with associated data that is never empty, a ciphertext relabelled
+/// `0x02` or `0x03` cannot authenticate, which is what binds the byte
+/// (vauchi/private#949). A third algorithm tag would need the byte
+/// inside the associated data itself.
 pub fn encrypt_with_ad(
     key: &SymmetricKey,
     plaintext: &[u8],
     ad: &[u8],
 ) -> Result<Vec<u8>, EncryptionError> {
+    if ad.is_empty() {
+        return Err(EncryptionError::EncryptionFailed);
+    }
     let nonce_bytes: [u8; XCHACHA20_NONCE_SIZE] = super::random_bytes();
 
     let cipher = XChaCha20Poly1305::new(key.as_bytes().into());
@@ -216,8 +225,9 @@ pub fn decrypt(key: &SymmetricKey, ciphertext: &[u8]) -> Result<Vec<u8>, Encrypt
 
 /// Decrypts data with associated data, auto-detecting the algorithm.
 ///
-/// Only tag `0x03` (AD-bound) is accepted, so the AD always authenticates;
-/// a ciphertext from [`encrypt`] (tag `0x02`, no AD) is refused.
+/// Only tag `0x03` (AD-bound) with a non-empty AD is accepted, so the AD
+/// always authenticates; a ciphertext from [`encrypt`] (tag `0x02`, no AD)
+/// is refused.
 pub fn decrypt_with_ad(
     key: &SymmetricKey,
     ciphertext: &[u8],
@@ -226,6 +236,12 @@ pub fn decrypt_with_ad(
     let Some((&tag, body)) = ciphertext.split_first() else {
         return Err(EncryptionError::CiphertextTooShort);
     };
+
+    // See `encrypt_with_ad`: empty associated data would let a ciphertext
+    // sealed without any pass as one sealed with it.
+    if ad.is_empty() {
+        return Err(EncryptionError::DecryptionFailed);
+    }
 
     match tag {
         ALG_TAG_XCHACHA20_AD => decrypt_xchacha20_ad(key, body, ad),

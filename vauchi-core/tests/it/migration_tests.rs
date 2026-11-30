@@ -821,8 +821,8 @@ fn test_schema_version_after_all_migrations() {
 
     let version = MigrationRunner::current_version(&conn).unwrap();
     assert_eq!(
-        version, 120,
-        "Schema version should be 120 after all migrations, got {}",
+        version, 121,
+        "Schema version should be 121 after all migrations, got {}",
         version
     );
 }

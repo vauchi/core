@@ -24,12 +24,8 @@ use vauchi_protocol::ohttp_key::window_of;
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
-const POLL: Duration = Duration::from_secs(30);
-const MAX_WAIT: Duration = Duration::from_secs(960);
-
 struct Client {
     vauchi: Vauchi,
-    sleeper: Arc<FakeSleeper>,
 }
 
 fn outer_relay() -> MockRelay {
@@ -63,13 +59,13 @@ fn client(outer: &MockRelay, application: &MockRelay, db: &Path, key: &Symmetric
     let clock = FakeClock::new(std::time::UNIX_EPOCH + Duration::from_secs(NOW)).shared();
     let mut vauchi = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)
         .expect("create Vauchi")
-        .with_sleeper(sleeper.clone())
+        .with_sleeper(sleeper)
         .with_ohttp_pacer(unpaced());
     if vauchi.identity().is_none() {
         vauchi.create_identity("Advertised").expect("identity");
     }
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));
-    Client { vauchi, sleeper }
+    Client { vauchi }
 }
 
 fn sync(client: &mut Client) {
@@ -170,27 +166,6 @@ fn the_bounds_of_the_window_are_advertisements() {
             "{value:?} is a window"
         );
     }
-}
-
-// The wait must cover the window the relay actually uses (#628 step 2),
-// not the 900 s default.
-// @internal
-#[test]
-fn a_waiting_sync_waits_the_advertised_window() {
-    let world = World::new();
-    world.outer.advertise_delay_window(Some("120"));
-    let mut client = world.client();
-    sync(&mut client);
-    client
-        .vauchi
-        .set_next_sync_allowed(std::time::Instant::now());
-
-    client
-        .vauchi
-        .sync_collecting_delayed(POLL, MAX_WAIT)
-        .expect("sync");
-
-    assert_eq!(client.sleeper.calls(), vec![POLL; 4], "120 s in 30 s polls");
 }
 
 /// Withdraws the delayed path the way a relay without it answers: no

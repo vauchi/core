@@ -11,6 +11,7 @@ members = [
     "vauchi-core-testkit",
     "vauchi-platform",
     "vauchi-protocol",
+    "ci/cohort-build-contract",
 ]
 
 [workspace.package]

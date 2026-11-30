@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[package]
+name = "cohort-build-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+standalone-contract = []
+cohort = ["vauchi-core/notice-core"]
+
+[dependencies]
+vauchi-core = { path = "../../vauchi-core", features = ["test-kdf"] }
+tempfile = "3.0"
+
+[[test]]
+name = "sync_build_contract"
+path = "sync_build_contract.rs"
+# Select this consumer alone: Core's testkit enables notice-core in the
+# full workspace test run and would hide feature-disabled behavior.
+required-features = ["standalone-contract"]

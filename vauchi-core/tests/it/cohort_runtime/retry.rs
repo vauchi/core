@@ -5,7 +5,7 @@ use super::*;
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::network::NetworkError;
 
-fn writes(gateway: &MockRelay) -> Vec<serde_json::Value> {
+pub(super) fn writes(gateway: &MockRelay) -> Vec<serde_json::Value> {
     gateway
         .ohttp_inner_requests()
         .iter()

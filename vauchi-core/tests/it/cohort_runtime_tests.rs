@@ -303,3 +303,6 @@ mod locked_lease;
 
 #[path = "cohort_runtime/locked_new_peer.rs"]
 mod locked_new_peer;
+
+#[path = "cohort_runtime/relay_scope.rs"]
+mod relay_scope;

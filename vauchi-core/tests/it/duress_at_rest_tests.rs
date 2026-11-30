@@ -510,6 +510,55 @@ fn refused_by_the_seal<T: std::fmt::Debug>(
 // @internal
 #[test]
 fn a_duress_write_whose_seal_fails_returns_the_error() {
+    assert!(refused_by_the_seal(
+        storage_whose_seal_fails().decoy().save_decoy_contact(
+            "decoy-1",
+            "Sam",
+            &ContactCard::new("Sam")
+        )
+    ));
+    assert!(refused_by_the_seal(
+        storage_whose_seal_fails().duress_tags().create_tag("Work")
+    ));
+    assert!(refused_by_the_seal(
+        storage_whose_seal_fails()
+            .duress_places()
+            .create_place("Bern", 46.95, 7.45)
+    ));
+    assert!(refused_by_the_seal(
+        storage_whose_seal_fails()
+            .duress_labels()
+            .create_group("Family")
+    ));
+    assert!(refused_by_the_seal(
+        storage_whose_seal_fails()
+            .duress_labels()
+            .save_contact_override("decoy-1", "phone", true)
+    ));
+}
+
+// A refused seal leaves the handle unusable for sealed writes until it is
+// reopened, so a later duress write cannot land unsealed (private#1375).
+// @internal
+#[test]
+fn after_a_refused_seal_duress_writes_wait_for_a_reopen_and_real_stores_do_not_seal() {
+    let storage = storage_whose_seal_fails();
+    assert!(refused_by_the_seal(
+        storage.duress_tags().create_tag("Work")
+    ));
+
+    assert!(matches!(
+        storage.duress_places().create_place("Bern", 46.95, 7.45),
+        Err(vauchi_core::storage::StorageError::InvalidData(message))
+            if message == "storage requires reopening after a refused seal"
+    ));
+    assert!(
+        storage.tags().create_tag("Work").is_ok(),
+        "real stores do not seal"
+    );
+}
+
+fn storage_whose_seal_fails() -> Storage {
     let storage = Storage::in_memory(SymmetricKey::generate()).unwrap();
     storage
         .connection()
@@ -518,28 +567,5 @@ fn a_duress_write_whose_seal_fails_returns_the_error() {
              BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
         )
         .unwrap();
-
-    assert!(refused_by_the_seal(storage.decoy().save_decoy_contact(
-        "decoy-1",
-        "Sam",
-        &ContactCard::new("Sam")
-    )));
-    assert!(refused_by_the_seal(
-        storage.duress_tags().create_tag("Work")
-    ));
-    assert!(refused_by_the_seal(
-        storage.duress_places().create_place("Bern", 46.95, 7.45)
-    ));
-    assert!(refused_by_the_seal(
-        storage.duress_labels().create_group("Family")
-    ));
-    assert!(refused_by_the_seal(
-        storage
-            .duress_labels()
-            .save_contact_override("decoy-1", "phone", true)
-    ));
-    assert!(
-        storage.tags().create_tag("Work").is_ok(),
-        "real stores do not seal"
-    );
+    storage
 }

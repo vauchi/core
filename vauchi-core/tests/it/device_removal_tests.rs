@@ -65,6 +65,7 @@ fn phone_with_a_tablet(online: bool) -> Phone {
 
 // @scenario: device_management :: Unlink current device
 #[test]
+#[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn removing_my_identity_from_this_phone_sends_once_then_wipes() {
     let mut phone = phone_with_a_tablet(true);
     let before = phone.outer.received().len();

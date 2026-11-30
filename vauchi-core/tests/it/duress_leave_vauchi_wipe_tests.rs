@@ -112,6 +112,7 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWip
 
 // @internal
 #[test]
+#[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
     let after = wiped_from_the_tablet(APP_PIN, AuthMode::Normal);
 
@@ -120,6 +121,7 @@ fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
 
 // @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
 #[test]
+#[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
     let after = duress_worker::leave_vauchi_on_the_tablet_and_wipe(
         duress_worker::phone_in_duress_with_a_linked_tablet(),

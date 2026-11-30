@@ -6,13 +6,16 @@
 //! one is called by its Gherkin step and by the annotated proof test.
 
 pub mod at_rest;
+pub mod backup;
 pub mod conceal;
+pub mod cover;
 pub mod decoy_use;
 pub mod decoys;
 pub mod edits;
 pub mod keys;
 pub mod session;
 pub mod setup;
+pub mod worker;
 
 use vauchi_core::Vauchi;
 
@@ -30,6 +33,12 @@ pub struct DuressNotes {
     pub pins_tried: Vec<PinTried>,
     pub landing_screen: Option<String>,
     pub installs: Option<Box<at_rest::TwoInstalls>>,
+    pub sent: Option<worker::SentByTheSameEdit>,
+    pub journaled: Option<cover::JournaledAfterTheSameEdits>,
+    pub update: Option<Box<worker::UpdateUnderDuress>>,
+    pub phone: Option<Box<worker::PhoneInDuress>>,
+    pub backup: Option<Box<backup::BackupMade>>,
+    pub after_wipe: Option<worker::AfterAWipeFromTheTablet>,
     pub real_public_id: Option<String>,
     pub duress_behind_biometrics: bool,
 }

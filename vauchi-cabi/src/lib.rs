@@ -37,6 +37,9 @@ mod i18n;
 mod kept_pick_tests;
 mod logging;
 pub(crate) mod platform_event;
+mod version;
+#[cfg(test)]
+mod version_tests;
 #[cfg(test)]
 pub use app::*;
 #[cfg(test)]
@@ -44,6 +47,7 @@ pub use app_navigation::*;
 pub use app_presentation::*;
 pub use i18n::*;
 pub use logging::*;
+pub use version::{vauchi_contract_version, vauchi_core_version};
 
 use config::CabiConfig;
 
@@ -207,7 +211,7 @@ pub unsafe extern "C" fn vauchi_app_create_from_config(config: *mut CabiConfig) 
 /// Free a string allocated by vauchi-cabi.
 ///
 /// # Safety
-/// `ptr` must be a pointer returned by a vauchi_* function, or null.
+/// `ptr` must be null or an owned string returned by vauchi-cabi for the caller to free.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vauchi_string_free(ptr: *mut c_char) {
     // SAFETY: ptr was allocated by CString::into_raw() in to_c_string(). Null check guards null case.

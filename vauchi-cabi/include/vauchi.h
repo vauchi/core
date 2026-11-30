@@ -86,7 +86,7 @@ struct VauchiApp *vauchi_app_create_from_config(struct CabiConfig *config);
  * Free a string allocated by vauchi-cabi.
  *
  * # Safety
- * `ptr` must be a pointer returned by a vauchi_* function, or null.
+ * `ptr` must be null or an owned string returned by vauchi-cabi for the caller to free.
  */
 void vauchi_string_free(char *ptr);
 
@@ -424,6 +424,16 @@ int32_t vauchi_i18n_is_initialized(void);
  * No special requirements.
  */
 void vauchi_cabi_init_logging(void);
+
+/**
+ * Version of the linked vauchi-core crate. The library owns this static string.
+ */
+const char *vauchi_core_version(void);
+
+/**
+ * Version of the linked vauchi-contract crate. The library owns this static string.
+ */
+const char *vauchi_contract_version(void);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -4575,14 +4575,15 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vauchi-app",
+ "vauchi-contract",
  "vauchi-core",
  "zeroize",
 ]
 
 [[package]]
 name = "vauchi-contract"
-version = "0.103.0"
-source = "git+https://gitlab.com/vauchi/contract.git?tag=v0.103.0#a59b922fe636acda6795fa97f3b777fcbbfd20a6"
+version = "0.104.0"
+source = "git+https://gitlab.com/vauchi/contract.git?tag=v0.104.0#da7e38b2d83b9481b3ad1535c7f8386f63673700"
 dependencies = [
  "schemars 0.8.22",
  "serde",

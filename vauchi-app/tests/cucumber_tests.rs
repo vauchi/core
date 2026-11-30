@@ -239,7 +239,8 @@ fn main() {
     // are checked by a production-parameter vector test; unmeasured list,
     // search and query performance promises move to the private backlog.
     // 121 since 2026-11-30: five BLE payload scenarios share test-kit phases (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 121;
+    // 127 after the card, group and appearance step corrections (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 127;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

@@ -282,3 +282,6 @@ mod commit_failures;
 
 #[path = "cohort_runtime/revocation.rs"]
 mod revocation;
+
+#[path = "cohort_runtime/locked.rs"]
+mod locked;

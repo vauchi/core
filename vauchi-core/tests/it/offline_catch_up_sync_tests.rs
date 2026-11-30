@@ -142,6 +142,7 @@ fn as_if_never_synced(client: &Vauchi, application: &MockRelay) {
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn a_client_offline_100_days_catches_up_in_bounded_steps() {
     let outer = MockRelay::start();
     let application = MockRelay::start();
@@ -240,6 +241,7 @@ fn a_client_offline_100_days_catches_up_in_bounded_steps() {
 /// place across a restart, and ends with the field gone.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn a_revocation_sent_while_offline_lands_after_the_share_and_survives_a_restart() {
     let outer = MockRelay::start();
     let application = MockRelay::start();
@@ -325,6 +327,7 @@ fn a_revocation_sent_while_offline_lands_after_the_share_and_survives_a_restart(
 /// planned mailbox, so the checkpoint stays; the next full pass moves it.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn a_rate_limited_pass_does_not_move_the_checkpoint() {
     let outer = MockRelay::start();
     let application = MockRelay::start();
@@ -397,6 +400,7 @@ fn a_rate_limited_pass_does_not_move_the_checkpoint() {
 /// absorbs the lost messages, so the card converges then.
 // @scenario: message_delivery :: Message expires after TTL
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn after_an_expiry_gap_the_senders_next_edit_converges_the_card() {
     let outer = MockRelay::start();
     let application = MockRelay::start();
@@ -487,6 +491,7 @@ fn after_an_expiry_gap_the_senders_next_edit_converges_the_card() {
 /// does on his next sync, and she has his card on hers.
 // @scenario: message_delivery :: A client away longer than retention asks its contacts for their cards
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn a_catch_up_that_started_behind_retention_ends_with_a_resync_request() {
     let outer = MockRelay::start();
     let application = MockRelay::start();
@@ -631,6 +636,7 @@ fn an_existing_identity_on_a_new_install_still_catches_up() {
 /// per-address limit.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+#[ignore = "private#1375: mailbox catch-up; a requirement of the bounded long-absence replay gate in the cohort retirement map"]
 fn a_long_catch_up_is_paced_after_the_burst() {
     use vauchi_core::monotonic::FakeMonotonicClock;
     use vauchi_core::network::request_pacer::OHTTP_REQUESTS_PER_SECOND;

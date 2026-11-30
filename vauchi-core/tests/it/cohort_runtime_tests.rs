@@ -279,3 +279,6 @@ mod fetch_failures;
 
 #[path = "cohort_runtime/commit_failures.rs"]
 mod commit_failures;
+
+#[path = "cohort_runtime/revocation.rs"]
+mod revocation;

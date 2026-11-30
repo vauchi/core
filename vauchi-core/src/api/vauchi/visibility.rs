@@ -92,7 +92,7 @@ impl ProfileEngine {
 
     /// Sets or clears the per-group avatar override (WebP, ADR-042).
     ///
-    /// Accepts any common image format; core normalizes to WebP <= 32 KB.
+    /// Accepts common image formats; core normalizes to WebP <= 8 KiB.
     /// When set, contacts in this group see this avatar instead of the card's
     /// default avatar. Pass `None` to clear. Persists the updated label.
     pub fn set_group_avatar_override(

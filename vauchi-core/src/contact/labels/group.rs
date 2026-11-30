@@ -200,7 +200,7 @@ impl Group {
     }
 
     /// Sets or clears the avatar override (WebP, ADR-042). `None` clears.
-    /// Accepts any common format and normalizes to WebP <= 32 KB internally.
+    /// Accepts common formats and normalizes to WebP <= 8 KiB internally.
     pub fn set_avatar_override(
         &mut self,
         avatar: Option<&[u8]>,

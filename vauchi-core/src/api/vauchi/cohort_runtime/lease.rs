@@ -26,6 +26,11 @@ pub(super) struct Lease {
     pub(super) scope: [u8; 32],
 }
 
+// INLINE_TEST_REQUIRED: private capability codec rejects unsupported on-disk grants.
+#[cfg(test)]
+#[path = "lease_tests.rs"]
+mod tests;
+
 impl Lease {
     pub(super) fn new(value: &Value, now: u64) -> VauchiResult<Self> {
         Ok(Self {

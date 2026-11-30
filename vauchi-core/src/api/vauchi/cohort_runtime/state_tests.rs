@@ -87,13 +87,19 @@ fn malformed_checkpoint_relations_are_refused_without_releasing_state() {
 }
 
 #[test]
-fn oversized_wrong_kind_and_trailing_checkpoint_bytes_are_refused() {
+fn oversized_wrong_kind_trailing_and_unscoped_checkpoints_are_refused() {
     let encoded = checkpoint(1).encode().unwrap();
     let mut wrong_kind = encoded.to_vec();
     wrong_kind[0] = Kind::Groups as u8;
     let mut trailing = encoded.to_vec();
     trailing.push(0);
-    for invalid in [vec![0; MAX_CHECKPOINT_BYTES + 1], wrong_kind, trailing] {
+    let unscoped = encoded[..encoded.len() - 32].to_vec();
+    for invalid in [
+        vec![0; MAX_CHECKPOINT_BYTES + 1],
+        wrong_kind,
+        trailing,
+        unscoped,
+    ] {
         assert!(
             matches!(Checkpoint::decode(Some(&invalid)), Err(VauchiError::InvalidState(message)) if message == "cohort session state unavailable")
         );

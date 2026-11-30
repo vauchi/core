@@ -81,7 +81,10 @@ impl AppEngine {
             use std::time::{SystemTime, UNIX_EPOCH};
             // A fresh process holds no OHTTP session and `sync()` would
             // return `NotConnected` without touching the network.
-            if !self.vauchi.has_ohttp_key() && self.vauchi.connect().is_err() {
+            if !self.vauchi.has_ohttp_key()
+                && let Err(error) = self.vauchi.connect()
+            {
+                self.note_sync_error(&error);
                 self.sync_chrome_status = SyncChromeStatus::Failed;
                 return;
             }
@@ -93,8 +96,29 @@ impl AppEngine {
                 Ok(outcome) => {
                     SyncChromeStatus::after_outcome(&outcome, self.sync_chrome_status, now_unix)
                 }
-                Err(_) => SyncChromeStatus::Failed,
+                Err(error) => {
+                    self.note_sync_error(&error);
+                    SyncChromeStatus::Failed
+                }
             };
+        }
+    }
+
+    /// What a failed sync means for what the app shows. A relay that
+    /// refuses this build as older than its minimum is not a failure to
+    /// retry: the person has to update, so the app says so. The refusal
+    /// names no deadline, so the screen is the blocking one
+    /// (vauchi/private#107). Any other error changes nothing here.
+    pub fn note_sync_error(&mut self, error: &vauchi_core::VauchiError) {
+        use vauchi_core::network::NetworkError;
+        if let vauchi_core::VauchiError::Network(NetworkError::UpgradeRequired { min_version }) =
+            error
+        {
+            self.set_version_policy(&vauchi_core::version::VersionPolicy {
+                min_version: *min_version,
+                warn_version: *min_version,
+                grace_deadline: None,
+            });
         }
     }
 

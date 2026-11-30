@@ -239,6 +239,26 @@ mod tests {
         }
     }
 
+    /// Decoys that all date from the same fortnight would read as made
+    /// in one go: their ages must spread over most of the year
+    /// (vauchi/private#1444).
+    // @internal
+    #[test]
+    fn decoy_ages_spread_over_months_not_days() {
+        let now = fixed_now();
+        let ages_in_days: Vec<u64> = (0..200)
+            .map(|n| (now - decoy_timestamps(&format!("decoy-{n}"), now).0) / 86_400)
+            .collect();
+        let youngest = *ages_in_days.iter().min().unwrap();
+        let oldest = *ages_in_days.iter().max().unwrap();
+
+        assert_eq!(
+            (youngest >= 30, oldest <= 365, oldest - youngest > 300),
+            (true, true, true),
+            "youngest {youngest} days, oldest {oldest} days"
+        );
+    }
+
     // @scenario: duress_mode :: Decoy profile has realistic timestamps
     #[test]
     fn decoy_updated_at_is_at_least_a_week_old_and_after_created() {

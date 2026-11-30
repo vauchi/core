@@ -86,6 +86,25 @@ fn a_republication_brought_forward_by_a_clock_set_back_waits_for_a_later_week() 
     );
 }
 
+/// A republication that falls due while the clock reads the week of the
+/// last one takes no week twice: it writes nothing until a later week
+/// (vauchi/private#1444).
+// @internal
+#[test]
+fn a_republication_due_in_the_week_of_the_last_one_writes_nothing_until_the_next_week() {
+    let mut publisher = Publisher::new([10; 32], &body(100, 4));
+    let first = session(&mut publisher, W0 + 1, 8).len();
+    publisher.queue_due(W0 + 1 + WEEK);
+
+    let clock_set_back_into_the_same_week = publisher.write(W0 + 2, 8).len();
+    let the_week_after = publisher.write(W0 + 1 + WEEK, 8).len();
+
+    assert_eq!(
+        (first, clock_set_back_into_the_same_week, the_week_after),
+        (1, 0, 1)
+    );
+}
+
 // @internal
 #[test]
 fn a_weekly_republication_reaches_a_receiver_whose_first_copy_was_lost() {

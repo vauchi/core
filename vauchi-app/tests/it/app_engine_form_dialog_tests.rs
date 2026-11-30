@@ -10,6 +10,7 @@ use vauchi_app::ui::{
 };
 use vauchi_core::api::Vauchi;
 use vauchi_core::contact_card::FieldType;
+use vauchi_core_testkit::scenarios::card_fields::{assert_phone_edit_time_advanced, phone_field};
 
 // ── FormDialogEngine tests ────────────────────────────────────────────
 
@@ -278,29 +279,25 @@ fn form_dialog_add_field_empty_value_returns_validation_error() {
     }
 }
 
-// @internal
+// @scenario: contact_card_management :: Edit an existing field value
 #[test]
 fn form_dialog_edit_field_saves_value() {
-    let mut vauchi = Vauchi::in_memory().unwrap();
-    vauchi.create_identity("Alice").unwrap();
-
-    // Add a field first so we have a field_id to edit
-    let field = vauchi_core::contact_card::ContactField::new(
-        vauchi_core::contact_card::FieldType::Phone,
-        "Phone",
-        "+41 79 000 00 00",
-        0,
+    let vauchi = vauchi_core_testkit::helpers::create_vauchi_with_card(
+        "Alice",
+        vec![
+            (FieldType::Phone, "Office", "+41 79 111 11 11"),
+            (FieldType::Phone, "Mobile", "+41 79 000 00 00"),
+        ],
     );
-    let field_id = field.id().to_string();
-    vauchi.add_own_field(field).unwrap();
-
+    let before = vauchi.own_card().unwrap().unwrap();
+    let mobile = phone_field(&before, "Mobile");
+    assert_eq!(mobile.value(), "+41 79 000 00 00");
     let mut engine = AppEngine::new(vauchi);
-
     engine.navigate_to(AppScreen::FormDialog {
         dialog_type: FormDialogType::EditField {
-            field_id: field_id.clone(),
-            field_label: "Phone".into(),
-            current_value: "+1 555 123 4567".into(),
+            field_id: mobile.id().to_owned(),
+            field_label: mobile.label().to_owned(),
+            current_value: mobile.value().to_owned(),
             current_note: None,
         },
     });
@@ -309,7 +306,6 @@ fn form_dialog_edit_field_saves_value() {
         component_id: "field_value".into(),
         value: "+41 79 999 99 99".into(),
     });
-
     let result = engine.handle_action(UserAction::ActionPressed {
         action_id: "submit".into(),
     });
@@ -317,6 +313,13 @@ fn form_dialog_edit_field_saves_value() {
     assert!(
         matches!(result, ActionResult::NavigateTo(_)),
         "EditField submit should navigate back, got {result:?}"
+    );
+    let saved = engine.vauchi().own_card().unwrap().unwrap();
+    assert_eq!(phone_field(&saved, "Mobile").value(), "+41 79 999 99 99");
+    assert_phone_edit_time_advanced(&before, &saved, "Mobile");
+    assert_eq!(
+        phone_field(&saved, "Office"),
+        phone_field(&before, "Office")
     );
 }
 

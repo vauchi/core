@@ -19,6 +19,8 @@
 use cucumber::{World, writer::Stats as _};
 use vauchi_core::{ContactCard, Vauchi};
 
+#[path = "it/common/presentation_flow.rs"]
+mod presentation_flow;
 mod steps;
 
 /// Shared world state for all cucumber scenarios.
@@ -29,6 +31,7 @@ mod steps;
 pub struct VauchiWorld {
     pub vauchi: Vauchi,
     pub current_card: Option<ContactCard>,
+    pub group_before_rename: Option<vauchi_core::contact::Group>,
     pub ble_payload: Option<vauchi_core_testkit::scenarios::ble_payload::BlePayloadScenario>,
     pub pending_field_type: Option<String>,
     pub pending_label: Option<String>,
@@ -81,6 +84,7 @@ impl VauchiWorld {
         VauchiWorld {
             vauchi,
             current_card: None,
+            group_before_rename: None,
             ble_payload: None,
             pending_field_type: None,
             pending_label: None,

@@ -12,9 +12,10 @@
 
 use cucumber::{given, then, when};
 use vauchi_app::ui::{AppEngine, UserAction, WorkflowEngine};
-use vauchi_core::{ActionSpec, Command, Event, SurfaceId, Vauchi};
+use vauchi_core::{Command, Event, Vauchi};
 
 use crate::VauchiWorld;
+use crate::presentation_flow::dispatch_contextual_action;
 use vauchi_core_testkit::scenarios::presentation;
 
 pub(super) fn engine(world: &mut VauchiWorld) -> &mut AppEngine {
@@ -63,78 +64,6 @@ fn screen_json(world: &mut VauchiWorld) -> serde_json::Value {
     serde_json::to_value(&screen).expect("ScreenModel serializes")
 }
 
-fn contextual_action(
-    commands: &[Command],
-    label: &str,
-) -> Option<(SurfaceId, vauchi_core::InteractionId)> {
-    commands.iter().find_map(|command| match command {
-        Command::SetContextBar {
-            surface_id, bar, ..
-        } => [&bar.back, &bar.navigation, &bar.primary, &bar.secondary]
-            .into_iter()
-            .filter_map(|action| action.as_ref())
-            .find(|action| action.label == label)
-            .map(|action| (surface_id.clone(), action.interaction_id.clone())),
-        Command::PresentOverlay {
-            surface_id,
-            overlay,
-            ..
-        } => overlay
-            .items
-            .iter()
-            .find(|action| action.label == label)
-            .map(|action| (surface_id.clone(), action.interaction_id.clone())),
-        _ => None,
-    })
-}
-
-fn secondary_launcher(commands: &[Command]) -> Option<(SurfaceId, ActionSpec)> {
-    commands.iter().find_map(|command| match command {
-        Command::SetContextBar {
-            surface_id, bar, ..
-        } => bar
-            .secondary
-            .clone()
-            .map(|action| (surface_id.clone(), action)),
-        _ => None,
-    })
-}
-
-fn dispatch_contextual_action(world: &mut VauchiWorld, label: &str) -> bool {
-    let initial = engine(world)
-        .initial_commands()
-        .expect("compose current presentation");
-    if let Some((surface_id, interaction_id)) = contextual_action(&initial, label) {
-        engine(world)
-            .dispatch(Event::ActionActivated {
-                surface_id,
-                interaction_id,
-            })
-            .expect("dispatch contextual action");
-        return true;
-    }
-
-    let Some((surface_id, launcher)) = secondary_launcher(&initial) else {
-        return false;
-    };
-    let overlay = engine(world)
-        .dispatch(Event::ActionActivated {
-            surface_id,
-            interaction_id: launcher.interaction_id,
-        })
-        .expect("open secondary-action overlay");
-    let Some((surface_id, interaction_id)) = contextual_action(&overlay, label) else {
-        return false;
-    };
-    engine(world)
-        .dispatch(Event::ActionActivated {
-            surface_id,
-            interaction_id,
-        })
-        .expect("dispatch secondary contextual action");
-    true
-}
-
 pub(super) fn act_on_surface(world: &mut VauchiWorld, event: impl FnOnce(&[Command]) -> Event) {
     let engine = engine(world);
     let commands = engine.initial_commands().expect("render current surface");
@@ -160,7 +89,7 @@ pub(super) fn answer_confirmation(world: &mut VauchiWorld, accept: bool) {
 
 pub(super) fn press(world: &mut VauchiWorld, label: &str) {
     assert!(
-        dispatch_contextual_action(world, label),
+        dispatch_contextual_action(engine(world), label),
         "missing action {label:?}"
     );
 }
@@ -201,7 +130,7 @@ fn navigate(world: &mut VauchiWorld, screen: String) {
 
 #[when(expr = "I tap {string}")]
 fn tap(world: &mut VauchiWorld, label: String) {
-    if dispatch_contextual_action(world, &label) {
+    if dispatch_contextual_action(engine(world), &label) {
         return;
     }
     let json = screen_json(world);

@@ -50,6 +50,33 @@ fn cancelling_a_group_delete_keeps_the_group() {
     assert_eq!(group_names(&engine), ["Important"]);
 }
 
+// @scenario: visibility_labels :: Rename an existing label
+#[test]
+fn renaming_a_group_preserves_its_existing_member_and_field_grant() {
+    let (vauchi, member) =
+        vauchi_core_testkit::helpers::create_vauchi_with_contact("Alice", "Dave", [7; 32]);
+    let field = ContactField::new(FieldType::Email, "Personal", "alice@example.com", 0);
+    let field_id = field.id().to_owned();
+    vauchi.add_own_field(field).unwrap();
+    let group = vauchi.create_group("Neighbours").unwrap();
+    vauchi.add_contact_to_group(group.id(), &member).unwrap();
+    vauchi
+        .set_group_field_visibility(group.id(), &field_id, true)
+        .unwrap();
+    let before = vauchi.get_group(group.id()).unwrap();
+    assert_eq!(before.contacts(), &[member].into());
+    assert_eq!(before.visible_fields(), &[field_id].into());
+    let mut engine = AppEngine::new(vauchi);
+
+    crate::common::presentation_flow::rename_group(&mut engine, group.id(), "Neighbours nearby");
+
+    let after = engine.vauchi().get_group(group.id()).unwrap();
+    assert_eq!(after.id(), before.id());
+    assert_eq!(after.name(), "Neighbours nearby");
+    assert_eq!(after.contacts(), before.contacts());
+    assert_eq!(after.visible_fields(), before.visible_fields());
+}
+
 // @scenario: visibility_labels :: Cannot rename to existing label name
 #[test]
 fn renaming_friends_to_family_is_refused_and_friends_keeps_its_name() {

@@ -5,11 +5,12 @@
 //! Backing out of an edit or a removal of an own-card entry leaves the
 //! card as it was, driven through the events the shells report.
 
-use crate::event_path_support::{action, activate, confirmation, first_input, row, surfaces};
+use crate::event_path_support::{action, activate};
 use vauchi_app::ui::{AppEngine, AppScreen};
 use vauchi_core::api::Vauchi;
 use vauchi_core::contact_card::{ContactField, FieldType};
-use vauchi_core::{Command, Event, InputValue, PresentationNode};
+use vauchi_core::{Command, PresentationNode};
+use vauchi_core_testkit::scenarios::presentation;
 
 const MOBILE: &str = "+1-555-123-4567";
 
@@ -35,16 +36,10 @@ fn mobile_entry_detail() -> (AppEngine, Vec<Command>) {
     let mut engine = AppEngine::new(vauchi);
     engine.navigate_to(AppScreen::MyInfo);
     let my_card = engine.initial_commands().unwrap();
-    let (surface_id, entry) = row(&my_card, "Mobile");
-    let detail = activate(&mut engine, surface_id, &entry);
+    let detail = engine
+        .dispatch(presentation::select_row(&my_card, "Mobile"))
+        .unwrap();
     (engine, detail)
-}
-
-fn has_input(commands: &[Command]) -> bool {
-    surfaces(commands)
-        .iter()
-        .flat_map(|(_, nodes)| nodes)
-        .any(|node| matches!(node, PresentationNode::Input { .. }))
 }
 
 // @scenario: contact_card_management :: Cancel editing preserves original values
@@ -53,23 +48,36 @@ fn cancelling_an_edit_keeps_the_saved_value() {
     let (mut engine, detail) = mobile_entry_detail();
     let (surface_id, edit) = action(&detail, "Edit").expect("Edit");
     let form = activate(&mut engine, surface_id, &edit);
-    let (surface_id, binding_id) = first_input(&form);
     engine
-        .dispatch(Event::ValueChanged {
-            surface_id,
-            binding_id,
-            value: InputValue::Text("+1-555-999-8888".into()),
-        })
+        .dispatch(presentation::enter_text(
+            &form,
+            "Value",
+            "+1-555-999-8888".into(),
+        ))
         .unwrap();
-    let (surface_id, actions) = action(&form, "Actions").expect("Actions");
+    let edited = engine.initial_commands().unwrap();
+    let (_, draft) = presentation::on_surface(&edited, |node| match node {
+        PresentationNode::Input { label, value, .. } if label == "Value" => Some(value.clone()),
+        _ => None,
+    })
+    .expect("edited phone input");
+    assert_eq!(draft, "+1-555-999-8888");
+    let (surface_id, actions) = action(&edited, "Actions").expect("Actions");
     let menu = activate(&mut engine, surface_id, &actions);
     let (surface_id, cancel) = action(&menu, "Cancel").expect("Cancel");
     let asked = activate(&mut engine, surface_id, &cancel);
-    let (surface_id, discard, _) = confirmation(&asked).expect("a typed edit asks first");
+    let after = engine
+        .dispatch(presentation::answer_confirmation(&asked, true))
+        .unwrap();
 
-    let after = activate(&mut engine, surface_id, &discard);
-
-    assert!(!has_input(&after), "the form closed: {after:#?}");
+    let input = presentation::on_surface(&after, |node| {
+        matches!(node, PresentationNode::Input { .. }).then_some(())
+    });
+    assert!(input.is_none(), "the form closed: {after:#?}");
+    assert!(matches!(
+        engine.current_app_screen(),
+        AppScreen::MyInfoEntryDetail { .. }
+    ));
     assert_eq!(
         own_values(&engine),
         vec![("Mobile".to_string(), MOBILE.to_string())]
@@ -80,15 +88,19 @@ fn cancelling_an_edit_keeps_the_saved_value() {
 #[test]
 fn cancelling_a_removal_keeps_the_entry() {
     let (mut engine, detail) = mobile_entry_detail();
-    let (surface_id, delete) = row(&detail, "Delete");
-    let asked = activate(&mut engine, surface_id, &delete);
-    let (surface_id, _, cancel) = confirmation(&asked).expect("removal is confirmed first");
-
-    let after = activate(&mut engine, surface_id, &cancel);
+    let asked = engine
+        .dispatch(presentation::select_row(&detail, "Delete"))
+        .unwrap();
+    let after = engine
+        .dispatch(presentation::answer_confirmation(&asked, false))
+        .unwrap();
 
     assert_eq!(
         own_values(&engine),
         vec![("Mobile".to_string(), MOBILE.to_string())]
     );
-    assert!(confirmation(&after).is_none(), "{after:#?}");
+    let pending = presentation::on_surface(&after, |node| {
+        matches!(node, PresentationNode::Confirmation { .. }).then_some(())
+    });
+    assert!(pending.is_none(), "{after:#?}");
 }

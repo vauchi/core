@@ -16,9 +16,10 @@
 use cucumber::{given, then, when};
 use vauchi_core::{ContactField, FieldType};
 
-use super::app_flow::{answer_confirmation, engine, enter_text, press};
+use super::app_flow::{answer_confirmation, engine, press};
 use super::common_context::ensure_engine;
 use crate::VauchiWorld;
+use crate::presentation_flow::rename_group;
 use vauchi_app::ui::AppScreen;
 
 // ── Given: setup ────────────────────────────────────────────────
@@ -483,26 +484,11 @@ fn have_two_labels(world: &mut VauchiWorld, name1: String, name2: String) {
 #[when(expr = "I rename the label {string} to {string}")]
 fn rename_label(world: &mut VauchiWorld, old_name: String, new_name: String) {
     let gid = world.group_id(&old_name);
-    for contact in ["Bob", "Carol"] {
-        world
-            .vauchi
-            .add_contact_to_group(&gid, &world.contact_id(contact))
-            .unwrap();
-    }
-    for field in ["Work Phone", "Work Email"] {
-        world
-            .vauchi
-            .set_group_field_visibility(&gid, &world.own_field_id(field), true)
-            .unwrap();
-    }
-    world.current_card = world.vauchi.own_card().unwrap();
     ensure_engine(world);
-    engine(world).navigate_to(AppScreen::GroupDetail {
-        group_id: gid.clone(),
-    });
-    press(world, "Rename");
-    enter_text(world, "Group Name", new_name.clone());
-    press(world, "Rename");
+    let before = engine(world).vauchi().get_group(&gid).unwrap();
+    assert_eq!(before.name(), old_name);
+    world.group_before_rename = Some(before);
+    rename_group(engine(world), &gid, &new_name);
     world.groups.remove(&old_name);
     world.groups.insert(new_name, gid);
 }
@@ -526,10 +512,11 @@ fn label_should_be_named(world: &mut VauchiWorld, name: String) {
 #[then("all contacts in the label should remain")]
 fn contacts_remain_in_label(world: &mut VauchiWorld) {
     let group = selected_group(world);
-    let expected = [world.contact_id("Bob"), world.contact_id("Carol")]
-        .into_iter()
-        .collect();
-    assert_eq!(group.contacts(), &expected);
+    let before = world
+        .group_before_rename
+        .as_ref()
+        .expect("group before rename");
+    assert_eq!(group.contacts(), before.contacts());
 }
 
 fn selected_group(world: &VauchiWorld) -> vauchi_core::contact::Group {
@@ -543,19 +530,11 @@ fn selected_group(world: &VauchiWorld) -> vauchi_core::contact::Group {
 #[then("all field associations should remain")]
 fn field_assocs_remain(world: &mut VauchiWorld) {
     let group = selected_group(world);
-    let card = world.current_card.as_ref().expect("card before rename");
-    let expected = ["Work Phone", "Work Email"]
-        .map(|label| {
-            card.fields()
-                .iter()
-                .find(|f| f.label() == label)
-                .unwrap()
-                .id()
-                .to_owned()
-        })
-        .into_iter()
-        .collect();
-    assert_eq!(group.visible_fields(), &expected);
+    let before = world
+        .group_before_rename
+        .as_ref()
+        .expect("group before rename");
+    assert_eq!(group.visible_fields(), before.visible_fields());
 }
 
 #[then(expr = "the label should remain named {string}")]

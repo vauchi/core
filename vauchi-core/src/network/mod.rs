@@ -35,8 +35,6 @@
 //! ```
 
 pub mod anonymous;
-#[cfg(feature = "network-http")]
-pub(crate) mod mailbox_context;
 pub mod mailbox_token;
 pub mod origin_hint;
 

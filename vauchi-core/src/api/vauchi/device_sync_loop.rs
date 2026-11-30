@@ -2,38 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Live device-to-device sync drivers.
+//! Retained own-device encryption and application drivers.
 //!
-//! The device-sync engine (`DeviceSyncOrchestrator`, version vectors,
-//! per-device ECDH encryption) was fully built and tested but never
-//! driven in the live sync loop: nothing flushed the pending queue, and
-//! the receive loop dropped self-token blobs. This module wires both
-//! directions into `Vauchi::sync`'s send/receive phases.
-//!
-//! - **Send** ([`Vauchi::run_device_sync_send`]): after the contact-card
-//!   send, flush each linked device's queued [`SyncItem`]s over the same
-//!   relay connection (self-token routing, `EncryptedUpdate`).
-//! - **Receive** ([`Vauchi::apply_device_sync_blob`]): a self-token blob
-//!   is decrypted via per-device ECDH and the resulting items are applied
-//!   to storage through the existing `apply_sync_items` path.
-//!
-//! Confidentiality is `DeviceSyncOrchestrator::encrypt_for_device` (ECDH
-//! from the shared master seed + HKDF + XChaCha20-Poly1305) — no Double
-//! Ratchet (see `2026-06-06-multi-device-sync-live-wiring` investigation
-//! §2). `register_tokens` lives here too: it registers the same self-token
-//! the receive partition keys on.
+//! Cohort integration must preserve these ordered operations before the old
+//! mailbox carrier can be fully retired (private#1375). They are not driven
+//! by the current cohort runtime.
 
 use super::ProfileEngine;
 use crate::api::error::{VauchiError, VauchiResult};
 use crate::api::send_phase::SendPhase;
 use crate::api::sync::DeviceSyncOrchestrator;
-use crate::contact::Contact;
 use crate::identity::Identity;
-use crate::network::mailbox_token::current_day_epoch;
-use crate::network::{
-    HttpTransportAdapter, MessagePayload, RegisterMailbox, Transport, create_envelope,
-};
-use crate::rng::SecureRngExt;
+use crate::network::Transport;
 use crate::sync::device_sync::SyncItem;
 
 /// What the receive loop does with one device-sync blob: how many items
@@ -46,101 +26,6 @@ pub(super) struct DeviceBlobReceipt {
 }
 
 impl ProfileEngine {
-    /// Register mailbox tokens on the adapter for fetch routing.
-    ///
-    /// Computes contact tokens from shared keys and a self-token from the
-    /// master seed, registers them via `RegisterMailbox` messages. Tokens
-    /// are padded to 256 per batch and shuffled to prevent relay inference.
-    pub(super) fn register_tokens(
-        &self,
-        identity: &Identity,
-        contacts: &[Contact],
-        adapter: &mut HttpTransportAdapter,
-    ) -> VauchiResult<()> {
-        let plan = self.receive_plan(identity)?;
-        let context = std::sync::Arc::new(super::receive_context::registered_mailboxes(
-            identity,
-            contacts,
-            &self.config.relay,
-            &plan.days,
-        ));
-        let batches = super::receive_context::registration_batches(
-            self.rng.as_ref(),
-            identity.master_seed(),
-            &context.routes,
-        );
-        adapter.set_mailbox_context(context);
-
-        // Register each batch with the adapter
-        for tokens in batches {
-            let message_id = self.rng.uuid_v4().into();
-            let envelope = create_envelope(
-                MessagePayload::RegisterMailbox(RegisterMailbox { tokens }),
-                self.clock.unix_seconds(),
-                message_id,
-            );
-            adapter.send(&envelope).map_err(VauchiError::Network)?;
-        }
-
-        Ok(())
-    }
-
-    /// This relay, identity and device's receive checkpoint scope.
-    fn receive_scope(&self, identity: &Identity) -> crate::storage::ReceiveScope {
-        crate::storage::ReceiveScope::new(
-            &self.config.relay.server_url,
-            identity.signing_public_key(),
-            identity.device_id(),
-        )
-    }
-
-    /// The days this receive pass registers and routes (private#691).
-    pub(super) fn receive_plan(
-        &self,
-        identity: &Identity,
-    ) -> VauchiResult<crate::network::mailbox_token::ReceivePlan> {
-        let day = current_day_epoch(self.clock.unix_seconds());
-        let checkpoint = self
-            .storage
-            .sync()
-            .load_receive_checkpoint(&self.receive_scope(identity))?;
-        Ok(crate::network::mailbox_token::plan_receive(
-            day,
-            checkpoint.map(|c| c.day),
-        ))
-    }
-
-    /// Records that this pass read every mailbox it planned. A catch-up
-    /// that began behind the retention horizon — or with no checkpoint at
-    /// all — owes the contacts a resync request, sent once it reaches
-    /// today (private#691).
-    pub(super) fn record_receive_checkpoint(&self, identity: &Identity) -> VauchiResult<()> {
-        use crate::network::mailbox_token::{RETAINED_DAYS, plan_receive};
-        use crate::storage::ReceiveCheckpoint;
-
-        let today = current_day_epoch(self.clock.unix_seconds());
-        let scope = self.receive_scope(identity);
-        let previous = self.storage.sync().load_receive_checkpoint(&scope)?;
-        let began_behind_retention = previous
-            .as_ref()
-            .is_none_or(|c| c.day < today.saturating_sub(RETAINED_DAYS));
-        let mut resync_owed =
-            began_behind_retention || previous.as_ref().is_some_and(|c| c.resync_owed);
-        let plan = plan_receive(today, previous.map(|c| c.day));
-        if resync_owed && plan.checkpoint_after == today {
-            self.request_card_resync()?;
-            resync_owed = false;
-        }
-        self.storage.sync().save_receive_checkpoint(
-            &scope,
-            &ReceiveCheckpoint {
-                day: plan.checkpoint_after,
-                resync_owed,
-            },
-        )?;
-        Ok(())
-    }
-
     /// Flush queued device-sync items to every linked device.
     ///
     /// Reuses the already-connected `SendPhase` worker.

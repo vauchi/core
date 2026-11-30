@@ -48,8 +48,6 @@ mod personal_data;
 mod places;
 mod propagation;
 #[cfg(feature = "network-http")]
-mod receive_context;
-#[cfg(feature = "network-http")]
 mod receive_routing;
 mod reciprocity_send;
 #[cfg(feature = "network-http")]

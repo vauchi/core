@@ -40,7 +40,6 @@ use super::message::{
 use super::ohttp_client::OhttpClient;
 use super::transport::{ConnectionState, TransportConfig, TransportResult};
 use crate::identifiers::ContactId;
-use crate::network::mailbox_context::MailboxContext;
 use vauchi_protocol::v2::FetchedBlob;
 
 /// The relay accepts at most this many tokens per fetch request.
@@ -92,8 +91,6 @@ pub struct HttpTransportAdapter {
     /// `receive()` and drops incoming updates, so a later collect there
     /// would consume an answer and lose its mail until the next fetch.
     delayed_polled: bool,
-    mailbox_context: Option<Arc<MailboxContext>>,
-    fetched_contexts: HashMap<(String, String), Arc<MailboxContext>>,
 }
 
 impl HttpTransportAdapter {
@@ -122,8 +119,6 @@ impl HttpTransportAdapter {
             last_rate_limited: false,
             delayed: None,
             delayed_polled: false,
-            mailbox_context: None,
-            fetched_contexts: HashMap::new(),
         }
     }
 
@@ -134,19 +129,6 @@ impl HttpTransportAdapter {
     pub fn with_delayed(mut self, delayed: Arc<Mutex<DelayedRequests>>) -> Self {
         self.delayed = Some(delayed);
         self
-    }
-
-    pub(crate) fn set_mailbox_context(&mut self, context: Arc<MailboxContext>) {
-        self.mailbox_context = Some(context);
-    }
-
-    pub(crate) fn take_received_context(
-        &mut self,
-        blob_id: &str,
-        token: &str,
-    ) -> Option<Arc<MailboxContext>> {
-        self.fetched_contexts
-            .remove(&(blob_id.to_string(), token.to_string()))
     }
 
     /// Whether the relay capped the most recent fetch page (more blobs
@@ -267,8 +249,6 @@ impl super::transport::Transport for HttpTransportAdapter {
         self.registered_batches.clear();
         self.pending_blobs.clear();
         self.fetched_blob_tokens.clear();
-        self.fetched_contexts.clear();
-        self.mailbox_context = None;
         self.has_fetched = false;
         Ok(())
     }
@@ -375,16 +355,7 @@ impl HttpTransportAdapter {
         let Some(blob) = self.pending_blobs.pop_front() else {
             return Ok(None);
         };
-        let envelope = match Self::blob_to_envelope(&blob) {
-            Ok(envelope) => envelope,
-            Err(error) => {
-                if let Some(token) = &blob.mailbox_token {
-                    self.fetched_contexts
-                        .remove(&(blob.blob_id.clone(), token.clone()));
-                }
-                return Err(error);
-            }
-        };
+        let envelope = Self::blob_to_envelope(&blob)?;
         if let Some(token) = blob.mailbox_token {
             self.fetched_blob_tokens.insert(blob.blob_id, token);
         }
@@ -408,7 +379,6 @@ impl HttpTransportAdapter {
                 }
             }
             self.fetched_blob_tokens.remove(&blob_id);
-            self.fetched_contexts.remove(&(blob_id, recipient_id));
         }
     }
 
@@ -420,17 +390,7 @@ impl HttpTransportAdapter {
             match self.http.fetch_page(chunk) {
                 Ok((blobs, truncated)) => {
                     self.last_truncated |= truncated;
-                    let context = self
-                        .mailbox_context
-                        .as_ref()
-                        .map(|context| Arc::new(context.for_tokens(chunk)));
-                    buffer_fetch_response(
-                        &mut self.pending_blobs,
-                        &mut self.fetched_contexts,
-                        blobs,
-                        chunk,
-                        &context,
-                    );
+                    buffer_fetch_response(&mut self.pending_blobs, blobs, chunk);
                 }
                 Err(NetworkError::RateLimited { .. }) if !self.pending_blobs.is_empty() => {
                     self.last_rate_limited = true;
@@ -465,30 +425,15 @@ impl HttpTransportAdapter {
         let mut failure = None;
         let mut answered = 0;
         let mut pending_fetches = Vec::new();
-        for PendingFetch {
-            tokens,
-            pending,
-            context,
-        } in fetches
-        {
+        for PendingFetch { tokens, pending } in fetches {
             match self.http.collect_delayed_fetch(pending) {
                 Ok(Collected::Ready((blobs, truncated))) => {
                     answered += 1;
                     self.last_truncated |= truncated;
-                    buffer_fetch_response(
-                        &mut self.pending_blobs,
-                        &mut self.fetched_contexts,
-                        blobs,
-                        &tokens,
-                        &context,
-                    );
+                    buffer_fetch_response(&mut self.pending_blobs, blobs, &tokens);
                 }
                 Ok(Collected::Pending(pending)) => {
-                    pending_fetches.push(PendingFetch {
-                        tokens,
-                        pending,
-                        context,
-                    });
+                    pending_fetches.push(PendingFetch { tokens, pending });
                 }
                 Ok(Collected::Lost) => {}
                 Err(e) => {
@@ -513,10 +458,6 @@ impl HttpTransportAdapter {
                 Ok(pending) => pending_fetches.push(PendingFetch {
                     tokens: chunk.to_vec(),
                     pending,
-                    context: self
-                        .mailbox_context
-                        .as_ref()
-                        .map(|context| Arc::new(context.for_tokens(chunk))),
                 }),
                 Err(e) => {
                     failure.get_or_insert(e);
@@ -547,10 +488,8 @@ fn fetch_chunks<'a>(batches: impl Iterator<Item = &'a [String]>) -> Vec<Vec<Stri
 
 fn buffer_fetch_response(
     pending: &mut VecDeque<FetchedBlob>,
-    contexts: &mut HashMap<(String, String), Arc<MailboxContext>>,
     blobs: Vec<FetchedBlob>,
     requested_tokens: &[String],
-    context: &Option<Arc<MailboxContext>>,
 ) {
     for blob in blobs {
         let Some(token) = blob.mailbox_token.as_ref() else {
@@ -558,9 +497,6 @@ fn buffer_fetch_response(
         };
         if !requested_tokens.contains(token) {
             continue;
-        }
-        if let Some(context) = context {
-            contexts.insert((blob.blob_id.clone(), token.clone()), context.clone());
         }
         pending.push_back(blob);
     }
@@ -593,23 +529,6 @@ mod tests {
     fn test_adapter_starts_disconnected() {
         let adapter = make_adapter(true);
         assert_eq!(adapter.state(), ConnectionState::Disconnected);
-    }
-
-    // @internal: Disconnect releases the active registration context instead of retaining obsolete routes.
-    #[test]
-    fn disconnect_releases_the_registration_context() {
-        let mut adapter = make_adapter(true);
-        let context = Arc::new(MailboxContext {
-            identity: [1; 32],
-            device: [2; 32],
-            application_relay: "https://gateway.invalid".into(),
-            ohttp_relay: "https://forwarder.invalid".into(),
-            routes: HashMap::new(),
-        });
-        let weak = Arc::downgrade(&context);
-        adapter.set_mailbox_context(context);
-        adapter.disconnect().unwrap();
-        assert!(weak.upgrade().is_none());
     }
 
     // @internal

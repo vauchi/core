@@ -5,6 +5,8 @@
 use super::*;
 use crate::api::{EventDispatcher, SyncConfig};
 use crate::card::{ContactCard, ContactField, FieldType};
+use crate::contact::Contact;
+use crate::network::MessagePayload;
 use crate::network::{MockTransport, RelayClient, RelayClientConfig};
 use std::sync::Arc;
 

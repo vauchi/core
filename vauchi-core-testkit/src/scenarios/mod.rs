@@ -4,4 +4,5 @@
 
 //! Scenario phases shared by integration tests and executable Gherkin steps.
 
+pub mod ble_payload;
 pub mod duress;

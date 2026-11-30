@@ -14,11 +14,12 @@
 //! (vauchi/private#893).
 
 use vauchi_core::exchange::{
-    BLE_PAYLOAD_SIZE, CHAR_CARD_EXCHANGE, CHAR_CHALLENGE, CHAR_EXCHANGE_PAYLOAD, ExchangeBle,
-    ExchangeError, ExchangeEvent, ExchangeSession, ExchangeState, MockProximityVerifier,
-    VAUCHI_BLE_SERVICE_UUID, X25519KeyPair,
+    CHAR_CARD_EXCHANGE, CHAR_CHALLENGE, CHAR_EXCHANGE_PAYLOAD, ExchangeBle, ExchangeError,
+    ExchangeEvent, ExchangeSession, ExchangeState, MockProximityVerifier, VAUCHI_BLE_SERVICE_UUID,
+    X25519KeyPair,
 };
 use vauchi_core::{ContactCard, Identity};
+use vauchi_core_testkit::scenarios::ble_payload::BlePayloadScenario;
 
 // ============================================================
 // ============================================================
@@ -27,43 +28,20 @@ use vauchi_core::{ContactCard, Identity};
 #[test]
 fn test_ble_payload_generate() {
     let identity = Identity::create("Alice", 0);
-    let ephemeral = X25519KeyPair::generate();
-
-    let payload = ExchangeBle::generate(
-        &identity,
-        &ephemeral,
-        vauchi_core::clock::SystemClock::shared().unix_seconds(),
-    );
-
-    assert_eq!(payload.identity_key(), identity.signing_public_key());
-    assert_eq!(payload.exchange_key(), ephemeral.public_key());
-    assert!(!payload.is_expired(vauchi_core::clock::SystemClock::shared().unix_seconds()));
-    assert!(payload.verify_signature());
+    let scenario = BlePayloadScenario::generate(&identity);
+    scenario.assert_identity_key();
+    scenario.assert_exchange_key();
+    scenario.assert_not_expired();
+    scenario.assert_signature();
 }
 
 // @scenario: ble_exchange :: BLE payload serialization roundtrip
 #[test]
 fn test_ble_payload_roundtrip() {
     let identity = Identity::create("Alice", 0);
-    let ephemeral = X25519KeyPair::generate();
-
-    let payload = ExchangeBle::generate(
-        &identity,
-        &ephemeral,
-        vauchi_core::clock::SystemClock::shared().unix_seconds(),
-    );
-    let bytes = payload.to_bytes();
-
-    assert_eq!(bytes.len(), BLE_PAYLOAD_SIZE);
-    assert_eq!(&bytes[0..4], b"VBLE");
-
-    let parsed = ExchangeBle::from_bytes(&bytes).expect("Should parse valid payload");
-
-    assert_eq!(parsed.identity_key(), payload.identity_key());
-    assert_eq!(parsed.exchange_key(), payload.exchange_key());
-    assert_eq!(parsed.token(), payload.token());
-    assert_eq!(parsed.timestamp(), payload.timestamp());
-    assert!(parsed.verify_signature());
+    let mut scenario = BlePayloadScenario::generate(&identity);
+    scenario.serialize_and_deserialize();
+    scenario.assert_roundtrip();
 }
 
 // @scenario: security :: Tampered exchange data is rejected
@@ -71,14 +49,8 @@ fn test_ble_payload_roundtrip() {
 #[test]
 fn test_ble_payload_signature() {
     let identity = Identity::create("Alice", 0);
-    let ephemeral = X25519KeyPair::generate();
-
-    let payload = ExchangeBle::generate(
-        &identity,
-        &ephemeral,
-        vauchi_core::clock::SystemClock::shared().unix_seconds(),
-    );
-    assert!(payload.verify_signature());
+    let scenario = BlePayloadScenario::generate(&identity);
+    scenario.assert_signature();
 }
 
 // @scenario: security :: Tampered exchange data is rejected
@@ -251,18 +223,9 @@ fn test_ble_error_variants_exist() {
 // @scenario: ble_exchange :: BLE payload is exactly 174 bytes
 #[test]
 fn test_ble_payload_size() {
-    assert_eq!(BLE_PAYLOAD_SIZE, 174, "BLE payload should be 174 bytes");
-
     let identity = Identity::create("Alice", 0);
-    let ephemeral = X25519KeyPair::generate();
-    let payload = ExchangeBle::generate(
-        &identity,
-        &ephemeral,
-        vauchi_core::clock::SystemClock::shared().unix_seconds(),
-    );
-    let bytes = payload.to_bytes();
-
-    assert_eq!(bytes.len(), 174);
+    let scenario = BlePayloadScenario::generate(&identity);
+    scenario.assert_size();
 }
 
 // @scenario: ble_exchange :: BLE ephemeral keys differ from identity keys
@@ -270,15 +233,7 @@ fn test_ble_payload_size() {
 // @scenario: security :: Forward secrecy via Double Ratchet
 #[test]
 fn test_ble_forward_secrecy() {
-    // Both sides use fresh ephemeral keys — not identity-derived
     let identity = Identity::create("Alice", 0);
-
-    let identity_x3dh = identity.x3dh_keypair();
-    let ble_eph = X25519KeyPair::generate();
-
-    assert_ne!(
-        ble_eph.public_key(),
-        identity_x3dh.public_key(),
-        "BLE ephemeral should be different from identity exchange key"
-    );
+    let scenario = BlePayloadScenario::generate(&identity);
+    scenario.assert_ephemeral_differs();
 }

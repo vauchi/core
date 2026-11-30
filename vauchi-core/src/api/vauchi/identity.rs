@@ -80,11 +80,13 @@ impl ProfileEngine {
             storage_keys::attach_background_receive_key(&mut self.storage, ss.as_ref());
         }
 
-        // Persist identity to storage so it survives restart. A key left by
-        // an identity this install held before must not sign for the new one
-        // (ADR-079, vauchi/private#970), so it goes in the same step.
+        // Persist identity to storage so it survives restart. A key or device
+        // registry left by an identity this install held before must not
+        // sign or speak for the new one (ADR-079, vauchi/private#970), so
+        // both go in the same step.
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             self.storage.device().clear_device_signing_key()?;
+            self.storage.device().clear_device_registry()?;
             self.storage.identity().save(&identity)?;
             #[cfg(feature = "notice-core")]
             self.enroll_own_notice_cohort(&identity)?;

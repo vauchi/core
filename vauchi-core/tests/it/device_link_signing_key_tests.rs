@@ -310,6 +310,13 @@ fn adopting_a_key_keeps_it_and_repeats_harmlessly() {
     let identity = vauchi.identity().unwrap();
     let seed = zeroize::Zeroizing::new([0x0b; 32]);
     let expected = *SigningKeyPair::from_seed(&seed).public_key().as_bytes();
+    // A new identity already holds its own key; linking clears it before
+    // adopting the linked one, as `adopt_device_link_response` does.
+    vauchi
+        .storage()
+        .device()
+        .clear_device_signing_key()
+        .unwrap();
 
     vauchi
         .storage()

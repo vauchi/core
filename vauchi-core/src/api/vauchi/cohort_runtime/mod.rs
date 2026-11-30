@@ -81,9 +81,10 @@ impl ProfileEngine {
             let mut value = value;
             let received = value.read.received;
             let fetched = value.read.fetched;
-            for event in value.read.events.drain(..) {
-                self.finish_contact_upsert(event);
-            }
+            self.finish_read(
+                std::mem::take(&mut value.read.events),
+                std::mem::take(&mut value.read.incoming),
+            );
             let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
                 && !self.is_mask()
                 && self.storage.has_receive_key();

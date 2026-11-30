@@ -23,6 +23,23 @@ pub(super) struct ReadResult {
     pub(super) received: usize,
     pub(super) fetched: usize,
     pub(super) events: Vec<ContactUpsert>,
+    /// Contacts whose received card changed what this device holds.
+    pub(super) incoming: Vec<String>,
+}
+
+impl ProfileEngine {
+    /// Announces what a committed cohort read installed: each contact upsert,
+    /// then one `IncomingUpdate` per received card, which the activity log and
+    /// the contact screens observe (private#1375).
+    pub(super) fn finish_read(&self, events: Vec<ContactUpsert>, incoming: Vec<String>) {
+        for event in events {
+            self.finish_contact_upsert(event);
+        }
+        for contact_id in incoming {
+            self.events
+                .dispatch(crate::api::VauchiEvent::IncomingUpdate { contact_id });
+        }
+    }
 }
 
 pub(super) fn verify(context: &Context, id: &PairId, body: &[u8]) -> Option<VerifiedCard> {
@@ -58,6 +75,7 @@ pub(super) fn install(
     contact.update_card(card.card, now);
     if let Some(event) = engine.persist_contact_upsert(&contact)? {
         result.events.push(event);
+        result.incoming.push(id.contact.clone());
     }
     let inbox = Inbox {
         contact: id.contact.clone(),

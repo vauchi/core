@@ -103,9 +103,7 @@ impl ProfileEngine {
                 })
             },
         )?;
-        for event in result.events {
-            self.finish_contact_upsert(event);
-        }
+        self.finish_read(result.events, result.incoming);
         Ok(result.received)
     }
 }

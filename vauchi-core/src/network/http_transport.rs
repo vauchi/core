@@ -1481,4 +1481,57 @@ mod tests {
             HttpTransport::parse_padded_ohttp_response::<V2Response>(&decrypted_resp).unwrap();
         assert_eq!(parsed_resp.status, "ok");
     }
+    /// The outer hop forwards no client header, so the gateway learns the
+    /// compatibility version from the inner request (vauchi/private#107).
+    // @internal
+    #[test]
+    fn the_ohttp_envelope_states_the_compatibility_version() {
+        let envelope: serde_json::Value = serde_json::from_slice(
+            &HttpTransport::build_ohttp_envelope("ack", &serde_json::json!({ "ids": [] }))
+                .expect("envelope must build"),
+        )
+        .expect("envelope must be valid JSON");
+
+        assert_eq!(
+            envelope.get("compat_version"),
+            Some(&serde_json::json!(APP_COMPAT_VERSION))
+        );
+    }
+
+    // @internal
+    #[test]
+    fn an_upgrade_required_answer_inside_ohttp_is_the_upgrade_required_error() {
+        let refusal = crate::crypto::padding::pad(
+            &serde_json::to_vec(&serde_json::json!({
+                "status": "error",
+                "error": "upgrade_required",
+                "min_version": 3,
+            }))
+            .unwrap(),
+        );
+        let another_error = crate::crypto::padding::pad(
+            &serde_json::to_vec(&serde_json::json!({
+                "status": "error",
+                "error": "rate limit exceeded",
+            }))
+            .unwrap(),
+        );
+
+        let outcomes = [
+            HttpTransport::parse_padded_ohttp_response::<serde_json::Value>(&refusal)
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            HttpTransport::parse_padded_ohttp_response::<serde_json::Value>(&another_error)
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+        ];
+
+        assert_eq!(
+            outcomes,
+            [
+                Err("Upgrade required: minimum version 3".to_string()),
+                Ok(())
+            ]
+        );
+    }
 }

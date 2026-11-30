@@ -19,6 +19,7 @@ impl vauchi_core::sleeper::Sleeper for ExpireDuringPacing {
     }
 }
 
+// @internal
 #[test]
 fn expiry_during_request_pacing_blocks_the_next_actual_post() {
     let cold = Cold::new();
@@ -51,6 +52,7 @@ fn expiry_during_request_pacing_blocks_the_next_actual_post() {
     );
 }
 
+// @internal
 #[test]
 fn expiry_during_the_first_batch_response_stops_further_requests_and_keeps_the_inbox_empty() {
     let cold = Cold::new();
@@ -75,6 +77,7 @@ fn expiry_during_the_first_batch_response_stops_further_requests_and_keeps_the_i
     );
 }
 
+// @internal
 #[test]
 fn a_queued_cohort_card_survives_clock_rollback_before_normal_unlock() {
     let cold = Cold::new();
@@ -103,6 +106,7 @@ fn a_queued_cohort_card_survives_clock_rollback_before_normal_unlock() {
     );
 }
 
+// @internal
 #[test]
 fn a_stale_lease_does_not_consume_a_replacement_seed_after_failed_foreground_send() {
     let mut cold = Cold::new();

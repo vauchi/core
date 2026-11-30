@@ -3,6 +3,7 @@
 
 use super::*;
 
+// @internal
 #[test]
 fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records() {
     let Meeting {
@@ -57,6 +58,7 @@ fn a_bootstrapped_peer_reads_only_visible_fields_from_real_cohort_sync_records()
     assert_eq!(application.received().len(), 0);
 }
 
+// @internal
 #[test]
 fn a_group_recipient_receives_the_pseudonym_and_bio_instead_of_profile_defaults() {
     let mut meeting = meeting();
@@ -96,6 +98,7 @@ fn a_group_recipient_receives_the_pseudonym_and_bio_instead_of_profile_defaults(
     assert_eq!(meeting.application.received().len(), 0);
 }
 
+// @internal
 #[test]
 fn a_completed_tick_resumes_at_the_next_wall_minute_without_legacy_jitter() {
     let mut meeting = meeting();

@@ -49,6 +49,7 @@ fn checkpoint(contacts: usize) -> Checkpoint {
     state
 }
 
+// @internal
 #[test]
 fn malformed_checkpoint_relations_are_refused_without_releasing_state() {
     let encoded = checkpoint(1).encode().unwrap();
@@ -86,6 +87,7 @@ fn malformed_checkpoint_relations_are_refused_without_releasing_state() {
     assert_eq!(loaded.encode().unwrap().as_slice(), encoded.as_slice());
 }
 
+// @internal
 #[test]
 fn oversized_wrong_kind_trailing_and_unscoped_checkpoints_are_refused() {
     let encoded = checkpoint(1).encode().unwrap();
@@ -108,6 +110,7 @@ fn oversized_wrong_kind_trailing_and_unscoped_checkpoints_are_refused() {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
+    // @internal
     #[test]
     fn bounded_checkpoint_roundtrips_and_truncations_are_unambiguous(contacts in 0usize..24, cut in any::<usize>()) {
         let encoded = checkpoint(contacts).encode().unwrap();

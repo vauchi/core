@@ -14,6 +14,7 @@ fn key() -> SymmetricKey {
     SymmetricKey::from_bytes([0xA7; 32])
 }
 
+// @internal
 #[test]
 fn a_writer_guard_excludes_the_same_handle_and_releases_on_drop() {
     let storage = Storage::in_memory(key()).unwrap();
@@ -24,6 +25,7 @@ fn a_writer_guard_excludes_the_same_handle_and_releases_on_drop() {
     assert!(next.is_some());
 }
 
+// @internal
 #[test]
 fn independently_opened_handles_and_path_aliases_share_one_writer() {
     let directory = tempfile::tempdir().unwrap();
@@ -53,6 +55,7 @@ fn independently_opened_handles_and_path_aliases_share_one_writer() {
     assert!(next.is_some());
 }
 
+// @internal
 #[test]
 fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
     let directory = tempfile::tempdir().unwrap();
@@ -65,6 +68,7 @@ fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
     assert!(next.is_some());
 }
 
+// @internal
 #[test]
 fn locked_background_storage_and_foreground_storage_exclude_each_other() {
     let directory = tempfile::tempdir().unwrap();
@@ -87,6 +91,7 @@ fn locked_background_storage_and_foreground_storage_exclude_each_other() {
     }
 }
 
+// @internal
 #[test]
 fn an_unavailable_lock_fails_closed_without_latching_local_ownership() {
     let directory = tempfile::tempdir().unwrap();
@@ -108,6 +113,7 @@ fn non_utf8_path(directory: &std::path::Path) -> std::path::PathBuf {
 }
 
 #[cfg(target_os = "linux")]
+// @internal
 #[test]
 fn lent_and_reopened_masks_keep_non_utf8_physical_path_identity() {
     let directory = tempfile::tempdir().unwrap();
@@ -125,6 +131,7 @@ fn lent_and_reopened_masks_keep_non_utf8_physical_path_identity() {
     drop(writer);
 }
 
+// @internal
 #[test]
 fn a_file_backed_mask_without_a_retained_path_refuses_writer_ownership() {
     let directory = tempfile::tempdir().unwrap();
@@ -136,6 +143,7 @@ fn a_file_backed_mask_without_a_retained_path_refuses_writer_ownership() {
     assert_eq!(error.to_string(), "Invalid data: notice writer unavailable");
 }
 
+// @internal
 #[test]
 fn writer_child_process() {
     let Some(path) = std::env::var_os("VAUCHI_NOTICE_WRITER_CHILD_DB") else {
@@ -158,6 +166,7 @@ fn writer_child_process() {
     std::process::exit(0);
 }
 
+// @internal
 #[test]
 fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
     let directory = tempfile::tempdir().unwrap();

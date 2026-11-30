@@ -55,6 +55,7 @@ fn publish(cold: &Cold, peer: &mut Vauchi, period: u64) {
     super::install::serve_publication_since(&cold.gateway, period, start);
 }
 
+// @internal
 #[test]
 fn a_new_peer_can_deliver_locked_only_after_the_next_complete_unlocked_tick() {
     let cold = Cold::new();

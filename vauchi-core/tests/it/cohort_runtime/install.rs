@@ -60,6 +60,7 @@ pub(super) fn reopen(
     profile
 }
 
+// @internal
 #[test]
 fn a_second_facade_installs_the_authenticated_visible_card_and_retains_it_after_reopen() {
     let mut meeting = meeting();

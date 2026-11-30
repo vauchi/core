@@ -51,6 +51,7 @@ fn equal_visible_fields_share_a_publication_and_an_override_gets_its_own() {
     assert_ne!(groups.for_contact("bob"), groups.for_contact("dave"));
 }
 
+// @internal
 #[test]
 fn equal_fields_with_distinct_recipient_presentations_have_separate_audiences() {
     let default = card();

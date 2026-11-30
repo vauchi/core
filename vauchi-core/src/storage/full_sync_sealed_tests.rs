@@ -205,6 +205,7 @@ fn allow_runtime_seals(target: &Connection) {
         .unwrap();
 }
 
+// @internal
 #[test]
 fn a_prepared_value_cannot_escape_a_refused_physical_runtime_seal() {
     let directory = tempfile::tempdir().unwrap();

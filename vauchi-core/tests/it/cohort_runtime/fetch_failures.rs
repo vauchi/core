@@ -23,6 +23,7 @@ fn writes(gateway: &MockRelay) -> Vec<Vec<u8>> {
         .collect()
 }
 
+// @internal
 #[test]
 fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
     for invalid in 0..12 {
@@ -76,6 +77,7 @@ fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
     }
 }
 
+// @internal
 #[test]
 fn a_late_failed_content_chunk_keeps_the_notice_replayable_for_a_clean_retry() {
     let mut meeting = meeting();

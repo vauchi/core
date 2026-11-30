@@ -14,6 +14,7 @@ pub(super) fn writes(gateway: &MockRelay) -> Vec<serde_json::Value> {
         .collect()
 }
 
+// @internal
 #[test]
 fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
     let mut meeting = meeting();

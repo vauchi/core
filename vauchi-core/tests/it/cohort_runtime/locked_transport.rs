@@ -8,6 +8,7 @@ use super::*;
 use vauchi_core::api::{BiometricUnlockOutcome, locked_receive::LockedRunOutcome};
 use vauchi_core::storage::{LockedReceiveStorage, MemoryKeyStorage, SecureStorage};
 
+// @internal
 #[test]
 fn a_phone_that_never_synced_unlocked_makes_no_locked_requests() {
     let gateway = MockRelay::start();
@@ -46,6 +47,7 @@ fn a_phone_that_never_synced_unlocked_makes_no_locked_requests() {
     assert_eq!(application.received().len(), 0);
 }
 
+// @internal
 #[test]
 fn repeated_locked_reads_store_one_card_without_mailbox_or_publication_requests() {
     let cold = Cold::new();
@@ -114,6 +116,7 @@ fn repeated_locked_reads_store_one_card_without_mailbox_or_publication_requests(
     assert_eq!(cold.application.received().len(), 0);
 }
 
+// @internal
 #[test]
 fn configured_or_previously_advertised_delay_prevents_all_locked_requests() {
     for configured in [true, false] {
@@ -153,6 +156,7 @@ fn configured_or_previously_advertised_delay_prevents_all_locked_requests() {
     }
 }
 
+// @internal
 #[test]
 fn a_new_delay_advertisement_survives_the_locked_run_and_stops_the_next_one() {
     let cold = Cold::new();
@@ -186,6 +190,7 @@ fn a_new_delay_advertisement_survives_the_locked_run_and_stops_the_next_one() {
     );
 }
 
+// @internal
 #[test]
 fn a_normal_cohort_sync_observes_withdrawal_and_restores_locked_receiving() {
     let cold = Cold::new();

@@ -47,6 +47,7 @@ fn winner(session: &mut Session, count: usize, control: bool, now: u64) -> Optio
     })
 }
 
+// @internal
 #[test]
 fn reordered_directions_keep_independent_update_and_control_turns_after_reload() {
     let mut session = served_session();
@@ -59,6 +60,7 @@ fn reordered_directions_keep_independent_update_and_control_turns_after_reload()
     assert_eq!(winner(&mut restored, 3, true, 50), Some(2));
 }
 
+// @internal
 #[test]
 fn adding_a_sender_preserves_receiver_history_and_gives_the_new_direction_a_turn() {
     let mut session = served_session();
@@ -87,6 +89,7 @@ fn adding_a_sender_preserves_receiver_history_and_gives_the_new_direction_a_turn
     assert_eq!(winner(&mut session, 2, true, 60), Some(1));
 }
 
+// @internal
 #[test]
 fn invalid_roster_maps_refuse_without_changing_either_queue() {
     for (count, mapping, expected) in [
@@ -114,6 +117,7 @@ fn invalid_roster_maps_refuse_without_changing_either_queue() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
+    // @internal
     #[test]
     fn roster_changes_and_restarts_keep_turns_attached_to_identity(
         operations in prop::collection::vec((0u8..5, 0usize..8), 1..80)

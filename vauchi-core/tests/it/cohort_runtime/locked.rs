@@ -7,6 +7,7 @@ use super::locked_fixture::Cold;
 use vauchi_core::api::{BiometricUnlockOutcome, locked_receive::LockedRunOutcome};
 use vauchi_core::storage::StorageError;
 
+// @internal
 #[test]
 fn completing_a_locked_receipt_does_not_extend_its_receive_window() {
     let cold = Cold::new();
@@ -31,6 +32,7 @@ fn completing_a_locked_receipt_does_not_extend_its_receive_window() {
     );
 }
 
+// @internal
 #[test]
 fn blocking_a_contact_before_unlock_refuses_its_queued_card() {
     let cold = Cold::new();
@@ -65,6 +67,7 @@ fn blocking_a_contact_before_unlock_refuses_its_queued_card() {
     );
 }
 
+// @internal
 #[test]
 fn missing_expired_and_clock_reversed_receive_capabilities_make_no_network_requests() {
     for (time, missing, expected) in [
@@ -87,6 +90,7 @@ fn missing_expired_and_clock_reversed_receive_capabilities_make_no_network_reque
     }
 }
 
+// @internal
 #[test]
 fn a_duress_unlock_leaves_real_cohort_updates_for_normal_authentication() {
     let cold = Cold::new();
@@ -128,6 +132,7 @@ fn a_duress_unlock_leaves_real_cohort_updates_for_normal_authentication() {
     );
 }
 
+// @internal
 #[test]
 fn a_cold_locked_cohort_receive_survives_reopen_and_installs_once_after_normal_unlock() {
     let cold = Cold::new();

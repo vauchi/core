@@ -13,6 +13,7 @@ use vauchi_core::api::{
 };
 use vauchi_core::storage::{RECEIVE_INBOX_CAPACITY, StorageError};
 
+// @internal
 #[test]
 fn full_inbox_and_late_receive_commit_failures_leave_the_same_update_retryable() {
     for full in [true, false] {
@@ -82,6 +83,7 @@ fn full_inbox_and_late_receive_commit_failures_leave_the_same_update_retryable()
     }
 }
 
+// @internal
 #[test]
 fn a_late_unlock_checkpoint_failure_preserves_the_inbox_and_emits_only_after_retry() {
     let cold = Cold::new();

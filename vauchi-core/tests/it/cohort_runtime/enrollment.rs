@@ -3,6 +3,7 @@
 
 use super::*;
 
+// @internal
 #[test]
 fn a_new_identity_persists_its_authenticated_cohort_before_any_exchange() {
     let directory = tempfile::tempdir().unwrap();

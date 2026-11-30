@@ -7,6 +7,7 @@ use super::{NoticeStateKind, OWN_DEVICE, StorageError, World};
 use crate::storage::NoticeRuntimeDraft;
 use zeroize::Zeroizing;
 
+// @internal
 #[test]
 fn preparation_reads_current_context_under_the_full_write_lock() {
     let world = World::new();
@@ -50,6 +51,7 @@ fn preparation_reads_current_context_under_the_full_write_lock() {
     );
 }
 
+// @internal
 #[test]
 fn a_failed_preparation_commit_releases_no_value_and_retries_old_state() {
     let world = World::new();
@@ -81,6 +83,7 @@ fn a_failed_preparation_commit_releases_no_value_and_retries_old_state() {
     assert_eq!(attempt().unwrap(), "ready for transport");
 }
 
+// @internal
 #[test]
 fn a_late_prepared_direction_conflict_rolls_back_the_entire_draft() {
     let world = World::new();
@@ -109,6 +112,7 @@ fn a_late_prepared_direction_conflict_rolls_back_the_entire_draft() {
     );
 }
 
+// @internal
 #[test]
 fn an_existing_outer_transaction_refuses_before_invoking_preparation() {
     let world = World::new();
@@ -138,6 +142,7 @@ fn an_existing_outer_transaction_refuses_before_invoking_preparation() {
     );
 }
 
+// @internal
 #[test]
 fn a_callback_error_rolls_back_successful_context_writes_and_allows_retry() {
     let world = World::new();

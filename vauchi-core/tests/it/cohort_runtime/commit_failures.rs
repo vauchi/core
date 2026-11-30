@@ -25,6 +25,7 @@ fn writes(gateway: &MockRelay) -> usize {
         .count()
 }
 
+// @internal
 #[test]
 fn a_failed_checkpoint_after_contact_save_rolls_back_and_reopens_for_one_clean_install() {
     let mut meeting = meeting();

@@ -71,6 +71,7 @@ fn revoke_sender(meeting: &Meeting) {
     );
 }
 
+// @internal
 #[test]
 fn pending_content_installs_only_while_its_sender_device_remains_active() {
     for revoked in [false, true] {

@@ -118,6 +118,7 @@ fn runtime_lifecycle_an_enrolled_publication_checkpoint_remains_storage_key_owne
     assert_runtime(&reopened, Some(b"prepared-plan"));
 }
 
+// @internal
 #[test]
 fn runtime_lifecycle_the_receive_key_cannot_decrypt_outgoing_publication_state() {
     for enroll_first in [false, true] {

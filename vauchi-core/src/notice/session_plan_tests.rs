@@ -29,6 +29,7 @@ fn receipt(written: &str) -> CohortResponse {
     }
 }
 
+// @internal
 #[test]
 fn prepared_slots_and_partial_receipts_survive_real_storage_reopen() {
     let directory = tempfile::tempdir().unwrap();
@@ -69,6 +70,7 @@ fn prepared_slots_and_partial_receipts_survive_real_storage_reopen() {
     assert_eq!(restored.remaining().count(), 0);
 }
 
+// @internal
 #[test]
 fn malformed_and_refused_receipts_do_not_mark_a_slot_accepted() {
     let mut plan = prepare(CohortTier::Fast);
@@ -94,6 +96,7 @@ fn malformed_and_refused_receipts_do_not_mark_a_slot_accepted() {
     assert_eq!(plan.remaining().count(), 42);
 }
 
+// @internal
 #[test]
 fn a_prepared_session_requires_exactly_one_complete_tier_budget() {
     for (notices, contents) in [(39, 2), (41, 2), (40, 1), (40, 3), (0, 0)] {
@@ -111,6 +114,7 @@ fn a_prepared_session_requires_exactly_one_complete_tier_budget() {
     assert_eq!(background.remaining().count(), 85);
 }
 
+// @internal
 #[test]
 fn saved_plans_refuse_trailing_truncated_oversized_and_wrong_kind_bytes() {
     let saved = prepare(CohortTier::Fast).save().unwrap();
@@ -130,6 +134,7 @@ fn saved_plans_refuse_trailing_truncated_oversized_and_wrong_kind_bytes() {
     }
 }
 
+// @internal
 #[test]
 fn malformed_saved_slot_routes_and_receipt_vectors_are_refused() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -164,6 +169,7 @@ fn malformed_saved_slot_routes_and_receipt_vectors_are_refused() {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
+    // @internal
     #[test]
     fn arbitrary_receipt_order_and_restarts_preserve_bytes_and_completion(
         indices in prop::collection::vec(0usize..42, 0..150)

@@ -253,6 +253,7 @@ fn notice_state_saved_before_the_receive_key_moves_under_it() {
     assert_eq!(under_receive_key, 1);
 }
 
+// @internal
 #[test]
 fn the_background_key_opens_receive_state_but_never_outgoing_state() {
     for enroll_first in [false, true] {

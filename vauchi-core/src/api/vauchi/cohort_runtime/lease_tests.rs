@@ -6,6 +6,7 @@
 use super::*;
 use crate::api::VauchiError;
 
+// @internal
 #[test]
 fn old_or_missing_scope_grants_are_refused_instead_of_reinterpreted() {
     let lease = Lease {

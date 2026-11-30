@@ -13,6 +13,7 @@ fn profile() -> (Vauchi, tempfile::TempDir) {
     (Vauchi::new(config).unwrap(), directory)
 }
 
+// @internal
 #[test]
 fn a_build_without_an_identity_still_returns_no_identity() {
     let (mut profile, _directory) = profile();
@@ -23,6 +24,7 @@ fn a_build_without_an_identity_still_returns_no_identity() {
 }
 
 #[cfg(not(feature = "cohort"))]
+// @internal
 #[test]
 fn a_build_without_cohort_support_refuses_sync_explicitly() {
     let (mut profile, _directory) = profile();
@@ -39,6 +41,7 @@ fn a_build_without_cohort_support_refuses_sync_explicitly() {
 }
 
 #[cfg(feature = "cohort")]
+// @internal
 #[test]
 fn a_cohort_build_without_a_gateway_key_still_returns_not_connected() {
     let (mut profile, _directory) = profile();

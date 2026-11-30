@@ -11,6 +11,7 @@ use vauchi_core::api::{
 use vauchi_core::network::NetworkError;
 use vauchi_core::storage::{LockedReceiveStorage, StorageError};
 
+// @internal
 #[test]
 fn only_a_complete_unlocked_tick_renews_the_background_capability() {
     for accepted in [true, false] {
@@ -69,6 +70,7 @@ fn only_a_complete_unlocked_tick_renews_the_background_capability() {
     }
 }
 
+// @internal
 #[test]
 fn an_unlocked_tick_without_a_background_key_grants_no_locked_capability() {
     let mut meeting = meeting();
@@ -102,6 +104,7 @@ fn an_unlocked_tick_without_a_background_key_grants_no_locked_capability() {
     assert_eq!(meeting.application.received().len(), 0);
 }
 
+// @internal
 #[test]
 fn a_stored_capability_requires_the_background_key_and_keeps_its_plaintext_off_disk() {
     let cold = Cold::new();

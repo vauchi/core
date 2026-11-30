@@ -42,6 +42,7 @@ fn snapshot(profile: &Vauchi) -> (Vec<u8>, Vec<u8>, bool, i64) {
         .unwrap()
 }
 
+// @internal
 #[test]
 fn plans_and_cursors_refuse_relay_changes_without_mutation_and_resume_on_the_original_relay() {
     for partial in [true, false] {
@@ -113,6 +114,7 @@ fn plans_and_cursors_refuse_relay_changes_without_mutation_and_resume_on_the_ori
     }
 }
 
+// @internal
 #[test]
 fn a_locked_grant_refuses_another_relay_without_consuming_the_original_update() {
     for outer in [false, true] {

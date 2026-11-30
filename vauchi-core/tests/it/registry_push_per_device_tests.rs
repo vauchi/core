@@ -121,9 +121,14 @@ fn a_known_devices_key_cannot_change_even_with_the_identity_key() {
             identity_key,
         )
         .unwrap();
+    rewritten
+        .set_notice_cohort(&p.bob_device_id(), Some(1), identity_key)
+        .unwrap();
+    // Alice discards a push no newer than the registry she holds before any
+    // pin is checked, so only a newer forgery reaches the key check.
     assert!(
-        rewritten.version() > p.bob_registry().version(),
-        "newer than the pinned one"
+        rewritten.version() > honest.version(),
+        "newer than the registry Alice holds"
     );
     let rekeyed = RegistryBroadcast::signed_by_device(
         &rewritten,

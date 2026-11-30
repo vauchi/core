@@ -660,14 +660,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cohort-build-contract"
-version = "0.112.0"
-dependencies = [
- "tempfile",
- "vauchi-core",
-]
-
-[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3871,6 +3863,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync-build-modes"
+version = "0.112.0"
+dependencies = [
+ "tempfile",
+ "vauchi-core",
 ]
 
 [[package]]

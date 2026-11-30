@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-test:cohort-build-contract:
+test:sync-build-modes:
   extends: [.linux-runner, .timeout-standard]
   stage: test
   needs:
@@ -11,9 +11,9 @@ test:cohort-build-contract:
   before_script:
     - !reference [.self-hosted, before_script]
   script:
-    - cargo fmt -p cohort-build-contract -- --check
-    - cargo test --locked -p cohort-build-contract --features standalone-contract
-    - cargo test --locked -p cohort-build-contract --features standalone-contract,cohort
+    - cargo fmt -p sync-build-modes -- --check
+    - cargo test --locked -p sync-build-modes --features standalone-contract
+    - cargo test --locked -p sync-build-modes --features standalone-contract,cohort
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
@@ -23,8 +23,8 @@ test:cohort-build-contract:
           - "vauchi-protocol/**/*"
           - "**/Cargo.toml"
           - "**/Cargo.lock"
-          - "ci/cohort-build-contract/**/*"
-          - "ci/cohort-build-contract.yml"
+          - "ci/sync-build-modes/**/*"
+          - "ci/sync-build-modes.yml"
           - ".gitlab-ci.yml"
           - ".cargo/config.toml"
           - "rust-toolchain.toml"

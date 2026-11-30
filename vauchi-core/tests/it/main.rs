@@ -526,6 +526,7 @@ mod recovery_parsing_bounds_tests;
 mod recovery_proof_window_tests;
 mod recovery_readiness_tests;
 mod recovery_rekey_answer_tests;
+mod recovery_rekey_cohort_only_tests;
 mod recovery_rekey_complete_tests;
 mod recovery_rekey_inbound_tests;
 mod recovery_rekey_linked_devices_tests;

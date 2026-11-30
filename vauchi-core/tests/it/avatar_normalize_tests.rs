@@ -240,3 +240,23 @@ fn test_normalize_output_always_within_limit() {
         MAX_AVATAR_SIZE
     );
 }
+
+/// A grey PNG of `width` by `height` pixels.
+fn grey_png(width: u32, height: u32) -> Vec<u8> {
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image::GrayImage::new(width, height)
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+    encoded.into_inner()
+}
+
+/// The import bound is 16,777,216 pixels inclusive: 4096 by 4096 is the
+/// largest square a phone camera crop produces (vauchi/private#1444).
+// @internal
+#[test]
+fn an_image_of_exactly_the_pixel_bound_is_accepted_and_one_row_more_is_not() {
+    let at_the_bound = vauchi_core::avatar::normalize_avatar(&grey_png(4_096, 4_096)).is_ok();
+    let one_row_more = vauchi_core::avatar::normalize_avatar(&grey_png(4_096, 4_097)).is_ok();
+
+    assert_eq!((at_the_bound, one_row_more), (true, false));
+}

@@ -3,6 +3,11 @@
 
 use super::*;
 
+// INLINE_TEST_REQUIRED: adapt private checkpoint observations without exporting their ciphertext or keys.
+#[cfg(test)]
+#[path = "runtime_test_support.rs"]
+mod test_support;
+
 type RuntimeRow = (Vec<u8>, Vec<u8>, bool, i64);
 
 /// State and observable output prepared while the owned FULL transaction is held.
@@ -93,19 +98,6 @@ impl NoticeStore<'_> {
             observed.version = version;
         }
         Ok(observed)
-    }
-
-    /// Releases a slot-plan checkpoint only after its directions commit durably.
-    pub(crate) fn save_runtime_many(
-        &self,
-        observed: &NoticeRuntimeSnapshot,
-        state: &[u8],
-        writes: &[NoticeWrite<'_>],
-    ) -> Result<(), StorageError> {
-        self.with_notice_transaction(|| {
-            self.save_runtime_observed(observed, state)?;
-            self.save_many_inner(writes)
-        })
     }
 
     fn save_runtime_observed(

@@ -52,6 +52,7 @@ fn day_key(receive_key: &SymmetricKey, day: u64) -> SymmetricKey {
 }
 
 impl ReceiveTokenStore<'_> {
+    #[cfg(all(feature = "notice-core", feature = "network-http"))]
     pub(crate) fn save_cohort_lease(&self, day: u64, bytes: &[u8]) -> Result<(), StorageError> {
         let day = i64::try_from(day)
             .map_err(|_| StorageError::InvalidData("invalid receive lease day".into()))?;

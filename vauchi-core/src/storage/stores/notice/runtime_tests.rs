@@ -2,7 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use crate::crypto::SymmetricKey;
-use crate::storage::{NoticeStateKind, NoticeWrite, Storage, StorageError};
+use crate::storage::{NoticeSnapshot, NoticeStateKind, NoticeWrite, Storage, StorageError};
+
+impl NoticeWrite<'_> {
+    pub(in crate::storage::stores::notice) fn draft_for_test(
+        &self,
+    ) -> (NoticeSnapshot, zeroize::Zeroizing<Vec<u8>>) {
+        (
+            self.observed.clone(),
+            zeroize::Zeroizing::new(self.state.to_vec()),
+        )
+    }
+}
 
 #[path = "runtime_lifecycle_tests.rs"]
 mod lifecycle_tests;

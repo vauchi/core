@@ -2,13 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What a locked run does with a contact's blob (ADR-033 amendment
-//! 2026-11-07 and addendum 2026-11-09, vauchi/private#1093 slice 6). It
-//! opens the blob on a session it already holds, then saves the advanced
-//! ratchet and seals the opened update into the inbox in one transaction,
-//! so the ratchet never moves past an update that was not kept. Signature,
-//! replay and version checks need the contact, under the storage key; the
-//! merge at the unlock runs them.
+//! Locked cohort receiving under a bounded background capability (ADR-033,
+//! ADR-081, private#1375). Completed bodies enter the write-only sealed inbox
+//! with advanced receive state in one durable commit. Normal authentication
+//! checks current sender authority and revisions before installation.
 
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
@@ -141,9 +138,9 @@ pub fn store_locked_update(
 /// What a locked run did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LockedRunOutcome {
-    /// No unlocked sync stored today's registration.
+    /// No current cohort receive capability is held.
     NothingStored,
-    /// The day after the last unlocked sync has passed, or the clock reads
+    /// Twenty-four hours after the last unlocked sync have passed, or the clock reads
     /// earlier than that sync; the unlock catches up (ADR-033 addendum
     /// 2026-11-09, point 3).
     WindowEnded,
@@ -154,16 +151,15 @@ pub enum LockedRunOutcome {
     /// No OHTTP key the gateway still accepts is held; a locked run fetches
     /// none.
     NoOhttpKey,
-    /// Fetched: `stored` blobs kept and acknowledged, `left` on the relay
-    /// for the unlock.
+    /// Completed bodies sealed for unlock. Whole-batch cohort reads leave
+    /// `left` at zero; foreground catch-up keeps its own read position.
     Received { stored: usize, left: usize },
 }
 
-/// Receives on a locked phone: registers the sets the last unlocked sync
-/// stored for yesterday and today, fetches over OHTTP with the held signed
-/// key, keeps what a held session opens and acknowledges it. It sends
-/// nothing else (ADR-033 amendment 2026-11-07, point 6) and moves no
-/// receive checkpoint, so the unlock's catch-up still covers the days.
+/// Reads closed whole cohort batches over OHTTP while the last successful
+/// unlocked sync's capability remains valid. It uses only held receive
+/// directions and seals completed bodies for normal authentication, sends
+/// no cohort records, and leaves foreground read cursors unchanged.
 #[cfg(feature = "network-http")]
 pub fn receive_while_locked(
     storage: &LockedReceiveStorage,

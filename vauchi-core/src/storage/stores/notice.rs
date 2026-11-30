@@ -123,6 +123,7 @@ impl Storage {
 }
 
 impl NoticeStore<'_> {
+    #[cfg(feature = "notice-core")]
     pub(in crate::storage) fn under_receive_key<'a>(
         conn: &'a Connection,
         receive_key: &'a SymmetricKey,

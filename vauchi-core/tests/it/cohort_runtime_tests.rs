@@ -285,3 +285,6 @@ mod revocation;
 
 #[path = "cohort_runtime/locked.rs"]
 mod locked;
+
+#[path = "cohort_runtime/locked_fixture.rs"]
+mod locked_fixture;

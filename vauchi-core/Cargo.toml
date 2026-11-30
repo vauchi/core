@@ -32,9 +32,8 @@ secure-storage-apple = ["secure-storage", "keyring/apple-native"]
 secure-storage-windows = ["secure-storage", "keyring/windows-native"]
 # Enable this feature to expose internal modules for integration tests
 testing = ["notice-core"]
-# The notice core of mailbox cohorts (ADR-081): experimental, wired to
-# nothing, and built only for tests until its protocol is reviewed
-# (vauchi/private#1281). No shipped build enables it.
+# Experimental cohort runtime (ADR-081, private#1375). Builds without
+# support refuse sync; release activation still requires qualification.
 notice-core = []
 # Reduces Argon2id KDF cost parameters for faster test execution (~5x speedup).
 # MUST NOT be enabled in production builds — only for test/dev profiles.

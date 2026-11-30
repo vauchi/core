@@ -58,14 +58,14 @@ fn prepared_slots_and_partial_receipts_survive_real_storage_reopen() {
             .collect::<Vec<_>>(),
         (1..42).collect::<Vec<_>>()
     );
-    assert_eq!(restored.is_complete(), false);
+    assert!(!restored.is_complete());
     for index in 1..42 {
         assert_eq!(
             restored.acknowledge(index, &receipt("again")),
             Ok(index == 41)
         );
     }
-    assert_eq!(restored.is_complete(), true);
+    assert!(restored.is_complete());
     assert_eq!(restored.remaining().count(), 0);
 }
 

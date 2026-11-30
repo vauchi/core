@@ -126,7 +126,7 @@ fn an_existing_outer_transaction_refuses_before_invoking_preparation() {
     assert!(
         matches!(result, Err(StorageError::InvalidData(message)) if message == "notice save requires its own transaction")
     );
-    assert_eq!(called.get(), false);
+    assert!(!called.get());
     storage.rollback();
     assert_eq!(
         storage

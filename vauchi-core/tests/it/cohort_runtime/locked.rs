@@ -51,7 +51,7 @@ fn blocking_a_contact_before_unlock_refuses_its_queued_card() {
         .load_contact(&contact)
         .unwrap()
         .unwrap();
-    assert_eq!(held.is_blocked(), true);
+    assert!(held.is_blocked());
     assert_eq!(held.display_name(), "Old Alice");
     assert_eq!(held.card().fields().len(), 0);
     assert_eq!(
@@ -103,12 +103,11 @@ fn a_duress_unlock_leaves_real_cohort_updates_for_normal_authentication() {
         bob.authenticate("147258").unwrap(),
         vauchi_core::api::AuthMode::Duress
     );
-    assert_eq!(
-        bob.list_contacts()
+    assert!(
+        !bob.list_contacts()
             .unwrap()
             .iter()
-            .any(|contact| contact.id() == alice),
-        false
+            .any(|contact| contact.id() == alice)
     );
     assert_eq!(
         bob.authenticate("correct-test-password").unwrap(),

@@ -18,10 +18,10 @@ fn key() -> SymmetricKey {
 fn a_writer_guard_excludes_the_same_handle_and_releases_on_drop() {
     let storage = Storage::in_memory(key()).unwrap();
     let writer = storage.try_notice_writer().unwrap().unwrap();
-    assert_eq!(storage.try_notice_writer().unwrap().is_none(), true);
+    assert!(storage.try_notice_writer().unwrap().is_none());
     drop(writer);
     let next = storage.try_notice_writer().unwrap();
-    assert_eq!(next.is_some(), true);
+    assert!(next.is_some());
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn independently_opened_handles_and_path_aliases_share_one_writer() {
     let second = Storage::open(&alias, key()).unwrap();
     assert_eq!(second.db_path(), Some(alias.as_path()));
     let writer = first.try_notice_writer().unwrap().unwrap();
-    assert_eq!(second.try_notice_writer().unwrap().is_none(), true);
+    assert!(second.try_notice_writer().unwrap().is_none());
     first
         .contacts()
         .save_own_card(&crate::card::ContactCard::new("Allowed"))
@@ -50,7 +50,7 @@ fn independently_opened_handles_and_path_aliases_share_one_writer() {
     );
     drop(writer);
     let next = second.try_notice_writer().unwrap();
-    assert_eq!(next.is_some(), true);
+    assert!(next.is_some());
 }
 
 #[test]
@@ -59,10 +59,10 @@ fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
     let mut root = Storage::open(directory.path().join("profile.db"), key()).unwrap();
     let mask = root.lend_mask_profile().unwrap();
     let writer = root.try_notice_writer().unwrap().unwrap();
-    assert_eq!(mask.try_notice_writer().unwrap().is_none(), true);
+    assert!(mask.try_notice_writer().unwrap().is_none());
     drop(writer);
     let next = mask.try_notice_writer().unwrap();
-    assert_eq!(next.is_some(), true);
+    assert!(next.is_some());
 }
 
 #[test]
@@ -77,13 +77,13 @@ fn locked_background_storage_and_foreground_storage_exclude_each_other() {
         foreground.set_receive_key(receive_key.clone()).unwrap();
         let background = crate::storage::LockedReceiveStorage::open(&path, receive_key).unwrap();
         let writer = foreground.try_notice_writer().unwrap().unwrap();
-        assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+        assert!(background.try_notice_writer().unwrap().is_none());
         drop(writer);
         let writer = background.try_notice_writer().unwrap().unwrap();
-        assert_eq!(foreground.try_notice_writer().unwrap().is_none(), true);
-        assert_eq!(background.try_notice_writer().unwrap().is_none(), true);
+        assert!(foreground.try_notice_writer().unwrap().is_none());
+        assert!(background.try_notice_writer().unwrap().is_none());
         drop(writer);
-        assert_eq!(foreground.try_notice_writer().unwrap().is_some(), true);
+        assert!(foreground.try_notice_writer().unwrap().is_some());
     }
 }
 
@@ -98,7 +98,7 @@ fn an_unavailable_lock_fails_closed_without_latching_local_ownership() {
     assert_eq!(error.to_string(), "Invalid data: notice writer unavailable");
     std::fs::remove_dir(&sidecar).unwrap();
     let retry = storage.try_notice_writer().unwrap();
-    assert_eq!(retry.is_some(), true);
+    assert!(retry.is_some());
 }
 
 #[cfg(target_os = "linux")]
@@ -199,8 +199,8 @@ fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
     child.stdin.take().unwrap().write_all(b"exit\n").unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(0));
     reader.join().unwrap();
-    assert_eq!(original_blocked, true);
-    assert_eq!(other_free, true);
+    assert!(original_blocked);
+    assert!(other_free);
     let next = storage.try_notice_writer().unwrap();
-    assert_eq!(next.is_some(), true);
+    assert!(next.is_some());
 }

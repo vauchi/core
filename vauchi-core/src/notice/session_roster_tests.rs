@@ -145,7 +145,7 @@ proptest! {
                 served[identity][queue] = now;
             }
             session = Session::load(&session.save().unwrap()).unwrap();
-            for queue in 0..2 {
+            for queue in [0, 1] {
                 let expected = (0..roster.len()).min_by_key(|i| (served[roster[*i]][queue], *i));
                 prop_assert_eq!(winner(&mut session, roster.len(), queue == 1, now), expected);
             }

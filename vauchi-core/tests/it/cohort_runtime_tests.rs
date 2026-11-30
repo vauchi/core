@@ -112,11 +112,10 @@ fn meeting() -> Meeting {
     let bob_dh = X25519KeyPair::generate();
     let ratchet = DoubleRatchetState::initialize_initiator(&shared, *bob_dh.public_key()).unwrap();
     let registry = bob.own_registry_broadcast(bob.identity().unwrap()).unwrap();
-    assert_eq!(
-        alice
+    assert!(
+        !alice
             .save_exchanged_cohort_contact(&contact, &ratchet, true, &registry, true)
-            .unwrap(),
-        false
+            .unwrap()
     );
     assert_ne!(
         alice
@@ -136,16 +135,15 @@ fn meeting() -> Meeting {
     let registry = alice
         .own_registry_broadcast(alice.identity().unwrap())
         .unwrap();
-    assert_eq!(
-        bob.save_exchanged_cohort_contact(
+    assert!(
+        !bob.save_exchanged_cohort_contact(
             &alice_contact,
             &DoubleRatchetState::initialize_responder(&shared, bob_dh),
             false,
             &registry,
             true,
         )
-        .unwrap(),
-        false
+        .unwrap()
     );
 
     let identity = alice.identity().unwrap();
@@ -252,11 +250,10 @@ impl Recipient {
                 .collect::<Vec<_>>(),
             vec![value]
         );
-        assert_eq!(
-            std::str::from_utf8(&installed[0])
+        assert!(
+            !std::str::from_utf8(&installed[0])
                 .unwrap()
-                .contains("private-owner-note"),
-            false
+                .contains("private-owner-note")
         );
         verified.card
     }

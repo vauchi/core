@@ -30,14 +30,13 @@ fn a_new_identity_persists_its_authenticated_cohort_before_any_exchange() {
         own.unwrap().signing_public_key,
         Some(*signing.public_key().as_bytes())
     );
-    assert_eq!(
+    assert!(
         saved
             .as_ref()
             .unwrap()
             .verify(&vauchi_core::crypto::PublicKey::from_bytes(
                 *identity.signing_public_key()
-            )),
-        true
+            ))
     );
     let encoded = serde_json::to_vec(saved.as_ref().unwrap()).unwrap();
     drop(profile);

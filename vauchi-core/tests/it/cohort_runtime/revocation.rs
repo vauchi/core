@@ -60,7 +60,7 @@ fn revoke_sender(meeting: &Meeting) {
         .unwrap()
         .unwrap();
     assert_eq!(held.active_device_count(), 1);
-    assert_eq!(held.contains_device(identity.device_id()), false);
+    assert!(!held.contains_device(identity.device_id()));
     let pins = devices
         .load_contact_device_pins(contact.id())
         .unwrap()

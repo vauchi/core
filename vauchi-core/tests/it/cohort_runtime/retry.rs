@@ -50,12 +50,11 @@ fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
     assert_eq!(retry.len(), FAST.notices + FAST.contents - 7);
     assert_eq!(retry.first(), first.last());
     for accepted in &first[..7] {
-        assert_eq!(
-            retry
+        assert!(
+            !retry
                 .iter()
                 .any(|request| request["class"] == accepted["class"]
-                    && request["slot"] == accepted["slot"]),
-            false
+                    && request["slot"] == accepted["slot"])
         );
     }
     let slots: std::collections::BTreeSet<_> = all
@@ -70,13 +69,12 @@ fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
     assert_eq!(slots.len(), FAST.notices + FAST.contents);
     alice.sync().unwrap();
     assert_eq!(writes(&meeting.gateway), all);
-    assert_eq!(
+    assert!(
         meeting
             .gateway
             .ohttp_actions()
             .iter()
-            .all(|action| matches!(action.as_str(), "cohort_register" | "cohort_write")),
-        true
+            .all(|action| matches!(action.as_str(), "cohort_register" | "cohort_write"))
     );
     assert_eq!(meeting.application.received().len(), 0);
 }

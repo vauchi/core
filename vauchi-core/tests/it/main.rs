@@ -643,6 +643,7 @@ mod timing_obfuscation_tests;
 mod transport_protocol_tests;
 mod transport_proximity_tests;
 mod transport_readiness_proptest;
+mod trust_from_own_facts_tests;
 mod trust_level_tests;
 mod trust_metrics_proptest;
 mod trust_metrics_tests;

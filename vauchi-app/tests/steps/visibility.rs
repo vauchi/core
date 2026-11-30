@@ -717,8 +717,6 @@ fn email_still_shown(world: &mut VauchiWorld) {
     );
 }
 
-/// UI concern: core has no "prompt" concept at this layer.
-
 /// The first group leaves the email entry outside every group, so its own
 /// Visible/Hidden toggle still decides who sees it.
 #[then("I should be told that entries outside every group keep their own Visible/Hidden toggle")]

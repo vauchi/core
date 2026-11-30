@@ -6,7 +6,6 @@ use vauchi_core::Identity;
 use vauchi_core::exchange::{BLE_PAYLOAD_SIZE, ExchangeBle, X25519KeyPair};
 
 pub struct BlePayloadScenario {
-    identity_key: [u8; 32],
     identity_exchange_key: [u8; 32],
     ephemeral: X25519KeyPair,
     payload: ExchangeBle,
@@ -22,7 +21,6 @@ impl BlePayloadScenario {
             vauchi_core::clock::SystemClock::shared().unix_seconds(),
         );
         Self {
-            identity_key: *identity.signing_public_key(),
             identity_exchange_key: *identity.x3dh_keypair().public_key(),
             ephemeral,
             payload,
@@ -30,8 +28,8 @@ impl BlePayloadScenario {
         }
     }
 
-    pub fn assert_identity_key(&self) {
-        assert_eq!(self.payload.identity_key(), &self.identity_key);
+    pub fn assert_identity_key(&self, identity: &Identity) {
+        assert_eq!(self.payload.identity_key(), identity.signing_public_key());
     }
 
     pub fn assert_exchange_key(&self) {
@@ -71,7 +69,9 @@ impl BlePayloadScenario {
         assert_eq!(self.payload.to_bytes().len(), 174);
     }
 
-    pub fn assert_ephemeral_differs(&self) {
+    pub fn assert_ephemeral_differs(&self, identity: &Identity) {
+        self.assert_exchange_key();
+        assert_ne!(self.payload.exchange_key(), identity.signing_public_key());
         assert_ne!(
             self.ephemeral.public_key(),
             &self.identity_exchange_key,

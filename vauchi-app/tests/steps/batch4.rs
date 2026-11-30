@@ -281,15 +281,21 @@ fn initiated_mesh_exchange(_world: &mut VauchiWorld) {}
 fn mesh_mode_enabled(_world: &mut VauchiWorld) {}
 
 #[given("I am in duress mode (unlocked with duress PIN)")]
-fn in_duress_mode_pin(_world: &mut VauchiWorld) {}
+fn in_duress_mode_pin(world: &mut VauchiWorld) {
+    super::duress::enter(world);
+}
 
 // ── Duress extended no-ops ────────────────────────────────────────────────────
 
 #[given("I have enabled duress mode")]
-fn have_enabled_duress_mode(_world: &mut VauchiWorld) {}
+fn have_enabled_duress_mode(world: &mut VauchiWorld) {
+    super::duress::configure(world);
+}
 
 #[given("I have unlocked with the duress credential")]
-fn unlocked_with_duress_credential(_world: &mut VauchiWorld) {}
+fn unlocked_with_duress_credential(world: &mut VauchiWorld) {
+    super::duress::enter(world);
+}
 
 #[given("I have configured trusted contacts for duress alerts")]
 fn configured_trusted_contacts_duress(_world: &mut VauchiWorld) {}
@@ -304,13 +310,19 @@ fn setting_up_duress_mode(_world: &mut VauchiWorld) {}
 fn configuring_decoy_profile(_world: &mut VauchiWorld) {}
 
 #[given("I have configured duress mode and decoy profile")]
-fn configured_duress_with_decoy(_world: &mut VauchiWorld) {}
+fn configured_duress_with_decoy(world: &mut VauchiWorld) {
+    super::duress::configure(world);
+}
 
 #[given("I have configured duress mode with decoy contacts")]
-fn configured_duress_with_decoy_contacts(_world: &mut VauchiWorld) {}
+fn configured_duress_with_decoy_contacts(world: &mut VauchiWorld) {
+    super::duress::configure(world);
+}
 
 #[given("I was in duress mode")]
-fn was_in_duress_mode(_world: &mut VauchiWorld) {}
+fn was_in_duress_mode(world: &mut VauchiWorld) {
+    super::duress::enter(world);
+}
 
 #[given("duress mode is disabled")]
 fn duress_mode_disabled(_world: &mut VauchiWorld) {}

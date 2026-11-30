@@ -29,7 +29,7 @@ use vauchi_core_testkit::scenarios::ble_payload::BlePayloadScenario;
 fn test_ble_payload_generate() {
     let identity = Identity::create("Alice", 0);
     let scenario = BlePayloadScenario::generate(&identity);
-    scenario.assert_identity_key();
+    scenario.assert_identity_key(&identity);
     scenario.assert_exchange_key();
     scenario.assert_not_expired();
     scenario.assert_signature();
@@ -235,5 +235,5 @@ fn test_ble_payload_size() {
 fn test_ble_forward_secrecy() {
     let identity = Identity::create("Alice", 0);
     let scenario = BlePayloadScenario::generate(&identity);
-    scenario.assert_ephemeral_differs();
+    scenario.assert_ephemeral_differs(&identity);
 }

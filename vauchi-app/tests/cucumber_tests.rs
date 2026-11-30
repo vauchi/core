@@ -15,7 +15,6 @@
 //! Usage (needs `testing` for the two-party exchange seams; `test-kdf` for
 //! fast per-scenario identity creation):
 //!   cargo test -p vauchi-app --test cucumber_tests --features testing,test-kdf
-//!   cargo test -p vauchi-app --test cucumber_tests --features testing,test-kdf -- --tags @contact-card
 
 use cucumber::{World, writer::Stats as _};
 use vauchi_core::{ContactCard, Vauchi};
@@ -30,6 +29,7 @@ mod steps;
 pub struct VauchiWorld {
     pub vauchi: Vauchi,
     pub current_card: Option<ContactCard>,
+    pub ble_payload: Option<vauchi_core_testkit::scenarios::ble_payload::BlePayloadScenario>,
     pub pending_field_type: Option<String>,
     pub pending_label: Option<String>,
     pub pending_value: Option<String>,
@@ -81,6 +81,7 @@ impl VauchiWorld {
         VauchiWorld {
             vauchi,
             current_card: None,
+            ble_payload: None,
             pending_field_type: None,
             pending_label: None,
             pending_value: None,
@@ -162,8 +163,6 @@ fn main() {
     // reported. Still deferred: `@wip`-tagging the aspirational features so the
     // exclusion is explicit rather than implicit. See
     // `problems/2026-07-04-cucumber-backgrounds-fail-silently`.
-    //
-    //   cargo test -p vauchi-app --test cucumber_tests -- --tags @contact-card
     let features_dir = format!(
         "{}/../../features",
         std::env::var("CARGO_MANIFEST_DIR")
@@ -235,7 +234,8 @@ fn main() {
     // Four remaining no-op scenarios leave the run (#1237): Argon2 costs
     // are checked by a production-parameter vector test; unmeasured list,
     // search and query performance promises move to the private backlog.
-    const MIN_WIRED_SCENARIOS: usize = 116;
+    // 121 since 2026-11-30: five BLE payload scenarios share test-kit phases (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 121;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

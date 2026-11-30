@@ -121,13 +121,19 @@ fn social_network_config_loaded(_world: &mut VauchiWorld) {}
 // ── Duress mode ───────────────────────────────────────────────────────────────
 
 #[given("I am in duress mode")]
-fn in_duress_mode(_world: &mut VauchiWorld) {}
+fn in_duress_mode(world: &mut VauchiWorld) {
+    super::duress::enter(world);
+}
 
 #[given("duress mode is enabled")]
-fn duress_mode_enabled(_world: &mut VauchiWorld) {}
+fn duress_mode_enabled(world: &mut VauchiWorld) {
+    super::duress::configure(world);
+}
 
 #[given("I have configured duress mode")]
-fn configured_duress_mode(_world: &mut VauchiWorld) {}
+fn configured_duress_mode(world: &mut VauchiWorld) {
+    super::duress::configure(world);
+}
 
 #[given("I have configured duress alerts")]
 fn configured_duress_alerts(_world: &mut VauchiWorld) {}
@@ -175,7 +181,16 @@ fn mesh_exchange_mode_enabled(_world: &mut VauchiWorld) {}
 fn exchange_bob_mesh(_world: &mut VauchiWorld) {}
 
 #[when(expr = "Alice generates a BLE exchange payload")]
-fn alice_generates_ble_payload(_world: &mut VauchiWorld) {}
+fn alice_generates_ble_payload(world: &mut VauchiWorld) {
+    world.ble_payload = Some(
+        vauchi_core_testkit::scenarios::ble_payload::BlePayloadScenario::generate(
+            world
+                .party("Alice")
+                .identity()
+                .expect("Alice has an identity"),
+        ),
+    );
+}
 
 #[when(expr = "Alice creates a BLE advertisement")]
 fn alice_creates_ble_advertisement(_world: &mut VauchiWorld) {}

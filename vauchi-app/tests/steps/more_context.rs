@@ -30,7 +30,9 @@ fn am_on_desktop(_world: &mut VauchiWorld) {}
 // ── Duress / panic ────────────────────────────────────────────────────────────
 
 #[when("I unlock with the duress credential")]
-fn unlock_with_duress_credential(_world: &mut VauchiWorld) {}
+fn unlock_with_duress_credential(world: &mut VauchiWorld) {
+    vauchi_core_testkit::scenarios::duress::unlock(&mut world.vauchi);
+}
 
 #[when("I trigger a panic shred")]
 fn trigger_panic_shred(_world: &mut VauchiWorld) {}

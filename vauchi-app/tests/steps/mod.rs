@@ -5,10 +5,12 @@
 pub mod app_flow;
 pub mod backup;
 pub mod batch4;
+pub mod ble_payload;
 pub mod card_management;
 pub mod common_context;
 pub mod contacts;
 pub mod demo_contact;
+pub mod duress;
 pub mod exchange;
 pub mod i18n;
 pub mod identity_management;

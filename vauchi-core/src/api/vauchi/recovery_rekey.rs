@@ -5,10 +5,11 @@
 //! Offering each restored contact a rekey (vauchi/private#796, step 4b).
 //!
 //! The new identity has a restored contact's old shared key and key, but
-//! no ratchet with it. It reaches the contact where the contact already
-//! looks for it: the mailbox token of the old relationship, addressed to
-//! the contact's key. A thief holding the old device can compute that
-//! mailbox too and drain it, which delays a rekey and cannot forge one.
+//! no ratchet and no notice direction with it. The offers are prepared
+//! here and wait: nothing sends them until the restored-device bootstrap
+//! gives them a cohort carrier (owner decision D4, 2026-11-30,
+//! vauchi/private#1375). A direct mailbox send outside the cohort slots is
+//! not that carrier (ADR-081 decision 8).
 
 use crate::api::error::{VauchiError, VauchiResult};
 use crate::exchange::X25519KeyPair;
@@ -221,36 +222,5 @@ impl ProfileEngine {
             .storage
             .recovery()
             .record_rekey_offer_sent(contact_id, self.clock.unix_seconds())?)
-    }
-
-    /// Sends the rekey offers due now to the relay, recording each one that
-    /// went out. Best-effort: a failed send is offered again next time.
-    /// Returns how many went out.
-    ///
-    /// # Errors
-    /// Storage errors while preparing the offers.
-    #[cfg(feature = "network-http")]
-    pub fn send_rekey_offers(&self) -> VauchiResult<usize> {
-        use base64::Engine;
-        if self.identity.is_none() {
-            return Ok(0);
-        }
-        let deliveries = self.rekey_offer_deliveries()?;
-        if deliveries.is_empty() {
-            return Ok(0);
-        }
-        let transport = self.create_guardian_transport();
-        let mut sent = 0;
-        for delivery in &deliveries {
-            let blob_b64 = base64::engine::general_purpose::STANDARD.encode(&delivery.blob);
-            if transport
-                .send_update(&delivery.token_hex, &blob_b64, None)
-                .is_ok()
-            {
-                self.record_rekey_offer_sent(&delivery.contact_id)?;
-                sent += 1;
-            }
-        }
-        Ok(sent)
     }
 }

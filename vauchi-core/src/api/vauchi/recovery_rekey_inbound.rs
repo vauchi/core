@@ -192,32 +192,6 @@ impl ProfileEngine {
             .recovery()
             .record_rekey_answer_sent(contact_id, self.clock.unix_seconds())?)
     }
-
-    /// Sends the rekey answers due now, recording each one that went out.
-    /// Returns how many went out.
-    ///
-    /// # Errors
-    /// Storage errors while preparing them.
-    pub fn send_rekey_answers(&self) -> VauchiResult<usize> {
-        use base64::Engine;
-        let deliveries = self.rekey_answer_deliveries()?;
-        if deliveries.is_empty() {
-            return Ok(0);
-        }
-        let transport = self.create_guardian_transport();
-        let mut sent = 0;
-        for delivery in &deliveries {
-            let blob_b64 = base64::engine::general_purpose::STANDARD.encode(&delivery.blob);
-            if transport
-                .send_update(&delivery.token_hex, &blob_b64, None)
-                .is_ok()
-            {
-                self.record_rekey_answer_sent(&delivery.contact_id)?;
-                sent += 1;
-            }
-        }
-        Ok(sent)
-    }
 }
 
 /// The authorization for `offer`. None is granted until the policy

@@ -17,6 +17,7 @@ use vauchi_core::{
     open_share_for_guardian, seal_share_for_guardian,
 };
 
+use vauchi_core_testkit::scenarios::full_backup::WeakPassword;
 use vauchi_core_testkit::scenarios::offline_backup::OfflineBackup;
 
 use crate::common::mock_relay::MockRelay;
@@ -194,21 +195,11 @@ fn full_backup_api_wrong_password() {
 #[test]
 fn full_backup_export_refuses_the_weak_password_the_identity_export_refuses() {
     let v = setup_vauchi_with_data();
-    let weak_password = "password1";
 
-    let identity_only = v.export_backup(weak_password).unwrap_err();
-    let full = v.export_full_backup(weak_password).unwrap_err();
+    let exports = WeakPassword::try_exports(&v, "password1", BACKUP_PASSWORD);
 
-    assert_eq!(full.to_string(), identity_only.to_string());
-    assert!(
-        full.to_string().contains("WeakPassword"),
-        "the refusal must name the weak password, got: {full}"
-    );
-    let strong = v.export_full_backup(BACKUP_PASSWORD).unwrap();
-    assert!(
-        strong.starts_with("07"),
-        "a strong password still exports a v7 file"
-    );
+    exports.assert_refused_as_the_identity_backup_refuses_it();
+    exports.assert_a_strong_password_still_exports();
 }
 
 /// Full backup on uninitialized identity must fail.

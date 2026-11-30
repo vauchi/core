@@ -29,6 +29,8 @@ ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 sha2 = "0.10"
 proptest = "1.4"
 tempfile = "3.0"
+argon2 = "0.5.3"
+chacha20poly1305 = "0.10.1"
 
 [lints]
 workspace = true

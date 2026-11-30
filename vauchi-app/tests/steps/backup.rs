@@ -5,7 +5,9 @@
 use cucumber::{given, then, when};
 use vauchi_core::api::VauchiError;
 
+use super::backup_versioning::backup_file;
 use crate::VauchiWorld;
+use vauchi_core_testkit::scenarios::identity_backup::IdentityBackupFile;
 
 const BACKUP_TEST_PW: &str = "backup-test-pw";
 
@@ -27,24 +29,33 @@ fn create_v2_backup(world: &mut VauchiWorld) {
 
 // ── Salt assertions ────────────────────────────────────────────────────────
 
-/// Verifies a non-empty backup blob was produced (the salt is inside it).
+fn another_export(world: &VauchiWorld) -> IdentityBackupFile {
+    IdentityBackupFile::from_hex(
+        world
+            .vauchi
+            .export_backup(BACKUP_TEST_PW)
+            .unwrap()
+            .as_bytes(),
+    )
+}
+
 #[then("a random salt should be generated")]
 fn salt_generated(world: &mut VauchiWorld) {
-    assert!(
-        world
-            .backup_data
-            .as_ref()
-            .map(|d| !d.is_empty())
-            .unwrap_or(false),
-        "backup data should not be empty — salt was not generated"
-    );
+    backup_file(world).assert_salt_is_fresh_against(&another_export(world));
 }
 
 #[then("the salt should follow the version tag byte and precede the ciphertext")]
-fn salt_position(_world: &mut VauchiWorld) {}
+fn salt_position(world: &mut VauchiWorld) {
+    backup_file(world).assert_salt_follows_version_and_precedes_ciphertext(
+        &another_export(world),
+        BACKUP_TEST_PW,
+    );
+}
 
 #[then("the salt should be used for Argon2id key derivation")]
-fn salt_for_argon2(_world: &mut VauchiWorld) {}
+fn salt_for_argon2(world: &mut VauchiWorld) {
+    backup_file(world).assert_salt_feeds_the_key_derivation(&another_export(world), BACKUP_TEST_PW);
+}
 
 // ── Restore ────────────────────────────────────────────────────────────────
 
@@ -82,7 +93,6 @@ fn restore_backup_wrong_password(world: &mut VauchiWorld) {
         .map_err(|e| e.to_string());
 }
 
-/// Asserts the restore succeeded and the identity is accessible.
 #[then("my identity should be fully restored")]
 fn identity_should_be_restored(world: &mut VauchiWorld) {
     assert!(
@@ -90,23 +100,20 @@ fn identity_should_be_restored(world: &mut VauchiWorld) {
         "backup restore failed: {:?}",
         world.last_result
     );
+    backup_file(world).assert_restores_to(BACKUP_TEST_PW, world.vauchi.identity().unwrap());
 }
 
-/// No-op: the master seed is necessarily recovered when import_backup succeeds —
-/// all keypairs are re-derived from it and the identity is functional.
 #[then("my master seed should be recovered")]
-fn master_seed_recovered(_world: &mut VauchiWorld) {}
+fn master_seed_recovered(world: &mut VauchiWorld) {
+    backup_file(world)
+        .assert_master_seed_recovered(BACKUP_TEST_PW, world.vauchi.identity().unwrap());
+}
 
-/// Verifies the restored display name matches the original ("TestUser").
 #[then("my display name should match the original")]
 fn display_name_matches_original(world: &mut VauchiWorld) {
-    if let Some(card) = world.vauchi.own_card().unwrap() {
-        assert_eq!(
-            card.display_name(),
-            "TestUser",
-            "restored display name should match original"
-        );
-    }
+    backup_file(world)
+        .assert_display_name_recovered(BACKUP_TEST_PW, world.vauchi.identity().unwrap());
+    assert_eq!(world.vauchi.identity().unwrap().display_name(), "TestUser");
 }
 
 /// Asserts that decryption failed (wrong password scenario).
@@ -119,10 +126,25 @@ fn decryption_should_fail(world: &mut VauchiWorld) {
 }
 
 #[then("I should see an authentication error")]
-fn should_see_auth_error(_world: &mut VauchiWorld) {}
+fn should_see_auth_error(world: &mut VauchiWorld) {
+    let message = world.last_result.clone().expect_err("the restore failed");
+    assert!(message.contains("RestoreFailed"), "{message}");
+    backup_file(world).assert_authentication_fails_for("wrong-password-xyz");
+}
 
 #[then("no partial data should be exposed")]
-fn no_partial_data_exposed(_world: &mut VauchiWorld) {}
+fn no_partial_data_exposed(world: &mut VauchiWorld) {
+    let mut fresh = vauchi_core::Vauchi::in_memory().unwrap();
+    let hex_backup = String::from_utf8(world.backup_data.clone().expect("a backup")).unwrap();
+    assert!(
+        fresh
+            .import_backup(&hex_backup, "wrong-password-xyz")
+            .is_err()
+    );
+    assert!(fresh.identity().is_none());
+    assert!(fresh.own_card().unwrap().is_none());
+    assert!(fresh.list_contacts().unwrap().is_empty());
+}
 
 // ── Have a backup file / Restoring from backup ────────────────────────────
 
@@ -144,21 +166,17 @@ fn restoring_from_backup(world: &mut VauchiWorld) {
 
 // ── Version-byte detection ────────────────────────────────────────────────
 
-/// No-op: the version byte is embedded by export_backup; the spec guarantees 0x02 for v2.
 #[when("the first byte is 0x02")]
-fn first_byte_is_v2(_world: &mut VauchiWorld) {}
+fn first_byte_is_v2(world: &mut VauchiWorld) {
+    backup_file(world).assert_version(0x02);
+}
 
-/// Confirms a non-empty backup blob was produced (version byte is inside it).
 #[then("the backup should be treated as v2 format")]
 fn backup_treated_as_v2(world: &mut VauchiWorld) {
-    assert!(
-        world
-            .backup_data
-            .as_ref()
-            .map(|d| !d.is_empty())
-            .unwrap_or(false),
-        "expected a non-empty v2 backup blob"
-    );
+    let password = world.pending_password.as_deref().unwrap_or(BACKUP_TEST_PW);
+    let file = backup_file(world);
+    file.assert_restores_for(password);
+    file.with_first_byte(0x01).assert_restore_refused(password);
 }
 
 /// Keeps valid hex encoding while replacing the format byte with an unknown version.

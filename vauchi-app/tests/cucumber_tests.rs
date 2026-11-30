@@ -73,6 +73,14 @@ pub struct VauchiWorld {
     pub guardians_who_returned: Vec<String>,
     /// A full backup round trip made with Offline mode on.
     pub offline_backup: Option<Box<vauchi_core_testkit::scenarios::offline_backup::OfflineBackup>>,
+    /// A fresh install a backup restore was tried on.
+    pub restore_target: Option<Box<vauchi_core::Vauchi>>,
+    pub legacy_backup: Option<Box<vauchi_core_testkit::scenarios::full_backup::LegacyFullBackup>>,
+    pub weak_password: Option<vauchi_core_testkit::scenarios::full_backup::WeakPassword>,
+    pub atomic_import: Option<Box<vauchi_core_testkit::scenarios::full_backup::AtomicImport>>,
+    pub restored_install:
+        Option<Box<vauchi_core_testkit::scenarios::restored_install::RestoredInstall>>,
+    pub backup_engine: Option<Box<vauchi_app::ui::BackupRecoveryEngine>>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -118,6 +126,12 @@ impl VauchiWorld {
             guardian_backup: None,
             guardians_who_returned: Vec::new(),
             offline_backup: None,
+            restore_target: None,
+            legacy_backup: None,
+            weak_password: None,
+            atomic_import: None,
+            restored_install: None,
+            backup_engine: None,
         }
     }
 
@@ -260,7 +274,11 @@ fn main() {
     // directory and keychain (#1448).
     // 145 since 2026-11-30: the five Guardian Key Shard Backup Recovery scenarios
     // run on real guardians and a real Offline-mode round trip (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 145;
+    // 153 since 2026-11-30: twelve of the fourteen Backup Format Versioning scenarios
+    // assert on real backup bytes, restores and installs; the Argon2id parameter
+    // scenario cannot run under test-kdf, and the password-backup scenario names
+    // format 0x06 where Core writes 0x07 (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 153;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

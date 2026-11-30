@@ -5,6 +5,7 @@
 pub mod app_flow;
 pub mod backup;
 pub mod backup_recovery;
+pub mod backup_versioning;
 pub mod batch4;
 pub mod ble_payload;
 pub mod card_management;

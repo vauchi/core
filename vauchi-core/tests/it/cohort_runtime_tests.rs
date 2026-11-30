@@ -276,3 +276,6 @@ mod install;
 
 #[path = "cohort_runtime/fetch_failures.rs"]
 mod fetch_failures;
+
+#[path = "cohort_runtime/commit_failures.rs"]
+mod commit_failures;

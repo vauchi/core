@@ -22,6 +22,27 @@ fn with(field: &str, value: serde_json::Value) -> serde_json::Value {
     e
 }
 
+/// Whether the rule of a network whose file entry sets `strip_at` to
+/// `flag` drops a leading `@`.
+fn rule_strips_at(flag: bool) -> bool {
+    parse(vec![with(
+        "username",
+        serde_json::json!({"max_len": 15, "charset": "any", "strip_at": flag}),
+    )])
+    .expect("valid file parses")
+    .get("example")
+    .expect("example present")
+    .username_rule()
+    .expect("rule present")
+    .strip_at()
+}
+
+// @internal
+#[test]
+fn a_username_rule_strips_the_at_only_when_its_entry_says_so() {
+    assert_eq!((rule_strips_at(true), rule_strips_at(false)), (true, false));
+}
+
 // @internal
 #[test]
 fn an_entry_with_aliases_and_username_rules_parses() {

@@ -59,7 +59,8 @@ fn the_real_profile_is_unchanged_until_one_property_moves() {
 // @internal
 #[test]
 fn the_real_vocabulary_is_unchanged_until_a_group_a_tag_or_a_place_appears() {
-    let moved: [(&str, fn(&Vauchi)); 3] = [
+    type Change = fn(&Vauchi);
+    let moved: [(&str, Change); 3] = [
         ("the real groups changed", |v| {
             v.create_group("Work").unwrap();
         }),

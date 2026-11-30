@@ -50,6 +50,12 @@ pub struct Install {
     keychain: Option<Arc<MemoryKeyStorage>>,
 }
 
+impl Default for Install {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Install {
     pub fn new() -> Self {
         Install {

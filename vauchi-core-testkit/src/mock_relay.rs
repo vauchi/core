@@ -639,7 +639,11 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
         answer.clone()
     } else if let Some(answer) = gateway.answers.get(&action) {
         answer.clone()
-    } else if let Some(mailboxes) = &mut gateway.mailboxes {
+    } else if let Some(mailboxes) = &mut gateway.mailboxes
+        && action != "cohort_batch"
+    {
+        // A cohort batch is not a mailbox action: an unserved minute gets
+        // the empty batch below even where mailboxes are enabled.
         mailboxes.reply(&action, request)
     } else {
         match action.as_str() {

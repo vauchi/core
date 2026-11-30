@@ -32,11 +32,30 @@ impl Relays {
         let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
         outer.enable_ohttp_gateway(&SignedGateway::new(0x71), window_of(NOW));
         outer.enable_gateway_mailboxes(clock.clone(), 4);
+        crate::cohort_relay::accept_cohort_writes(&outer);
         Relays {
             outer,
             application: MockRelay::start(),
             clock,
         }
+    }
+
+    /// How many requests the gateway has decapsulated, to mark where a
+    /// sender's tick starts.
+    pub fn mark(&self) -> usize {
+        self.outer.ohttp_inner_requests().len()
+    }
+
+    /// Serves the writes since `mark` as this minute's batches, then moves
+    /// the clock to the next minute, when a reader can download them.
+    pub fn deliver_since(&self, mark: usize) {
+        use vauchi_core::clock::Clock as _;
+        crate::cohort_relay::serve_publication_since(
+            &self.outer,
+            self.clock.unix_seconds() / 60,
+            mark,
+        );
+        self.clock.advance(Duration::from_secs(60));
     }
 }
 

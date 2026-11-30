@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::common::linked_peer::link_contacts;
+use crate::common::cohort_relay::{Met, cohort_meet};
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
 use duress_worker::{APP_PIN, DURESS_PIN};
@@ -19,7 +19,7 @@ use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core_testkit::scenarios::duress_mode::worker as duress_worker;
 
 /// Bob shares an email with Alice and sends it.
-fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {
+fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str, relays: &Relays) {
     let mut card = bob.own_card().unwrap().unwrap().clone();
     let field = ContactField::new(FieldType::Email, "Email", "bob@example.invalid", 0);
     let field_id = field.id().to_string();
@@ -27,7 +27,9 @@ fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {
     bob.update_own_card(&card).unwrap();
     bob.set_contact_visibility_override(alice_at_bob, &field_id, true)
         .unwrap();
+    let mark = relays.mark();
     sync(bob);
+    relays.deliver_since(mark);
 }
 
 fn card_values(alice: &Vauchi, bob_at_alice: &str) -> Vec<String> {
@@ -42,7 +44,7 @@ fn card_values(alice: &Vauchi, bob_at_alice: &str) -> Vec<String> {
         .collect()
 }
 
-/// Alice, with an app password and a duress PIN, linked to Bob; both on
+/// Alice, with an app password and a duress PIN, who met Bob in a cohort exchange; both on
 /// file-backed installs, Alice unlocked with `credential`.
 struct World {
     relays: Relays,
@@ -50,7 +52,7 @@ struct World {
     alice: Vauchi,
     _bob_install: Install,
     bob: Vauchi,
-    linked: crate::common::linked_peer::LinkedPeer,
+    met: Met,
 }
 
 fn world(credential: &str, expected_mode: AuthMode) -> World {
@@ -64,7 +66,7 @@ fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -
     let bob_install = Install::new();
     let mut bob = bob_install.open(&relays);
     bob.create_identity("Bob").unwrap();
-    let linked = link_contacts(&alice, &bob, "Bob");
+    let met = cohort_meet(&alice, &bob, NOW);
     alice.setup_app_password(APP_PIN).unwrap();
     alice
         .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
@@ -76,7 +78,7 @@ fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -
         alice,
         _bob_install: bob_install,
         bob,
-        linked,
+        met,
     }
 }
 
@@ -128,7 +130,7 @@ fn a_real_update_received_under_duress(mut world: World) -> UpdateUnderDuress {
         sink.lock().unwrap().push(format!("{event:?}"))
     }));
 
-    bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
+    bob_shares_an_email(&mut world.bob, &world.met.a_at_b, &world.relays);
     sync(&mut world.alice);
     drop(world.alice);
 
@@ -138,8 +140,35 @@ fn a_real_update_received_under_duress(mut world: World) -> UpdateUnderDuress {
     UpdateUnderDuress {
         foreground_events,
         real_unlock,
-        real_card_values: card_values(&real, &world.linked.peer_contact_id),
+        real_card_values: card_values(&real, &world.met.b_at_a),
     }
+}
+
+/// The slot writes, by class, of Alice's next sync after she adds a public
+/// field, unlocked with `credential`.
+fn written_by_an_edit_and_sync(credential: &str, expected_mode: AuthMode) -> (usize, usize) {
+    let mut world = world(credential, expected_mode);
+    bob_shares_an_email(&mut world.bob, &world.met.a_at_b, &world.relays);
+    sync(&mut world.alice);
+    // A cohort device writes one tick a minute; the edit goes in the next.
+    world
+        .relays
+        .clock
+        .advance(std::time::Duration::from_secs(60));
+    let field = ContactField::new(FieldType::Email, "Work", "alice@work.invalid", 0);
+    let field_id = field.id().to_string();
+    world.alice.add_own_field(field).unwrap();
+    world.alice.set_own_field_public(&field_id).unwrap();
+
+    let mark = world.relays.mark();
+    sync(&mut world.alice);
+    let writes: Vec<serde_json::Value> = world.relays.outer.ohttp_inner_requests()[mark..]
+        .iter()
+        .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
+        .filter(|request| request["action"] == "cohort_write")
+        .collect();
+    let of = |class: &str| writes.iter().filter(|w| w["class"] == class).count();
+    (of("notice"), of("content"))
 }
 
 // @scenario: duress_mode :: Duress mode looks identical to normal mode
@@ -151,12 +180,26 @@ fn the_cover_a_duress_edit_owes_leaves_with_the_workers_sync() {
     duress_worker::assert_the_sync_runs_as_in_normal_mode(&sent);
 }
 
+// Fixed cohort slots are the duress cover (ADR-032 amendment 2026-11-30):
+// a duress edit's sync writes exactly what a real edit's sync writes.
+// @scenario: duress_mode :: Duress mode looks identical to normal mode
+// @scenario: duress_mode :: Duress mode sync is real but carries nothing real
+#[test]
+fn the_cover_a_duress_edit_owes_is_the_fixed_cohort_slots() {
+    use vauchi_core::notice::session::FAST;
+    let real = written_by_an_edit_and_sync(APP_PIN, AuthMode::Normal);
+    let duress = written_by_an_edit_and_sync(DURESS_PIN, AuthMode::Duress);
+
+    assert_eq!(real, (FAST.notices, FAST.contents));
+    assert_eq!(duress, real);
+}
+
 // @scenario: duress_mode :: Duress mode with notification
 #[test]
 fn what_the_worker_received_is_in_the_real_activity_log_and_never_notifies() {
     let mut world = world(DURESS_PIN, AuthMode::Duress);
 
-    bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
+    bob_shares_an_email(&mut world.bob, &world.met.a_at_b, &world.relays);
     sync(&mut world.alice);
     drop(world.alice);
 
@@ -167,10 +210,11 @@ fn what_the_worker_received_is_in_the_real_activity_log_and_never_notifies() {
         .activity_log_query_recent(NOW, RETENTION_SECS)
         .unwrap()
         .into_iter()
-        .filter(|row| row.contact_id.as_deref() == Some(world.linked.peer_contact_id.as_str()))
+        .filter(|row| row.contact_id.as_deref() == Some(world.met.b_at_a.as_str()))
         .map(|row| row.category)
         .collect();
-    from_bob.sort();
-    assert_eq!(from_bob, ["card_update_delivered", "card_update_received"]);
+    // Cohort ticks write fixed slots, not one message per contact, so no
+    // per-message delivery is recorded (ADR-057, private#1375).
+    assert_eq!(from_bob, ["card_update_received"]);
     assert_eq!(log.claim_notifications().unwrap().len(), 0);
 }

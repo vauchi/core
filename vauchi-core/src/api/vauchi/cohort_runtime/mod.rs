@@ -56,57 +56,61 @@ impl ProfileEngine {
             &self.config.relay.server_url,
             self.config.relay.connect_timeout_ms,
         );
-        let window = if saved.tick.is_some_and(|tick| tick >= now / 60) {
-            fetch::BatchWindow::empty(saved.cursors.clone())
-        } else {
-            fetch::BatchWindow::download(&transport, &saved.cursors, own.created_at, now)?
-        };
-        let prepared = self
-            .storage
-            .notices()
-            .prepare_runtime(identity.device_id(), |current| {
-                if !current.same_observation(&observed) {
-                    return Err(crate::storage::StorageError::NoticeMoved.into());
+        let result = (|| {
+            let window = if saved.tick.is_some_and(|tick| tick >= now / 60) {
+                fetch::BatchWindow::empty(saved.cursors.clone())
+            } else {
+                fetch::BatchWindow::download(&transport, &saved.cursors, own.created_at, now)?
+            };
+            let prepared =
+                self.storage
+                    .notices()
+                    .prepare_runtime(identity.device_id(), |current| {
+                        if !current.same_observation(&observed) {
+                            return Err(crate::storage::StorageError::NoticeMoved.into());
+                        }
+                        prepare::draft(self, current, now, &window)
+                    })?;
+            let value = match prepared {
+                Preparation::Deferred(retry_after_secs) => {
+                    return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
                 }
-                prepare::draft(self, current, now, &window)
-            })?;
-        let value = match prepared {
-            Preparation::Deferred(retry_after_secs) => {
-                return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
+                Preparation::Ready(value) => *value,
+            };
+            let mut value = value;
+            let received = value.read.received;
+            let fetched = value.read.fetched;
+            for event in value.read.events.drain(..) {
+                self.finish_contact_upsert(event);
             }
-            Preparation::Ready(value) => *value,
-        };
-        let mut value = value;
-        let received = value.read.received;
-        let fetched = value.read.fetched;
-        for event in value.read.events.drain(..) {
-            self.finish_contact_upsert(event);
-        }
-        let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
-            && !self.is_mask()
-            && self.storage.has_receive_key();
-        let mut prepared = Prepared::capture(&self.storage, writer, value, allow_locked, now)?;
-        let sent = (|| -> VauchiResult<()> {
-            let registration = transport.cohort_register(&CohortRegisterRequest {
-                cohort: prepared.cohort,
-                device: STANDARD.encode(prepared.device),
-            })?;
-            registration_accepted(&registration)?;
-            prepared.send(&transport)
+            let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
+                && !self.is_mask()
+                && self.storage.has_receive_key();
+            let mut prepared = Prepared::capture(&self.storage, writer, value, allow_locked, now)?;
+            let sent = (|| -> VauchiResult<()> {
+                let registration = transport.cohort_register(&CohortRegisterRequest {
+                    cohort: prepared.cohort,
+                    device: STANDARD.encode(prepared.device),
+                })?;
+                registration_accepted(&registration)?;
+                prepared.send(&transport)
+            })();
+            let count = prepared.finish(now)?;
+            sent?;
+            Ok(VauchiSyncOutcome::Ok {
+                received,
+                fetched,
+                rejected: 0,
+                unresolved: 0,
+                reject_reasons: String::new(),
+                sent: count,
+                acknowledged: 0,
+                errors: Vec::new(),
+                version_policy: transport.last_version_policy(),
+                aha_moments: Vec::new(),
+            })
         })();
-        let count = prepared.finish(now)?;
-        sent?;
-        Ok(VauchiSyncOutcome::Ok {
-            received,
-            fetched,
-            rejected: 0,
-            unresolved: 0,
-            reject_reasons: String::new(),
-            sent: count,
-            acknowledged: 0,
-            errors: Vec::new(),
-            version_policy: transport.last_version_policy(),
-            aha_moments: Vec::new(),
-        })
+        self.keep_delay_window_advert(transport.delay_window_advert());
+        result
     }
 }

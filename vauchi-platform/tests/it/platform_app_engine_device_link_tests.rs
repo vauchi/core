@@ -199,22 +199,29 @@ fn unlink_device_returns_false_for_out_of_range_index() {
 
 // @internal
 #[test]
-fn unlink_device_returns_false_when_no_registry_yet() {
-    // A fresh identity has no on-disk DeviceRegistry — `get_devices()`
-    // synthesises a single-element list from the identity's own
-    // `device_info`, but `unlink_device` reads the persisted registry
-    // and returns `false` rather than erroring. The "Cannot unlink the
-    // current device" error path only fires once a registry has been
-    // saved (after the first `confirm_link` succeeds end-to-end).
-    use vauchi_platform::{DomainCommand, DomainCommandResult};
+fn unlinking_a_fresh_identitys_only_device_never_removes_it() {
+    // Without notice-core a fresh identity has no saved registry and
+    // unlinking reports false; with it, creation saves the registry for
+    // cohort enrollment and unlinking the current device is refused
+    // (private#1375). Platform's own CI job builds without notice-core,
+    // the workspace run with it, so the test accepts exactly those two.
+    use vauchi_platform::{DomainCommand, DomainCommandResult, MobileError};
     let (engine, _dir) = create_engine_with_identity();
-    let result = engine
-        .dispatch_domain_command(DomainCommand::UnlinkDevice { device_index: 0 })
-        .expect("dispatch UnlinkDevice(0)");
-    let DomainCommandResult::Bool { value } = result else {
-        panic!("UnlinkDevice: unexpected result variant {result:?}");
+    let result = engine.dispatch_domain_command(DomainCommand::UnlinkDevice { device_index: 0 });
+    match &result {
+        Ok(DomainCommandResult::Bool { value }) => assert!(!value, "nothing was unlinked"),
+        Err(MobileError::InvalidInput { detail, .. }) => {
+            assert_eq!(detail, "Cannot unlink the current device")
+        }
+        other => panic!("UnlinkDevice(0): unexpected outcome {other:?}"),
+    }
+    let devices = engine
+        .dispatch_domain_command(DomainCommand::GetDevices)
+        .expect("dispatch GetDevices");
+    let DomainCommandResult::Devices { devices } = devices else {
+        panic!("GetDevices: unexpected result variant {devices:?}");
     };
-    assert!(!value, "no registry yet → false (matches legacy behaviour)");
+    assert_eq!(devices.len(), 1, "the only device is still listed");
 }
 
 // ── generate_device_link_qr / parse_device_link_qr ──────────────────

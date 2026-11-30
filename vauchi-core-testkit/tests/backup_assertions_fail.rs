@@ -75,7 +75,7 @@ fn the_shard_count_assertion_refuses_another_count() {
 }
 
 fn with_data() -> Vauchi {
-    let mut source = alice();
+    let source = alice();
     source
         .add_own_field(ContactField::new(
             FieldType::Email,

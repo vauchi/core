@@ -13,14 +13,12 @@ use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::{
-    BackupKeyShard, ContactField, FieldType, ImportSource, Vauchi, VauchiConfig, VauchiSyncOutcome,
+    BackupKeyShard, ContactField, FieldType, ImportSource, Vauchi, VauchiConfig,
     open_share_for_guardian, seal_share_for_guardian,
 };
 
 use vauchi_core_testkit::scenarios::full_backup::WeakPassword;
 use vauchi_core_testkit::scenarios::offline_backup::OfflineBackup;
-
-use crate::common::mock_relay::MockRelay;
 
 const BACKUP_PASSWORD: &str = "correct-horse-battery-staple";
 

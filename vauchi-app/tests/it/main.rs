@@ -74,6 +74,7 @@ mod i18n_integration_tests;
 mod in_screen_scanner_tests;
 mod info_key_proptest;
 mod kept_pick_tests;
+mod later_build_lock_tests;
 mod link_initiator_poll_tests;
 mod link_responder_poll_tests;
 mod link_two_party_escrow_convergence_tests;

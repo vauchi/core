@@ -5,7 +5,10 @@
 //! Shared bodies for the Duress Mode scenarios (vauchi/private#1448): each
 //! one is called by its Gherkin step and by the annotated proof test.
 
+pub mod conceal;
+pub mod decoy_use;
 pub mod decoys;
+pub mod edits;
 pub mod session;
 pub mod setup;
 
@@ -20,8 +23,11 @@ pub struct DuressNotes {
     pub device_has_biometrics: Option<bool>,
     pub app_password: Option<String>,
     pub seen_text: Vec<String>,
+    pub real_footprint: Option<edits::Footprint>,
+    pub setup_read: Option<conceal::SetupAsRead>,
     pub pins_tried: Vec<PinTried>,
-    pub weak_app_password: Option<String>,
+    pub landing_screen: Option<String>,
+    pub duress_behind_biometrics: bool,
 }
 
 pub struct PinTried {

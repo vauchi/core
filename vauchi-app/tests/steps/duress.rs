@@ -6,7 +6,7 @@ use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, 
 use vauchi_core::exchange::capability::{BiometricType, DeviceCapabilities};
 use vauchi_core::{AuthMode, Event, Vauchi};
 use vauchi_core_testkit::scenarios::duress;
-use vauchi_core_testkit::scenarios::duress_mode::DuressNotes;
+use vauchi_core_testkit::scenarios::duress_mode::{DuressNotes, edits};
 
 use super::app_flow::{engine, tap_row};
 use super::common_context::ensure_engine;
@@ -34,14 +34,20 @@ pub fn vauchi_and_notes(world: &mut VauchiWorld) -> (&mut Vauchi, &mut DuressNot
 pub fn configure(world: &mut VauchiWorld) {
     duress::configure_credentials(vauchi(world));
     world.duress.app_password = Some(duress::APP_PIN.to_string());
+    world.duress.duress_behind_biometrics = true;
 }
 
 pub fn add_decoy(world: &mut VauchiWorld) {
     duress::add_decoy(vauchi(world));
 }
 
+/// The profile in duress mode, with the decoy contact its duress mode lists;
+/// what the real profile held beforehand is noted to compare against.
 pub fn enter(world: &mut VauchiWorld) {
     configure(world);
+    add_decoy(world);
+    let before = edits::Footprint::of(vauchi(world));
+    world.duress.real_footprint = Some(before);
     duress::unlock(vauchi(world));
 }
 
@@ -92,7 +98,7 @@ pub fn locked_app(world: &mut VauchiWorld) -> &mut AppEngine {
 /// behind biometric unlock, a PIN counts only after the biometric pass.
 pub fn unlock_at_lock_screen(world: &mut VauchiWorld, credential: &str) -> ActionResult {
     locked_app(world);
-    let duress_is_set_up = vauchi(world).is_duress_enabled().expect("duress state");
+    let duress_is_set_up = world.duress.duress_behind_biometrics;
     let has_biometrics = world.duress.device_has_biometrics.unwrap_or(true);
     if has_biometrics && duress_is_set_up {
         engine(world)

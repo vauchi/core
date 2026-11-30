@@ -420,9 +420,6 @@ fn view_field_details(_world: &mut VauchiWorld) {}
 #[when("I change the language to Spanish")]
 fn change_language_to_spanish(_world: &mut VauchiWorld) {}
 
-#[when("I navigate to Privacy settings in normal mode")]
-fn navigate_privacy_settings_normal(_world: &mut VauchiWorld) {}
-
 #[when("I view the contact")]
 fn view_contact(_world: &mut VauchiWorld) {}
 

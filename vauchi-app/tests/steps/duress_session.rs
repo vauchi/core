@@ -34,6 +34,15 @@ fn every_screen(engine: &AppEngine) -> Vec<AppScreen> {
     screens
 }
 
+pub fn every_screen_text(engine: &mut AppEngine, contact_id: &str) -> Vec<String> {
+    strings_of_every_screen(
+        engine,
+        vec![AppScreen::ContactDetail {
+            contact_id: contact_id.to_string(),
+        }],
+    )
+}
+
 fn strings_of_every_screen(engine: &mut AppEngine, extra: Vec<AppScreen>) -> Vec<String> {
     let mut screens = every_screen(engine);
     screens.extend(extra);

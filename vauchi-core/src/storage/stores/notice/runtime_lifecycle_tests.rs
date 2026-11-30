@@ -141,11 +141,8 @@ fn runtime_lifecycle_the_receive_key_cannot_decrypt_outgoing_publication_state()
             .unwrap();
         let mut info = b"vauchi-notice-runtime-receive-v1:".to_vec();
         info.extend_from_slice(&OWN_DEVICE);
-        let attack_key = SymmetricKey::from_bytes(*crate::crypto::HKDF::derive_key(
-            None,
-            receive.as_bytes(),
-            &info,
-        ));
+        let derived = crate::crypto::HKDF::derive_key(None, receive.as_bytes(), &info);
+        let attack_key = SymmetricKey::from_bytes(*derived);
         assert!(matches!(
             crate::crypto::decrypt(&attack_key, &encrypted),
             Err(crate::crypto::encryption::EncryptionError::DecryptionFailed)

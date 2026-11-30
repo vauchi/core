@@ -43,12 +43,12 @@ impl CohortInboxItem {
         Ok(encoded)
     }
 
-    fn decode(bytes: &[u8], now: u64) -> Option<Self> {
+    fn decode(bytes: &[u8]) -> Option<Self> {
         if bytes.len() > 32_768 {
             return None;
         }
         let item: Self = serde_json::from_slice(bytes).ok()?;
-        (item.format == 1 && item.body.len() <= 3_984 && item.received_at <= now).then_some(item)
+        (item.format == 1 && item.body.len() <= 3_984).then_some(item)
     }
 }
 
@@ -78,7 +78,7 @@ impl ProfileEngine {
                 let items = self.storage.receive_inbox().items()?;
                 let mut result = ReadResult::default();
                 for item in items.readable {
-                    if let Some(item_body) = CohortInboxItem::decode(&item.update, now)
+                    if let Some(item_body) = CohortInboxItem::decode(&item.update)
                         && let Some(card) =
                             receive::verify(&context, &item_body.pair, &item_body.body)
                     {

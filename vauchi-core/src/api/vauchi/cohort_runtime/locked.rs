@@ -104,6 +104,9 @@ fn commit(
                 continue;
             };
             let mut receiving = Receiver::load(receiving, now).map_err(|_| unavailable())?;
+            if receiving.seed_epoch() != id.incoming {
+                continue;
+            }
             let mut reading = Pending::load(reading, now).map_err(|_| unavailable())?;
             for update in receiving.read(&window.notices, now) {
                 reading.note(&update.update_key, &update.commitment, now);

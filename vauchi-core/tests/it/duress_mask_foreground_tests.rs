@@ -7,49 +7,12 @@
 //! profile's engine, and neither the real seed, contacts nor emergency
 //! config are reachable from it (vauchi/private#1117).
 
-use crate::common;
+use vauchi_core::Vauchi;
 
-use vauchi_core::contact_card::ContactCard;
-use vauchi_core::{AuthMode, Vauchi};
-
-use common::helpers::setup_alice_bob_exchange;
+use vauchi_core_testkit::scenarios::duress::duress_session;
 
 const BACKUP_PASSWORD: &str = "correct-horse-battery-staple-mask-9";
 const REAL_ALERT: &str = "REAL-DISTRESS-MARKER";
-
-struct DuressSession {
-    vauchi: Vauchi,
-    real_public_id: String,
-    real_contact_id: String,
-}
-
-/// Alice has exchanged with Bob, listed him for the emergency broadcast and
-/// set a decoy, then unlocks with her duress PIN.
-fn duress_session() -> DuressSession {
-    let (mut alice, _bob, _secret, bob_id, _alice_id) = setup_alice_bob_exchange();
-    let real_public_id = alice.public_id().expect("public id");
-    alice
-        .setup_app_password("normal-pin-1234")
-        .expect("app password");
-    alice
-        .setup_duress_pin_with_biometric_unlock("112233")
-        .expect("duress PIN");
-    alice
-        .add_decoy_contact("decoy-dana", "Decoy Dana", &ContactCard::new("Decoy Dana"))
-        .expect("decoy");
-    alice
-        .configure_emergency_broadcast(vec![bob_id.clone()], REAL_ALERT.into(), false)
-        .expect("emergency broadcast");
-    assert_eq!(
-        alice.authenticate("112233").expect("unlock"),
-        AuthMode::Duress
-    );
-    DuressSession {
-        vauchi: alice,
-        real_public_id,
-        real_contact_id: bob_id,
-    }
-}
 
 fn restore_full(backup: &str) -> Vauchi {
     let mut restored = Vauchi::in_memory().expect("fresh install");

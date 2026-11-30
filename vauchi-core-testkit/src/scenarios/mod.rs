@@ -6,6 +6,8 @@
 
 pub mod ble_payload;
 pub mod card_fields;
+pub mod contact_fingerprint;
+pub mod crypto_choices;
 pub mod device_link;
 pub mod duress;
 pub mod emergency_shred;
@@ -17,3 +19,7 @@ pub mod identity_restore;
 pub mod offline_backup;
 pub mod presentation;
 pub mod restored_install;
+pub mod screenshot_attack;
+pub mod secure_channel;
+pub mod security_log;
+pub mod stored_card;

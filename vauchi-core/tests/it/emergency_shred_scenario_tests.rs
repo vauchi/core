@@ -6,219 +6,78 @@
 //! a hard shred tells everyone while it still can and then destroys
 //! everything, and a panic shred sends nothing and still leaves nothing.
 
-use std::cell::RefCell;
-use std::sync::Arc;
-use std::time::{Duration, UNIX_EPOCH};
-
-use vauchi_core::api::{
-    DeletionError, DeletionManager, PreSignedPurgeRequest, PurgeSender, RevocationSender,
-    ShredError, ShredManager,
-};
-use vauchi_core::clock::FakeClock;
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::ContactCard;
-use vauchi_core::crypto::{ShreddingMasterKey, SymmetricKey};
-use vauchi_core::identity::Identity;
-use vauchi_core::storage::{DeletionState, MemoryKeyStorage, SecureStorage, Storage};
-
-const SMK: &str = "smk";
-const START: u64 = 1_700_000_000;
-const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
-
-struct Device {
-    dir: tempfile::TempDir,
-    clock: Arc<FakeClock>,
-    storage: Storage,
-    keys: MemoryKeyStorage,
-    me: Identity,
-}
-
-fn device() -> Device {
-    let dir = tempfile::tempdir().unwrap();
-    let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(START)));
-    let storage = Storage::open(dir.path().join("vauchi.db"), SymmetricKey::generate())
-        .unwrap()
-        .with_clock(clock.clone());
-    let keys = MemoryKeyStorage::new();
-    keys.save_key(
-        SMK,
-        ShreddingMasterKey::derive_from_seed(&[0x42; 32]).as_bytes(),
-    )
-    .unwrap();
-    std::fs::write(dir.path().join("identity.json"), b"identity backup").unwrap();
-    for name in ["Alice", "Bob"] {
-        let peer = Identity::create(name, 0);
-        storage
-            .contacts()
-            .save_contact(&Contact::from_exchange(
-                *peer.signing_public_key(),
-                ContactCard::new(name),
-                SymmetricKey::generate(),
-                0,
-            ))
-            .unwrap();
-    }
-    Device {
-        dir,
-        clock,
-        storage,
-        keys,
-        me: Identity::create("Me", 0),
-    }
-}
-
-/// Records whether the SMK still existed each time the network was used,
-/// and can be told the network is down.
-struct Network<'a> {
-    keys: &'a MemoryKeyStorage,
-    online: bool,
-    smk_present_at_send: RefCell<Vec<bool>>,
-}
-
-impl<'a> Network<'a> {
-    fn new(keys: &'a MemoryKeyStorage, online: bool) -> Self {
-        Self {
-            keys,
-            online,
-            smk_present_at_send: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn send(&self) -> Result<bool, ShredError> {
-        self.smk_present_at_send
-            .borrow_mut()
-            .push(self.keys.load_key(SMK).unwrap().is_some());
-        if self.online {
-            Ok(true)
-        } else {
-            Err(ShredError::Deletion(DeletionError::DeletionFailed(
-                "offline".into(),
-            )))
-        }
-    }
-}
-
-impl PurgeSender for Network<'_> {
-    fn send_purge(&mut self, _: &PreSignedPurgeRequest, _: u64) -> Result<bool, ShredError> {
-        self.send()
-    }
-}
-
-impl RevocationSender for Network<'_> {
-    fn send_revocation_delivery(&mut self, _: &str, _: &str, _: u64) -> Result<bool, ShredError> {
-        self.send()
-    }
-}
+use vauchi_core_testkit::scenarios::emergency_shred::{DAY, GRACE_PERIOD, ShredDevice};
 
 // @scenario: emergency_shred :: Soft shred schedules deletion with grace period
 #[test]
 fn a_soft_shred_schedules_deletion_a_week_out_and_keeps_my_data() {
-    let d = device();
-    let shred = ShredManager::new(&d.storage, &d.keys, &d.me, d.dir.path());
+    let mut device = ShredDevice::with_stored_data();
 
-    let token = shred.soft_shred().unwrap();
+    device.soft_shred();
 
-    assert_eq!(token.created_at(), START);
-    let DeletionState::Scheduled { execute_at, .. } =
-        DeletionManager::new(&d.storage).deletion_state().unwrap()
-    else {
-        panic!("deletion is scheduled");
-    };
-    assert_eq!(execute_at, START + WEEK.as_secs());
-    assert_eq!(d.storage.contacts().list_contacts().unwrap().len(), 2);
-    assert!(d.keys.load_key(SMK).unwrap().is_some());
+    device.assert_soft_shred_scheduled();
+    device.assert_data_still_accessible();
 }
 
 // @scenario: emergency_shred :: Soft shred cannot proceed before grace period expires
 #[test]
 fn a_hard_shred_a_day_early_is_refused_and_destroys_nothing() {
-    let d = device();
-    let shred = ShredManager::new(&d.storage, &d.keys, &d.me, d.dir.path());
-    let token = shred.soft_shred().unwrap();
-    d.clock.advance(WEEK - Duration::from_secs(24 * 60 * 60));
+    let mut device = ShredDevice::with_stored_data();
+    device.soft_shred();
+    device.clock().advance(GRACE_PERIOD - DAY);
 
-    let refused = shred.hard_shred(token, None, None);
+    device.try_hard_shred();
 
-    assert!(matches!(
-        refused,
-        Err(ShredError::Deletion(DeletionError::GracePeriodNotElapsed))
-    ));
-    assert!(d.keys.load_key(SMK).unwrap().is_some());
-    assert_eq!(d.storage.contacts().list_contacts().unwrap().len(), 2);
+    device.assert_refused_for_the_grace_period();
 }
 
 // @scenario: emergency_shred :: Hard shred after grace period
 // @scenario: emergency_shred :: Hard shred attempts network notifications before destruction
 #[test]
 fn after_the_week_a_hard_shred_notifies_while_keys_live_then_destroys_everything() {
-    let d = device();
-    let shred = ShredManager::new(&d.storage, &d.keys, &d.me, d.dir.path());
-    let token = shred.soft_shred().unwrap();
-    d.clock.advance(WEEK);
-    let (mut relay, mut mailboxes) = (Network::new(&d.keys, true), Network::new(&d.keys, true));
+    let mut device = ShredDevice::with_stored_data();
+    device.soft_shred();
 
-    let report = shred
-        .hard_shred(token, Some(&mut relay), Some(&mut mailboxes))
-        .unwrap();
+    device.hard_shred(true);
 
-    assert_eq!(report.contacts_notified, 2);
-    assert!(report.relay_purge_sent);
-    let sends: Vec<bool> = [relay, mailboxes]
-        .iter()
-        .flat_map(|n| n.smk_present_at_send.borrow().clone())
-        .collect();
-    assert_eq!(
-        sends,
-        [true, true, true],
-        "every send happened before key destruction"
-    );
+    device.assert_contacts_notified_while_keys_lived();
+    let report = device.shred_report();
     assert!(report.smk_destroyed && report.sqlite_destroyed && report.data_dir_deleted);
-    assert!(d.keys.load_key(SMK).unwrap().is_none());
-    for leftover in [
-        "vauchi.db",
-        "vauchi.db-wal",
-        "vauchi.db-shm",
-        "identity.json",
-    ] {
-        assert!(!d.dir.path().join(leftover).exists(), "{leftover} remains");
-    }
+    assert!(!device.smk_present());
+    let mut leftovers = vec![device.path("vauchi.db"), device.identity_file()];
+    leftovers.extend(device.journal_files());
+    device.assert_files_absent(&leftovers);
 }
 
 // @scenario: emergency_shred :: Hard shred attempts network notifications before destruction
 #[test]
 fn a_hard_shred_with_the_network_down_records_the_failures_and_still_destroys() {
-    let d = device();
-    let shred = ShredManager::new(&d.storage, &d.keys, &d.me, d.dir.path());
-    let token = shred.soft_shred().unwrap();
-    d.clock.advance(WEEK);
-    let (mut relay, mut mailboxes) = (Network::new(&d.keys, false), Network::new(&d.keys, false));
+    let mut device = ShredDevice::with_stored_data();
+    device.soft_shred();
 
-    let report = shred
-        .hard_shred(token, Some(&mut relay), Some(&mut mailboxes))
-        .unwrap();
+    device.hard_shred(false);
 
-    assert_eq!(
-        (report.contacts_notified, report.relay_purge_sent),
-        (0, false)
-    );
+    device.assert_notifications_attempted_before_key_destruction();
+    device.assert_failed_notifications_are_reported();
+    let report = device.shred_report();
     assert!(report.smk_destroyed && report.sqlite_destroyed);
-    assert!(shred.verify_shred().all_clear);
+    assert!(device.verify_shred().all_clear);
 }
 
 // @scenario: emergency_shred :: Panic shred destroys this device's data and sends nothing
 // @scenario: emergency_shred :: Shred verification audits completeness
 #[test]
 fn a_panic_shred_destroys_everything_on_this_device_and_reports_no_notifications() {
-    let d = device();
-    let shred = ShredManager::new(&d.storage, &d.keys, &d.me, d.dir.path());
+    let mut device = ShredDevice::with_stored_data();
 
-    let report = shred.panic_shred().unwrap();
+    device.panic_shred();
 
+    let report = device.shred_report();
     assert_eq!(
         (report.contacts_notified, report.relay_purge_sent),
         (0, false)
     );
-    let audit = shred.verify_shred();
+    let audit = device.verify_shred();
     assert_eq!(
         (
             audit.smk_absent,
@@ -229,5 +88,5 @@ fn a_panic_shred_destroys_everything_on_this_device_and_reports_no_notifications
         ),
         (true, true, true, true, true)
     );
-    assert!(!d.dir.path().join("identity.json").exists());
+    device.assert_files_absent(&[device.identity_file()]);
 }

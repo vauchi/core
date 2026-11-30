@@ -7,4 +7,5 @@
 pub mod ble_payload;
 pub mod card_fields;
 pub mod duress;
+pub mod emergency_shred;
 pub mod presentation;

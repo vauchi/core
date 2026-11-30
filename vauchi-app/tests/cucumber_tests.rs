@@ -81,6 +81,11 @@ pub struct VauchiWorld {
     pub restored_install:
         Option<Box<vauchi_core_testkit::scenarios::restored_install::RestoredInstall>>,
     pub backup_engine: Option<Box<vauchi_app::ui::BackupRecoveryEngine>>,
+    /// A password backup restored on a fresh install.
+    pub identity_restore:
+        Option<Box<vauchi_core_testkit::scenarios::identity_restore::IdentityRestore>>,
+    /// The code Device A showed for linking a new device.
+    pub link_code: Option<Box<vauchi_core_testkit::scenarios::device_link::LinkCode>>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -132,6 +137,8 @@ impl VauchiWorld {
             atomic_import: None,
             restored_install: None,
             backup_engine: None,
+            identity_restore: None,
+            link_code: None,
         }
     }
 

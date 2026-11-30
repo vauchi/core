@@ -273,7 +273,11 @@ fn save_changes(world: &mut VauchiWorld) {
 
 #[then(expr = "my contact card should have display name {string}")]
 fn card_has_display_name(world: &mut VauchiWorld, name: String) {
-    let card = world.vauchi.own_card().unwrap().unwrap();
+    let vauchi = world
+        .engine
+        .as_ref()
+        .map_or(&world.vauchi, |engine| engine.vauchi());
+    let card = vauchi.own_card().unwrap().unwrap();
     assert_eq!(card.display_name(), name);
 }
 

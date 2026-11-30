@@ -22,6 +22,12 @@ exclude_globs = [
     "vauchi-core/src/diagnostic/snapshot.rs",
     "vauchi-core/src/diagnostic/tuner.rs",
     "vauchi-core/src/diagnostic/yolo_detector.rs",
+    # Kani proof harnesses, declared `#[cfg(kani)] mod ...`: the mutation
+    # build never compiles them, so every mutant there reads as missed
+    # (nightly of 2026-11-29, vauchi/private#1444).
+    "vauchi-core/src/sync/delta_proofs.rs",
+    "vauchi-core/src/recovery/proofs.rs",
+    "vauchi-core/src/crypto/shamir_proofs.rs",
 ]
 
 # Mutants we never expect to catch.
@@ -31,6 +37,10 @@ exclude_globs = [
 # Anchor by `path:line:col` for precision — every mutation cargo-mutants
 # emits has a unique (file, line, col, replacement) tuple.
 exclude_re = [
+    # `#[cfg(windows)] fn check_handle`: the Linux mutation build compiles
+    # only the unix one, which has no `&`. The reparse-point mask is the
+    # one `&` in either (nightly of 2026-11-29, vauchi/private#1444).
+    "secure_file\\.rs:\\d+:\\d+: replace & with [|^] in check_handle",
     # Cross-repo include_bytes! escapes the temp source copy that
     # cargo-mutants creates when --in-place is not used. Themes JSON
     # lives in a sibling repo so the path resolves outside the workspace.

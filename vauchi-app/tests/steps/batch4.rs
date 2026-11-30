@@ -233,11 +233,13 @@ fn send_emergency_broadcast(_world: &mut VauchiWorld) {}
 #[given("I have configured duress mode and decoy profile")]
 fn configured_duress_with_decoy(world: &mut VauchiWorld) {
     super::duress::configure(world);
+    super::duress::add_decoy(world);
 }
 
 #[given("I have configured duress mode with decoy contacts")]
 fn configured_duress_with_decoy_contacts(world: &mut VauchiWorld) {
     super::duress::configure(world);
+    super::duress::add_decoy(world);
 }
 
 #[given("I was in duress mode")]
@@ -246,7 +248,13 @@ fn was_in_duress_mode(world: &mut VauchiWorld) {
 }
 
 #[given("duress mode is disabled")]
-fn duress_mode_disabled(_world: &mut VauchiWorld) {}
+fn duress_mode_disabled(world: &mut VauchiWorld) {
+    let vauchi = super::duress::vauchi(world);
+    if vauchi.is_duress_enabled().expect("duress state") {
+        vauchi.disable_duress().expect("disable duress");
+    }
+    vauchi_core_testkit::scenarios::duress_mode::setup::assert_duress_reads_as_off(vauchi);
+}
 
 // ── Recovery no-ops ───────────────────────────────────────────────────────────
 
@@ -286,7 +294,11 @@ fn alice_has_valid_recovery_proof(_world: &mut VauchiWorld) {}
 fn created_identity_days_ago(_world: &mut VauchiWorld, _days: u32) {}
 
 #[given("I have just installed the app")]
-fn have_just_installed_app(_world: &mut VauchiWorld) {}
+fn have_just_installed_app(world: &mut VauchiWorld) {
+    vauchi_core_testkit::scenarios::duress_mode::setup::assert_fresh_install(
+        super::duress::vauchi(world),
+    );
+}
 
 #[given("I have pending updates to send")]
 fn have_pending_updates(_world: &mut VauchiWorld) {}

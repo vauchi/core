@@ -95,6 +95,8 @@ pub struct VauchiWorld {
     /// Bob's fingerprint as Alice and Bob's device show it.
     pub contact_fingerprint:
         Option<Box<vauchi_core_testkit::scenarios::contact_fingerprint::ContactFingerprint>>,
+    /// What a duress scenario carries between steps beyond the profile itself.
+    pub duress: Box<vauchi_core_testkit::scenarios::duress_mode::DuressNotes>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -152,6 +154,7 @@ impl VauchiWorld {
             secure_channel: None,
             security_log: None,
             contact_fingerprint: None,
+            duress: Box::default(),
         }
     }
 

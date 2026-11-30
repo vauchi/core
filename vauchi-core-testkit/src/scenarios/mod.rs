@@ -9,6 +9,7 @@ pub mod card_fields;
 pub mod contact_fingerprint;
 pub mod crypto_choices;
 pub mod duress;
+pub mod duress_mode;
 pub mod emergency_shred;
 pub mod emergency_wipe;
 pub mod full_backup;

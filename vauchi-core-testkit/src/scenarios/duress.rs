@@ -6,6 +6,9 @@ use vauchi_core::{AuthMode, ContactCard, Vauchi};
 
 use crate::helpers::setup_alice_bob_exchange;
 
+pub const APP_PIN: &str = "normal-pin-1234";
+pub const DURESS_PIN: &str = "112233";
+pub const DECOY_NAME: &str = "Decoy Dana";
 const REAL_ALERT: &str = "REAL-DISTRESS-MARKER";
 
 pub struct DuressSession {
@@ -14,17 +17,24 @@ pub struct DuressSession {
     pub real_contact_id: String,
 }
 
+/// Sets the app password and the duress PIN on this identity.
+pub fn configure_credentials(vauchi: &mut Vauchi) {
+    vauchi.setup_app_password(APP_PIN).expect("app password");
+    vauchi
+        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .expect("duress PIN");
+}
+
+pub fn add_decoy(vauchi: &Vauchi) {
+    vauchi
+        .add_decoy_contact("decoy-dana", DECOY_NAME, &ContactCard::new(DECOY_NAME))
+        .expect("decoy");
+}
+
 /// Sets the app password, the duress PIN and one decoy contact on this identity.
 pub fn configure(vauchi: &mut Vauchi) {
-    vauchi
-        .setup_app_password("normal-pin-1234")
-        .expect("app password");
-    vauchi
-        .setup_duress_pin_with_biometric_unlock("112233")
-        .expect("duress PIN");
-    vauchi
-        .add_decoy_contact("decoy-dana", "Decoy Dana", &ContactCard::new("Decoy Dana"))
-        .expect("decoy");
+    configure_credentials(vauchi);
+    add_decoy(vauchi);
 }
 
 /// Alice has exchanged with Bob, configured duress and listed him for the emergency broadcast.
@@ -44,7 +54,7 @@ pub fn configured_profile() -> DuressSession {
 
 pub fn unlock(vauchi: &mut Vauchi) {
     assert_eq!(
-        vauchi.authenticate("112233").expect("unlock"),
+        vauchi.authenticate(DURESS_PIN).expect("unlock"),
         AuthMode::Duress
     );
 }

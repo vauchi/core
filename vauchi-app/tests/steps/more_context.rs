@@ -143,7 +143,11 @@ fn dark_despite_light_system(world: &mut VauchiWorld) {
 
 #[when("I unlock with the duress credential")]
 fn unlock_with_duress_credential(world: &mut VauchiWorld) {
-    vauchi_core_testkit::scenarios::duress::unlock(&mut world.vauchi);
+    super::duress::unlock_at_lock_screen(world, vauchi_core_testkit::scenarios::duress::DURESS_PIN);
+    vauchi_core_testkit::scenarios::duress_mode::session::assert_mode(
+        super::duress::vauchi(world),
+        vauchi_core::AuthMode::Duress,
+    );
 }
 
 // ── Contact count as When steps ───────────────────────────────────────────────

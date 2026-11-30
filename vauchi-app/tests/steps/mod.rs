@@ -13,6 +13,8 @@ pub mod common_context;
 pub mod contacts;
 pub mod demo_contact;
 pub mod duress;
+pub mod duress_mode;
+pub mod duress_session;
 pub mod emergency_shred;
 pub mod exchange;
 pub mod i18n;

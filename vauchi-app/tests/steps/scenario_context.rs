@@ -112,8 +112,10 @@ fn both_devices_support_ble(_world: &mut VauchiWorld) {}
 // ── OS contacts / device peripherals ────────────────────────────────────────
 
 #[given("I have contacts in my real contact list")]
-fn contacts_in_real_contact_list(_world: &mut VauchiWorld) {
-    // OS contact list is not accessible at the in-memory API layer.
+fn contacts_in_real_contact_list(world: &mut VauchiWorld) {
+    if world.contacts.is_empty() {
+        world.add_test_contact("Real Rita");
+    }
 }
 
 #[given("I have at least one contact")]

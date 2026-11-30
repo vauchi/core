@@ -297,3 +297,9 @@ mod locked_atomicity;
 
 #[path = "cohort_runtime/locked_transport.rs"]
 mod locked_transport;
+
+#[path = "cohort_runtime/locked_lease.rs"]
+mod locked_lease;
+
+#[path = "cohort_runtime/locked_new_peer.rs"]
+mod locked_new_peer;

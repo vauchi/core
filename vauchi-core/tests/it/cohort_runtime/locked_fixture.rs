@@ -6,7 +6,8 @@ use vauchi_core::api::{
     BiometricUnlockOutcome,
     locked_receive::{LockedRunOutcome, receive_while_locked_with_ohttp_and_pacer},
 };
-use vauchi_core::storage::{LockedReceiveStorage, MemoryKeyStorage, SecureStorage};
+use vauchi_core::crypto::ShreddingMasterKey;
+use vauchi_core::storage::{LockedReceiveStorage, MemoryKeyStorage, SecureStorage, Storage};
 
 pub(super) struct Cold {
     pub(super) alice: Vauchi,
@@ -72,16 +73,29 @@ impl Cold {
     }
 
     pub(super) fn locked(&self) -> LockedReceiveStorage {
-        let key: [u8; 32] = self
-            .keys
-            .load_key("brk")
+        LockedReceiveStorage::open(
+            &self.config.storage_path,
+            SymmetricKey::from_bytes(self.key("brk")),
+        )
+        .unwrap()
+        .with_clock(self.clock.clone())
+    }
+
+    pub(super) fn sek_only(&self) -> Storage {
+        Storage::open(
+            &self.config.storage_path,
+            ShreddingMasterKey::from_bytes(self.key("smk")).derive_sek(),
+        )
+        .unwrap()
+    }
+
+    fn key(&self, name: &str) -> [u8; 32] {
+        self.keys
+            .load_key(name)
             .unwrap()
             .unwrap()
             .try_into()
-            .unwrap();
-        LockedReceiveStorage::open(&self.config.storage_path, SymmetricKey::from_bytes(key))
             .unwrap()
-            .with_clock(self.clock.clone())
     }
 
     pub(super) fn receive(&self) -> vauchi_core::api::VauchiResult<LockedRunOutcome> {

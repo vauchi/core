@@ -46,7 +46,7 @@ pub(super) fn serve_publication_since(gateway: &MockRelay, period: u64, start: u
     }
 }
 
-fn reopen(
+pub(super) fn reopen(
     config: &VauchiConfig,
     clock: &Arc<FakeClock>,
     monotonic: &Arc<FakeMonotonicClock>,

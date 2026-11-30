@@ -206,7 +206,7 @@ fn what_the_worker_received_is_in_the_real_activity_log_and_never_notifies() {
     let mut real = world.alice_install.open(&world.relays);
     assert_eq!(real.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
     let log = real.storage().activity_log();
-    let mut from_bob: Vec<String> = log
+    let from_bob: Vec<String> = log
         .activity_log_query_recent(NOW, RETENTION_SECS)
         .unwrap()
         .into_iter()

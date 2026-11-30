@@ -39,11 +39,12 @@ include:
   - project: 'vauchi/scripts'
     # Pin the commit: ci-templates tags are protected and cut by the
     # maintainer; a SHA needs none (private#994). This revision keeps the
-    # scanners out of the in-project Cargo homes (scripts!805,
-    # private#1427), on top of the Git-provisioned quality scan, the
+    # scanners and the advisory exceptions check out of the in-project
+    # Cargo homes (scripts!805, scripts!809, private#1427), on top of the
+    # Git-provisioned quality scan, the
     # project-scoped ADR checks (scripts!801, scripts!802) and the advisory
     # exceptions in deny.toml (scripts!803).
-    ref: 736fb78def4fbac310caa9a78f90e448f30a907e
+    ref: 546952135dd3f8a474f4ecf06d89aeb211b63f3d
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
@@ -227,7 +228,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "736fb78def4fbac310caa9a78f90e448f30a907e"
+  VAUCHI_SCRIPTS_REF: "546952135dd3f8a474f4ecf06d89aeb211b63f3d"
   # Every shell job of a runner slot shares the slot's target/. The runner's
   # own fetch runs `git clean` with these flags, and its default -ffdx
   # removed target/ and .cargo/ whenever lint:typos or test:packaging-matrix

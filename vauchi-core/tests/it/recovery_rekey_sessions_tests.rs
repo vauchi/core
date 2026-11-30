@@ -65,9 +65,13 @@ fn dave_active_with_the_old_identity() -> (World, Vec<u8>) {
         .device()
         .save_contact_device_registry(&old_id, &broadcast, signing.public_key().as_bytes(), 60)
         .unwrap();
+    let dave_version = dave
+        .own_registry_broadcast(dave.identity().unwrap())
+        .unwrap()
+        .version();
     let mut tracker = ActivationTracker::new();
-    tracker.record_push_sent([7u8; 32], 1);
-    tracker.record_ack(&[7u8; 32], 1).unwrap();
+    tracker.record_push_sent([7u8; 32], dave_version);
+    tracker.record_ack(&[7u8; 32], dave_version).unwrap();
     dave.storage()
         .registry_activation()
         .save_activation(&old_id, &tracker)

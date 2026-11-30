@@ -151,6 +151,7 @@ pub struct HttpTransport {
     /// Spaces every request to the outer relay, which limits each address
     /// (private#912).
     pacer: Arc<crate::network::request_pacer::RequestPacer>,
+    request_window: Option<(Arc<dyn Clock>, u64, u64)>,
 }
 
 /// What an anchored transport needs to accept the next signed key.
@@ -176,6 +177,7 @@ impl HttpTransport {
             direct_fallback_count: AtomicU64::new(0),
             signed: Mutex::new(None),
             pacer: Arc::new(crate::network::request_pacer::RequestPacer::ohttp()),
+            request_window: None,
         }
     }
 
@@ -184,6 +186,27 @@ impl HttpTransport {
     pub fn with_pacer(mut self, pacer: Arc<crate::network::request_pacer::RequestPacer>) -> Self {
         self.pacer = pacer;
         self
+    }
+
+    #[cfg(feature = "notice-core")]
+    pub(crate) fn with_request_window(
+        mut self,
+        clock: Arc<dyn Clock>,
+        since: u64,
+        seconds: u64,
+    ) -> Self {
+        self.request_window = Some((clock, since, seconds));
+        self
+    }
+
+    fn check_request_window(&self) -> Result<(), NetworkError> {
+        if let Some((clock, since, seconds)) = &self.request_window {
+            let now = clock.unix_seconds();
+            if now < *since || now - since >= *seconds {
+                return Err(NetworkError::Timeout);
+            }
+        }
+        Ok(())
     }
 
     /// Number of requests that have fallen back to direct HTTP because
@@ -820,6 +843,7 @@ impl HttpTransport {
     /// Fetch the next signed record and install its key once the anchor
     /// accepts it; on refusal the transport keeps the key it holds (#288).
     fn refresh_ohttp_key(&self) -> Result<(), NetworkError> {
+        self.check_request_window()?;
         let (anchor, held, clock) = self
             .signed_slot()
             .as_ref()
@@ -932,6 +956,7 @@ impl HttpTransport {
         action: &str,
         body: &Req,
     ) -> Result<Resp, NetworkError> {
+        self.check_request_window()?;
         let padded_payload = Self::build_padded_ohttp_payload(action, body)?;
 
         // Encrypt padded payload
@@ -941,6 +966,7 @@ impl HttpTransport {
         let agent = self.get_agent()?;
         let ohttp_url = format!("{}/v2/ohttp", self.config.relay_url);
         self.pacer.pace();
+        self.check_request_window()?;
         let resp = agent
             .post(&ohttp_url)
             .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())

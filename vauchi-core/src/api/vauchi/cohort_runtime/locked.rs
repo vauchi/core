@@ -69,8 +69,15 @@ pub(in crate::api) fn receive(
         pacer,
         key,
         clock.clone(),
-    );
-    let window = BatchWindow::download(&transport, &lease.cursors, lease.created_at, now)?;
+    )
+    .with_request_window(clock.clone(), lease.unlocked_at, 86_400);
+    let window = match BatchWindow::download(&transport, &lease.cursors, lease.created_at, now) {
+        Ok(window) => window,
+        Err(_) if !lease.valid_at(clock.unix_seconds()) => {
+            return Ok(LockedRunOutcome::WindowEnded);
+        }
+        Err(error) => return Err(error),
+    };
     commit(storage, lease, observed, window, clock.as_ref())
 }
 

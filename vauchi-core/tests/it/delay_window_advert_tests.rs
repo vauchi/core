@@ -79,25 +79,6 @@ fn sync(client: &mut Client) {
     let _ = client.vauchi.sync();
 }
 
-fn delayed_posts(outer: &MockRelay) -> usize {
-    outer
-        .received()
-        .iter()
-        .filter(|r| r.method == "POST" && r.path == "/v2/ohttp-async")
-        .count()
-}
-
-/// Fetches the gateway answered, less those that came through the delayed
-/// path (no mail, so no acknowledgements are posted).
-fn synchronous_fetches(outer: &MockRelay) -> usize {
-    let fetches = outer
-        .ohttp_actions()
-        .iter()
-        .filter(|action| action.as_str() == "fetch")
-        .count();
-    fetches - delayed_posts(outer)
-}
-
 struct World {
     outer: MockRelay,
     application: MockRelay,
@@ -125,75 +106,27 @@ impl World {
     }
 }
 
-// @internal
-#[test]
-fn an_advertised_window_moves_the_next_sync_onto_the_delayed_path() {
-    let world = World::new();
-    world.outer.advertise_delay_window(Some("900"));
-    let mut client = world.client();
+// Cohort sync reads whole batches over synchronous OHTTP whatever the
+// advertisement says; the stored advertisement now gates locked receiving.
+// The tests that moved fetches between paths retired with the mailbox
+// carrier (owner decision 2026-11-30, private#1375).
 
-    sync(&mut client);
-    assert_eq!(delayed_posts(&world.outer), 0, "nothing was advertised yet");
-    sync(&mut client);
-
-    assert!(
-        delayed_posts(&world.outer) > 0,
-        "the second sync fetches through the delayed path"
-    );
-}
-
-// @internal
-#[test]
-fn without_an_advertisement_fetches_stay_synchronous() {
-    let world = World::new();
-    let mut client = world.client();
-
-    sync(&mut client);
-    sync(&mut client);
-
-    assert_eq!(delayed_posts(&world.outer), 0);
-    assert!(synchronous_fetches(&world.outer) > 0);
-}
-
-// A process that runs one sync, like the CLI, must not make its first
-// fetch synchronous each time it starts.
+// A process that runs one sync, like the CLI, must not forget the window
+// each time it starts.
 // @internal
 #[test]
 fn the_advertised_window_survives_a_restart() {
     let world = World::new();
     world.outer.advertise_delay_window(Some("900"));
     sync(&mut world.client());
-    let learned_with = synchronous_fetches(&world.outer);
 
-    let mut restarted = world.client();
-    sync(&mut restarted);
+    let restarted = world.client();
 
-    assert!(delayed_posts(&world.outer) > 0);
     assert_eq!(
-        synchronous_fetches(&world.outer),
-        learned_with,
-        "the restarted client's first sync fetches through the delayed path"
-    );
-}
-
-// @internal
-#[test]
-fn a_relay_that_drops_the_path_returns_its_clients_to_synchronous_fetches() {
-    let world = World::new();
-    world.outer.advertise_delay_window(Some("900"));
-    let mut client = world.client();
-    sync(&mut client);
-    world.outer.advertise_delay_window(None);
-    world.outer.refuse_async_path();
-
-    sync(&mut client);
-    let before = synchronous_fetches(&world.outer);
-    sync(&mut client);
-
-    assert!(delayed_posts(&world.outer) > 0, "refused posts");
-    assert!(
-        synchronous_fetches(&world.outer) > before,
-        "the sync after the refusal fetches synchronously"
+        restarted.vauchi.fetch_path(),
+        FetchPath::Delayed {
+            window: Duration::from_secs(900)
+        }
     );
 }
 
@@ -210,24 +143,32 @@ fn a_malformed_or_out_of_range_window_is_not_an_advertisement() {
         let mut client = world.client();
 
         sync(&mut client);
-        sync(&mut client);
 
-        assert_eq!(delayed_posts(&world.outer), 0, "{value:?} is not a window");
+        assert_eq!(
+            client.vauchi.fetch_path(),
+            FetchPath::Synchronous,
+            "{value:?} is not a window"
+        );
     }
 }
 
 // @internal
 #[test]
 fn the_bounds_of_the_window_are_advertisements() {
-    for value in ["1", "3600"] {
+    for (value, seconds) in [("1", 1), ("3600", 3600)] {
         let world = World::new();
         world.outer.advertise_delay_window(Some(value));
         let mut client = world.client();
 
         sync(&mut client);
-        sync(&mut client);
 
-        assert!(delayed_posts(&world.outer) > 0, "{value:?} is a window");
+        assert_eq!(
+            client.vauchi.fetch_path(),
+            FetchPath::Delayed {
+                window: Duration::from_secs(seconds)
+            },
+            "{value:?} is a window"
+        );
     }
 }
 

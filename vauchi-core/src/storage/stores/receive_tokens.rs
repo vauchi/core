@@ -2,21 +2,21 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Receive registrations stored ahead under the Background Receive Key, so
-//! a locked phone can fetch without a contact's shared key or the master
-//! seed (owner 2026-11-08, vauchi/private#1093 slice 5).
+//! Background receive capabilities sealed under the Background Receive Key.
 //!
-//! The store keeps each day as sealed bytes. What a day holds belongs to
+//! The store keeps each grant day as sealed bytes. What a grant holds belongs to
 //! the receive path, so storage does not depend on network (VRS06).
 
 use rusqlite::{Connection, OptionalExtension, params};
 use zeroize::Zeroizing;
 
-use crate::crypto::{SymmetricKey, decrypt, encrypt, hkdf::HKDF};
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+use crate::crypto::encrypt;
+use crate::crypto::{SymmetricKey, decrypt, hkdf::HKDF};
 
 use super::super::{Storage, StorageError};
 
-/// Scoped persistence view for the receive registrations stored ahead.
+/// Scoped persistence view for background receive capabilities.
 pub struct ReceiveTokenStore<'a> {
     conn: &'a Connection,
     receive_key: Option<&'a SymmetricKey>,
@@ -36,7 +36,7 @@ impl<'a> ReceiveTokenStore<'a> {
 }
 
 impl Storage {
-    /// Scoped persistence view for the receive registrations stored ahead.
+    /// Scoped persistence view for background receive capabilities.
     pub fn receive_tokens(&self) -> crate::storage::Sealed<'_, ReceiveTokenStore<'_>> {
         self.sealed(ReceiveTokenStore {
             conn: &self.conn,
@@ -68,7 +68,7 @@ impl ReceiveTokenStore<'_> {
         self.receive_key.ok_or(StorageError::ReceiveKeyUnavailable)
     }
 
-    /// The registration stored for `day`, if any.
+    /// The opaque capability stored for `day`, if any.
     pub fn load_day(&self, day: u64) -> Result<Option<Zeroizing<Vec<u8>>>, StorageError> {
         let sealed: Option<Vec<u8>> = self
             .conn
@@ -84,30 +84,5 @@ impl ReceiveTokenStore<'_> {
         decrypt(&day_key(self.key()?, day), &sealed)
             .map(|plain| Some(Zeroizing::new(plain)))
             .map_err(|e| StorageError::Encryption(e.to_string()))
-    }
-
-    /// Replaces the stored days with `days`, dropping every other day, in
-    /// one transaction.
-    pub(crate) fn replace_days(
-        &self,
-        days: &[(u64, Zeroizing<Vec<u8>>)],
-    ) -> Result<(), StorageError> {
-        let key = self.key()?;
-        if days.is_empty() {
-            return Ok(());
-        }
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM receive_tokens_ahead", [])?;
-        for (day, registration) in days {
-            let sealed = encrypt(&day_key(key, *day), registration)
-                .map_err(|e| StorageError::Encryption(e.to_string()))?;
-            tx.execute(
-                "INSERT OR REPLACE INTO receive_tokens_ahead (day, registration_encrypted)
-                 VALUES (?1, ?2)",
-                params![*day as i64, sealed],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
     }
 }

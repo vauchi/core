@@ -509,7 +509,6 @@ mod rate_limit_handling;
 mod receive_checkpoint_tests;
 mod receive_inbox_tests;
 mod receive_key_sealing_tests;
-mod receive_tokens_ahead_tests;
 mod reciprocity_answer_tests;
 mod reciprocity_confirm_receive_tests;
 mod reciprocity_sync_tests;

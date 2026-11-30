@@ -74,12 +74,15 @@ impl Party {
     }
 
     /// Bob's phone entry naming its stored key, as his saved registry does.
+    /// Bob's registry as his own device holds it: with notice-core a new
+    /// identity has already saved one in cohort 1 (private#1375), so a test
+    /// building on it stays newer than what Bob broadcasts.
     pub fn bob_registry(&self) -> DeviceRegistry {
-        let key = *self.bob_device_key().public_key().as_bytes();
         self.bob
-            .identity()
+            .storage()
+            .device()
+            .own_device_registry(self.bob.identity().unwrap())
             .unwrap()
-            .initial_device_registry_naming(key)
     }
 
     pub fn now(&self) -> u64 {

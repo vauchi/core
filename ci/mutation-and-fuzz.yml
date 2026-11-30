@@ -272,13 +272,21 @@ fuzz:nightly:
       junit: vauchi-core/fuzz-report/fuzz-junit.xml
     expire_in: 1 month
 
-# Slow property tests — timing-sensitive exchange tests with wall-clock jitter.
-# Runs #[ignore] tests that are too slow for per-push CI (~2 min).
+# The wall-clock performance thresholds and the slow property tests: too
+# slow or too load-sensitive for a push pipeline, so they gate the nightly
+# (owner 2026-10-30, SC-32). Named by test module, because `--ignored`
+# alone also runs the fixture regenerators, the keychain and live-device
+# tests and a test kept red on purpose (private#1090). One test at a time:
+# `test_storage_open_under_500ms` took 1.6 s beside the others and passes
+# alone (private#1445).
 test:slow:
   extends: [.linux-runner, .timeout-standard]
   stage: mutation
   rules:
-    - if: $CI_PIPELINE_SOURCE == "schedule" && $SLOW_TESTS_ENABLED == "true"
-  allow_failure: true
+    - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
-    - cargo test --workspace -- --ignored --nocapture
+    - >-
+      cargo test -p vauchi-core --features testing,test-kdf --test it --
+      --ignored --test-threads=1 --nocapture
+      performance_threshold_tests storage_pragma_tests
+      multistage_timing_proptest property_tests

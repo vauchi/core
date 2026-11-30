@@ -15,6 +15,7 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
+use crate::common::cohort_relay::accept_cohort_writes;
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
@@ -23,6 +24,7 @@ const BACKGROUND_MAX: Duration = Duration::from_secs(3_600);
 const FOREGROUND_MAX: Duration = Duration::from_secs(300);
 
 fn connected_client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, tempfile::TempDir) {
+    accept_cohort_writes(outer);
     let dir = tempfile::tempdir().expect("temp dir");
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())

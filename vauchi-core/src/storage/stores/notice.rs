@@ -6,8 +6,9 @@
 //!
 //! Each row is the `save()` bytes of one notice-core object: a direction's
 //! sender or receiver for one peer device, or a contact's publisher or
-//! pending store. It is sealed under a key of its contact, under the
-//! Background Receive Key once the storage has it, as ratchet state is.
+//! pending store. Receiver and unfinished Pending state use a key of the
+//! contact under the Background Receive Key when available. Sender and
+//! Publisher state remain under the storage key (ADR-033).
 //! A notice state holds chain keys: if two connections both advanced one
 //! direction, the second would reuse a chain position and the receiver
 //! would alarm, so each row carries a version and a save from a connection
@@ -91,17 +92,6 @@ pub(in crate::storage) fn notice_runtime_key_under_storage_key(
     )
 }
 
-pub(in crate::storage) fn notice_runtime_key_under_receive_key(
-    receive_key: &SymmetricKey,
-    own_device_id: &[u8; 32],
-) -> SymmetricKey {
-    scoped_key(
-        receive_key,
-        b"vauchi-notice-runtime-receive-v1:",
-        own_device_id,
-    )
-}
-
 fn scoped_key(root: &SymmetricKey, label: &[u8], context: &[u8]) -> SymmetricKey {
     let mut info = label.to_vec();
     info.extend_from_slice(context);
@@ -163,7 +153,7 @@ impl NoticeStore<'_> {
         previous: &[u8],
     ) -> Result<(), StorageError> {
         self.storage.ensure_seal_usable()?;
-        let (key, sealed_with_receive_key) = self.sealing_key(contact_id)?;
+        let (key, sealed_with_receive_key) = self.sealing_key(contact_id, kind)?;
         let state_encrypted = crate::crypto::encrypt(&key, state)
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
         // Direct file saves need FULL too; compound sessions also guard the
@@ -223,7 +213,7 @@ impl NoticeStore<'_> {
             self.remember_version(contact_id, kind, peer_device_id, -1, &[])?;
             return Ok(None);
         };
-        let key = self.opening_key(contact_id, sealed_with_receive_key)?;
+        let key = self.opening_key(contact_id, kind, sealed_with_receive_key)?;
         let state = Zeroizing::new(
             crate::crypto::decrypt(&key, &encrypted)
                 .map_err(|e| StorageError::Encryption(e.to_string()))?,
@@ -306,7 +296,17 @@ impl NoticeStore<'_> {
         Ok(opened)
     }
 
-    fn sealing_key(&self, contact_id: &str) -> Result<(SymmetricKey, bool), StorageError> {
+    fn sealing_key(
+        &self,
+        contact_id: &str,
+        kind: NoticeStateKind,
+    ) -> Result<(SymmetricKey, bool), StorageError> {
+        if matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher) {
+            return self
+                .key
+                .map(|key| (notice_key_under_storage_key(key, contact_id), false))
+                .ok_or(StorageError::StorageKeyUnavailable);
+        }
         match (self.receive_key, self.key) {
             (Some(receive_key), _) => {
                 Ok((notice_key_under_receive_key(receive_key, contact_id), true))
@@ -319,8 +319,16 @@ impl NoticeStore<'_> {
     fn opening_key(
         &self,
         contact_id: &str,
+        kind: NoticeStateKind,
         sealed_with_receive_key: bool,
     ) -> Result<SymmetricKey, StorageError> {
+        if sealed_with_receive_key
+            && matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher)
+        {
+            return Err(StorageError::InvalidData(
+                "outgoing notice state requires storage protection".into(),
+            ));
+        }
         match (sealed_with_receive_key, self.receive_key) {
             (false, _) => self
                 .key

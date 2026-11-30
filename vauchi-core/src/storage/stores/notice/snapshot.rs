@@ -58,7 +58,7 @@ impl NoticeStore<'_> {
             version: -1,
         };
         if let Some((encrypted, sealed_with_receive_key, version)) = row {
-            let key = self.opening_key(contact_id, sealed_with_receive_key)?;
+            let key = self.opening_key(contact_id, kind, sealed_with_receive_key)?;
             observed.state = Some(Zeroizing::new(
                 crate::crypto::decrypt(&key, &encrypted)
                     .map_err(|error| StorageError::Encryption(error.to_string()))?,

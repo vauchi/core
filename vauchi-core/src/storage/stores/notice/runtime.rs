@@ -113,7 +113,7 @@ impl NoticeStore<'_> {
         observed: &NoticeRuntimeSnapshot,
         state: &[u8],
     ) -> Result<(), StorageError> {
-        let under_receive_key = self.receive_key.is_some();
+        let under_receive_key = false;
         let key = self.runtime_opening_key(&observed.own_device_id, under_receive_key)?;
         let encrypted = crate::crypto::encrypt(&key, state)
             .map_err(|error| StorageError::Encryption(error.to_string()))?;
@@ -152,10 +152,9 @@ impl NoticeStore<'_> {
         under_receive_key: bool,
     ) -> Result<SymmetricKey, StorageError> {
         if under_receive_key {
-            let key = self
-                .receive_key
-                .ok_or(StorageError::ReceiveKeyUnavailable)?;
-            Ok(notice_runtime_key_under_receive_key(key, own_device_id))
+            Err(StorageError::InvalidData(
+                "publication checkpoint requires storage protection".into(),
+            ))
         } else {
             let key = self.key.ok_or(StorageError::StorageKeyUnavailable)?;
             Ok(notice_runtime_key_under_storage_key(key, own_device_id))

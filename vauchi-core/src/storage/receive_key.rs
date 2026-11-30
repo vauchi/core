@@ -13,10 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{SymmetricKey, decrypt, encrypt, hkdf::HKDF};
 
-use super::stores::notice::{
-    notice_key_under_receive_key, notice_key_under_storage_key,
-    notice_runtime_key_under_receive_key, runtime_for_rekey,
-};
+use super::stores::notice::{notice_key_under_receive_key, notice_key_under_storage_key};
 use super::stores::ratchet::{ratchet_key_under_receive_key, ratchet_key_under_storage_key};
 use super::{Storage, StorageError};
 
@@ -138,14 +135,13 @@ impl Storage {
         self.seal_notice_states(receive_key)
     }
 
-    /// Moves the notice core's state still under the storage key under the
-    /// receive key, as the ratchets above (vauchi/private#1375).
+    /// Moves held receive directions and unfinished assemblies under the BRK.
     fn seal_notice_states(&self, receive_key: &SymmetricKey) -> Result<(), StorageError> {
         let rows: Vec<(String, i64, Vec<u8>, Vec<u8>)> = self
             .conn
             .prepare(
                 "SELECT contact_id, kind, peer_device_id, state_encrypted
-                 FROM notice_states WHERE sealed_with_receive_key = 0",
+                 FROM notice_states WHERE sealed_with_receive_key = 0 AND kind IN (2, 4)",
             )?
             .query_map([], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
@@ -171,22 +167,10 @@ impl Storage {
                 params![under_receive_key, contact_id, kind, peer_device_id],
             )?;
         }
-        self.seal_notice_runtime(receive_key)
-    }
-
-    fn seal_notice_runtime(&self, receive_key: &SymmetricKey) -> Result<(), StorageError> {
-        if let Some(runtime) = runtime_for_rekey(&self.conn, &self.encryption_key)? {
-            let encrypted = encrypt(
-                &notice_runtime_key_under_receive_key(receive_key, &runtime.own_device_id),
-                &runtime.state,
-            )
-            .map_err(|error| StorageError::Encryption(error.to_string()))?;
-            self.conn.execute(
-                "UPDATE notice_runtime SET state_encrypted = ?1,
-                 sealed_with_receive_key = 1 WHERE singleton = 1",
-                params![encrypted],
-            )?;
-        }
+        self.conn.execute(
+            "UPDATE notice_runtime SET row_version = row_version + 1 WHERE singleton = 1",
+            [],
+        )?;
         Ok(())
     }
 }

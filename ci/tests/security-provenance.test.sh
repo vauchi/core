@@ -8,7 +8,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 PIPELINE="$ROOT/.gitlab-ci.yml"
 RULESET="$ROOT/.gitlab/sast-ruleset.toml"
 BUILD="$ROOT/ci/build.yml"
-EXPECTED_REF=546952135dd3f8a474f4ecf06d89aeb211b63f3d
+EXPECTED_REF=e0eaec44ebbed346fe95c9a53d1a5ead6242af43
 failed=0
 
 fail() {

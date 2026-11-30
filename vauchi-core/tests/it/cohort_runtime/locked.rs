@@ -8,6 +8,64 @@ use vauchi_core::api::{BiometricUnlockOutcome, locked_receive::LockedRunOutcome}
 use vauchi_core::storage::StorageError;
 
 #[test]
+fn completing_a_locked_receipt_does_not_extend_its_receive_window() {
+    let cold = Cold::new();
+    assert_eq!(
+        cold.receive().unwrap(),
+        LockedRunOutcome::Received { stored: 1, left: 0 }
+    );
+    cold.clock
+        .set(std::time::UNIX_EPOCH + std::time::Duration::from_secs(super::NOW + 86_400));
+    let before = cold.gateway.ohttp_inner_requests().len();
+    assert_eq!(cold.receive().unwrap(), LockedRunOutcome::WindowEnded);
+    assert_eq!(cold.gateway.ohttp_inner_requests().len(), before);
+    assert_eq!(
+        cold.open()
+            .storage()
+            .receive_inbox()
+            .items()
+            .unwrap()
+            .readable
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn blocking_a_contact_before_unlock_refuses_its_queued_card() {
+    let cold = Cold::new();
+    assert_eq!(
+        cold.receive().unwrap(),
+        LockedRunOutcome::Received { stored: 1, left: 0 }
+    );
+    let mut bob = cold.open();
+    let contact = bob.list_contacts().unwrap()[0].id().to_owned();
+    bob.block_contact(&contact).unwrap();
+    assert_eq!(
+        bob.biometric_unlock_check().unwrap(),
+        BiometricUnlockOutcome::Unlocked
+    );
+    let held = bob
+        .storage()
+        .contacts()
+        .load_contact(&contact)
+        .unwrap()
+        .unwrap();
+    assert_eq!(held.is_blocked(), true);
+    assert_eq!(held.display_name(), "Old Alice");
+    assert_eq!(held.card().fields().len(), 0);
+    assert_eq!(
+        bob.storage()
+            .receive_inbox()
+            .items()
+            .unwrap()
+            .readable
+            .len(),
+        0
+    );
+}
+
+#[test]
 fn missing_expired_and_clock_reversed_receive_capabilities_make_no_network_requests() {
     for (time, missing, expected) in [
         (super::NOW + 60, true, LockedRunOutcome::NothingStored),

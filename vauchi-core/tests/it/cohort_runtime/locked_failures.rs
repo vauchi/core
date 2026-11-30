@@ -10,6 +10,47 @@ use vauchi_core::api::{
 };
 use vauchi_core::network::NetworkError;
 
+struct ExpireDuringPacing(Arc<FakeClock>);
+
+impl vauchi_core::sleeper::Sleeper for ExpireDuringPacing {
+    fn sleep(&self, _: Duration) {
+        self.0
+            .set(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW + 86_400));
+    }
+}
+
+#[test]
+fn expiry_during_request_pacing_blocks_the_next_actual_post() {
+    let cold = Cold::new();
+    let before = cold.gateway.ohttp_inner_requests().len();
+    let pacer = vauchi_core::network::request_pacer::RequestPacer::new(
+        1,
+        1,
+        cold.monotonic.clone(),
+        Arc::new(ExpireDuringPacing(cold.clock.clone())),
+    );
+    let result = vauchi_core::api::locked_receive::receive_while_locked_with_ohttp_and_pacer(
+        &cold.locked(),
+        &cold.config.relay,
+        cold.clock.clone(),
+        OhttpClient::new(cold.gateway.ohttp_key_config()).unwrap(),
+        Arc::new(pacer),
+    )
+    .unwrap();
+    assert_eq!(result, LockedRunOutcome::WindowEnded);
+    assert_eq!(cold.gateway.ohttp_inner_requests().len(), before + 1);
+    assert_eq!(
+        cold.open()
+            .storage()
+            .receive_inbox()
+            .items()
+            .unwrap()
+            .readable
+            .len(),
+        0
+    );
+}
+
 #[test]
 fn expiry_during_the_first_batch_response_stops_further_requests_and_keeps_the_inbox_empty() {
     let cold = Cold::new();

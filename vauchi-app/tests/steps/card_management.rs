@@ -6,7 +6,21 @@
 
 use cucumber::{given, then, when};
 
+use super::app_flow::{answer_confirmation, engine, enter_text, press, tap_row};
+use super::common_context::ensure_engine;
 use crate::VauchiWorld;
+use vauchi_app::ui::{AppScreen, FormDialogType};
+use vauchi_core_testkit::scenarios::card_fields::{assert_phone_edit_time_advanced, phone_field};
+
+fn open_phone_detail(world: &mut VauchiWorld, label: &str) {
+    let card = world.vauchi.own_card().unwrap().unwrap();
+    phone_field(&card, label);
+    world.current_card = Some(card);
+    world.pending_label = Some(label.to_owned());
+    ensure_engine(world);
+    engine(world).navigate_to(AppScreen::MyInfo);
+    tap_row(world, label);
+}
 
 // ============================================================
 // ============================================================
@@ -218,6 +232,15 @@ fn change_display_name(world: &mut VauchiWorld, name: String) {
 
 #[when("I save the changes")]
 fn save_changes(world: &mut VauchiWorld) {
+    if matches!(
+        world.engine.as_ref().map(|e| e.current_app_screen()),
+        Some(AppScreen::FormDialog {
+            dialog_type: FormDialogType::EditField { .. }
+        })
+    ) {
+        press(world, "Save");
+        return;
+    }
     if let Some(name) = world.pending_display_name.take() {
         world.last_result = match world.vauchi.update_display_name(&name) {
             Ok(()) => Ok(()),
@@ -409,6 +432,16 @@ fn list_gives_username_rule(world: &mut VauchiWorld, network: String, max_len: u
 #[given(expr = "my contact card has a phone field {string} with value {string}")]
 fn own_card_has_phone_with_value(world: &mut VauchiWorld, label: String, value: String) {
     use vauchi_core::{ContactField, FieldType};
+    // Put another phone first so a lookup by type alone selects the wrong entry.
+    world
+        .vauchi
+        .add_own_field(ContactField::new(
+            FieldType::Phone,
+            &format!("Other {label}"),
+            "+1-555-0100",
+            0,
+        ))
+        .unwrap();
     world
         .vauchi
         .add_own_field(ContactField::new(FieldType::Phone, &label, &value, 0))
@@ -430,88 +463,94 @@ fn own_card_has_phone_labeled(world: &mut VauchiWorld, label: String) {
         .unwrap();
 }
 
-/// Stores the field label so `I save the changes` knows which field to update.
 #[when(expr = "I edit the {string} phone field")]
 fn edit_phone_field(world: &mut VauchiWorld, label: String) {
-    world.pending_label = Some(label);
+    open_phone_detail(world, &label);
+    press(world, "Edit");
 }
 
-/// Stores the new field value for the pending edit (applied on `I save the changes`).
 #[when(expr = "I change the value to {string}")]
 fn change_value_to(world: &mut VauchiWorld, value: String) {
-    world.pending_value = Some(value);
+    enter_text(world, "Value", value);
 }
 
-/// No-op: simulates the user cancelling an in-progress field edit without saving.
 #[when("I cancel the edit")]
-fn cancel_edit(_world: &mut VauchiWorld) {}
+fn cancel_edit(world: &mut VauchiWorld) {
+    press(world, "Cancel");
+    answer_confirmation(world, true);
+    assert!(matches!(
+        engine(world).current_app_screen(),
+        AppScreen::MyInfoEntryDetail { .. }
+    ));
+}
 
-/// Removes the named phone field from the own card.
 #[when(expr = "I remove the {string} phone field")]
 fn remove_phone_field(world: &mut VauchiWorld, label: String) {
-    world.vauchi.remove_own_field(&label).unwrap();
+    open_phone_detail(world, &label);
+    tap_row(world, "Delete");
 }
 
-/// No-op: simulates starting a removal flow that will be cancelled.
 #[when(expr = "I attempt to remove the {string} phone field")]
-fn attempt_remove_phone_field(_world: &mut VauchiWorld, _label: String) {}
+fn attempt_remove_phone_field(world: &mut VauchiWorld, label: String) {
+    open_phone_detail(world, &label);
+    tap_row(world, "Delete");
+}
 
-/// No-op: removal is already applied by `remove_phone_field`; confirmation is a UI concern.
 #[when("I confirm the removal")]
-fn confirm_removal(_world: &mut VauchiWorld) {}
+fn confirm_removal(world: &mut VauchiWorld) {
+    answer_confirmation(world, true);
+}
 
-/// No-op: simulates cancelling a removal before it is applied.
 #[when("I cancel the removal")]
-fn cancel_removal(_world: &mut VauchiWorld) {}
+fn cancel_removal(world: &mut VauchiWorld) {
+    answer_confirmation(world, false);
+}
 
-/// No-op: timestamp is stored inside the field and is not directly observable here.
 #[then("the last modified timestamp should be updated")]
-fn last_modified_updated(_world: &mut VauchiWorld) {}
+fn last_modified_updated(world: &mut VauchiWorld) {
+    let before = world.current_card.as_ref().expect("card before edit");
+    let label = world.pending_label.as_deref().expect("edited phone field");
+    let after = world
+        .engine
+        .as_ref()
+        .unwrap()
+        .vauchi()
+        .own_card()
+        .unwrap()
+        .unwrap();
+    assert_phone_edit_time_advanced(before, &after, label);
+    let other = before
+        .fields()
+        .iter()
+        .find(|field| field.field_type() == vauchi_core::FieldType::Phone && field.label() != label)
+        .expect("card edit fixture includes a second phone");
+    assert_eq!(phone_field(&after, other.label()), other);
+}
 
 #[then(expr = "the {string} phone field should have value {string}")]
 fn labeled_phone_field_has_value(world: &mut VauchiWorld, label: String, expected: String) {
-    let card = world.vauchi.own_card().unwrap().unwrap();
-    let field = card
-        .fields()
-        .iter()
-        .find(|f| f.label() == label)
-        .unwrap_or_else(|| panic!("no phone field labeled {label:?}"));
-    assert_eq!(
-        field.value(),
-        expected,
-        "phone field {label:?} value mismatch"
-    );
+    let saved = engine(world).vauchi().own_card().unwrap().unwrap();
+    assert_eq!(phone_field(&saved, &label).value(), expected);
 }
 
 #[then(expr = "the {string} phone field should still have value {string}")]
 fn labeled_phone_field_still_has_value(world: &mut VauchiWorld, label: String, expected: String) {
-    let card = world.vauchi.own_card().unwrap().unwrap();
-    let field = card
-        .fields()
-        .iter()
-        .find(|f| f.label() == label)
-        .unwrap_or_else(|| panic!("no phone field labeled {label:?}"));
-    assert_eq!(
-        field.value(),
-        expected,
-        "phone field {label:?} value mismatch"
-    );
+    let saved = engine(world).vauchi().own_card().unwrap().unwrap();
+    assert_eq!(phone_field(&saved, &label).value(), expected);
 }
 
 #[then(expr = "my contact card should not have a field labeled {string}")]
 fn card_has_no_field_labeled(world: &mut VauchiWorld, label: String) {
-    let card = world.vauchi.own_card().unwrap().unwrap();
+    let card = engine(world).vauchi().own_card().unwrap().unwrap();
     assert!(
         !card.fields().iter().any(|f| f.label() == label),
-        "expected no field labeled {label:?} but found one"
+        "field {label:?} survived removal"
     );
 }
 
 #[then(expr = "my contact card should still have the {string} phone field")]
 fn card_still_has_phone_field(world: &mut VauchiWorld, label: String) {
-    let card = world.vauchi.own_card().unwrap().unwrap();
-    assert!(
-        card.fields().iter().any(|f| f.label() == label),
-        "expected a field labeled {label:?} but none found"
-    );
+    let saved = engine(world).vauchi().own_card().unwrap().unwrap();
+    let before = world.current_card.as_ref().expect("card before removal");
+    assert_eq!(phone_field(&saved, &label), phone_field(before, &label));
 }

@@ -6,12 +6,136 @@
 
 use cucumber::{given, then, when};
 
+use super::app_flow::{engine, tap_row};
 use crate::VauchiWorld;
+use vauchi_app::ui::AppScreen;
+use vauchi_core::{BindingId, ChoiceOption, Event, InputValue, PresentationNode, SurfaceId};
+use vauchi_core_testkit::scenarios::presentation;
 
 // ── Themes ────────────────────────────────────────────────────────────────────
 
 #[when("the user views available themes")]
-fn user_views_available_themes(_world: &mut VauchiWorld) {}
+fn user_views_available_themes(world: &mut VauchiWorld) {
+    engine(world).navigate_to(AppScreen::Settings);
+    tap_row(world, "Appearance & Language");
+}
+
+struct ThemeChoice {
+    binding: BindingId,
+    selected: Option<String>,
+    options: Vec<ChoiceOption>,
+}
+
+fn theme_choice(world: &mut VauchiWorld) -> (SurfaceId, ThemeChoice) {
+    let commands = engine(world).initial_commands().unwrap();
+    presentation::on_surface(&commands, |node| match node {
+        PresentationNode::Choice {
+            binding_id,
+            label,
+            selected,
+            options,
+            enabled: true,
+            ..
+        } if label == "Theme" => Some(ThemeChoice {
+            binding: binding_id.clone(),
+            selected: selected.clone(),
+            options: options.clone(),
+        }),
+        _ => None,
+    })
+    .expect("Appearance must show an enabled Theme picker")
+}
+
+pub(super) fn assert_theme_option(world: &mut VauchiWorld, option: &str) {
+    let (_, picker) = theme_choice(world);
+    let matches = picker
+        .options
+        .iter()
+        .filter(|item| {
+            item.label == option || item.label.strip_prefix("Catppuccin ") == Some(option)
+        })
+        .count();
+    assert_eq!(matches, 1, "theme option {option:?}: {:?}", picker.options);
+}
+
+#[when(regex = "^the user navigates to \"Appearance\"$")]
+fn open_appearance(world: &mut VauchiWorld) {
+    tap_row(world, "Appearance & Language");
+    assert_eq!(
+        engine(world).current_app_screen(),
+        &AppScreen::SettingsAppearance
+    );
+}
+
+#[then("the user should see a list of available themes")]
+fn available_theme_list(world: &mut VauchiWorld) {
+    let (_, picker) = theme_choice(world);
+    let offered: Vec<_> = picker
+        .options
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    for label in ["System", "Catppuccin Latte", "Catppuccin Mocha"] {
+        assert!(offered.contains(&label), "missing {label:?} in {offered:?}");
+    }
+}
+
+#[then("the current theme should be indicated")]
+fn current_theme_indicated(world: &mut VauchiWorld) {
+    let (_, picker) = theme_choice(world);
+    let selected = picker.selected.expect("selected theme");
+    let entry = picker
+        .options
+        .iter()
+        .find(|o| o.id == selected)
+        .expect("selection must be offered");
+    assert_eq!(entry.label, "System");
+}
+
+#[then(expr = "the theme should be labeled as {string}")]
+fn theme_labeled_as(world: &mut VauchiWorld, label: String) {
+    let (_, picker) = theme_choice(world);
+    assert!(
+        picker.options.iter().any(|option| option.label == label),
+        "missing label {label:?}"
+    );
+}
+
+#[given(expr = "the user has explicitly selected {string} \\(dark\\)")]
+fn pick_dark_theme(world: &mut VauchiWorld, label: String) {
+    assert_eq!(
+        engine(world).render_context().system_color_scheme,
+        Some(vauchi_core::ColorScheme::Light)
+    );
+    engine(world).navigate_to(AppScreen::SettingsAppearance);
+    let (surface_id, picker) = theme_choice(world);
+    let option = picker
+        .options
+        .into_iter()
+        .find(|o| o.label == label)
+        .expect("named theme");
+    let engine = engine(world);
+    engine
+        .dispatch(Event::ValueChanged {
+            surface_id,
+            binding_id: picker.binding,
+            value: InputValue::Choice(Some(option.id.clone())),
+        })
+        .unwrap();
+    assert_eq!(engine.render_context().theme_id.as_ref(), Some(&option.id));
+}
+
+#[then("the app should use dark theme regardless of system setting")]
+fn dark_despite_light_system(world: &mut VauchiWorld) {
+    let context = engine(world).render_context();
+    let theme = context.theme();
+    assert_eq!(
+        context.system_color_scheme,
+        Some(vauchi_core::ColorScheme::Light)
+    );
+    assert_eq!(Some(&theme.id), context.theme_id.as_ref());
+    assert_eq!(theme.mode, vauchi_app::theme::ThemeMode::Dark);
+}
 
 // ── Platform context ──────────────────────────────────────────────────────────
 

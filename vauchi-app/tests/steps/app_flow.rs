@@ -10,13 +10,14 @@
 //! the secondary-action overlay. Component-local interactions retain the
 //! legacy screen-walker fallback until their presentation-node migration.
 
-use cucumber::{then, when};
+use cucumber::{given, then, when};
 use vauchi_app::ui::{AppEngine, UserAction, WorkflowEngine};
 use vauchi_core::{ActionSpec, Command, Event, SurfaceId, Vauchi};
 
 use crate::VauchiWorld;
+use vauchi_core_testkit::scenarios::presentation;
 
-fn engine(world: &mut VauchiWorld) -> &mut AppEngine {
+pub(super) fn engine(world: &mut VauchiWorld) -> &mut AppEngine {
     world
         .engine
         .as_mut()
@@ -134,6 +135,42 @@ fn dispatch_contextual_action(world: &mut VauchiWorld, label: &str) -> bool {
     true
 }
 
+pub(super) fn act_on_surface(world: &mut VauchiWorld, event: impl FnOnce(&[Command]) -> Event) {
+    let engine = engine(world);
+    let commands = engine.initial_commands().expect("render current surface");
+    engine
+        .dispatch(event(&commands))
+        .expect("dispatch surface event");
+}
+
+pub(super) fn tap_row(world: &mut VauchiWorld, label: &str) {
+    act_on_surface(world, |commands| presentation::select_row(commands, label));
+}
+
+pub(super) fn answer_confirmation(world: &mut VauchiWorld, accept: bool) {
+    act_on_surface(world, |commands| {
+        presentation::answer_confirmation(commands, accept)
+    });
+    let after = engine(world).initial_commands().unwrap();
+    let pending = presentation::on_surface(&after, |node| {
+        matches!(node, vauchi_core::PresentationNode::Confirmation { .. }).then_some(())
+    });
+    assert!(pending.is_none(), "confirmation is still open");
+}
+
+pub(super) fn press(world: &mut VauchiWorld, label: &str) {
+    assert!(
+        dispatch_contextual_action(world, label),
+        "missing action {label:?}"
+    );
+}
+
+pub(super) fn enter_text(world: &mut VauchiWorld, input: &str, text: String) {
+    act_on_surface(world, |commands| {
+        presentation::enter_text(commands, input, text)
+    });
+}
+
 #[when("I open the app")]
 #[when("I open the app for the first time")]
 fn open_app(world: &mut VauchiWorld) {
@@ -207,25 +244,44 @@ fn should_not_see(world: &mut VauchiWorld, text: String) {
     );
 }
 
-// ── Onboarding UI state steps ──────────────────────────────────
-// These are pure navigation/UI-state steps — the behavior they guard is
-// verified by the Humble UI engine tests. Core has no API surface to
-// "navigate to a screen"; instead we confirm the preceding engine action
-// produces the right ScreenModel (covered elsewhere).
-
-use cucumber::given;
-
 #[given("I am creating my card")]
-fn creating_my_card(_world: &mut VauchiWorld) {}
+fn creating_my_card(world: &mut VauchiWorld) {
+    world.engine = Some(AppEngine::new(Vauchi::in_memory().unwrap()));
+    press(world, "Create new identity");
+    assert_eq!(engine(world).current_screen().title, "What's your name?");
+}
 
 #[when("I enter just my name")]
-fn enter_just_my_name(_world: &mut VauchiWorld) {}
+fn enter_just_my_name(world: &mut VauchiWorld) {
+    enter_text(world, "Display name", "Alice".into());
+}
 
 #[then("I should be able to proceed")]
-fn should_be_able_to_proceed(_world: &mut VauchiWorld) {}
+fn should_be_able_to_proceed(world: &mut VauchiWorld) {
+    press(world, "Continue");
+    assert_eq!(engine(world).current_screen().title, "Choose your groups");
+}
 
 #[then("I should be able to skip groups and contact info")]
-fn should_skip_groups_and_contact_info(_world: &mut VauchiWorld) {}
+fn should_skip_groups_and_contact_info(world: &mut VauchiWorld) {
+    press(world, "Skip");
+    assert_eq!(engine(world).current_screen().title, "Add contact info");
+    tap_row(world, "Skip");
+    assert_eq!(
+        engine(world).current_screen().title,
+        "What would you like to do?"
+    );
+    press(world, "Start using the app");
+    let engine = engine(world);
+    assert_eq!(
+        engine.current_app_screen(),
+        &vauchi_app::ui::AppScreen::MyInfo
+    );
+    let card = engine.vauchi().own_card().unwrap().unwrap();
+    assert_eq!(card.display_name(), "Alice");
+    assert!(card.fields().is_empty());
+    assert!(engine.vauchi().list_groups().unwrap().is_empty());
+}
 
 #[then("I should not feel pressured to complete everything")]
 fn should_not_feel_pressured(_world: &mut VauchiWorld) {}

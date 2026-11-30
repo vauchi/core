@@ -180,7 +180,9 @@ fn alice_is_using_desktop_without_microphone(_world: &mut VauchiWorld) {}
 fn using_mobile_app(_world: &mut VauchiWorld) {}
 
 #[given("the user is on the settings page")]
-fn user_on_settings_page(_world: &mut VauchiWorld) {}
+fn user_on_settings_page(world: &mut VauchiWorld) {
+    super::app_flow::engine(world).navigate_to(vauchi_app::ui::AppScreen::Settings);
+}
 
 // ── BLE / exchange state machine no-ops ───────────────────────────────────────
 
@@ -351,7 +353,16 @@ fn remote_manifest_checksum(_world: &mut VauchiWorld, _checksum: String) {}
 // ── Theming / display no-ops ──────────────────────────────────────────────────
 
 #[given("the system is in light mode")]
-fn system_light_mode(_world: &mut VauchiWorld) {}
+fn system_light_mode(world: &mut VauchiWorld) {
+    let engine = super::app_flow::engine(world);
+    let mut context = engine.render_context().clone();
+    context.system_color_scheme = Some(vauchi_core::ColorScheme::Light);
+    engine.set_render_context(context);
+    assert_eq!(
+        engine.render_context().theme().mode,
+        vauchi_app::theme::ThemeMode::Light
+    );
+}
 
 #[given("I zoom to 200% in the desktop app")]
 fn zoom_200_percent(_world: &mut VauchiWorld) {}
@@ -454,4 +465,6 @@ fn see_profile_url(_world: &mut VauchiWorld, _url: String) {}
 fn can_open_profile_link(_world: &mut VauchiWorld) {}
 
 #[then(expr = "{string} should be listed as an option")]
-fn should_be_listed_as_option(_world: &mut VauchiWorld, _option: String) {}
+fn should_be_listed_as_option(world: &mut VauchiWorld, option: String) {
+    super::more_context::assert_theme_option(world, &option);
+}

@@ -12,7 +12,7 @@ use vauchi_core::Vauchi;
 
 use crate::VauchiWorld;
 
-fn ensure_engine(world: &mut VauchiWorld) {
+pub(super) fn ensure_engine(world: &mut VauchiWorld) {
     if world.engine.is_none() {
         let vauchi = std::mem::replace(&mut world.vauchi, Vauchi::in_memory().unwrap());
         world.engine = Some(AppEngine::new(vauchi));
@@ -107,7 +107,13 @@ fn demo_contact_exists(world: &mut VauchiWorld) {
 // ── Themes / design ───────────────────────────────────────────────────────────
 
 #[given("themes have been downloaded from remote content")]
-fn themes_downloaded(_world: &mut VauchiWorld) {}
+fn themes_downloaded(world: &mut VauchiWorld) {
+    // Use the published catalog bytes at the content-to-UI boundary.
+    let catalog = include_bytes!(concat!(env!("OUT_DIR"), "/themes.json"));
+    super::app_flow::engine(world)
+        .reload_design_assets(Some(catalog), None)
+        .unwrap();
+}
 
 // ── Duress mode ───────────────────────────────────────────────────────────────
 

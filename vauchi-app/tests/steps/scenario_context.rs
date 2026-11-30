@@ -76,8 +76,12 @@ fn completed_card_creation(world: &mut VauchiWorld) {
 // ── App state / configuration ────────────────────────────────────────────────
 
 #[given("the app is installed and configured")]
-fn app_installed_and_configured(_world: &mut VauchiWorld) {
-    // In-memory Vauchi with identity (from VauchiWorld::new()) is "configured".
+fn app_installed_and_configured(world: &mut VauchiWorld) {
+    super::common_context::ensure_engine(world);
+    assert!(
+        super::app_flow::engine(world).vauchi().has_identity(),
+        "the configured profile must be present"
+    );
 }
 
 #[given("the app is configured with remote updates enabled")]

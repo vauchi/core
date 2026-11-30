@@ -16,7 +16,10 @@
 use cucumber::{given, then, when};
 use vauchi_core::{ContactField, FieldType};
 
+use super::app_flow::{answer_confirmation, engine, enter_text, press};
+use super::common_context::ensure_engine;
 use crate::VauchiWorld;
+use vauchi_app::ui::AppScreen;
 
 // ── Given: setup ────────────────────────────────────────────────
 
@@ -146,13 +149,22 @@ fn remove_bare_from_label(world: &mut VauchiWorld, contact: String, group: Strin
     world.vauchi.remove_contact_from_group(&gid, &cid).unwrap();
 }
 
-/// Cancel means we never call delete_group; both steps are intentional no-ops.
-/// The assertion "the label {string} should still exist" confirms the outcome.
+fn open_group_deletion(world: &mut VauchiWorld, name: &str) {
+    let group_id = world.group_id(name);
+    ensure_engine(world);
+    engine(world).navigate_to(AppScreen::GroupDetail { group_id });
+    press(world, "Delete Group");
+}
+
 #[when(expr = "I attempt to delete the label {string}")]
-fn attempt_delete_label(_world: &mut VauchiWorld, _name: String) {}
+fn attempt_delete_label(world: &mut VauchiWorld, name: String) {
+    open_group_deletion(world, &name);
+}
 
 #[when("I cancel the deletion")]
-fn cancel_deletion(_world: &mut VauchiWorld) {}
+fn cancel_deletion(world: &mut VauchiWorld) {
+    answer_confirmation(world, false);
+}
 
 #[when(expr = "I hide field {string} from contact {string}")]
 fn hide_from(world: &mut VauchiWorld, field: String, contact: String) {
@@ -399,15 +411,8 @@ fn visibility_falls_back(world: &mut VauchiWorld, contact: String) {
 
 #[then(expr = "the label {string} should still exist")]
 fn label_still_exists(world: &mut VauchiWorld, name: String) {
-    assert!(
-        world
-            .vauchi
-            .list_groups()
-            .unwrap()
-            .iter()
-            .any(|g| g.name() == name),
-        "expected label {name:?} to still exist"
-    );
+    let id = world.group_id(&name);
+    assert_eq!(engine(world).vauchi().get_group(&id).unwrap().name(), name);
 }
 
 // ── Label create ──────────────────────────────────────────────────
@@ -478,7 +483,26 @@ fn have_two_labels(world: &mut VauchiWorld, name1: String, name2: String) {
 #[when(expr = "I rename the label {string} to {string}")]
 fn rename_label(world: &mut VauchiWorld, old_name: String, new_name: String) {
     let gid = world.group_id(&old_name);
-    world.vauchi.rename_group(&gid, &new_name).unwrap();
+    for contact in ["Bob", "Carol"] {
+        world
+            .vauchi
+            .add_contact_to_group(&gid, &world.contact_id(contact))
+            .unwrap();
+    }
+    for field in ["Work Phone", "Work Email"] {
+        world
+            .vauchi
+            .set_group_field_visibility(&gid, &world.own_field_id(field), true)
+            .unwrap();
+    }
+    world.current_card = world.vauchi.own_card().unwrap();
+    ensure_engine(world);
+    engine(world).navigate_to(AppScreen::GroupDetail {
+        group_id: gid.clone(),
+    });
+    press(world, "Rename");
+    enter_text(world, "Group Name", new_name.clone());
+    press(world, "Rename");
     world.groups.remove(&old_name);
     world.groups.insert(new_name, gid);
 }
@@ -494,31 +518,45 @@ fn try_rename_label(world: &mut VauchiWorld, old_name: String, new_name: String)
 
 #[then(expr = "the label should be named {string}")]
 fn label_should_be_named(world: &mut VauchiWorld, name: String) {
-    assert!(
-        world
-            .vauchi
-            .list_groups()
-            .unwrap()
-            .iter()
-            .any(|g| g.name() == name),
-        "expected a label named {name:?}"
-    );
+    let group = selected_group(world);
+    assert_eq!(group.id(), world.group_id(&name));
+    assert_eq!(group.name(), name);
 }
 
 #[then("all contacts in the label should remain")]
 fn contacts_remain_in_label(world: &mut VauchiWorld) {
-    // Rename must not change membership — verify get_group_members doesn't panic.
-    let gid = world
-        .groups
-        .values()
-        .next()
-        .expect("some group exists")
-        .clone();
-    world.vauchi.get_group_members(&gid).unwrap();
+    let group = selected_group(world);
+    let expected = [world.contact_id("Bob"), world.contact_id("Carol")]
+        .into_iter()
+        .collect();
+    assert_eq!(group.contacts(), &expected);
+}
+
+fn selected_group(world: &VauchiWorld) -> vauchi_core::contact::Group {
+    let engine = world.engine.as_ref().unwrap();
+    let AppScreen::GroupDetail { group_id } = engine.current_app_screen() else {
+        panic!("expected the renamed group's detail screen");
+    };
+    engine.vauchi().get_group(group_id).unwrap()
 }
 
 #[then("all field associations should remain")]
-fn field_assocs_remain(_world: &mut VauchiWorld) {}
+fn field_assocs_remain(world: &mut VauchiWorld) {
+    let group = selected_group(world);
+    let card = world.current_card.as_ref().expect("card before rename");
+    let expected = ["Work Phone", "Work Email"]
+        .map(|label| {
+            card.fields()
+                .iter()
+                .find(|f| f.label() == label)
+                .unwrap()
+                .id()
+                .to_owned()
+        })
+        .into_iter()
+        .collect();
+    assert_eq!(group.visible_fields(), &expected);
+}
 
 #[then(expr = "the label should remain named {string}")]
 fn label_remains_named(world: &mut VauchiWorld, name: String) {
@@ -542,36 +580,44 @@ fn two_contacts_in_label(world: &mut VauchiWorld, c1: String, c2: String, label:
     let gid = world.group_id(&label);
     world.vauchi.add_contact_to_group(&gid, &id1).unwrap();
     world.vauchi.add_contact_to_group(&gid, &id2).unwrap();
+    let work = world.own_field_id("Work Email");
+    let personal = world.own_field_id("Personal Email");
+    world.vauchi.set_field_shown(&work, false).unwrap();
+    world.vauchi.set_field_shown(&personal, true).unwrap();
+    world
+        .vauchi
+        .set_group_field_visibility(&gid, &work, true)
+        .unwrap();
+    assert!(
+        world
+            .vauchi
+            .get_effective_field_visibility(&id1, &work)
+            .unwrap()
+    );
 }
 
 #[when(expr = "I delete the label {string}")]
 fn delete_label(world: &mut VauchiWorld, name: String) {
-    let gid = world.group_id(&name);
-    world.vauchi.delete_group_and_repropagate(&gid).unwrap();
-    world.groups.remove(&name);
+    open_group_deletion(world, &name);
 }
 
 #[when("I confirm the deletion")]
-fn confirm_deletion(_world: &mut VauchiWorld) {}
+fn confirm_deletion(world: &mut VauchiWorld) {
+    answer_confirmation(world, true);
+}
 
 #[then(expr = "the label {string} should not exist")]
 fn label_should_not_exist(world: &mut VauchiWorld, name: String) {
-    assert!(
-        !world
-            .vauchi
-            .list_groups()
-            .unwrap()
-            .iter()
-            .any(|g| g.name() == name),
-        "expected label {name:?} to not exist after deletion"
-    );
+    let id = world.group_id(&name);
+    let groups = engine(world).vauchi().list_groups().unwrap();
+    assert!(!groups.iter().any(|g| g.id() == id || g.name() == name));
 }
 
 #[then(expr = "{word} and {word} should remain in my contacts")]
 fn two_contacts_remain(world: &mut VauchiWorld, c1: String, c2: String) {
     let id1 = world.contact_id(&c1);
     let id2 = world.contact_id(&c2);
-    let contacts = world.vauchi.list_contacts().unwrap();
+    let contacts = engine(world).vauchi().list_contacts().unwrap();
     assert!(
         contacts.iter().any(|c| c.id() == id1),
         "expected {c1} to remain as a contact"
@@ -584,16 +630,18 @@ fn two_contacts_remain(world: &mut VauchiWorld, c1: String, c2: String) {
 
 #[then("field visibility should fall back to default")]
 fn field_visibility_fallback(world: &mut VauchiWorld) {
-    let own_card = world.vauchi.own_card().unwrap().unwrap();
-    let contact_ids: Vec<String> = world.contacts.values().cloned().collect();
-    for cid in &contact_ids {
-        for field in own_card.fields() {
-            world
-                .vauchi
-                .is_field_visible_by_label(cid, field.label())
-                .unwrap_or_else(|e| {
-                    panic!("visibility resolution failed after label deletion: {e}");
-                });
+    let vauchi = world.engine.as_ref().unwrap().vauchi();
+    let card = vauchi.own_card().unwrap().unwrap();
+    for contact in world.contacts.values() {
+        for field in card.fields() {
+            assert_eq!(
+                vauchi
+                    .get_effective_field_visibility(contact, field.id())
+                    .unwrap(),
+                card.is_field_shown(field.id()),
+                "default visibility for {}",
+                field.label()
+            );
         }
     }
 }

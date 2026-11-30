@@ -107,6 +107,7 @@ fn one_per_group_recovers(world: &mut VauchiWorld) {
 #[when("Bob, Charlie and Dave return their shares")]
 fn bob_charlie_and_dave_return_shares(world: &mut VauchiWorld) {
     world.guardians_who_returned = ["Bob", "Charlie", "Dave"].map(String::from).to_vec();
+    recover_with_those_who_returned(world);
 }
 
 #[when("nobody from Eve's group returns a share")]
@@ -117,6 +118,15 @@ fn nobody_from_eves_group_returns(world: &mut VauchiWorld) {
         .filter(|name| !eves_group.contains(name))
         .map(String::from)
         .collect();
+    recover_with_those_who_returned(world);
+}
+
+/// The recovery those guardians make possible, whose failure is the last
+/// operation's error.
+fn recover_with_those_who_returned(world: &mut VauchiWorld) {
+    let error = guardian_backup(world).recovery_error(&returned(world));
+    world.last_result = Err(error.clone());
+    world.last_error_message = Some(error);
 }
 
 fn returned(world: &VauchiWorld) -> Vec<&str> {
@@ -130,7 +140,14 @@ fn returned(world: &VauchiWorld) -> Vec<&str> {
 
 #[then(expr = "the operation should fail with {string}")]
 fn operation_fails_with(world: &mut VauchiWorld, message: String) {
-    guardian_backup(world).assert_recovery_fails_with(&returned(world), &message);
+    let actual = world
+        .last_result
+        .clone()
+        .expect_err("the last operation did not fail");
+    assert!(
+        actual.contains(&message),
+        "the last operation failed with {actual:?}, not {message:?}"
+    );
 }
 
 #[then("when Eve also returns her share, the backup should be recovered")]
@@ -143,6 +160,10 @@ fn eve_completes_recovery(world: &mut VauchiWorld) {
 #[then("the backup key should not be reconstructed")]
 fn key_not_reconstructed(world: &mut VauchiWorld) {
     let backup = guardian_backup(world);
+    assert!(
+        world.last_result.is_err(),
+        "the last operation did not fail"
+    );
     assert!(backup.recover_with(&returned(world)).is_err());
     backup.assert_recovers_with(&ALL_FOUR_NAMED);
 }
@@ -151,7 +172,15 @@ fn key_not_reconstructed(world: &mut VauchiWorld) {
 
 #[given("Offline mode is enabled")]
 fn offline_mode_enabled(world: &mut VauchiWorld) {
-    for name in ["Bob", "Carol"] {
+    world.vauchi.config_mut().offline = true;
+}
+
+const CONTACTS_TO_BACK_UP: [&str; 2] = ["Bob", "Carol"];
+const FIELDS_TO_BACK_UP: usize = 1;
+
+#[when("a full backup is exported and restored")]
+fn full_backup_exported_and_restored(world: &mut VauchiWorld) {
+    for name in CONTACTS_TO_BACK_UP {
         world.add_test_contact(name);
     }
     world
@@ -163,16 +192,9 @@ fn offline_mode_enabled(world: &mut VauchiWorld) {
             0,
         ))
         .unwrap();
-    world.offline_backup = Some(Box::new(OfflineBackup::enable(&mut world.vauchi)));
-}
-
-#[when("a full backup is exported and restored")]
-fn full_backup_exported_and_restored(world: &mut VauchiWorld) {
-    world
-        .offline_backup
-        .as_mut()
-        .expect("Offline mode was enabled")
-        .export_and_restore(&world.vauchi);
+    let mut offline = Box::new(OfflineBackup::watching_relays(&mut world.vauchi));
+    offline.export_and_restore(&world.vauchi);
+    world.offline_backup = Some(offline);
 }
 
 #[then("the complete identity and contact data round-trip without relay traffic")]
@@ -180,6 +202,10 @@ fn round_trip_without_relay_traffic(world: &mut VauchiWorld) {
     world
         .offline_backup
         .as_mut()
-        .expect("Offline mode was enabled")
-        .assert_round_trip_without_relay_traffic(&world.vauchi);
+        .expect("the backup was exported and restored")
+        .assert_round_trip_without_relay_traffic(
+            &world.vauchi,
+            FIELDS_TO_BACK_UP,
+            CONTACTS_TO_BACK_UP.len(),
+        );
 }

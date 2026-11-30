@@ -102,11 +102,12 @@ fn full_backup_api_roundtrip() {
 #[test]
 fn full_backup_and_restore_work_offline_without_relay_requests() {
     let mut source = setup_vauchi_with_data();
-    let mut offline = OfflineBackup::enable(&mut source);
+    source.config_mut().offline = true;
+    let mut offline = OfflineBackup::watching_relays(&mut source);
 
     offline.export_and_restore(&source);
 
-    offline.assert_round_trip_without_relay_traffic(&source);
+    offline.assert_round_trip_without_relay_traffic(&source, 2, 3);
 }
 
 /// The identity persisted by a v3 full-backup import must be loadable

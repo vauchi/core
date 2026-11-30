@@ -10,7 +10,6 @@ use vauchi_app::ui::{AppEngine, AppScreen};
 use vauchi_core::api::{DeletionManager, Vauchi};
 use vauchi_core::clock::FakeClock;
 use vauchi_core_testkit::scenarios::emergency_shred::{GRACE_PERIOD, START, ShredDevice};
-use vauchi_core_testkit::scenarios::emergency_wipe::emergency_wipe_traffic;
 
 use crate::VauchiWorld;
 
@@ -146,11 +145,11 @@ fn execute_hard_shred(world: &mut VauchiWorld) {
 }
 
 #[given("I execute a hard shred")]
-fn execute_a_hard_shred_with_the_network_down(world: &mut VauchiWorld) {
+fn execute_a_hard_shred(world: &mut VauchiWorld) {
     let device = device(world);
     device.soft_shred();
     device.let_the_grace_period_expire();
-    device.hard_shred(false);
+    device.hard_shred(true);
 }
 
 #[when("I trigger a hard shred")]
@@ -239,9 +238,7 @@ fn local_data_wiped(world: &mut VauchiWorld) {
 
 #[then("nothing should be sent to the relay or to my contacts")]
 fn nothing_sent(world: &mut VauchiWorld) {
-    let contacts = device(world).contacts();
-    assert!(contacts > 0, "a wipe with no contacts proves nothing");
-    emergency_wipe_traffic(&["Alice", "Bob"]).assert_nothing_sent();
+    device(world).assert_panic_shred_sends_nothing();
 }
 
 #[then("the shred report should show no notifications")]

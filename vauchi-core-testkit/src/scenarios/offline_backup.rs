@@ -17,18 +17,18 @@ pub struct OfflineBackup {
     restored: Option<Box<Vauchi>>,
 }
 
-fn go_offline_towards(vauchi: &mut Vauchi, application: &MockRelay, outer: &MockRelay) {
+fn point_at(vauchi: &mut Vauchi, application: &MockRelay, outer: &MockRelay) {
     vauchi.config_mut().relay.server_url = application.url();
     vauchi.config_mut().relay.ohttp_relay_url = Some(outer.url());
-    vauchi.config_mut().offline = true;
 }
 
 impl OfflineBackup {
-    /// Offline mode on `source`, with relays that record whatever reaches them.
-    pub fn enable(source: &mut Vauchi) -> Self {
+    /// `source` pointed at relays that record whatever reaches them. Offline
+    /// mode is the caller's to switch on.
+    pub fn watching_relays(source: &mut Vauchi) -> Self {
         let application = MockRelay::start();
         let outer = MockRelay::start();
-        go_offline_towards(source, &application, &outer);
+        point_at(source, &application, &outer);
         Self {
             application,
             outer,
@@ -44,19 +44,31 @@ impl OfflineBackup {
             .to_string()
     }
 
+    /// The restored install has the source's Offline mode and the same relays.
     pub fn export_and_restore(&mut self, source: &Vauchi) {
+        assert!(source.config().offline, "Offline mode is off");
         let backup_hex = source.export_full_backup(BACKUP_PASSWORD).unwrap();
         let mut restored = Vauchi::in_memory().unwrap();
-        go_offline_towards(&mut restored, &self.application, &self.outer);
+        point_at(&mut restored, &self.application, &self.outer);
+        restored.config_mut().offline = source.config().offline;
         restored
             .import_full_backup(&backup_hex, BACKUP_PASSWORD)
             .unwrap();
         self.restored = Some(Box::new(restored));
     }
 
-    pub fn assert_round_trip_without_relay_traffic(&mut self, source: &Vauchi) {
+    pub fn assert_round_trip_without_relay_traffic(
+        &mut self,
+        source: &Vauchi,
+        fields: usize,
+        contacts: usize,
+    ) {
         let restored = self.restored.as_mut().expect("the backup was restored");
-        assert_eq!(restored.public_id().unwrap(), source.public_id().unwrap());
+        assert_eq!(
+            restored.public_id().unwrap(),
+            source.public_id().unwrap(),
+            "the restored identity differs"
+        );
         let card = |vauchi: &Vauchi| {
             let card = vauchi.own_card().unwrap().unwrap();
             let fields: Vec<(String, String)> = card
@@ -67,11 +79,12 @@ impl OfflineBackup {
             (card.display_name().to_string(), fields)
         };
         let source_card = card(source);
-        assert!(
-            !source_card.1.is_empty(),
-            "a card with no fields proves nothing"
+        assert_eq!(
+            source_card.1.len(),
+            fields,
+            "the source card does not hold the expected fields"
         );
-        assert_eq!(card(restored), source_card);
+        assert_eq!(card(restored), source_card, "the restored card differs");
         let contact_ids = |vauchi: &Vauchi| {
             let mut ids: Vec<String> = vauchi
                 .list_contacts()
@@ -83,13 +96,27 @@ impl OfflineBackup {
             ids
         };
         let source_contacts = contact_ids(source);
-        assert!(!source_contacts.is_empty(), "no contacts proves nothing");
-        assert_eq!(contact_ids(restored), source_contacts);
-        assert!(matches!(
-            restored.sync().unwrap(),
-            VauchiSyncOutcome::NotConnected
-        ));
-        assert!(self.application.received().is_empty());
-        assert!(self.outer.received().is_empty());
+        assert_eq!(
+            source_contacts.len(),
+            contacts,
+            "the source does not hold the expected contacts"
+        );
+        assert_eq!(
+            contact_ids(restored),
+            source_contacts,
+            "the restored contacts differ"
+        );
+        assert!(
+            matches!(restored.sync().unwrap(), VauchiSyncOutcome::NotConnected),
+            "the offline install tried to sync"
+        );
+        assert!(
+            self.application.received().is_empty(),
+            "a request reached the application relay"
+        );
+        assert!(
+            self.outer.received().is_empty(),
+            "a request reached the OHTTP relay"
+        );
     }
 }

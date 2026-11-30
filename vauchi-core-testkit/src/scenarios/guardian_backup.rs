@@ -16,6 +16,7 @@ pub struct GuardianBackup {
     sealed: Vec<Vec<Vec<u8>>>,
     recovering: Box<Vauchi>,
     owner_display_name: String,
+    threshold: u8,
 }
 
 fn signing_key(vauchi: &Vauchi) -> [u8; 32] {
@@ -47,6 +48,7 @@ impl GuardianBackup {
             sealed: Vec::new(),
             recovering: Box::new(recovering),
             owner_display_name: String::new(),
+            threshold: 0,
         }
     }
 
@@ -89,6 +91,7 @@ impl GuardianBackup {
         let (backup_hex, sealed) = owner.export_guardian_backup_for_groups(&groups).unwrap();
         self.backup_hex = Some(backup_hex);
         self.sealed = sealed;
+        self.threshold = u8::try_from(self.groups.len()).unwrap();
         self.owner_display_name = owner.identity().unwrap().display_name().to_string();
     }
 
@@ -99,6 +102,7 @@ impl GuardianBackup {
             .unwrap();
         self.backup_hex = Some(backup_hex);
         self.sealed = sealed.into_iter().map(|share| vec![share]).collect();
+        self.threshold = threshold;
         self.owner_display_name = owner.identity().unwrap().display_name().to_string();
     }
 
@@ -106,17 +110,40 @@ impl GuardianBackup {
         hex::decode(self.backup_hex.as_ref().expect("a backup was made")).unwrap()
     }
 
+    /// Breaks one property of a backup for the tests that show an assertion
+    /// refusing it: the threshold its header names.
+    pub fn tamper_with_the_headers_threshold(&mut self, threshold: u8) {
+        let mut header = self.header();
+        header[2] = threshold;
+        self.backup_hex = Some(hex::encode(header));
+    }
+
     pub fn assert_split_into_shards(&self, shards: usize) {
-        assert_eq!(usize::from(self.header()[1]), shards);
-        assert_eq!(self.sealed.len(), shards);
+        assert_eq!(
+            usize::from(self.header()[1]),
+            shards,
+            "the header counts another number of shards"
+        );
+        assert_eq!(
+            self.sealed.len(),
+            shards,
+            "the sealed shares differ in number from the shards"
+        );
+        assert_eq!(
+            self.header()[2],
+            self.threshold,
+            "the header's threshold is not the one requested"
+        );
     }
 
     pub fn assert_one_share_per_group_sealed_to_each_member(&self) {
         let per_group: Vec<usize> = self.sealed.iter().map(Vec::len).collect();
         let expected: Vec<usize> = self.groups.iter().map(Vec::len).collect();
-        assert_eq!(per_group, expected);
+        assert_eq!(
+            per_group, expected,
+            "the sealed shares per group differ from the group sizes"
+        );
         self.assert_split_into_shards(self.groups.len());
-        assert_eq!(usize::from(self.header()[2]), self.groups.len());
     }
 
     /// Each of `names` returns the share sealed to them, re-sealed to the
@@ -141,10 +168,20 @@ impl GuardianBackup {
         )
     }
 
+    /// What recovery with `names` fails with; panics when it succeeds.
+    pub fn recovery_error(&self, names: &[&str]) -> String {
+        match self.recover_with(names) {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("recovery with {names:?} should have failed"),
+        }
+    }
+
     pub fn assert_recovery_fails_with(&self, names: &[&str], message: &str) {
         match self.recover_with(names) {
-            Err(VauchiError::Configuration(actual)) => assert_eq!(actual, message),
-            other => panic!("recovery with {names:?} should fail with {message:?}, got {other:?}"),
+            Err(VauchiError::Configuration(actual)) => {
+                assert_eq!(actual, message, "recovery failed with another message")
+            }
+            other => panic!("recovery with {names:?} should have failed, got {other:?}"),
         }
     }
 
@@ -153,8 +190,8 @@ impl GuardianBackup {
             .recover_with(names)
             .unwrap_or_else(|error| panic!("{names:?} should recover the backup: {error}"));
         assert_eq!(
-            envelope.sections.identity.display_name,
-            self.owner_display_name
+            envelope.sections.identity.display_name, self.owner_display_name,
+            "the recovered backup is someone else's"
         );
     }
 

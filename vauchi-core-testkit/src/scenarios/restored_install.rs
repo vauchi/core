@@ -261,19 +261,26 @@ impl RestoredInstall {
     pub fn assert_both_received_the_updated_shared_values(&self) {
         assert_eq!(
             received(&self.bob, &self.alice_at_bob, "AliceEmail").as_deref(),
-            Some("new-alice@example.test")
+            Some("new-alice@example.test"),
+            "Bob did not receive Alice's updated value"
         );
         assert_eq!(
             received(self.alice(), &self.bob_at_alice, "BobEmail").as_deref(),
-            Some("new-bob@example.test")
+            Some("new-bob@example.test"),
+            "Alice did not receive Bob's updated value"
         );
     }
 
     pub fn assert_hidden_fields_stayed_absent(&self) {
-        assert_eq!(received(&self.bob, &self.alice_at_bob, "AliceHidden"), None);
+        assert_eq!(
+            received(&self.bob, &self.alice_at_bob, "AliceHidden"),
+            None,
+            "Bob received Alice's hidden field"
+        );
         assert_eq!(
             received(self.alice(), &self.bob_at_alice, "BobHidden"),
-            None
+            None,
+            "Alice received Bob's hidden field"
         );
     }
 }

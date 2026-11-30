@@ -25,8 +25,16 @@ pub struct WipeTraffic {
 
 impl WipeTraffic {
     pub fn assert_nothing_sent(&self) {
-        assert_eq!(self.to_the_ohttp_relay, Vec::<String>::new());
-        assert_eq!(self.to_the_application_relay, Vec::<String>::new());
+        assert_eq!(
+            self.to_the_ohttp_relay,
+            Vec::<String>::new(),
+            "a request reached the OHTTP relay"
+        );
+        assert_eq!(
+            self.to_the_application_relay,
+            Vec::<String>::new(),
+            "a request reached the application relay"
+        );
         assert!(self.identity_removed, "the wipe still removes the identity");
     }
 }

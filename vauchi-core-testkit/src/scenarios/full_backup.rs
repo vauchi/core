@@ -29,7 +29,7 @@ pub struct LegacyFullBackup {
 }
 
 impl LegacyFullBackup {
-    /// What the install holds, through the low-level v3 API and `password`.
+    /// What the install holds, through the low-level v3 API and `PASSWORD`.
     pub fn export_from(vauchi: &Vauchi) -> Self {
         let identity = vauchi.identity().expect("identity");
         let data = FullBackupIdentityData {
@@ -67,46 +67,82 @@ impl LegacyFullBackup {
     }
 
     pub fn assert_version(&self, version: u8) {
-        assert_eq!(self.blob[0], version);
+        assert_eq!(self.blob[0], version, "the version byte differs");
     }
 
     pub fn assert_holds_identity_and_display_name(&self) {
         let envelope = self.open();
-        assert_eq!(envelope.sections.identity.display_name, self.display_name);
-        assert!(!self.display_name.is_empty());
+        assert_eq!(
+            envelope.sections.identity.display_name, self.display_name,
+            "the backup's display name differs"
+        );
+        assert!(!self.display_name.is_empty(), "the display name is empty");
         let seed = base64_seed(&envelope.sections.identity.master_seed_b64);
-        assert_eq!(seed, self.master_seed);
+        assert_eq!(seed, self.master_seed, "the backup's master seed differs");
     }
 
     pub fn assert_holds_imported_and_exchanged_contacts(&self) {
         let restored = restore_contacts_from_envelope(&self.open()).unwrap();
-        assert!(self.contacts.iter().any(Contact::is_imported));
-        assert!(self.contacts.iter().any(Contact::is_exchanged));
-        assert_eq!(restored.len(), self.contacts.len());
+        assert!(
+            self.contacts.iter().any(Contact::is_imported),
+            "no imported contact went in"
+        );
+        assert!(
+            self.contacts.iter().any(Contact::is_exchanged),
+            "no exchanged contact went in"
+        );
+        assert_eq!(
+            restored.len(),
+            self.contacts.len(),
+            "the backup holds another number of contacts"
+        );
         for original in &self.contacts {
             let back = restored
                 .iter()
                 .find(|contact| contact.id() == original.id())
                 .unwrap_or_else(|| panic!("{} is not in the backup", original.display_name()));
-            assert_eq!(back.display_name(), original.display_name());
-            assert_eq!(back.is_imported(), original.is_imported());
-            assert_eq!(back.is_exchanged(), original.is_exchanged());
+            assert_eq!(
+                back.display_name(),
+                original.display_name(),
+                "a contact's name differs"
+            );
+            assert_eq!(
+                back.is_imported(),
+                original.is_imported(),
+                "a contact's imported kind differs"
+            );
+            assert_eq!(
+                back.is_exchanged(),
+                original.is_exchanged(),
+                "a contact's exchanged kind differs"
+            );
         }
     }
 
     pub fn assert_holds_own_card_and_labels(&self) {
         let envelope = self.open();
         let card = envelope.sections.own_card.as_ref().expect("own card");
-        assert_eq!(card.display_name(), self.own_card.display_name());
+        assert_eq!(
+            card.display_name(),
+            self.own_card.display_name(),
+            "the own card's name differs"
+        );
         let fields = |card: &ContactCard| -> Vec<(String, String)> {
             card.fields()
                 .iter()
                 .map(|field| (field.label().to_string(), field.value().to_string()))
                 .collect()
         };
-        assert!(!fields(&self.own_card).is_empty());
-        assert_eq!(fields(card), fields(&self.own_card));
-        assert!(!self.labels.is_empty());
+        assert!(
+            !fields(&self.own_card).is_empty(),
+            "the own card has no fields"
+        );
+        assert_eq!(
+            fields(card),
+            fields(&self.own_card),
+            "the own card's fields differ"
+        );
+        assert!(!self.labels.is_empty(), "no label went in");
         let backed_up: Vec<(String, String, Vec<String>)> = envelope
             .sections
             .labels
@@ -117,19 +153,23 @@ impl LegacyFullBackup {
                 (label.label_id.clone(), label.name.clone(), contacts)
             })
             .collect();
-        assert_eq!(backed_up, self.labels);
+        assert_eq!(backed_up, self.labels, "the labels differ");
         assert!(
             self.labels
                 .iter()
-                .any(|(_, _, members)| !members.is_empty())
+                .any(|(_, _, members)| !members.is_empty()),
+            "no label holds a member"
         );
     }
 
     pub fn assert_unreadable_without_the_password(&self) {
-        assert!(matches!(
-            import_full_backup(&self.blob, "not-the-password-at-all"),
-            Err(BackupError::DecryptionFailed)
-        ));
+        assert!(
+            matches!(
+                import_full_backup(&self.blob, "not-the-password-at-all"),
+                Err(BackupError::DecryptionFailed)
+            ),
+            "another password does not fail decryption"
+        );
         let mut marker = vec![self.display_name.as_bytes().to_vec()];
         marker.extend(
             self.contacts
@@ -144,13 +184,16 @@ impl LegacyFullBackup {
                 .copied()
                 .chain(secret.iter().copied())
                 .collect();
-            assert!(planted.windows(secret.len()).any(|window| window == secret));
+            assert!(
+                planted.windows(secret.len()).any(|window| window == secret),
+                "the scan cannot find a secret that is present"
+            );
             assert!(
                 !self
                     .blob
                     .windows(secret.len())
                     .any(|window| window == secret),
-                "{secret:?} is readable in the backup"
+                "{secret:?} is readable in the backup without the password"
             );
         }
     }
@@ -182,7 +225,10 @@ impl WeakPassword {
     }
 
     pub fn assert_refused_as_the_identity_backup_refuses_it(&self) {
-        assert_eq!(self.full_refusal, self.identity_only_refusal);
+        assert_eq!(
+            self.full_refusal, self.identity_only_refusal,
+            "the full backup refuses with another error than the identity backup"
+        );
         assert!(
             self.full_refusal.contains("WeakPassword"),
             "the refusal must name the weak password, got: {}",
@@ -194,8 +240,11 @@ impl WeakPassword {
         let backup = self
             .strong_full_backup
             .as_ref()
-            .expect("a strong password exports");
-        assert!(backup.starts_with("07"), "a v7 file, got {}", &backup[..2]);
+            .expect("a strong password does not export");
+        assert!(
+            backup.starts_with("07"),
+            "the strong password's export is not a v7 file"
+        );
     }
 }
 
@@ -307,14 +356,15 @@ impl AtomicImport {
     pub fn assert_nothing_restored(&self) {
         assert!(self.refused > 0, "no import was refused");
         let target = &self.target;
-        assert!(target.identity().is_none());
+        assert!(target.identity().is_none(), "an identity remains in memory");
         assert!(
             target
                 .storage()
                 .identity()
                 .load_identity()
                 .unwrap()
-                .is_none()
+                .is_none(),
+            "an identity remains in storage"
         );
         assert!(
             target
@@ -322,16 +372,22 @@ impl AtomicImport {
                 .contacts()
                 .load_own_card()
                 .unwrap()
-                .is_none()
+                .is_none(),
+            "an own card remains"
         );
-        assert_eq!(target.storage().contacts().count_contacts().unwrap(), 0);
+        assert_eq!(
+            target.storage().contacts().count_contacts().unwrap(),
+            0,
+            "contacts remain"
+        );
         assert!(
             target
                 .storage()
                 .labels()
                 .load_all_groups()
                 .unwrap()
-                .is_empty()
+                .is_empty(),
+            "groups remain"
         );
     }
 
@@ -343,11 +399,23 @@ impl AtomicImport {
 
     pub fn assert_restored_whole(&self) {
         let target = &self.target;
-        assert_eq!(target.identity().unwrap().display_name(), "Alice");
-        assert_eq!(target.storage().contacts().count_contacts().unwrap(), 1);
+        assert_eq!(
+            target
+                .identity()
+                .expect("no identity was restored")
+                .display_name(),
+            "Alice",
+            "the restored identity differs"
+        );
+        assert_eq!(
+            target.storage().contacts().count_contacts().unwrap(),
+            1,
+            "the restored contacts differ"
+        );
         assert_eq!(
             target.storage().labels().load_all_groups().unwrap()[0].name(),
-            "Work"
+            "Work",
+            "the restored group differs"
         );
     }
 }

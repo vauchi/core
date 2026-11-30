@@ -74,6 +74,11 @@ impl ProfileEngine {
         if self.config.offline {
             return Ok(VauchiSyncOutcome::NotConnected);
         }
+        if !cfg!(feature = "notice-core") {
+            return Err(VauchiError::InvalidState(
+                "cohort sync is unavailable in this build".into(),
+            ));
+        }
         // Queued first, so a due guardian backup refresh leaves with this
         // sync (vauchi/private#796, D11).
         self.refresh_guardian_backup_if_stale()?;
@@ -165,7 +170,9 @@ impl ProfileEngine {
             Ok(outcome)
         }
         #[cfg(not(feature = "notice-core"))]
-        self.sync_legacy_inner()
+        Err(VauchiError::InvalidState(
+            "cohort sync is unavailable in this build".into(),
+        ))
     }
 
     #[cfg(not(feature = "notice-core"))]

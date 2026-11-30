@@ -64,12 +64,18 @@ impl Pair {
     }
 
     fn batch(&self, label: &str, value: &str) -> Vec<u8> {
+        self.batch_stamped(label, value, NOW)
+    }
+
+    /// The sender's next batch, its change stamped `timestamp` by the
+    /// sender's clock.
+    fn batch_stamped(&self, label: &str, value: &str, timestamp: u64) -> Vec<u8> {
         let mut sender = self.sender();
         sender
             .record_local_change(SyncItem::CardUpdated {
                 field_label: label.into(),
                 new_value: value.into(),
-                timestamp: NOW,
+                timestamp,
             })
             .unwrap();
         let envelopes = sender.build_outbound_envelopes(&self.sender).unwrap();
@@ -126,6 +132,24 @@ fn own_device_order_accepts_same_second_successor() {
     assert_eq!(pair.apply(&old), 1);
     assert_eq!(pair.apply(&new), 1);
     assert_eq!(pair.value("Email"), "new@example.test");
+}
+
+/// The sender's order of writes is its sequence, not its clock: a later
+/// write stamped earlier, because the clock was set back, still replaces
+/// the one before it (vauchi/private#1444).
+// @internal
+#[test]
+fn own_device_order_accepts_a_successor_stamped_before_its_predecessor() {
+    let pair = Pair::new();
+    let first = pair.batch_stamped("Email", "first@example.test", NOW);
+    let after_the_clock_went_back = pair.batch_stamped("Email", "second@example.test", NOW - 60);
+
+    let applied = [pair.apply(&first), pair.apply(&after_the_clock_went_back)];
+
+    assert_eq!(
+        (applied, pair.value("Email").as_str()),
+        ([1, 1], "second@example.test")
+    );
 }
 
 // @internal

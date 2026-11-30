@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use base64::Engine as _;
 
-use crate::common::linked_peer::link_contacts;
+use crate::common::cohort_relay::{accept_cohort_writes, cohort_meet, serve_publication_since};
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
@@ -117,23 +117,26 @@ fn bob_sends_alice_an_email() -> Delivered {
     let application = MockRelay::start();
     let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
     outer.enable_ohttp_gateway(&SignedGateway::new(0x63), window_of(NOW));
-    outer.enable_gateway_mailboxes(clock.clone(), 8);
+    accept_cohort_writes(&outer);
     let (mut alice, alice_dir) = client(&outer, &application, clock.clone(), "Alice");
     let (mut bob, bob_dir) = client(&outer, &application, clock.clone(), BOB_NAME);
-    let linked = link_contacts(&alice, &bob, BOB_NAME);
+    let met = cohort_meet(&bob, &alice, NOW);
 
     let mut updated = bob.own_card().unwrap().unwrap().clone();
     let field = ContactField::new(FieldType::Email, "Email", BOB_EMAIL, 0);
     let field_id = field.id().to_string();
     updated.add_field(field).unwrap();
     bob.update_own_card(&updated).unwrap();
-    bob.set_contact_visibility_override(&linked.host_contact_id, &field_id, true)
+    bob.set_contact_visibility_override(&met.b_at_a, &field_id, true)
         .unwrap();
+    let before = outer.ohttp_inner_requests().len();
     sync(&mut bob);
+    serve_publication_since(&outer, NOW / 60, before);
+    clock.advance(Duration::from_secs(60));
     sync(&mut alice);
 
     let received = alice
-        .get_contact(&linked.peer_contact_id)
+        .get_contact(&met.a_at_b)
         .unwrap()
         .unwrap()
         .card()

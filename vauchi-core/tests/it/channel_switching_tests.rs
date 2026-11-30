@@ -1,10 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+//! Updates converge whether they travel in person or over the relay, in
+//! either order. The relay channel is cohort sync; meeting again restarts
+//! both directions from a fresh seed (notice spec B6), so a relay update
+//! after an in-person one still arrives (vauchi/private#1375).
+
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
-use vauchi_core::clock::FakeClock;
+use vauchi_core::clock::{Clock as _, FakeClock};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::multistage::session::MultiStageSession;
 use vauchi_core::exchange::multistage::types::ProtocolState;
@@ -13,6 +21,7 @@ use vauchi_core::rng::OsSecureRng;
 use vauchi_core::{Contact, ContactField, FieldType};
 use vauchi_protocol::ohttp_key::window_of;
 
+use crate::common::cohort_relay::{accept_cohort_writes, serve_publication_since};
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
@@ -21,19 +30,25 @@ struct Pair {
     bob: Vauchi,
     bob_at_alice: String,
     alice_at_bob: String,
+    clock: Arc<FakeClock>,
+    _dirs: [tempfile::TempDir; 2],
 }
 
-fn client(name: &str, application: &MockRelay, outer: &MockRelay, offline: bool) -> Vauchi {
+fn client(
+    name: &str,
+    application: &MockRelay,
+    outer: &MockRelay,
+    clock: &Arc<FakeClock>,
+    offline: bool,
+) -> (Vauchi, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay(application.url(), SignedGateway::new(0x41).anchor())
         .with_ohttp_relay_url(outer.url());
     config.offline = offline;
-    let clock =
-        FakeClock::new(std::time::UNIX_EPOCH + std::time::Duration::from_secs(NOW)).shared();
-    let mut vauchi =
-        Vauchi::new_with(config, clock, OsSecureRng::shared(), None).expect("create Vauchi");
+    let mut vauchi = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None)
+        .expect("create Vauchi");
     vauchi.create_identity(name).expect("identity");
     let field = ContactField::new(FieldType::Email, "work", "zero@example.test", 0);
     let field_id = field.id().to_string();
@@ -42,10 +57,12 @@ fn client(name: &str, application: &MockRelay, outer: &MockRelay, offline: bool)
         .set_own_field_public(&field_id)
         .expect("public field");
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));
-    vauchi
+    (vauchi, dir)
 }
 
-fn exchange_cards(alice: &Vauchi, bob: &Vauchi) -> (String, String) {
+/// The two phones exchange cards in person: the first time as a cohort
+/// exchange, later as meeting again.
+fn exchange_cards(alice: &Vauchi, bob: &Vauchi, first: bool) -> (String, String) {
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let bob_pk = *bob.identity().unwrap().signing_public_key();
     let alice_card = alice.own_card().unwrap().unwrap();
@@ -88,32 +105,67 @@ fn exchange_cards(alice: &Vauchi, bob: &Vauchi) -> (String, String) {
         Contact::from_exchange(bob_pk, bob_card, SymmetricKey::from_bytes(shared), 0);
     let alice_at_bob =
         Contact::from_exchange(alice_pk, alice_card, SymmetricKey::from_bytes(shared), 0);
-    let bob_id = bob_at_alice.id().to_string();
-    let alice_id = alice_at_bob.id().to_string();
-    alice
-        .save_exchanged_contact(&bob_at_alice, &alice_ratchet, alice_is_initiator)
-        .expect("save Bob");
-    bob.save_exchanged_contact(&alice_at_bob, &bob_ratchet, bob_is_initiator)
+    let bob_registry = bob.own_registry_broadcast(bob.identity().unwrap()).unwrap();
+    let alice_registry = alice
+        .own_registry_broadcast(alice.identity().unwrap())
+        .unwrap();
+    if first {
+        alice
+            .save_exchanged_cohort_contact(
+                &bob_at_alice,
+                &alice_ratchet,
+                alice_is_initiator,
+                &bob_registry,
+                true,
+            )
+            .expect("save Bob");
+        bob.save_exchanged_cohort_contact(
+            &alice_at_bob,
+            &bob_ratchet,
+            bob_is_initiator,
+            &alice_registry,
+            true,
+        )
         .expect("save Alice");
-    (bob_id, alice_id)
+    } else {
+        alice
+            .reconnect_exchanged_cohort_contact(
+                &bob_at_alice,
+                &alice_ratchet,
+                alice_is_initiator,
+                &bob_registry,
+            )
+            .expect("meet Bob again");
+        bob.reconnect_exchanged_cohort_contact(
+            &alice_at_bob,
+            &bob_ratchet,
+            bob_is_initiator,
+            &alice_registry,
+        )
+        .expect("meet Alice again");
+    }
+    (bob_at_alice.id().to_string(), alice_at_bob.id().to_string())
 }
 
 fn start_pair(offline: bool) -> (Pair, MockRelay, MockRelay) {
     let application = MockRelay::start();
     let outer = MockRelay::start();
     outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
-    let clock =
-        FakeClock::new(std::time::UNIX_EPOCH + std::time::Duration::from_secs(NOW)).shared();
-    outer.enable_gateway_mailboxes(clock, 64);
-    let alice = client("Alice", &application, &outer, offline);
-    let bob = client("Bob", &application, &outer, offline);
-    let (bob_at_alice, alice_at_bob) = exchange_cards(&alice, &bob);
+    accept_cohort_writes(&outer);
+    let clock = Arc::new(FakeClock::new(
+        std::time::UNIX_EPOCH + Duration::from_secs(NOW),
+    ));
+    let (alice, alice_dir) = client("Alice", &application, &outer, &clock, offline);
+    let (bob, bob_dir) = client("Bob", &application, &outer, &clock, offline);
+    let (bob_at_alice, alice_at_bob) = exchange_cards(&alice, &bob, true);
     (
         Pair {
             alice,
             bob,
             bob_at_alice,
             alice_at_bob,
+            clock,
+            _dirs: [alice_dir, bob_dir],
         },
         application,
         outer,
@@ -129,23 +181,24 @@ fn request_count(application: &MockRelay, outer: &MockRelay) -> usize {
     application.received().len() + outer.received().len()
 }
 
-fn sync_pair(pair: &mut Pair) {
-    for index in 0..3 {
-        pair.alice.set_next_sync_allowed(std::time::Instant::now());
-        pair.bob.set_next_sync_allowed(std::time::Instant::now());
-        let alice_outcome = pair.alice.sync().expect("Alice sync");
-        let bob_outcome = pair.bob.sync().expect("Bob sync");
-        if index == 0 {
-            match alice_outcome {
-                VauchiSyncOutcome::Ok { sent, .. } if sent > 0 => {}
-                other => panic!("Alice sent no update: {other:?}"),
-            }
-            match bob_outcome {
-                VauchiSyncOutcome::Ok { received, .. } if received > 0 => {}
-                other => panic!("Bob received no update: {other:?}"),
-            }
-        }
+/// Alice writes this minute's tick, the relay serves it as the minute's
+/// batches, and Bob reads them a minute later.
+fn relay_round(pair: &mut Pair, outer: &MockRelay) {
+    let mark = outer.ohttp_inner_requests().len();
+    pair.alice.set_next_sync_allowed(std::time::Instant::now());
+    let alice_outcome = pair.alice.sync().expect("Alice sync");
+    assert!(
+        matches!(alice_outcome, VauchiSyncOutcome::Ok { .. }),
+        "{alice_outcome:?}"
+    );
+    serve_publication_since(outer, pair.clock.unix_seconds() / 60, mark);
+    pair.clock.advance(Duration::from_secs(60));
+    pair.bob.set_next_sync_allowed(std::time::Instant::now());
+    match pair.bob.sync().expect("Bob sync") {
+        VauchiSyncOutcome::Ok { received, .. } if received > 0 => {}
+        other => panic!("Bob received no update: {other:?}"),
     }
+    pair.clock.advance(Duration::from_secs(60));
 }
 
 fn assert_email(pair: &Pair, expected: &str) {
@@ -183,7 +236,7 @@ fn update(
         .unwrap();
     pair.alice.update_own_card(&new).unwrap();
     if offline {
-        let ids = exchange_cards(&pair.alice, &pair.bob);
+        let ids = exchange_cards(&pair.alice, &pair.bob, false);
         assert_eq!(ids, (pair.bob_at_alice.clone(), pair.alice_at_bob.clone()));
         assert!(matches!(
             pair.alice.sync().unwrap(),
@@ -195,7 +248,7 @@ fn update(
         ));
         assert_eq!(request_count(application, outer), before);
     } else {
-        sync_pair(pair);
+        relay_round(pair, outer);
     }
     assert_email(pair, value);
 }

@@ -13,7 +13,7 @@ standalone-contract = []
 cohort = ["vauchi-core/notice-core"]
 
 [dev-dependencies]
-vauchi-core = { path = "../../vauchi-core", features = ["test-kdf"] }
+vauchi-core = { workspace = true, features = ["network", "network-http", "storage", "test-kdf"] }
 tempfile = "3.0"
 
 [[test]]

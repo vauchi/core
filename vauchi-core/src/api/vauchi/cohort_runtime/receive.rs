@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::super::{ProfileEngine, contacts::ContactUpsert};
 use super::context::Context;
 use super::fetch::BatchWindow;
-use super::prepare::ObservedPair;
+use super::pairs::ObservedPair;
 use super::state::{Checkpoint, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::card::SignedCard;

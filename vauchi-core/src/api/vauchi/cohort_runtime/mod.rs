@@ -5,6 +5,7 @@
 
 mod context;
 mod fetch;
+mod pairs;
 mod prepare;
 mod receipt;
 mod receive;

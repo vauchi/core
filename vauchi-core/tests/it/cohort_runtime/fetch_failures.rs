@@ -6,11 +6,11 @@ use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_protocol::cohort::CHUNK_BYTES;
 
 fn notice_request() -> serde_json::Value {
-    serde_json::json!({"action":"cohort_batch", "cohort":1, "tier":"fast", "class":"notice", "at":NOW})
+    serde_json::json!({"version":2, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":"notice", "at":NOW})
 }
 
 fn chunk_request(class: &str) -> serde_json::Value {
-    serde_json::json!({"action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":NOW / 60, "index":0})
+    serde_json::json!({"version":2, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":NOW / 60, "index":0})
 }
 
 fn writes(gateway: &MockRelay) -> Vec<Vec<u8>> {

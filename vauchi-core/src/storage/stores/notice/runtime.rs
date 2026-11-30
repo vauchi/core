@@ -21,6 +21,12 @@ pub(crate) struct NoticeRuntimeSnapshot {
 }
 
 impl NoticeRuntimeSnapshot {
+    pub(crate) fn same_observation(&self, other: &Self) -> bool {
+        self.own_device_id == other.own_device_id
+            && self.version == other.version
+            && self.encrypted == other.encrypted
+    }
+
     pub(crate) fn state(&self) -> Option<&[u8]> {
         self.state.as_deref().map(Vec::as_slice)
     }

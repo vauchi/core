@@ -3,11 +3,14 @@
 
 use super::super::ProfileEngine;
 use super::context::{Context, digest};
+use super::fetch::BatchWindow;
+use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::direction::{Receiver, Sender};
 use crate::notice::groups::VisibleCard;
 use crate::notice::pairing::open_directions;
+use crate::notice::publish::Pending;
 use crate::notice::session::FAST;
 use crate::notice::session_plan::SessionPlan;
 use crate::storage::{NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot, NoticeStateKind};
@@ -18,12 +21,14 @@ pub(super) struct Pair {
     pub(super) id: PairId,
     pub(super) sender: Sender,
     pub(super) receiver: Receiver,
+    pub(super) pending: Pending,
 }
 
 pub(super) struct ObservedPair {
     pub(super) pair: Pair,
     pub(super) sender: NoticeSnapshot,
     pub(super) receiver: NoticeSnapshot,
+    pub(super) pending: NoticeSnapshot,
 }
 
 pub(super) struct Value {
@@ -31,6 +36,7 @@ pub(super) struct Value {
     pub(super) pairs: Vec<Pair>,
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
+    pub(super) read: ReadResult,
 }
 
 pub(super) enum Preparation {
@@ -42,6 +48,7 @@ pub(super) fn draft(
     engine: &ProfileEngine,
     observed: &NoticeRuntimeSnapshot,
     now: u64,
+    window: &BatchWindow,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut state = Checkpoint::decode(observed.state())?;
     let context = Context::read(engine)?.ok_or_else(unavailable)?;
@@ -56,9 +63,13 @@ pub(super) fn draft(
         if pairs.len() * 2 != state.roster.len() {
             return deferred(state, now);
         }
-        return finish_draft(state, pairs, &context, false);
+        return finish_draft(state, pairs, &context, false, ReadResult::default());
+    }
+    if window.created_at != Some(context.created_at) {
+        return Err(crate::storage::StorageError::NoticeMoved.into());
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;
+    let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
     let roster: Vec<_> = pairs
         .iter()
@@ -104,7 +115,7 @@ pub(super) fn draft(
     );
     state.tick = Some(tick);
     state.context = Some(context.digest);
-    finish_draft(state, pairs, &context, true)
+    finish_draft(state, pairs, &context, true, read)
 }
 
 fn validate_plan(state: &Checkpoint, context: &Context) -> VauchiResult<()> {
@@ -149,22 +160,25 @@ fn load_pairs(
                 notices.snapshot(view.contact.id(), NoticeStateKind::Sender, &peer.id.peer)?;
             let receiver =
                 notices.snapshot(view.contact.id(), NoticeStateKind::Receiver, &peer.id.peer)?;
+            let pending =
+                notices.snapshot(view.contact.id(), NoticeStateKind::Pending, &peer.id.peer)?;
             let known = state
                 .known
                 .iter()
                 .find(|known| known.id.contact == peer.id.contact && known.id.peer == peer.id.peer);
             let same_seed = known.is_some_and(|known| known.id == peer.id);
-            let held = match (sender.state(), receiver.state()) {
-                (Some(sender), Some(receiver)) if same_seed => Some((
+            let held = match (sender.state(), receiver.state(), pending.state()) {
+                (Some(sender), Some(receiver), Some(pending)) if same_seed => Some((
                     Sender::load(sender, now).map_err(|_| unavailable())?,
                     Receiver::load(receiver, now).map_err(|_| unavailable())?,
+                    Pending::load(pending, now).map_err(|_| unavailable())?,
                 )),
-                (None, None) | (Some(_), Some(_))
+                (None, None, None) | (Some(_), Some(_), Some(_))
                     if !state.spent.contains(&peer.id.outgoing)
                         && !state.spent.contains(&peer.id.incoming)
                         && (sender.state().is_none() || known.is_some()) =>
                 {
-                    Some(open_directions(
+                    let (sender, receiver) = open_directions(
                         view.contact
                             .shared_key()
                             .ok_or_else(unavailable)?
@@ -172,11 +186,12 @@ fn load_pairs(
                         identity.device_info().exchange_keypair(),
                         &peer.public,
                         now,
-                    ))
+                    );
+                    Some((sender, receiver, Pending::default()))
                 }
                 _ => None,
             };
-            let Some((sending, receiving)) = held else {
+            let Some((sending, receiving, reading)) = held else {
                 continue;
             };
             pairs.push(ObservedPair {
@@ -184,9 +199,11 @@ fn load_pairs(
                     id: peer.id.clone(),
                     sender: sending,
                     receiver: receiving,
+                    pending: reading,
                 },
                 sender,
                 receiver,
+                pending,
             });
         }
     }
@@ -240,6 +257,9 @@ fn reconcile_groups(
     state
         .known
         .retain(|known| context.contacts.contains(&known.id.contact));
+    state
+        .inboxes
+        .retain(|inbox| context.contacts.contains(&inbox.contact));
     for observed in pairs {
         let pair = &mut observed.pair;
         let old = state
@@ -286,6 +306,7 @@ fn finish_draft(
     pairs: Vec<ObservedPair>,
     context: &Context,
     write_directions: bool,
+    read: ReadResult,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut writes = Vec::new();
     let mut ready = Vec::new();
@@ -299,6 +320,10 @@ fn finish_draft(
                 pair.receiver,
                 pair.pair.receiver.save().map_err(|_| unavailable())?,
             ));
+            writes.push((
+                pair.pending,
+                pair.pair.pending.save().map_err(|_| unavailable())?,
+            ));
         }
         ready.push(pair.pair);
     }
@@ -310,6 +335,7 @@ fn finish_draft(
             pairs: ready,
             device: context.device,
             cohort: context.cohort,
+            read,
         }),
     })
 }

@@ -4,8 +4,10 @@
 //! The cohort sync writer: owned preparation, fixed traffic and durable receipts.
 
 mod context;
+mod fetch;
 mod prepare;
 mod receipt;
+mod receive;
 mod state;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -15,7 +17,7 @@ use super::{ProfileEngine, VauchiSyncOutcome};
 use crate::api::VauchiResult;
 use prepare::Preparation;
 use receipt::{Prepared, registration_accepted};
-use state::unavailable;
+use state::{Checkpoint, unavailable};
 
 impl ProfileEngine {
     pub(super) fn sync_cohort(&self) -> VauchiResult<VauchiSyncOutcome> {
@@ -26,11 +28,41 @@ impl ProfileEngine {
                 retry_after_secs: 1,
             });
         };
+        let observed = self
+            .storage
+            .notices()
+            .runtime_snapshot(identity.device_id())?;
+        let saved = Checkpoint::decode(observed.state())?;
+        let registry = self
+            .storage
+            .device()
+            .load_own_device_registry(identity)?
+            .ok_or_else(unavailable)?;
+        let own = registry
+            .find_device(identity.device_id())
+            .filter(|device| {
+                !device.revoked
+                    && device.notice_cohort == Some(1)
+                    && device.notice_capability_version > 0
+            })
+            .ok_or_else(unavailable)?;
+        let transport = self.build_relay_transport(
+            &self.config.relay.server_url,
+            self.config.relay.connect_timeout_ms,
+        );
+        let window = if saved.tick.is_some_and(|tick| tick >= now / 60) {
+            fetch::BatchWindow::empty(saved.cursors.clone())
+        } else {
+            fetch::BatchWindow::download(&transport, &saved.cursors, own.created_at, now)?
+        };
         let prepared = self
             .storage
             .notices()
-            .prepare_runtime(identity.device_id(), |observed| {
-                prepare::draft(self, observed, now)
+            .prepare_runtime(identity.device_id(), |current| {
+                if !current.same_observation(&observed) {
+                    return Err(crate::storage::StorageError::NoticeMoved.into());
+                }
+                prepare::draft(self, current, now, &window)
             })?;
         let value = match prepared {
             Preparation::Deferred(retry_after_secs) => {
@@ -38,11 +70,13 @@ impl ProfileEngine {
             }
             Preparation::Ready(value) => value,
         };
+        let mut value = value;
+        let received = value.read.received;
+        let fetched = value.read.fetched;
+        for event in value.read.events.drain(..) {
+            self.finish_contact_upsert(event);
+        }
         let mut prepared = Prepared::capture(&self.storage, writer, value)?;
-        let transport = self.build_relay_transport(
-            &self.config.relay.server_url,
-            self.config.relay.connect_timeout_ms,
-        );
         let sent = (|| -> VauchiResult<()> {
             let registration = transport.cohort_register(&CohortRegisterRequest {
                 cohort: prepared.cohort,
@@ -54,8 +88,8 @@ impl ProfileEngine {
         let count = prepared.finish(now)?;
         sent?;
         Ok(VauchiSyncOutcome::Ok {
-            received: 0,
-            fetched: 0,
+            received,
+            fetched,
             rejected: 0,
             unresolved: 0,
             reject_reasons: String::new(),

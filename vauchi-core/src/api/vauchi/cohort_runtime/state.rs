@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::fetch::Cursors;
+use super::receive::Inbox;
 use crate::api::{VauchiError, VauchiResult};
 use crate::notice::groups::Groups;
 use crate::notice::saved::{Kind, load, save};
@@ -48,6 +50,8 @@ pub(super) struct Checkpoint {
     pub(super) revision: u32,
     pub(super) projection: Option<[u8; 32]>,
     pub(super) context: Option<[u8; 32]>,
+    pub(super) cursors: Cursors,
+    pub(super) inboxes: Vec<Inbox>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,6 +67,8 @@ struct Wire {
     revision: u32,
     projection: Option<[u8; 32]>,
     context: Option<[u8; 32]>,
+    cursors: Cursors,
+    inboxes: Vec<Inbox>,
 }
 
 impl Checkpoint {
@@ -84,6 +90,8 @@ impl Checkpoint {
             revision: self.revision,
             projection: self.projection,
             context: self.context,
+            cursors: self.cursors.clone(),
+            inboxes: self.inboxes.clone(),
         };
         let bytes = save(Kind::Runtime, &wire).map_err(|_| unavailable())?;
         if bytes.len() > MAX_CHECKPOINT_BYTES {
@@ -100,7 +108,10 @@ impl Checkpoint {
             return Err(unavailable());
         }
         let wire: Wire = load(Kind::Runtime, bytes).map_err(|_| unavailable())?;
-        if wire.known.len() > 65_536 || wire.roster.len() > 131_072 || wire.spent.len() > 1_000_000
+        if wire.known.len() > 65_536
+            || wire.roster.len() > 131_072
+            || wire.spent.len() > 1_000_000
+            || wire.inboxes.len() > 65_536
         {
             return Err(unavailable());
         }
@@ -116,6 +127,18 @@ impl Checkpoint {
             }
         }
         let unique: BTreeSet<_> = wire.roster.iter().collect();
+        wire.cursors.validate()?;
+        let mut inboxes = BTreeSet::new();
+        for inbox in &wire.inboxes {
+            if !inboxes.insert((&inbox.contact, inbox.peer))
+                || !wire
+                    .known
+                    .iter()
+                    .any(|known| known.id.contact == inbox.contact && known.id.peer == inbox.peer)
+            {
+                return Err(unavailable());
+            }
+        }
         if unique.len() != wire.roster.len()
             || wire
                 .roster
@@ -162,6 +185,8 @@ impl Checkpoint {
             revision: wire.revision,
             projection: wire.projection,
             context: wire.context,
+            cursors: wire.cursors,
+            inboxes: wire.inboxes,
         })
     }
 }

@@ -629,6 +629,19 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
         mailboxes.reply(&action, request)
     } else {
         match action.as_str() {
+            "cohort_batch" => {
+                let seconds = match request["tier"].as_str() {
+                    Some("fast") => 60,
+                    Some("background") => 4 * 3_600,
+                    _ => return CannedResponse::status(400),
+                };
+                match request["at"].as_u64() {
+                    Some(at) => {
+                        serde_json::json!({"status":"ok", "period":at / seconds, "records":0, "chunks":0})
+                    }
+                    None => return CannedResponse::status(400),
+                }
+            }
             "fetch" => serde_json::json!({ "status": "ok", "blobs": gateway.blobs }),
             "ack" => serde_json::json!({ "status": "ok", "acknowledged": true }),
             _ => {

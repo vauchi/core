@@ -17,6 +17,7 @@ use crate::notice::keys::{Label, seed_epoch};
 pub(super) struct Peer {
     pub(super) id: PairId,
     pub(super) public: [u8; 32],
+    pub(super) signing: [u8; 32],
     capability: u64,
     registry: u64,
 }
@@ -30,6 +31,7 @@ pub(super) struct View {
 pub(super) struct Context {
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
+    pub(super) created_at: u64,
     pub(super) views: Vec<View>,
     pub(super) contacts: std::collections::BTreeSet<String>,
     pub(super) projection: [u8; 32],
@@ -127,6 +129,7 @@ impl Context {
         Ok(Some(Self {
             device: *identity.device_id(),
             cohort: 1,
+            created_at: own.created_at,
             views,
             contacts: ids,
             projection,
@@ -183,6 +186,7 @@ fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
                 incoming,
             },
             public: device.exchange_public_key,
+            signing: device.signing_public_key.ok_or_else(unavailable)?,
             capability: device.notice_capability_version,
             registry: registry.version(),
         });

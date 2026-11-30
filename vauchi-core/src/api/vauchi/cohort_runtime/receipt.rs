@@ -38,9 +38,13 @@ impl<'a> Prepared<'a> {
                 notices.snapshot(&pair.id.contact, NoticeStateKind::Sender, &pair.id.peer)?;
             let receiver =
                 notices.snapshot(&pair.id.contact, NoticeStateKind::Receiver, &pair.id.peer)?;
+            let pending =
+                notices.snapshot(&pair.id.contact, NoticeStateKind::Pending, &pair.id.peer)?;
             if sender.state() != Some(pair.sender.save().map_err(|_| unavailable())?.as_slice())
                 || receiver.state()
                     != Some(pair.receiver.save().map_err(|_| unavailable())?.as_slice())
+                || pending.state()
+                    != Some(pair.pending.save().map_err(|_| unavailable())?.as_slice())
             {
                 return Err(StorageError::NoticeMoved.into());
             }
@@ -48,6 +52,7 @@ impl<'a> Prepared<'a> {
                 pair,
                 sender,
                 receiver,
+                pending,
             });
         }
         Ok(Self {
@@ -116,6 +121,7 @@ impl<'a> Prepared<'a> {
                     Ok((
                         pair.pair.sender.save().map_err(|_| unavailable())?,
                         pair.pair.receiver.save().map_err(|_| unavailable())?,
+                        pair.pair.pending.save().map_err(|_| unavailable())?,
                     ))
                 })
                 .collect::<VauchiResult<Vec<_>>>()?
@@ -126,10 +132,11 @@ impl<'a> Prepared<'a> {
             .pairs
             .iter()
             .zip(&states)
-            .flat_map(|(pair, (sender, receiver))| {
+            .flat_map(|(pair, (sender, receiver, pending))| {
                 [
                     NoticeWrite::new(&pair.sender, sender),
                     NoticeWrite::new(&pair.receiver, receiver),
+                    NoticeWrite::new(&pair.pending, pending),
                 ]
             })
             .collect();

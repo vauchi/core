@@ -516,6 +516,10 @@ fn contacts_remain_in_label(world: &mut VauchiWorld) {
         .group_before_rename
         .as_ref()
         .expect("group before rename");
+    assert!(
+        !before.contacts().is_empty(),
+        "expected a member in the label before rename"
+    );
     assert_eq!(group.contacts(), before.contacts());
 }
 
@@ -534,6 +538,10 @@ fn field_assocs_remain(world: &mut VauchiWorld) {
         .group_before_rename
         .as_ref()
         .expect("group before rename");
+    assert!(
+        !before.visible_fields().is_empty(),
+        "expected a visible field in the label before rename"
+    );
     assert_eq!(group.visible_fields(), before.visible_fields());
 }
 

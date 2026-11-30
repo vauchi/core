@@ -182,17 +182,7 @@ fn happy_path_qr_exchange_always_completes() {
         vauchi_core::clock::SystemClock::shared(),
     );
 
-    alice.apply(ExchangeEvent::StartQR).unwrap();
-    bob.apply(ExchangeEvent::StartQR).unwrap();
-
-    let alice_qr = alice.qr().unwrap().clone();
-    let bob_qr = bob.qr().unwrap().clone();
-
-    alice.apply(ExchangeEvent::ProcessQR(bob_qr)).unwrap();
-    bob.apply(ExchangeEvent::ProcessQR(alice_qr)).unwrap();
-
-    alice.apply(ExchangeEvent::TheyScannedOurQR).unwrap();
-    bob.apply(ExchangeEvent::TheyScannedOurQR).unwrap();
+    crate::common::qr_sessions::scan_each_other(&mut alice, &mut bob);
 
     alice.apply(ExchangeEvent::PerformKeyAgreement).unwrap();
     bob.apply(ExchangeEvent::PerformKeyAgreement).unwrap();

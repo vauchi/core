@@ -7,6 +7,7 @@
 //! "Peer" is the remote party: the shell and the user's own linked
 //! devices are trusted (owner, 2026-11-30).
 
+use crate::common::qr_sessions::scan_each_other;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -48,14 +49,7 @@ fn alice_and_bob_exchanged(
 ) -> (Contact, Contact) {
     let mut alice = qr_session("Alice", MockProximityVerifier::failure());
     let mut bob = qr_session("Bob", MockProximityVerifier::success());
-    alice.apply(ExchangeEvent::StartQR).unwrap();
-    bob.apply(ExchangeEvent::StartQR).unwrap();
-    let alice_qr = alice.qr().unwrap().clone();
-    let bob_qr = bob.qr().unwrap().clone();
-    alice.apply(ExchangeEvent::ProcessQR(bob_qr)).unwrap();
-    bob.apply(ExchangeEvent::ProcessQR(alice_qr)).unwrap();
-    alice.apply(ExchangeEvent::TheyScannedOurQR).unwrap();
-    bob.apply(ExchangeEvent::TheyScannedOurQR).unwrap();
+    scan_each_other(&mut alice, &mut bob);
     if let Some(confidence) = bob_claims {
         bob.apply(ExchangeEvent::ProximityCheckCompleted { confidence })
             .unwrap();

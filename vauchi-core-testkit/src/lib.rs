@@ -29,6 +29,7 @@
 //! | Sharer→recipient share + deliver | [`two_recipient::add_recipient`], [`two_recipient::deliver`] |
 //! | A linked sibling and its pending sync journal | [`device_sync::link_tablet`], [`device_sync::journal_for_tablet`] |
 //! | An owner who lost her phone, with guardians holding her backup | [`lost_phone::lost`] |
+//! | Two exchange sessions scanning each other's QR | [`qr_sessions::scan_each_other`] |
 //! | A sealed card-update envelope | [`card_update::seal_update`], [`card_update::seal_update_default`] |
 //! | A relay HTTP response stub | [`mock_relay::CannedResponse`] (feature `network-http`) |
 //! | Contact-count / card-field assertions | [`helpers::assert_contact_count`], [`helpers::assert_card_has_field`] |
@@ -57,6 +58,8 @@ pub mod meeting;
 pub mod mock_relay;
 #[allow(dead_code)]
 pub mod per_device;
+#[allow(dead_code)]
+pub mod qr_sessions;
 #[allow(dead_code)]
 pub mod recovered_phone;
 #[allow(dead_code)]

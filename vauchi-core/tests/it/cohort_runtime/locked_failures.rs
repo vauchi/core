@@ -11,6 +11,30 @@ use vauchi_core::api::{
 use vauchi_core::network::NetworkError;
 
 #[test]
+fn expiry_during_the_first_batch_response_stops_further_requests_and_keeps_the_inbox_empty() {
+    let cold = Cold::new();
+    let clock = cold.clock.clone();
+    cold.gateway
+        .before_next_ohttp_reply("cohort_batch", move || {
+            clock.set(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW + 86_400));
+        });
+    let before = cold.gateway.ohttp_inner_requests().len();
+    assert_eq!(cold.receive().unwrap(), LockedRunOutcome::WindowEnded);
+    assert_eq!(cold.gateway.ohttp_inner_requests().len(), before + 1);
+    let bob = cold.open();
+    assert_eq!(bob.list_contacts().unwrap()[0].display_name(), "Old Alice");
+    assert_eq!(
+        bob.storage()
+            .receive_inbox()
+            .items()
+            .unwrap()
+            .readable
+            .len(),
+        0
+    );
+}
+
+#[test]
 fn a_queued_cohort_card_survives_clock_rollback_before_normal_unlock() {
     let cold = Cold::new();
     assert_eq!(

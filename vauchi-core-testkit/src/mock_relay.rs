@@ -165,6 +165,7 @@ struct MockGateway {
     request_answers: Vec<(serde_json::Value, serde_json::Value)>,
     queued_answers:
         std::collections::BTreeMap<String, std::collections::VecDeque<serde_json::Value>>,
+    before_replies: std::collections::BTreeMap<String, Box<dyn FnOnce() + Send>>,
     /// How many more `fetch` requests the gateway serves before answering
     /// `429` (private#691); `None` never limits.
     fetch_quota: Option<usize>,
@@ -263,6 +264,7 @@ impl MockRelay {
             answers: std::collections::BTreeMap::new(),
             request_answers: Vec::new(),
             queued_answers: std::collections::BTreeMap::new(),
+            before_replies: std::collections::BTreeMap::new(),
             fetch_quota: None,
         });
     }
@@ -405,6 +407,15 @@ impl MockRelay {
                 .entry(action.to_owned())
                 .or_default()
                 .push_back(reply);
+        });
+    }
+
+    /// Runs once at the next matching authenticated response boundary.
+    pub fn before_next_ohttp_reply(&self, action: &str, hook: impl FnOnce() + Send + 'static) {
+        self.with_gateway(|gateway| {
+            gateway
+                .before_replies
+                .insert(action.to_owned(), Box::new(hook));
         });
     }
 
@@ -588,6 +599,9 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
             return CannedResponse::rate_limited(Some(1));
         }
         *quota -= 1;
+    }
+    if let Some(hook) = gateway.before_replies.remove(&action) {
+        hook();
     }
     let reply = if action == "content" {
         use base64::Engine as _;

@@ -185,3 +185,46 @@ fn a_new_delay_advertisement_survives_the_locked_run_and_stops_the_next_one() {
         1
     );
 }
+
+#[test]
+fn a_normal_cohort_sync_observes_withdrawal_and_restores_locked_receiving() {
+    let cold = Cold::new();
+    cold.gateway.advertise_delay_window(Some("900"));
+    assert_eq!(
+        cold.receive().unwrap(),
+        LockedRunOutcome::Received { stored: 1, left: 0 }
+    );
+    assert_eq!(
+        cold.receive().unwrap(),
+        LockedRunOutcome::DelayedFetchesOffered
+    );
+    cold.gateway.advertise_delay_window(None);
+    cold.clock.advance(Duration::from_secs(60));
+    cold.monotonic.advance(Duration::from_secs(60));
+    let mut bob = cold.open();
+    assert_eq!(
+        bob.biometric_unlock_check().unwrap(),
+        BiometricUnlockOutcome::Unlocked
+    );
+    assert!(matches!(
+        bob.sync().unwrap(),
+        vauchi_core::api::VauchiSyncOutcome::Ok { .. }
+    ));
+    drop(bob);
+    cold.clock.advance(Duration::from_secs(60));
+    cold.monotonic.advance(Duration::from_secs(60));
+    let before = cold.gateway.ohttp_inner_requests().len();
+    assert_eq!(
+        cold.receive().unwrap(),
+        LockedRunOutcome::Received { stored: 0, left: 0 }
+    );
+    assert_eq!(cold.gateway.ohttp_inner_requests().len(), before + 2);
+    assert_eq!(
+        cold.locked()
+            .ohttp_cache()
+            .load_delay_window(&cold.config.relay.ohttp_endpoint())
+            .unwrap(),
+        None
+    );
+    assert_eq!(cold.application.received().len(), 0);
+}

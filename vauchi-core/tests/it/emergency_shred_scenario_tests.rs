@@ -28,7 +28,7 @@ fn a_hard_shred_a_day_early_is_refused_and_destroys_nothing() {
 
     device.try_hard_shred();
 
-    device.assert_refused_for_the_grace_period();
+    device.assert_refused_and_nothing_destroyed();
 }
 
 // @scenario: emergency_shred :: Hard shred after grace period
@@ -37,6 +37,7 @@ fn a_hard_shred_a_day_early_is_refused_and_destroys_nothing() {
 fn after_the_week_a_hard_shred_notifies_while_keys_live_then_destroys_everything() {
     let mut device = ShredDevice::with_stored_data();
     device.soft_shred();
+    device.let_the_grace_period_expire();
 
     device.hard_shred(true);
 
@@ -54,6 +55,7 @@ fn after_the_week_a_hard_shred_notifies_while_keys_live_then_destroys_everything
 fn a_hard_shred_with_the_network_down_records_the_failures_and_still_destroys() {
     let mut device = ShredDevice::with_stored_data();
     device.soft_shred();
+    device.let_the_grace_period_expire();
 
     device.hard_shred(false);
 

@@ -62,6 +62,10 @@ pub struct VauchiWorld {
     pub social_networks: vauchi_core::social::SocialNetworkRegistry,
     /// The OS language tag a shell would push at boot, once a step sets one.
     pub system_locale: Option<String>,
+    /// The device whose data a shred scenario destroys, once a step needs it.
+    pub shred: Option<vauchi_core_testkit::scenarios::emergency_shred::ShredDevice>,
+    /// A second install whose keys the widget shred destroys.
+    pub widget_shred: Option<vauchi_core_testkit::scenarios::emergency_shred::ShredDevice>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -102,6 +106,8 @@ impl VauchiWorld {
             engine: None,
             social_networks: vauchi_core::social::SocialNetworkRegistry::with_defaults(),
             system_locale: None,
+            shred: None,
+            widget_shred: None,
         }
     }
 
@@ -240,7 +246,9 @@ fn main() {
     // search and query performance promises move to the private backlog.
     // 121 since 2026-11-30: five BLE payload scenarios share test-kit phases (#1448).
     // 127 after the card, group and appearance step corrections (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 127;
+    // 140 since 2026-11-30: the 13 Emergency Shred scenarios run on a real device
+    // directory and keychain (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 140;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

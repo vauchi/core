@@ -102,6 +102,14 @@ pub struct ShredDevice {
     pub report: Option<ShredReport>,
     pub hard_shred: Option<HardShred>,
     pub refusal: Option<Result<ShredReport, ShredError>>,
+    expected_refusal: Option<Refusal>,
+    deletion_scheduled_before_panic: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Refusal {
+    GracePeriodNotElapsed,
+    InventedToken,
 }
 
 impl ShredDevice {
@@ -146,6 +154,8 @@ impl ShredDevice {
             report: None,
             hard_shred: None,
             refusal: None,
+            expected_refusal: None,
+            deletion_scheduled_before_panic: None,
         }
     }
 
@@ -175,9 +185,14 @@ impl ShredDevice {
         self.token = Some(self.shred().soft_shred().unwrap());
     }
 
-    pub fn assert_soft_shred_scheduled(&self) {
-        let token = self.token.as_ref().expect("a soft shred was initiated");
-        assert_eq!(token.created_at(), START);
+    pub fn assert_deletion_scheduled(&self) {
+        assert!(matches!(
+            self.deletion_state(),
+            DeletionState::Scheduled { .. }
+        ));
+    }
+
+    pub fn assert_grace_period_is_a_week(&self) {
         let DeletionState::Scheduled {
             scheduled_at,
             execute_at,
@@ -188,6 +203,17 @@ impl ShredDevice {
         };
         assert_eq!(scheduled_at, START);
         assert_eq!(execute_at - scheduled_at, GRACE_PERIOD.as_secs());
+    }
+
+    pub fn assert_shred_token_issued(&self) {
+        let token = self.token.as_ref().expect("a soft shred was initiated");
+        assert_eq!(token.created_at(), START);
+    }
+
+    pub fn assert_soft_shred_scheduled(&self) {
+        self.assert_deletion_scheduled();
+        self.assert_grace_period_is_a_week();
+        self.assert_shred_token_issued();
     }
 
     pub fn assert_data_still_accessible(&self) {
@@ -246,42 +272,43 @@ impl ShredDevice {
     pub fn try_hard_shred(&mut self) {
         let token = self.token.clone().expect("a soft shred was initiated");
         self.refusal = Some(self.shred().hard_shred(token, None, None));
+        self.expected_refusal = Some(Refusal::GracePeriodNotElapsed);
     }
 
     /// Hard shred with a token that was never issued by this deletion.
     pub fn try_hard_shred_with_an_invented_token(&mut self) {
         let invented = ShredToken::from_created_at(0);
         self.refusal = Some(self.shred().hard_shred(invented, None, None));
+        self.expected_refusal = Some(Refusal::InventedToken);
     }
 
+    /// The hard shred was refused for the reason its attempt called for, and
+    /// nothing was destroyed.
     pub fn assert_refused_and_nothing_destroyed(&self) {
         let refusal = self.refusal.as_ref().expect("a hard shred was attempted");
-        assert!(
-            matches!(refusal, Err(ShredError::Deletion(_))),
-            "{refusal:?}"
-        );
-        self.assert_data_still_accessible();
-    }
-
-    pub fn assert_refused_for_the_grace_period(&self) {
-        let refusal = self.refusal.as_ref().expect("a hard shred was attempted");
-        assert!(
-            matches!(
-                refusal,
-                Err(ShredError::Deletion(DeletionError::GracePeriodNotElapsed))
+        match self.expected_refusal.expect("a hard shred was attempted") {
+            Refusal::GracePeriodNotElapsed => assert!(
+                matches!(
+                    refusal,
+                    Err(ShredError::Deletion(DeletionError::GracePeriodNotElapsed))
+                ),
+                "{refusal:?}"
             ),
-            "{refusal:?}"
-        );
+            Refusal::InventedToken => assert!(
+                matches!(
+                    refusal,
+                    Err(ShredError::Deletion(DeletionError::DeletionFailed(reason)))
+                        if reason.contains("ShredToken")
+                ),
+                "{refusal:?}"
+            ),
+        }
         self.assert_data_still_accessible();
     }
 
-    /// Soft shred, a week, then a hard shred that carries every send through a
-    /// network that is up or down.
+    /// A hard shred that carries every send through a network that is up or
+    /// down, once the soft shred's grace period has passed.
     pub fn hard_shred(&mut self, network_online: bool) {
-        if self.token.is_none() {
-            self.soft_shred();
-        }
-        self.let_the_grace_period_expire();
         let token = self.token.clone().expect("a soft shred was initiated");
         let mut relay = PurgeNetwork(Network {
             keys: &self.keys,
@@ -302,7 +329,100 @@ impl ShredDevice {
     }
 
     pub fn panic_shred(&mut self) {
+        self.deletion_scheduled_before_panic = Some(matches!(
+            self.deletion_state(),
+            DeletionState::Scheduled { .. }
+        ));
         self.report = Some(self.shred().panic_shred().unwrap());
+    }
+
+    /// The panic shred destroyed everything at once: no deletion was
+    /// scheduled first and no time passed.
+    pub fn assert_panic_shred_needed_no_grace_period(&self) {
+        assert_eq!(self.deletion_scheduled_before_panic, Some(false));
+        assert_eq!(self.clock.unix_seconds(), START);
+        let report = self.report.as_ref().expect("a panic shred ran");
+        assert!(report.data_dir_deleted);
+        self.assert_files_absent(&[self.dir.path().to_path_buf()]);
+    }
+
+    pub fn assert_every_key_destroyed(&self) {
+        let report = self.shred_report();
+        assert!(report.smk_destroyed && report.identity_file_destroyed);
+        assert!(report.key_files_complete);
+        assert_eq!(report.key_files_destroyed, KEY_FILE_NAMES.len());
+        assert!(!self.smk_present());
+        self.assert_files_absent(&self.key_files());
+    }
+
+    pub fn assert_all_local_data_wiped(&self) {
+        let report = self.shred_report();
+        assert!(report.sqlite_destroyed && report.data_dir_deleted);
+        let mut leftovers = vec![self.path("vauchi.db"), self.identity_file()];
+        leftovers.extend(self.journal_files());
+        self.assert_files_absent(&leftovers);
+        assert!(self.verify_shred().all_clear);
+    }
+
+    pub fn assert_nothing_notified(&self) {
+        let report = self.shred_report();
+        assert_eq!(
+            (
+                report.contacts_notified,
+                report.devices_notified,
+                report.relay_purge_sent
+            ),
+            (0, 0, false)
+        );
+    }
+
+    pub fn assert_verification_fails_while_a_background_receive_key_remains(&self) {
+        assert!(self.verify_shred().all_clear);
+        self.hold_a_background_receive_key();
+        let audit = self.verify_shred();
+        assert!(!audit.brk_absent);
+        assert!(!audit.all_clear);
+    }
+
+    /// Checks of the post-shred verification pass, by the wording of the feature.
+    pub fn verification_confirms(&self, check: &str) -> bool {
+        let audit = self.verify_shred();
+        match check {
+            "No identity file remains on disk" => {
+                audit.data_dir_absent && !self.identity_file().exists()
+            }
+            "No database file remains on disk" => {
+                audit.database_absent
+                    && !self.path("vauchi.db").exists()
+                    && self.journal_files().iter().all(|journal| !journal.exists())
+            }
+            "No key material remains in storage" => {
+                audit.smk_absent
+                    && audit.bootstrap_key_absent
+                    && audit.brk_absent
+                    && self.key_files().iter().all(|key| !key.exists())
+            }
+            "SMK is no longer accessible" => audit.smk_absent && !self.smk_present(),
+            other => panic!("the verification pass has no check {other:?}"),
+        }
+    }
+
+    pub fn assert_original_content_unrecoverable(&mut self, path: &Path) {
+        let watched = self
+            .watched
+            .iter_mut()
+            .find(|watched| watched.path == path)
+            .unwrap_or_else(|| panic!("{} was not watched", path.display()));
+        watched.handle.seek(SeekFrom::Start(0)).unwrap();
+        let mut left = Vec::new();
+        watched.handle.read_to_end(&mut left).unwrap();
+        assert!(
+            !left
+                .windows(watched.original.len())
+                .any(|window| window == watched.original),
+            "{} still holds what it held",
+            path.display()
+        );
     }
 
     pub fn widget_shred(&mut self) {
@@ -341,6 +461,32 @@ impl ShredDevice {
         assert_eq!(hard.report.contacts_notified, self.contacts);
         assert!(hard.report.relay_purge_sent);
         self.assert_notifications_attempted_before_key_destruction();
+    }
+
+    pub fn assert_relay_purge_attempted_before_key_destruction(&self) {
+        let hard = self.hard_shred.as_ref().expect("a hard shred ran");
+        let purges: Vec<_> = hard
+            .sends
+            .iter()
+            .filter(|send| matches!(send, Send::RelayPurge { .. }))
+            .collect();
+        assert_eq!(purges, [&Send::RelayPurge { smk_present: true }]);
+    }
+
+    pub fn assert_contact_notices_attempted_before_key_destruction(&self) {
+        let hard = self.hard_shred.as_ref().expect("a hard shred ran");
+        let notices: Vec<_> = hard
+            .sends
+            .iter()
+            .filter(|send| matches!(send, Send::ContactNotice { .. }))
+            .collect();
+        assert_eq!(notices.len(), self.contacts);
+        assert!(
+            notices
+                .iter()
+                .all(|send| **send == Send::ContactNotice { smk_present: true }),
+            "{notices:?}"
+        );
     }
 
     pub fn assert_notifications_attempted_before_key_destruction(&self) {
@@ -383,6 +529,15 @@ impl ShredDevice {
             .load_key_with_access(BACKGROUND_RECEIVE_KEY, KeyAccess::AfterFirstUnlock)
             .unwrap()
             .is_some()
+    }
+
+    pub fn hold_a_shredding_master_key(&self) {
+        self.keys
+            .save_key(
+                SMK,
+                ShreddingMasterKey::derive_from_seed(&[0x43; 32]).as_bytes(),
+            )
+            .unwrap();
     }
 
     pub fn hold_a_background_receive_key(&self) {
@@ -478,6 +633,66 @@ impl ShredDevice {
             "Key files" => report.key_files_complete && report.key_files_destroyed > 0,
             other => panic!("the shred report has no item {other:?}"),
         }
+    }
+
+    pub fn assert_smk_destroyed(&self) {
+        assert!(self.shred_report().smk_destroyed);
+        assert!(!self.smk_present());
+    }
+
+    pub fn assert_identity_file_overwritten_with_zeros(&mut self) {
+        assert!(self.shred_report().identity_file_destroyed);
+        let identity_file = self.identity_file();
+        self.assert_overwritten_with_zeros_and_unlinked(&identity_file);
+    }
+
+    pub fn assert_identity_file_deleted(&self) {
+        assert!(self.shred_report().identity_file_destroyed);
+        self.assert_files_absent(&[self.identity_file()]);
+    }
+
+    pub fn assert_database_deleted(&self) {
+        assert!(self.shred_report().sqlite_destroyed);
+        self.assert_files_absent(&[self.path("vauchi.db")]);
+    }
+
+    pub fn assert_wal_deleted(&self) {
+        self.assert_files_absent(&[self.journal_files()[0].clone()]);
+    }
+
+    pub fn assert_shm_deleted(&self) {
+        self.assert_files_absent(&[self.journal_files()[1].clone()]);
+    }
+
+    pub fn assert_key_files_overwritten_and_removed(&mut self) {
+        assert_eq!(
+            self.shred_report().key_files_destroyed,
+            KEY_FILE_NAMES.len()
+        );
+        for key_file in self.key_files() {
+            self.assert_overwritten_with_zeros_and_unlinked(&key_file);
+        }
+    }
+
+    pub fn assert_hard_shred_succeeded(&self) {
+        let hard = self.hard_shred.as_ref().expect("a hard shred ran");
+        assert!(hard.report.smk_destroyed && hard.report.sqlite_destroyed);
+        assert!(hard.report.data_dir_deleted);
+    }
+
+    pub fn assert_no_key_in_the_keychain(&self) {
+        assert!(!self.smk_present());
+        assert!(!self.background_receive_key_present());
+    }
+
+    /// The report line for `item` reads `status`.
+    pub fn assert_report_lists(&self, item: &str, status: &str) {
+        let reported = if self.report_says_destroyed(item) {
+            "Destroyed"
+        } else {
+            "Failed"
+        };
+        assert_eq!(status, reported, "{item}");
     }
 
     /// An identity file the shred refuses to overwrite: the report must say so.

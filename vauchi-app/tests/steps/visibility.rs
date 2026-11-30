@@ -164,6 +164,10 @@ fn attempt_delete_label(world: &mut VauchiWorld, name: String) {
 
 #[when("I cancel the deletion")]
 fn cancel_deletion(world: &mut VauchiWorld) {
+    if let Some(device) = world.shred.as_mut() {
+        device.cancel_soft_shred();
+        return;
+    }
     answer_confirmation(world, false);
 }
 

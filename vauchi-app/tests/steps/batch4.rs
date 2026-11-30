@@ -393,9 +393,6 @@ fn open_contact_detail(_world: &mut VauchiWorld) {}
 #[when("I export my data")]
 fn export_my_data(_world: &mut VauchiWorld) {}
 
-#[when("a shred operation completes")]
-fn shred_operation_completes(_world: &mut VauchiWorld) {}
-
 #[when("any theme is applied")]
 fn any_theme_applied(_world: &mut VauchiWorld) {}
 

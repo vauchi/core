@@ -36,6 +36,7 @@ fn leave_behind(device: &ShredDevice, relative: &str) {
     std::fs::write(device.path(relative), b"left behind").unwrap();
 }
 
+// @internal
 #[test]
 fn scheduling_assertions_refuse_a_device_with_no_soft_shred() {
     let device = ShredDevice::with_stored_data();
@@ -54,6 +55,7 @@ fn scheduling_assertions_refuse_a_device_with_no_soft_shred() {
     );
 }
 
+// @internal
 #[test]
 fn a_soft_shred_satisfies_the_scheduling_assertions_and_is_not_cancelled() {
     let mut device = ShredDevice::with_stored_data();
@@ -67,6 +69,7 @@ fn a_soft_shred_satisfies_the_scheduling_assertions_and_is_not_cancelled() {
     );
 }
 
+// @internal
 #[test]
 fn data_assertions_name_the_data_that_is_gone() {
     let no_contacts = ShredDevice::with_stored_data();
@@ -88,6 +91,7 @@ fn data_assertions_name_the_data_that_is_gone() {
     );
 }
 
+// @internal
 #[test]
 fn an_identity_that_takes_no_new_contact_does_not_function_normally() {
     let device = ShredDevice::with_stored_data();
@@ -101,6 +105,7 @@ fn an_identity_that_takes_no_new_contact_does_not_function_normally() {
     );
 }
 
+// @internal
 #[test]
 fn a_hard_shred_that_went_through_is_not_a_refusal_for_the_grace_period() {
     let mut early = ShredDevice::with_stored_data();
@@ -113,6 +118,7 @@ fn a_hard_shred_that_went_through_is_not_a_refusal_for_the_grace_period() {
     );
 }
 
+// @internal
 #[test]
 fn a_refusal_for_another_reason_is_not_a_refusal_for_the_invented_token() {
     let mut no_soft_shred = ShredDevice::with_stored_data();
@@ -128,6 +134,7 @@ fn a_refusal_for_another_reason_is_not_a_refusal_for_the_invented_token() {
     invented.assert_refused_and_nothing_destroyed();
 }
 
+// @internal
 #[test]
 fn a_refusal_that_destroyed_something_is_refused() {
     let mut device = ShredDevice::with_stored_data();
@@ -142,6 +149,7 @@ fn a_refusal_that_destroyed_something_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn notification_assertions_follow_the_network() {
     let online = hard_shredded(true);
@@ -183,6 +191,7 @@ const NOTICE: Send = Send::ContactNotice {
     delivered: true,
 };
 
+// @internal
 #[test]
 fn a_report_that_misstates_what_the_network_delivered_is_refused() {
     let honest = hard_shred_with(vec![NOTICE, NOTICE, PURGE], delivered_report(2, true));
@@ -221,6 +230,7 @@ fn a_report_that_misstates_what_the_network_delivered_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_send_after_the_keys_went_or_never_made_is_refused() {
     let late_purge = hard_shred_with(
@@ -268,6 +278,7 @@ fn a_send_after_the_keys_went_or_never_made_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_device_with_contacts_is_not_one_with_none_to_notify() {
     let device = hard_shredded(true);
@@ -278,6 +289,7 @@ fn a_device_with_contacts_is_not_one_with_none_to_notify() {
     );
 }
 
+// @internal
 #[test]
 fn a_hard_shred_that_destroyed_nothing_did_not_succeed() {
     let mut device = hard_shredded(true);
@@ -293,6 +305,7 @@ fn a_hard_shred_that_destroyed_nothing_did_not_succeed() {
     );
 }
 
+// @internal
 #[test]
 fn keychain_assertions_name_the_key_that_remains() {
     let device = shredded();
@@ -321,6 +334,7 @@ fn keychain_assertions_name_the_key_that_remains() {
     assert!(!brk.verification_confirms("No key material remains in storage"));
 }
 
+// @internal
 #[test]
 fn file_assertions_name_the_file_that_remains() {
     let database = shredded();
@@ -353,6 +367,7 @@ fn file_assertions_name_the_file_that_remains() {
     assert_refuses_with(|| key.assert_every_key_destroyed(), "key1 remains");
 }
 
+// @internal
 #[test]
 fn a_report_that_says_something_survived_is_refused() {
     let mut device = shredded();
@@ -380,6 +395,7 @@ fn a_report_that_says_something_survived_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn the_verification_pass_check_refuses_a_device_nothing_shredded() {
     let device = ShredDevice::with_stored_data();
@@ -398,6 +414,7 @@ fn the_verification_pass_check_refuses_a_device_nothing_shredded() {
     }
 }
 
+// @internal
 #[test]
 fn a_panic_shred_that_followed_a_schedule_or_a_wait_had_a_grace_period() {
     let mut scheduled = ShredDevice::with_stored_data();
@@ -426,6 +443,7 @@ fn a_panic_shred_that_followed_a_schedule_or_a_wait_had_a_grace_period() {
     shredded().assert_panic_shred_needed_no_grace_period();
 }
 
+// @internal
 #[test]
 fn a_panic_shred_that_names_something_sent_is_refused() {
     let mut device = shredded();
@@ -448,6 +466,7 @@ fn a_panic_shred_that_names_something_sent_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_file_unlinked_without_overwriting_is_not_zeroed() {
     let mut device = ShredDevice::with_stored_data();
@@ -466,6 +485,7 @@ fn a_file_unlinked_without_overwriting_is_not_zeroed() {
     );
 }
 
+// @internal
 #[test]
 fn key_files_removed_without_overwriting_are_not_counted() {
     let mut device = ShredDevice::with_stored_data();
@@ -480,6 +500,7 @@ fn key_files_removed_without_overwriting_are_not_counted() {
     );
 }
 
+// @internal
 #[test]
 fn a_key_file_that_still_holds_its_content_is_not_zeroed() {
     let mut device = ShredDevice::with_stored_data();
@@ -493,6 +514,7 @@ fn a_key_file_that_still_holds_its_content_is_not_zeroed() {
     );
 }
 
+// @internal
 #[test]
 fn a_zeroed_file_that_was_never_unlinked_is_refused() {
     let mut device = ShredDevice::with_stored_data();
@@ -507,6 +529,7 @@ fn a_zeroed_file_that_was_never_unlinked_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_file_of_another_length_is_refused() {
     let mut device = ShredDevice::with_stored_data();
@@ -521,6 +544,7 @@ fn a_file_of_another_length_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_report_line_that_misstates_the_outcome_is_refused() {
     let mut device = ShredDevice::with_an_identity_file_that_cannot_be_shredded();
@@ -538,6 +562,7 @@ fn a_report_line_that_misstates_the_outcome_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn a_wipe_that_sent_something_is_refused() {
     use vauchi_core_testkit::scenarios::emergency_wipe::WipeTraffic;

@@ -32,6 +32,7 @@ fn grouped() -> GuardianBackup {
     backup
 }
 
+// @internal
 #[test]
 fn recovery_assertions_refuse_what_the_groups_decide_otherwise() {
     let backup = grouped();
@@ -56,6 +57,7 @@ fn recovery_assertions_refuse_what_the_groups_decide_otherwise() {
     );
 }
 
+// @internal
 #[test]
 fn recovery_does_not_need_every_guardian_when_the_threshold_is_lower() {
     let mut backup = GuardianBackup::with_single_guardians(3);
@@ -68,6 +70,7 @@ fn recovery_does_not_need_every_guardian_when_the_threshold_is_lower() {
     );
 }
 
+// @internal
 #[test]
 fn the_recovery_error_is_the_failure_of_a_recovery_that_failed() {
     let backup = grouped();
@@ -85,6 +88,7 @@ fn the_recovery_error_is_the_failure_of_a_recovery_that_failed() {
     );
 }
 
+// @internal
 #[test]
 fn the_shard_assertions_refuse_another_count_or_threshold() {
     let mut backup = grouped();
@@ -106,6 +110,7 @@ fn the_shard_assertions_refuse_another_count_or_threshold() {
     );
 }
 
+// @internal
 #[test]
 fn a_share_count_that_differs_from_the_group_sizes_is_refused() {
     let mut single = GuardianBackup::with_single_guardians(3);
@@ -142,6 +147,7 @@ fn with_data() -> Vauchi {
     source
 }
 
+// @internal
 #[test]
 fn an_offline_round_trip_that_loses_a_contact_is_refused() {
     let mut source = with_data();
@@ -162,6 +168,7 @@ fn an_offline_round_trip_that_loses_a_contact_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn an_offline_round_trip_that_reached_a_relay_is_refused() {
     let mut source = with_data();
@@ -183,6 +190,7 @@ fn an_offline_round_trip_that_reached_a_relay_is_refused() {
     );
 }
 
+// @internal
 #[test]
 fn an_offline_round_trip_names_the_counts_it_expects() {
     let mut source = with_data();
@@ -199,6 +207,7 @@ fn an_offline_round_trip_names_the_counts_it_expects() {
     );
 }
 
+// @internal
 #[test]
 fn a_backup_made_with_offline_mode_off_is_not_an_offline_backup() {
     let mut source = with_data();

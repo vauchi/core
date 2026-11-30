@@ -48,6 +48,7 @@ fn laid_out_like_v2(algorithm: Algorithm, plaintext: &[u8]) -> IdentityBackupFil
     IdentityBackupFile::new(bytes)
 }
 
+// @internal
 #[test]
 fn the_version_assertion_names_the_byte_that_differs() {
     let (_, file) = real();
@@ -56,6 +57,7 @@ fn the_version_assertion_names_the_byte_that_differs() {
     assert_refuses_with(|| file.assert_version(0x03), "the version byte differs");
 }
 
+// @internal
 #[test]
 fn the_kdf_assertion_refuses_another_algorithm_or_password() {
     let (identity, file) = real();
@@ -74,6 +76,7 @@ fn the_kdf_assertion_refuses_another_algorithm_or_password() {
     laid_out_like_v2(Algorithm::Argon2id, &seed).assert_key_derived_with_argon2id(PASSWORD);
 }
 
+// @internal
 #[test]
 fn the_cipher_assertion_refuses_another_tag_password_or_plaintext() {
     let (identity, file) = real();
@@ -98,6 +101,7 @@ fn the_cipher_assertion_refuses_another_tag_password_or_plaintext() {
     );
 }
 
+// @internal
 #[test]
 fn the_salt_assertions_refuse_a_salt_that_is_reused_or_unused() {
     let (_, file) = real();
@@ -130,6 +134,7 @@ fn the_salt_assertions_refuse_a_salt_that_is_reused_or_unused() {
     );
 }
 
+// @internal
 #[test]
 fn the_restore_assertions_refuse_a_different_identity() {
     let (identity, file) = real();
@@ -154,6 +159,7 @@ fn the_restore_assertions_refuse_a_different_identity() {
     );
 }
 
+// @internal
 #[test]
 fn the_restore_assertions_refuse_a_password_or_format_that_does_not_fit() {
     let (_, file) = real();
@@ -180,6 +186,7 @@ fn the_restore_assertions_refuse_a_password_or_format_that_does_not_fit() {
     file.with_first_byte(0x01).assert_restore_refused(PASSWORD);
 }
 
+// @internal
 #[test]
 fn a_backup_that_carries_the_seed_in_the_clear_is_refused() {
     let (identity, file) = real();
@@ -218,6 +225,7 @@ fn install_with(contacts: bool, labels: bool) -> Vauchi {
     vauchi
 }
 
+// @internal
 #[test]
 fn the_legacy_backup_assertions_refuse_what_the_backup_lacks() {
     let full = LegacyFullBackup::export_from(&install_with(true, true));
@@ -243,6 +251,7 @@ fn the_legacy_backup_assertions_refuse_what_the_backup_lacks() {
     );
 }
 
+// @internal
 #[test]
 fn a_legacy_backup_with_a_readable_name_is_not_unreadable() {
     let mut leaking = LegacyFullBackup::export_from(&install_with(true, true));
@@ -254,6 +263,7 @@ fn a_legacy_backup_with_a_readable_name_is_not_unreadable() {
     );
 }
 
+// @internal
 #[test]
 fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
     let vauchi = install_with(true, false);
@@ -293,6 +303,7 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
     );
 }
 
+// @internal
 #[test]
 fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
     let untried = AtomicImport::on_a_fresh_install();
@@ -316,6 +327,7 @@ fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
     );
 }
 
+// @internal
 #[test]
 fn the_restored_install_assertions_refuse_old_values_and_revealed_fields() {
     let mut install = RestoredInstall::exchanged(true);

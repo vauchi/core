@@ -866,6 +866,12 @@ impl HttpTransport {
             serde_json::Value::String(action.to_string()),
         );
         obj.insert("version".to_string(), serde_json::Value::Number(2.into()));
+        // The outer hop forwards no client header, so the gateway reads the
+        // compatibility version here (relay chapter, vauchi/private#107).
+        obj.insert(
+            "compat_version".to_string(),
+            serde_json::Value::Number(APP_COMPAT_VERSION.into()),
+        );
         serde_json::to_vec(&inner).map_err(|e| NetworkError::Serialization(e.to_string()))
     }
 
@@ -898,7 +904,25 @@ impl HttpTransport {
         let unpadded = crate::crypto::padding::unpad(padded).ok_or_else(|| {
             NetworkError::InvalidMessage("invalid padding in OHTTP response".into())
         })?;
+        if let Some(min_version) = Self::upgrade_required_in(&unpadded) {
+            return Err(NetworkError::UpgradeRequired { min_version });
+        }
         serde_json::from_slice(&unpadded).map_err(|e| NetworkError::Serialization(e.to_string()))
+    }
+
+    /// The minimum version a gateway names when it refuses this build
+    /// inside the sealed answer (vauchi/private#107); `None` for any other
+    /// answer.
+    fn upgrade_required_in(inner_answer: &[u8]) -> Option<u16> {
+        #[derive(serde::Deserialize)]
+        struct Refusal {
+            status: String,
+            error: String,
+            min_version: u16,
+        }
+        let refusal: Refusal = serde_json::from_slice(inner_answer).ok()?;
+        (refusal.status == "error" && refusal.error == "upgrade_required")
+            .then_some(refusal.min_version)
     }
 
     /// Encrypt a request via OHTTP and decrypt the response.

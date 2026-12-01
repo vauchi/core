@@ -53,6 +53,11 @@ fi
 markers() { cat "$1"/*.sha "$1"/*.build-profile 2>/dev/null || true; }
 restored=$(markers "$bin")
 
+# Not safe for two writers: if two jobs finish together, one mv lands its
+# copy inside the directory the other just moved into place. It relies on
+# test:e2e-tui-journey holding the e2e-tree-<kind> resource group, and on
+# the car-only rule leaving merge_train the one kind that runs it
+# (vauchi/private#1467).
 save_cache() {
     [ -n "$cache" ] || return 0
     [ -n "$(markers "$bin")" ] && [ "$(markers "$bin")" != "$restored" ] || return 0

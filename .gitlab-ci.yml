@@ -285,10 +285,11 @@ file-size:advisory:
   # of each kind runs at once. A new lane starts unordered; the merge
   # request and train lanes are set to oldest_first through the API. A stale
   # lock: `just gitlab resource-group-reset core cold-rebuild-tree-<kind>`.
-  # build:tests is the one job of a pipeline that takes it; the e2e jobs
-  # keep only the timeout and follow build:tests by needs, so a car
-  # queues once, not three times (vauchi/private#1467). In merge request
-  # pipelines only validate:content-contracts takes it now.
+  # build:tests is the one job of a pipeline that takes it, so a car
+  # queues here once, not three times (vauchi/private#1467). The e2e jobs
+  # wait in their own lane, e2e-tree-<kind>: at most one build and one e2e
+  # compile of each kind run at once. In merge request pipelines only
+  # validate:content-contracts takes this lane now.
   resource_group: cold-rebuild-tree-${CI_MERGE_REQUEST_EVENT_TYPE}
 
 # Of a merge request's pipelines, only its merge train car runs the build
@@ -1373,12 +1374,15 @@ test:e2e-smoke:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
   # After build:tests, which every change starting this job also starts,
-  # instead of a second wait for the lane (vauchi/private#1467). null drops
-  # the lane .timeout-cold-rebuild carries; the job keeps its timeout.
+  # and in the e2e lane instead of a second wait in the build lane
+  # (vauchi/private#1467): one e2e compile per pipeline kind at a time,
+  # beside at most one build. A fixed name per kind, never a pipeline or
+  # job id: GitLab keeps every resource group it creates. A new group is
+  # unordered until its process_mode is set through the API.
   needs:
     - job: build:tests
       artifacts: false
-  resource_group: null
+  resource_group: e2e-tree-${CI_MERGE_REQUEST_EVENT_TYPE}
   allow_failure:
     exit_codes: [3]
   variables:
@@ -1410,13 +1414,15 @@ test:e2e-smoke:
 test:e2e-tui-journey:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
-  # After build:tests and test:e2e-smoke where the pipeline has them, so its
-  # full compiles still run one at a time, without a resource group: one per
-  # pipeline would stay in GitLab for ever (vauchi/private#1467). Optional:
-  # a change to this job's own scripts starts neither. The cost: a needed
-  # job that fails skips this one, so where fail-fast is off (formal and
-  # migration paths) a failed smoke leaves no journey verdict. Smoke's
-  # exit 3 is an allowed failure and counts as passed: the journeys run.
+  # In the e2e lane, as test:e2e-smoke; ci/e2e-tui-journey.sh's kept relay
+  # binaries (save_cache) rely on it, as two journeys finishing at once
+  # would nest one copy inside the other. Inside a pipeline after build:tests
+  # and test:e2e-smoke where it has them, so the order within a car is
+  # fixed (vauchi/private#1467). Optional: a change to this job's own
+  # scripts starts neither. The cost: a needed job that fails skips this
+  # one, so where fail-fast is off (formal and migration paths) a failed
+  # smoke leaves no journey verdict. Smoke's exit 3 is an allowed failure
+  # and counts as passed: the journeys run.
   needs:
     - job: build:tests
       optional: true
@@ -1424,7 +1430,7 @@ test:e2e-tui-journey:
     - job: test:e2e-smoke
       optional: true
       artifacts: false
-  resource_group: null
+  resource_group: e2e-tree-${CI_MERGE_REQUEST_EVENT_TYPE}
   allow_failure:
     exit_codes: [3]
   variables:

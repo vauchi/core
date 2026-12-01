@@ -14,9 +14,18 @@
 #   build:tests, tags none of them;
 # - a job that needs one of them, without `optional: true`, runs only
 #   where that job runs, or GitLab refuses the pipeline;
-# - of the three, build:tests alone takes the lane; the e2e jobs wait for
-#   it and then share a resource group of their own pipeline, so they
-#   still run one after the other.
+# - of the three, build:tests alone takes the lane; the e2e jobs hold no
+#   resource group: test:e2e-smoke waits for build:tests and
+#   test:e2e-tui-journey for both (optional needs, as neither always
+#   runs), so the full compiles of one pipeline still run one at a time;
+# - no job names a resource group after a pipeline or job id: GitLab
+#   keeps every resource group it creates, one per pipeline for ever.
+#
+# The chain's cost, which the needs keep: a needed job that fails skips
+# the job needing it, so where fail-fast is off a failed test:e2e-smoke
+# leaves no test:e2e-tui-journey verdict. Its exit 3 is an allowed
+# failure (allow_failure: exit_codes, pinned by e2e-smoke.test.sh) and
+# counts as passed, so the journeys still run after it.
 #
 # validate:content-contracts holds the lane as well, in the merge request
 # pipelines that change a content parser; it is not one of the three.
@@ -313,11 +322,10 @@ for job in $lane_jobs; do
         if [ "$lane" = "$shared_lane" ]; then pass "build:tests takes the lane"; else fail "build:tests' resource group is '$lane', not the lane"; fi
         continue
     fi
-    # shellcheck disable=SC2016 # GitLab expands it, not this shell
     case "$lane" in
+        "" | null | "~") pass "$job holds no resource group" ;;
         "$shared_lane") fail "$job takes the lane itself, a second wait in one pipeline" ;;
-        *'${CI_PIPELINE_ID}'*) pass "$job shares a resource group of its own pipeline: $lane" ;;
-        *) fail "$job's resource group '$lane' is not one of its pipeline's" ;;
+        *) fail "$job holds resource group '$lane'; needs order the e2e jobs, not a group" ;;
     esac
     if grep -q "^$job [a-z]* build:tests\$" "$work/needs"; then
         pass "$job waits for build:tests"
@@ -325,6 +333,21 @@ for job in $lane_jobs; do
         fail "$job does not wait for build:tests, so it builds alongside it"
     fi
 done
+if grep -q '^test:e2e-tui-journey optional test:e2e-smoke$' "$work/needs"; then
+    pass "test:e2e-tui-journey waits for test:e2e-smoke where both run"
+else
+    fail "test:e2e-tui-journey does not wait for test:e2e-smoke (optionally, as smoke does not always run), so the two e2e builds run at once"
+fi
+# shellcheck disable=SC2086 # file names without spaces, globbing is off
+id_groups=$(awk '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]+resource_group:.*CI_(PIPELINE|JOB)_[A-Z]*ID/ { print FILENAME ": " $0 }
+' $configs)
+if [ -z "$id_groups" ]; then
+    pass "no resource group is named after a pipeline or job id"
+else
+    fail "a resource group per pipeline or job, which GitLab never removes: $id_groups"
+fi
 for kind in $kinds; do
     takers=""
     for job in $lane_jobs; do

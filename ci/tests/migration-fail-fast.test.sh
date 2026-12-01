@@ -16,7 +16,11 @@
 #   dependency manifest;
 # - the rule for the migration code still covers every other path that
 #   starts the native migration jobs;
-# - those jobs still start on a dependency change.
+# - those jobs still start on a change to either manifest.
+#
+# YAML is read as GitLab reads it where that changes the answer: a quoted
+# path is the path, a trailing comment is not a setting, and `*` stops at a
+# `/` where `**` does not.
 #
 # Usage: ci/tests/migration-fail-fast.test.sh [ci-config] [migration-config]
 #        (from the core repo root)
@@ -28,6 +32,7 @@ set -f
 
 ci_config="${1:-.gitlab-ci.yml}"
 migration_config="${2:-ci/migration-safety.yml}"
+job_manifests="Cargo.lock vauchi-core/Cargo.toml"
 failures=0
 
 fail() {
@@ -35,9 +40,17 @@ fail() {
     failures=$((failures + 1))
 }
 
-# YAML list items that name a file or glob.
+# The paths a block of YAML lists, one per line.
 listed_paths() {
-    sed -n 's/^ *- *"\{0,1\}\([A-Za-z.][^" ]*[/.][^" ]*\)"\{0,1\} *$/\1/p'
+    awk '
+        /^[[:space:]]*#/ { next }
+        {
+            line = $0; sub(/[[:space:]]+#.*$/, "", line)
+            if (line !~ /^ +- +/) next
+            path = line; sub(/^ +- +/, "", path)
+            quote = "[\"\047]"; gsub("^" quote "|" quote "$", "", path)
+            if (path !~ /[ :]/ && path ~ /[\/.]/) print path
+        }'
 }
 
 is_manifest() {
@@ -47,15 +60,23 @@ is_manifest() {
     return 1
 }
 
-# GitLab globs as shell patterns: `*` in a case pattern also matches `/`.
-covered() { # file globs
-    c_file=$1
-    for c_glob in $2; do
-        c_pat=$(printf '%s' "$c_glob" | sed 's#\*\*/#*#g; s#\*\*#*#g')
-        # shellcheck disable=SC2254 # the pattern is meant to glob
-        case "$c_file" in $c_pat) return 0 ;; esac
-    done
-    return 1
+# Whether one of the globs covers the path. A path that is itself a glob is
+# covered only by the same glob: two globs are not compared.
+covered() { # path globs
+    awk -v file="$1" -v globs="$2" 'BEGIN {
+        count = split(globs, glob, " ")
+        for (i = 1; i <= count; i++) {
+            if (glob[i] == file) exit 0
+            if (file ~ /\*/) continue
+            re = glob[i]
+            gsub(/\./, "[.]", re)
+            gsub(/\*\*\//, "@@DIRS@@", re); gsub(/\*\*/, "@@ANY@@", re)
+            gsub(/\*/, "[^/]*", re)
+            gsub(/@@DIRS@@/, "(.*/)?", re); gsub(/@@ANY@@/, ".*", re)
+            if (file ~ ("^" re "$")) exit 0
+        }
+        exit 1
+    }'
 }
 
 # Every merge request workflow rule that sets on_job_failure: none, each
@@ -68,10 +89,16 @@ exempt_rules() {
         }
         $0 == "workflow:" { in_wf = 1; next }
         in_wf && /^[^[:space:]#]/ { flush(); exit }
-        in_wf && /^    - / { flush(); in_rule = 1 }
-        in_rule && /merge_request_event/ { is_mr = 1 }
-        in_rule && /on_job_failure: none/ { off = 1 }
-        in_rule && /^ +- +[A-Za-z.][^ ]*[\/.][^ ]*$/ { p = $0; sub(/^ +- +/, "", p); paths = paths " " p }
+        !in_wf || /^[[:space:]]*#/ { next }
+        { line = $0; sub(/[[:space:]]+#.*$/, "", line) }
+        line ~ /^    - / { flush(); in_rule = 1 }
+        in_rule && line ~ /merge_request_event/ { is_mr = 1 }
+        in_rule && line ~ /^ +on_job_failure: +none$/ { off = 1 }
+        in_rule && line ~ /^ +- +/ {
+            path = line; sub(/^ +- +/, "", path)
+            quote = "[\"\047]"; gsub("^" quote "|" quote "$", "", path)
+            if (path !~ /[ :]/ && path ~ /[\/.]/) paths = paths " " path
+        }
         END { flush() }
     ' "$ci_config"
 }
@@ -112,12 +139,8 @@ if [ -z "$migration_rule" ]; then
 fi
 
 uncovered=""
-job_manifests=0
 for path in $job_paths; do
-    if is_manifest "$path"; then
-        job_manifests=$((job_manifests + 1))
-        continue
-    fi
+    if is_manifest "$path"; then continue; fi
     if ! covered "$path" "$migration_rule"; then uncovered="$uncovered $path"; fi
 done
 if [ -n "$migration_rule" ] && [ -z "$uncovered" ]; then
@@ -126,10 +149,18 @@ elif [ -n "$migration_rule" ]; then
     fail "the native migration jobs start on$uncovered, but the workflow rule does not turn fail-fast off there"
 fi
 
-if [ "$job_manifests" -ge 1 ]; then
-    echo "PASS: the native migration jobs still start on a dependency change"
+missing=""
+for manifest in $job_manifests; do
+    found=0
+    for path in $job_paths; do
+        if [ "$path" = "$manifest" ]; then found=1; fi
+    done
+    if [ "$found" -eq 0 ]; then missing="$missing $manifest"; fi
+done
+if [ -z "$missing" ]; then
+    echo "PASS: the native migration jobs still start on a change to either manifest"
 else
-    fail "$migration_config no longer starts the native migration jobs on a Cargo.lock or Cargo.toml change"
+    fail "$migration_config no longer starts the native migration jobs on a change to$missing"
 fi
 
 [ "$failures" -eq 0 ]

@@ -134,6 +134,10 @@ impl ProfileEngine {
                     .identity(shown.display_name(), self.clock.unix_seconds())?,
                 None => None,
             };
+            #[cfg(feature = "notice-core")]
+            if let Some(identity) = &identity {
+                keep_a_device_registry(&mask, identity)?;
+            }
             Ok::<_, crate::storage::StorageError>((identity, shown))
         })();
         let (identity, shown) = match loaded {
@@ -207,4 +211,19 @@ impl ProfileEngine {
     pub(super) fn hand_back_storage(&mut self) -> VauchiResult<Storage> {
         Ok(std::mem::replace(&mut self.storage, Storage::stand_in()?))
     }
+}
+
+/// The device registry a freshly created install holds, for the mask's own
+/// device, so every registry read shows the same under duress (maintainer,
+/// 2026-12-01). It names no cohort: the mask advertises nothing.
+#[cfg(feature = "notice-core")]
+fn keep_a_device_registry(
+    mask: &Storage,
+    identity: &crate::identity::Identity,
+) -> Result<(), crate::storage::StorageError> {
+    let devices = mask.device();
+    if devices.load_device_registry()?.is_none() {
+        devices.save_device_registry(&devices.own_device_registry(identity)?)?;
+    }
+    Ok(())
 }

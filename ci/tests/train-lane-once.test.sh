@@ -315,6 +315,31 @@ else
     fail "no job needing build:tests runs anywhere; is the parse broken?"
 fi
 
+# ── every car job runs in the car ────────────────────────────────────
+# The guard only takes pipelines away. A job left with the guard as its
+# only rule runs nowhere, and a test job that never runs passes every
+# check above. So the three, every job with a hard need on build:tests
+# and every job that names the guard must run in a merge_train pipeline.
+# shellcheck disable=SC2086 # file names without spaces, globbing is off
+guarded=$(awk '
+    /^[^[:space:]#][^[:space:]]*:[[:space:]]*(#.*)?$/ { job = $0; sub(/:[[:space:]]*(#.*)?$/, "", job); next }
+    /^[^[:space:]#]/ { job = "" }
+    job != "" && job !~ /^\./ && /!reference *\[ *\.merge-train-car-only *, *rules *\]/ { print job }
+' $configs)
+dependents=$(awk '$2 == "hard" && $3 == "build:tests" { print $1 }' "$work/needs")
+car_count=0
+# shellcheck disable=SC2086 # job names hold no spaces, globbing is off
+for job in $(printf '%s\n' $lane_jobs $dependents $guarded | sort -u); do
+    car_count=$((car_count + 1))
+    got=$(ask runs "$job" merge_train)
+    if [ "$got" = yes ]; then
+        pass "$job runs in a merge_train pipeline"
+    else
+        fail "$job does not run in a merge_train pipeline ($got): no rule after the car-only guard lets it in, so it runs in no merge request pipeline at all"
+    fi
+done
+[ "$car_count" -gt 3 ] || fail "only $car_count car job(s) found; is the parse broken?"
+
 # ── one lane per pipeline ────────────────────────────────────────────
 for job in $lane_jobs; do
     lane=$(ask lane "$job" main)

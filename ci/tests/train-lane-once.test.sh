@@ -289,6 +289,11 @@ expect_runs() { # job, then kind=yes|no pairs
 expect_runs build:tests merged_result=no detached=no merge_train=yes main=yes tag=no schedule=yes
 expect_runs test:e2e-smoke merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
 expect_runs test:e2e-tui-journey merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
+# Its need on build:tests is optional and it compiles vauchi-app's tests
+# where the archive is missing: in a merge request's own pipeline that is
+# a compile outside the lane (core!2493, job 18530294745: 415 s). In the
+# car it runs build:tests' archive; main and tags keep their rules.
+expect_runs check:journey-fixtures merged_result=no detached=no merge_train=yes main=yes tag=yes schedule=yes
 
 # ── nothing waits on a job its pipeline does not have ────────────────
 ask needs - main > "$work/needs"

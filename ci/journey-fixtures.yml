@@ -12,7 +12,11 @@ check:journey-fixtures:
       artifacts: false
   variables:
     PYTHONDONTWRITEBYTECODE: "1"
+  # Of a merge request's pipelines only the train car, which has build:tests:
+  # its own pipeline has no archive, and the job compiled the tests there,
+  # outside the lane (vauchi/private#1467, core!2493 job 18530294745: 415 s).
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG =~ /^v/

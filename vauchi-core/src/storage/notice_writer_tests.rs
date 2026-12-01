@@ -21,8 +21,8 @@ fn a_writer_guard_excludes_the_same_handle_and_releases_on_drop() {
     let writer = storage.try_notice_writer().unwrap().unwrap();
     assert!(storage.try_notice_writer().unwrap().is_none());
     drop(writer);
-    let next = storage.try_notice_writer().unwrap();
-    assert!(next.is_some());
+    let _held = storage.try_notice_writer().unwrap().unwrap();
+    assert!(storage.try_notice_writer().unwrap().is_none());
 }
 
 // @internal
@@ -51,8 +51,8 @@ fn independently_opened_handles_and_path_aliases_share_one_writer() {
         "Allowed"
     );
     drop(writer);
-    let next = second.try_notice_writer().unwrap();
-    assert!(next.is_some());
+    let _held = second.try_notice_writer().unwrap().unwrap();
+    assert!(second.try_notice_writer().unwrap().is_none());
 }
 
 // @internal
@@ -64,8 +64,8 @@ fn a_lent_mask_and_its_physical_owner_share_the_writer_lock() {
     let writer = root.try_notice_writer().unwrap().unwrap();
     assert!(mask.try_notice_writer().unwrap().is_none());
     drop(writer);
-    let next = mask.try_notice_writer().unwrap();
-    assert!(next.is_some());
+    let _held = mask.try_notice_writer().unwrap().unwrap();
+    assert!(mask.try_notice_writer().unwrap().is_none());
 }
 
 // @internal
@@ -102,8 +102,8 @@ fn an_unavailable_lock_fails_closed_without_latching_local_ownership() {
     let error = storage.try_notice_writer().err().unwrap();
     assert_eq!(error.to_string(), "Invalid data: notice writer unavailable");
     std::fs::remove_dir(&sidecar).unwrap();
-    let retry = storage.try_notice_writer().unwrap();
-    assert!(retry.is_some());
+    let _held = storage.try_notice_writer().unwrap().unwrap();
+    assert!(storage.try_notice_writer().unwrap().is_none());
 }
 
 #[cfg(target_os = "linux")]
@@ -123,11 +123,11 @@ fn lent_and_reopened_masks_keep_non_utf8_physical_path_identity() {
     let mask = root.lend_mask_profile().unwrap();
     let reopened = Storage::open_mask_profile(&path, mask_key).unwrap();
     let writer = root.try_notice_writer().unwrap().unwrap();
-    assert_eq!(mask.try_notice_writer().unwrap().is_none(), true);
-    assert_eq!(reopened.try_notice_writer().unwrap().is_none(), true);
+    assert!(mask.try_notice_writer().unwrap().is_none());
+    assert!(reopened.try_notice_writer().unwrap().is_none());
     drop(writer);
     let writer = reopened.try_notice_writer().unwrap().unwrap();
-    assert_eq!(mask.try_notice_writer().unwrap().is_none(), true);
+    assert!(mask.try_notice_writer().unwrap().is_none());
     drop(writer);
 }
 
@@ -210,6 +210,6 @@ fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
     reader.join().unwrap();
     assert!(original_blocked);
     assert!(other_free);
-    let next = storage.try_notice_writer().unwrap();
-    assert!(next.is_some());
+    let _held = storage.try_notice_writer().unwrap().unwrap();
+    assert!(storage.try_notice_writer().unwrap().is_none());
 }

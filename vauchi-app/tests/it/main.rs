@@ -137,6 +137,7 @@ mod contact_detail_engine_tests;
 mod contact_detail_i18n_tests;
 mod contact_detail_intercepts_tests;
 mod contact_detail_place_tests;
+mod contact_detail_repeated_labels_tests;
 mod contact_edit_form_tests;
 mod contact_field_note_tests;
 mod contact_field_open_tests;

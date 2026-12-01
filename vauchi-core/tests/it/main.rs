@@ -234,6 +234,7 @@ mod duress_lock_screen_tests;
 mod duress_mask_engine_tests;
 mod duress_mask_foreground_tests;
 mod duress_mask_key_tests;
+mod duress_mask_registry_tests;
 mod duress_mode_concealment_tests;
 mod duress_mode_device_tests;
 mod duress_mode_vocabulary_tests;

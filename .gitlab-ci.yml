@@ -286,7 +286,7 @@ file-size:advisory:
   # request and train lanes are set to oldest_first through the API. A stale
   # lock: `just gitlab resource-group-reset core cold-rebuild-tree-<kind>`.
   # build:tests is the one job of a pipeline that takes it; the e2e jobs
-  # wait for build:tests and then take their pipeline's own group, so a car
+  # keep only the timeout and follow build:tests by needs, so a car
   # queues once, not three times (vauchi/private#1467). In merge request
   # pipelines only validate:content-contracts takes it now.
   resource_group: cold-rebuild-tree-${CI_MERGE_REQUEST_EVENT_TYPE}
@@ -1373,12 +1373,12 @@ test:e2e-smoke:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
   # After build:tests, which every change starting this job also starts,
-  # instead of a second wait for the lane; one e2e job of the pipeline at a
-  # time, as when both held the lane (vauchi/private#1467).
+  # instead of a second wait for the lane (vauchi/private#1467). null drops
+  # the lane .timeout-cold-rebuild carries; the job keeps its timeout.
   needs:
     - job: build:tests
       artifacts: false
-  resource_group: e2e-of-pipeline-${CI_PIPELINE_ID}
+  resource_group: null
   allow_failure:
     exit_codes: [3]
   variables:
@@ -1410,13 +1410,21 @@ test:e2e-smoke:
 test:e2e-tui-journey:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
-  # As test:e2e-smoke, but optional: a change to this job's own scripts
-  # starts no build:tests (vauchi/private#1467).
+  # After build:tests and test:e2e-smoke where the pipeline has them, so its
+  # full compiles still run one at a time, without a resource group: one per
+  # pipeline would stay in GitLab for ever (vauchi/private#1467). Optional:
+  # a change to this job's own scripts starts neither. The cost: a needed
+  # job that fails skips this one, so where fail-fast is off (formal and
+  # migration paths) a failed smoke leaves no journey verdict. Smoke's
+  # exit 3 is an allowed failure and counts as passed: the journeys run.
   needs:
     - job: build:tests
       optional: true
       artifacts: false
-  resource_group: e2e-of-pipeline-${CI_PIPELINE_ID}
+    - job: test:e2e-smoke
+      optional: true
+      artifacts: false
+  resource_group: null
   allow_failure:
     exit_codes: [3]
   variables:

@@ -16,7 +16,7 @@
 //! fast per-scenario identity creation):
 //!   cargo test -p vauchi-app --test cucumber_tests --features testing,test-kdf
 
-use cucumber::{World, writer::Stats as _};
+use cucumber::{World, tag::Ext as _, writer::Stats as _};
 use vauchi_core::{ContactCard, Vauchi};
 
 #[path = "it/common/presentation_flow.rs"]
@@ -220,9 +220,10 @@ impl VauchiWorld {
 }
 
 fn main() {
-    // Two gates below: a genuine step failure fails the process, and a coverage
+    // Three gates below: a genuine step failure fails the process, a coverage
     // FLOOR fails if a previously-wired scenario silently regresses to skipped
-    // (a lost step binding). Unbound scenarios are otherwise tolerated and
+    // (a lost step binding), and a scenario listed in NOT_YET_PASSING must
+    // still fail. Unbound scenarios are otherwise tolerated and
     // reported. Still deferred: `@wip`-tagging the aspirational features so the
     // exclusion is explicit rather than implicit. See
     // `problems/2026-07-04-cucumber-backgrounds-fail-silently`.
@@ -242,8 +243,26 @@ fn main() {
         return;
     }
 
-    let writer =
-        futures::executor::block_on(VauchiWorld::cucumber().with_default_cli().run(features_dir));
+    // A filter given to `filter_run` is ignored once the command line names
+    // tags, so the tag filter is taken off the options and applied here.
+    let cli = cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::parsed();
+    let mut wired = cli.clone();
+    let tags = wired.tags_filter.take();
+    let writer = futures::executor::block_on(VauchiWorld::cucumber().with_cli(wired).filter_run(
+        features_dir.clone(),
+        move |feature, rule, scenario| {
+            !not_yet_passing(scenario)
+                && tags.as_ref().is_none_or(|tags| {
+                    tags.eval(
+                        feature
+                            .tags
+                            .iter()
+                            .chain(rule.iter().flat_map(|rule| &rule.tags))
+                            .chain(scenario.tags.iter()),
+                    )
+                })
+        },
+    ));
 
     let scenarios = writer.scenarios_stats();
     let executed = scenarios.passed + scenarios.failed;
@@ -256,6 +275,22 @@ fn main() {
         scenarios.failed,
     );
 
+    // The listed scenarios run before any gate decides, so a run that fails
+    // elsewhere still says whether they fail as listed.
+    for (name, gate) in NOT_YET_PASSING {
+        eprintln!("cucumber: not yet passing, runs next and must fail: {name:?} ({gate})");
+    }
+    let mut gated = cli;
+    gated.tags_filter = None;
+    gated.re_filter = None;
+    let held = futures::executor::block_on(
+        VauchiWorld::cucumber()
+            .with_cli(gated)
+            .filter_run(features_dir, |_, _, scenario| not_yet_passing(scenario)),
+    );
+    let held = held.scenarios_stats();
+    let mut gate_failed = false;
+
     // Skipped (unbound) scenarios are tolerated by design; a genuine failure is
     // a regression in a wired scenario and must fail CI.
     if writer.execution_has_failed() {
@@ -266,7 +301,7 @@ fn main() {
             writer.parsing_errors(),
             writer.hook_errors(),
         );
-        std::process::exit(1);
+        gate_failed = true;
     }
 
     // Coverage floor: a currently-wired scenario (all steps bound) must not
@@ -315,6 +350,36 @@ fn main() {
              skipped (lost its step binding).",
             scenarios.passed,
         );
+        gate_failed = true;
+    }
+
+    if held.passed > 0 || held.failed != NOT_YET_PASSING.len() {
+        eprintln!(
+            "cucumber GATE failed: of {} scenario(s) listed as not yet passing, {} passed \
+             and {} failed. A listed scenario that passes, or that the features no \
+             longer hold, leaves NOT_YET_PASSING with its gate.",
+            NOT_YET_PASSING.len(),
+            held.passed,
+            held.failed,
+        );
+        gate_failed = true;
+    }
+    if gate_failed {
         std::process::exit(1);
     }
+}
+
+/// Wired scenarios this branch's Core does not pass yet, each with the gate
+/// that tracks it. They run apart from the rest and must fail, so the entry
+/// goes as soon as one passes; the steps stay bound and compiled.
+const NOT_YET_PASSING: &[(&str, &str)] = &[(
+    // Maintainer, 2026-12-01: gate the scenario, build the carrier next.
+    "Leaving Vauchi on another device with the wipe choice wipes a phone in duress",
+    "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map",
+)];
+
+fn not_yet_passing(scenario: &cucumber::gherkin::Scenario) -> bool {
+    NOT_YET_PASSING
+        .iter()
+        .any(|(name, _)| scenario.name == *name)
 }

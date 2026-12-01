@@ -6,14 +6,16 @@
 //! exposes nothing to the UI (ADR-080 points 2 and 5, vauchi/private#1117).
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use vauchi_core::activity_log::RETENTION_SECS;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi, VauchiSyncOutcome};
 use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+use vauchi_core::notice::session::FAST;
 
-use crate::linked_peer::{LinkedPeer, link_contacts};
+use crate::cohort_relay::{Met, cohort_meet};
 use crate::relay_installs::{Install, Relays, sync};
 use crate::signed_gateway::NOW;
 
@@ -25,15 +27,16 @@ pub const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
     wipe_other_devices: true,
 };
 
-/// Alice, with an app password and a duress PIN, linked to Bob; both on
-/// file-backed installs, Alice unlocked with the credential asked for.
+/// Alice, with an app password and a duress PIN, who met Bob in a cohort
+/// exchange; both on file-backed installs, Alice unlocked with the
+/// credential asked for.
 pub struct World {
     relays: Relays,
     alice_install: Install,
     alice: Vauchi,
     _bob_install: Install,
     bob: Vauchi,
-    linked: LinkedPeer,
+    met: Met,
 }
 
 pub fn world(credential: &str, expected_mode: AuthMode) -> World {
@@ -47,7 +50,7 @@ fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -
     let bob_install = Install::new();
     let mut bob = bob_install.open(&relays);
     bob.create_identity("Bob").expect("identity");
-    let linked = link_contacts(&alice, &bob, "Bob");
+    let met = cohort_meet(&alice, &bob, NOW);
     alice.setup_app_password(APP_PIN).expect("app password");
     alice
         .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
@@ -63,7 +66,7 @@ fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -
         alice,
         _bob_install: bob_install,
         bob,
-        linked,
+        met,
     }
 }
 
@@ -71,8 +74,9 @@ pub fn duress_world() -> World {
     world(DURESS_PIN, AuthMode::Duress)
 }
 
-/// Bob shares an email with Alice and sends it.
-fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {
+/// Bob shares an email with Alice and sends it: his tick becomes the
+/// minute's batches, and the clock moves to the next minute.
+fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str, relays: &Relays) {
     let mut card = bob.own_card().expect("card").expect("own card");
     let field = ContactField::new(FieldType::Email, "Email", "bob@example.invalid", 0);
     let field_id = field.id().to_string();
@@ -80,7 +84,9 @@ fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {
     bob.update_own_card(&card).expect("card update");
     bob.set_contact_visibility_override(alice_at_bob, &field_id, true)
         .expect("visibility");
+    let mark = relays.mark();
     sync(bob);
+    relays.deliver_since(mark);
 }
 
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
@@ -131,6 +137,37 @@ fn sends_after(relays: &Relays, seen: usize) -> Vec<WireMessage> {
         .collect()
 }
 
+/// The cohort slot writes the gateway took after the first `seen` inner
+/// requests: a write's record is its ciphertext, and the writing device's
+/// routing key is set aside as the recipient token of a send was.
+fn cohort_writes_after(relays: &Relays, seen: usize) -> Vec<WireMessage> {
+    use base64::Engine as _;
+    relays
+        .outer
+        .ohttp_inner_requests()
+        .into_iter()
+        .skip(seen)
+        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .filter(|request| request.get("action").and_then(|a| a.as_str()) == Some("cohort_write"))
+        .map(|mut request| {
+            let ciphertext = request["record"].as_str().unwrap_or_default().to_string();
+            let ciphertext_len = base64::engine::general_purpose::STANDARD
+                .decode(&ciphertext)
+                .map_or(0, |bytes| bytes.len());
+            for field in ["record", "device"] {
+                if let Some(value) = request.get_mut(field) {
+                    *value = serde_json::json!("<set aside>");
+                }
+            }
+            WireMessage {
+                ciphertext_len,
+                shape: request,
+                ciphertext,
+            }
+        })
+        .collect()
+}
+
 fn inner_requests_so_far(relays: &Relays) -> usize {
     relays.outer.ohttp_inner_requests().len()
 }
@@ -146,9 +183,10 @@ pub struct EditAndSync {
 
 fn edit_and_sync(credential: &str, expected_mode: AuthMode) -> EditAndSync {
     let mut world = world(credential, expected_mode);
-    // Alice holds the responder's ratchet, which sends once Bob has.
-    bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
+    bob_shares_an_email(&mut world.bob, &world.met.a_at_b, &world.relays);
     sync(&mut world.alice);
+    // A cohort device writes one tick a minute; the edit goes in the next.
+    world.relays.clock.advance(Duration::from_secs(60));
     let field = ContactField::new(FieldType::Email, "Work", WORK_EMAIL, 0);
     let field_id = field.id().to_string();
     world.alice.add_own_field(field).expect("field");
@@ -159,11 +197,12 @@ fn edit_and_sync(credential: &str, expected_mode: AuthMode) -> EditAndSync {
         VauchiSyncOutcome::Ok { sent, .. } => sent,
         other => panic!("{other:?}"),
     };
-    let on_the_wire = sends_after(&world.relays, seen);
+    let on_the_wire = cohort_writes_after(&world.relays, seen);
+    world.relays.deliver_since(seen);
     sync(&mut world.bob);
     let bob_holds_of_alice = world
         .bob
-        .get_contact(&world.linked.host_contact_id)
+        .get_contact(&world.met.a_at_b)
         .expect("lookup")
         .expect("Alice is Bob's contact")
         .card()
@@ -246,8 +285,19 @@ fn assert_sizes_within_the_real_spread(real: &[usize], duress: &[usize], what: &
 }
 
 /// The sync reports the same messages, and the relay sees the same number
-/// of requests of the same shape, whichever mode sent them.
+/// of requests of the same shape, whichever mode sent them: one tick of
+/// fixed cohort slots (ADR-032 amendment 2026-11-30).
 pub fn assert_the_sync_runs_as_in_normal_mode(both: &EditAndSyncInBothModes) {
+    let one_tick = |run: &EditAndSync| {
+        let of = |class: &str| {
+            run.on_the_wire
+                .iter()
+                .filter(|m| m.shape["class"] == class)
+                .count()
+        };
+        (of("notice"), of("content")) == (FAST.notices, FAST.contents)
+            && run.on_the_wire.len() == FAST.notices + FAST.contents
+    };
     for run in &both.real {
         assert_eq!(
             run.sent, 1,
@@ -257,11 +307,19 @@ pub fn assert_the_sync_runs_as_in_normal_mode(both: &EditAndSyncInBothModes) {
             !run.on_the_wire.is_empty(),
             "the relay saw no message from the normal session's sync"
         );
+        assert!(
+            one_tick(run),
+            "a normal session's sync wrote another number of slots than one tick"
+        );
     }
     for run in &both.under_duress {
         assert_eq!(
             run.sent, 1,
             "a duress session's sync sends another number of messages than a normal one"
+        );
+        assert!(
+            one_tick(run),
+            "a duress session's sync wrote another number of slots than one tick"
         );
     }
     let real_shapes = shapes(&both.real);
@@ -494,7 +552,7 @@ pub fn a_real_update_arrives_under_duress() -> UpdateUnderDuress {
         sink.lock().expect("events").push(format!("{event:?}"))
     }));
 
-    bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
+    bob_shares_an_email(&mut world.bob, &world.met.a_at_b, &world.relays);
     sync(&mut world.alice);
     drop(world.alice);
 
@@ -502,7 +560,7 @@ pub fn a_real_update_arrives_under_duress() -> UpdateUnderDuress {
     let mut real = world.alice_install.open(&world.relays);
     let real_unlock = real.authenticate(APP_PIN).expect("real unlock");
     let real_card_values = real
-        .get_contact(&world.linked.peer_contact_id)
+        .get_contact(&world.met.b_at_a)
         .expect("lookup")
         .expect("Bob is a contact")
         .card()
@@ -515,7 +573,7 @@ pub fn a_real_update_arrives_under_duress() -> UpdateUnderDuress {
         .activity_log_query_recent(NOW, RETENTION_SECS)
         .expect("activity log")
         .into_iter()
-        .filter(|row| row.contact_id.as_deref() == Some(world.linked.peer_contact_id.as_str()))
+        .filter(|row| row.contact_id.as_deref() == Some(world.met.b_at_a.as_str()))
         .map(|row| row.category)
         .collect();
     categories_logged_for_bob.sort();
@@ -559,9 +617,11 @@ pub fn assert_the_update_is_visible_in_real_mode(update: &UpdateUnderDuress) {
         AuthMode::Normal,
         "the real credential did not open the real profile"
     );
+    // Cohort ticks write fixed slots, not one message per contact, so no
+    // per-message delivery is recorded (ADR-057, private#1375).
     assert_eq!(
         update.categories_logged_for_bob,
-        ["card_update_delivered", "card_update_received"],
+        ["card_update_received"],
         "the real activity log does not show the update"
     );
 }

@@ -97,7 +97,7 @@ pub fn locked_app(world: &mut VauchiWorld) -> &mut AppEngine {
 
 /// Unlocks at the lock screen as a person does. Where duress is set up
 /// behind biometric unlock, a PIN counts only after the biometric pass.
-pub fn unlock_at_lock_screen(world: &mut VauchiWorld, credential: &str) -> ActionResult {
+pub fn unlock_at_lock_screen(world: &mut VauchiWorld, credential: &str) {
     locked_app(world);
     let duress_is_set_up = world.duress.duress_behind_biometrics;
     let has_biometrics = world.duress.device_has_biometrics.unwrap_or(true);
@@ -107,7 +107,38 @@ pub fn unlock_at_lock_screen(world: &mut VauchiWorld, credential: &str) -> Actio
             .expect("the biometric pass");
     }
     type_into(world, "pin", credential);
-    press_action(world, "unlock")
+    expect_navigation(
+        press_action(world, "unlock"),
+        "the credential did not open the app",
+    );
+}
+
+/// The result of an action that is meant to move on to another screen.
+pub fn expect_navigation(result: ActionResult, what: &str) {
+    assert!(
+        matches!(result, ActionResult::NavigateTo(_)),
+        "{what}: {result:?}"
+    );
+}
+
+/// Opens the first step of the duress setup from the Duress PIN screen.
+pub fn start_the_setup(world: &mut VauchiWorld) {
+    let result = select(world, "duress_actions", "set_up");
+    expect_navigation(result, "Set Up did not open the setup");
+}
+
+/// Presses Continue on a setup step that accepts what was typed.
+pub fn continue_to_the_next_step(world: &mut VauchiWorld) {
+    let result = press_action(world, "continue");
+    expect_navigation(result, "Continue did not move to the next step");
+}
+
+/// Whether an answer to a press shows the entry was sent back with an error.
+pub fn sent_back_with_an_error(result: &ActionResult) -> bool {
+    matches!(
+        result,
+        ActionResult::UpdateScreen(_) | ActionResult::ValidationError { .. }
+    )
 }
 
 /// A person opens the app by unlocking it with the password they set.
@@ -191,7 +222,7 @@ pub fn screen_strings(world: &mut VauchiWorld) -> Vec<String> {
     strings
 }
 
-fn collect_strings(value: &serde_json::Value, out: &mut Vec<String>) {
+pub fn collect_strings(value: &serde_json::Value, out: &mut Vec<String>) {
     match value {
         serde_json::Value::String(text) => out.push(text.clone()),
         serde_json::Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),

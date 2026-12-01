@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use vauchi_core::api::AuthMode;
 use vauchi_core::storage::Storage;
 use vauchi_core::{AppPasswordConfig, ContactCard, SymmetricKey, Vauchi, VauchiConfig};
-use vauchi_core_testkit::scenarios::duress_mode::at_rest;
+use vauchi_core_testkit::scenarios::duress_mode::at_rest::{self, row_shapes};
 
 const APP_PASSWORD: &str = "my-pin-1234";
 const DURESS_PIN: &str = "654321";
@@ -50,34 +50,6 @@ fn alice(with_duress_pin: bool) -> OnDisk {
             .unwrap();
     }
     disk
-}
-
-/// What a reader without the key sees of `table`: per row, each column's
-/// NULL-ness, integer value or byte length, timestamps aside.
-fn row_shapes(path: &Path, table: &str) -> Vec<String> {
-    let conn = rusqlite::Connection::open(path).unwrap();
-    let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
-    let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
-    stmt.query_map([], |row| {
-        let mut shape = Vec::new();
-        for (i, column) in columns.iter().enumerate() {
-            if column.ends_with("_at") {
-                continue;
-            }
-            let value = match row.get::<_, rusqlite::types::Value>(i)? {
-                rusqlite::types::Value::Null => "NULL".to_string(),
-                rusqlite::types::Value::Integer(n) => format!("{n}"),
-                rusqlite::types::Value::Real(r) => format!("{r}"),
-                rusqlite::types::Value::Text(t) => format!("text[{}]", t.len()),
-                rusqlite::types::Value::Blob(b) => format!("blob[{}]", b.len()),
-            };
-            shape.push(format!("{column}={value}"));
-        }
-        Ok(shape.join(","))
-    })
-    .unwrap()
-    .map(Result::unwrap)
-    .collect()
 }
 
 // @internal

@@ -13,8 +13,9 @@ use vauchi_core_testkit::scenarios::duress_mode::{conceal, decoy_use, edits, key
 
 use super::app_flow::engine;
 use super::duress::{
-    app, assert_screen_shows, locked_app, open_duress_screen, press_action, set_device_biometrics,
-    type_into, unlock_at_lock_screen, vauchi, vauchi_and_notes,
+    app, assert_screen_shows, expect_navigation, locked_app, open_duress_screen, press_action,
+    sent_back_with_an_error, set_device_biometrics, type_into, unlock_at_lock_screen, vauchi,
+    vauchi_and_notes,
 };
 use crate::VauchiWorld;
 
@@ -348,7 +349,8 @@ fn lock_screen_asks_for_pin(world: &mut VauchiWorld) {
 
 #[then("my normal PIN should open my real profile")]
 fn normal_pin_opens_real_profile(world: &mut VauchiWorld) {
-    typed_at_lock_screen(world, APP_PIN);
+    let opened = typed_at_lock_screen(world, APP_PIN);
+    expect_navigation(opened, "the normal PIN did not open the app");
     session::assert_mode(vauchi(world), AuthMode::Normal);
     world.duress.landing_screen = Some(engine(world).current_screen().screen_id.clone());
     app(world).navigate_to(AppScreen::Contacts);
@@ -364,7 +366,8 @@ fn duress_pin_opens_decoy_profile(world: &mut VauchiWorld) {
         .expect("the normal PIN did not land anywhere");
     lock_the_app(world);
     pass_biometrics(world);
-    typed_at_lock_screen(world, DURESS_PIN);
+    let opened = typed_at_lock_screen(world, DURESS_PIN);
+    expect_navigation(opened, "the duress PIN did not open the app");
     session::assert_mode(vauchi(world), AuthMode::Duress);
     assert_eq!(
         engine(world).current_screen().screen_id,
@@ -378,7 +381,11 @@ fn pin_before_biometrics_opens_nothing(world: &mut VauchiWorld) {
     lock_the_app(world);
     let mode_when_locked = vauchi(world).auth_mode();
     for credential in [APP_PIN, DURESS_PIN] {
-        typed_at_lock_screen(world, credential);
+        let refused = typed_at_lock_screen(world, credential);
+        assert!(
+            sent_back_with_an_error(&refused),
+            "a PIN typed before the biometric pass was not answered as a wrong one: {refused:?}"
+        );
         assert!(
             pin_field_shows_an_error(world),
             "a PIN typed before the biometric pass was not refused as a wrong one"

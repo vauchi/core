@@ -12,8 +12,9 @@ use vauchi_core_testkit::scenarios::duress_mode::setup::{self, STRONG_APP_PASSWO
 
 use super::app_flow::engine;
 use super::duress::{
-    app, asks_for, assert_screen_shows, input_error, open_duress_screen, open_settings,
-    press_action, select, set_device_biometrics, type_into, vauchi, vauchi_and_notes,
+    app, asks_for, assert_screen_shows, continue_to_the_next_step, input_error, open_duress_screen,
+    open_settings, press_action, sent_back_with_an_error, set_device_biometrics, start_the_setup,
+    type_into, vauchi, vauchi_and_notes,
 };
 use crate::VauchiWorld;
 
@@ -67,7 +68,7 @@ fn enable_duress(world: &mut VauchiWorld, what: String) {
         "no way to enable {what:?}"
     );
     open_duress_screen(world);
-    select(world, "duress_actions", "set_up");
+    start_the_setup(world);
 }
 
 #[then("I should be prompted to create a 6-digit duress PIN")]
@@ -130,9 +131,13 @@ fn prompted_for_duress_password(world: &mut VauchiWorld) {
 fn duress_password_differs_from_real_password(world: &mut VauchiWorld) {
     assert_screen_shows(world, "different from your app password");
     type_into(world, "password", STRONG_APP_PASSWORD);
-    press_action(world, "continue");
+    continue_to_the_next_step(world);
     type_into(world, "confirm_password", STRONG_APP_PASSWORD);
-    press_action(world, "continue");
+    let refused = press_action(world, "continue");
+    assert!(
+        sent_back_with_an_error(&refused),
+        "the equal credential was not sent back: {refused:?}"
+    );
     assert!(
         input_error(world, "app_password").is_some(),
         "the setup did not send the equal credential back with an error"
@@ -145,11 +150,15 @@ fn duress_password_differs_from_real_password(world: &mut VauchiWorld) {
     // The same flow takes a duress password that differs, so equality was
     // what it refused.
     type_into(world, "app_password", STRONG_APP_PASSWORD);
-    press_action(world, "continue");
+    continue_to_the_next_step(world);
     type_into(world, "password", DIFFERENT_DURESS_PASSWORD);
-    press_action(world, "continue");
+    continue_to_the_next_step(world);
     type_into(world, "confirm_password", DIFFERENT_DURESS_PASSWORD);
-    press_action(world, "continue");
+    let accepted = press_action(world, "continue");
+    assert!(
+        !sent_back_with_an_error(&accepted),
+        "the differing duress password was sent back: {accepted:?}"
+    );
     let vauchi = vauchi(world);
     assert!(
         vauchi.is_duress_enabled().expect("duress state"),
@@ -178,9 +187,9 @@ fn app_password_is_not_enabled(world: &mut VauchiWorld) {
 fn try_to_set_up_duress_pin(world: &mut VauchiWorld) {
     set_device_biometrics(world, true);
     open_duress_screen(world);
-    select(world, "duress_actions", "set_up");
+    start_the_setup(world);
     type_into(world, "pin", "135790");
-    press_action(world, "continue");
+    continue_to_the_next_step(world);
     type_into(world, "confirm_pin", "135790");
     let refused = press_action(world, "continue");
     let ActionResult::ShowAlert { message, .. } = refused else {
@@ -222,7 +231,7 @@ fn setting_up_duress_pin(world: &mut VauchiWorld) {
         notes.app_password = Some(SETUP_APP_PIN.to_string());
     }
     open_duress_screen(world);
-    select(world, "duress_actions", "set_up");
+    start_the_setup(world);
     assert!(
         asks_for(world, "pin"),
         "the setup did not open the PIN step"

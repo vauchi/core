@@ -15,7 +15,9 @@ use vauchi_core::exchange::capability::{BiometricType, DeviceCapabilities};
 use vauchi_core_testkit::scenarios::duress::{self, APP_PIN, DURESS_PIN};
 use vauchi_core_testkit::scenarios::duress_mode::session;
 
-use super::duress::{app, assert_screen_shows, screen_strings, unlock_at_lock_screen, vauchi};
+use super::duress::{
+    app, assert_screen_shows, collect_strings, screen_strings, unlock_at_lock_screen, vauchi,
+};
 use crate::VauchiWorld;
 
 const REAL_CONTACT: &str = "Real Rita";
@@ -45,15 +47,6 @@ fn strings_of_every_screen(engine: &mut AppEngine, extra: Vec<AppScreen>) -> Vec
         collect_strings(&json, &mut strings);
     }
     strings
-}
-
-fn collect_strings(value: &serde_json::Value, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) => out.push(text.clone()),
-        serde_json::Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
-        serde_json::Value::Object(map) => map.values().for_each(|item| collect_strings(item, out)),
-        _ => {}
-    }
 }
 
 /// An app on an install that never had duress: the app password, opened with

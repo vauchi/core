@@ -303,10 +303,14 @@ fn select_restore_from_backup(world: &mut VauchiWorld) {
 #[when("I provide the backup file")]
 fn provide_the_backup_file(world: &mut VauchiWorld) {
     let bytes = restore(world).backup_file();
-    let _ = engine(world).handle_hardware_event(Event::FilePickedFromUser {
+    let handled = engine(world).handle_hardware_event(Event::FilePickedFromUser {
         bytes,
         filename: "backup.vauchi".into(),
     });
+    assert!(
+        handled.is_some(),
+        "the app did not take the file the platform picked"
+    );
 }
 
 /// The password goes to the restore screen, and the import runs on the
@@ -314,11 +318,23 @@ fn provide_the_backup_file(world: &mut VauchiWorld) {
 #[when("I enter the correct backup password")]
 fn enter_correct_backup_password(world: &mut VauchiWorld) {
     type_into(world, "backup_password", PASSWORD);
-    let _ = act(
+    let submitted = act(
         world,
         UserAction::ActionPressed {
             action_id: "submit_backup_password".into(),
         },
+    );
+    assert!(
+        !matches!(submitted, ActionResult::ValidationError { .. }),
+        "the password screen refused the password: {submitted:?}"
+    );
+    assert_eq!(
+        engine(world).current_screen().title,
+        vauchi_app::i18n::get_string(
+            vauchi_app::i18n::Locale::ENGLISH,
+            "backup.wizard.restoring_title"
+        ),
+        "the password screen did not start the restore"
     );
     engine(world)
         .dispatch(Event::WakeupFired)

@@ -23,11 +23,13 @@ impl Storage {
         // SQLite resolves `file:` URIs and relative names itself (#1178), so
         // its resolved filename, not the caller's string, is the physical
         // identity the writer lock keys on.
-        let resolved = conn
-            .path()
-            .filter(|name| !name.is_empty())
-            .map(std::path::PathBuf::from)
-            .ok_or_else(|| StorageError::InvalidData("storage path unavailable".into()))?;
+        let resolved = match conn.path() {
+            Some(name) if !name.is_empty() => std::path::PathBuf::from(name),
+            // rusqlite reports a filename that is not UTF-8 as unknown. Such a
+            // name is no `file:` URI, so SQLite opened it as given.
+            None if Self::plain_non_utf8_name(&caller_path) => caller_path.clone(),
+            _ => return Err(StorageError::InvalidData("storage path unavailable".into())),
+        };
         // A file SQLite has just created is empty; an existing database is not.
         let is_new = std::fs::metadata(&resolved).map_or(true, |meta| meta.len() == 0);
         let path_buf = Self::canonical_database_path(&resolved)?;
@@ -121,6 +123,10 @@ impl Storage {
     pub(super) fn absolute_database_path(path: &Path) -> Result<std::path::PathBuf, StorageError> {
         std::path::absolute(path)
             .map_err(|_| StorageError::InvalidData("storage path unavailable".into()))
+    }
+
+    fn plain_non_utf8_name(path: &Path) -> bool {
+        path.to_str().is_none() && !path.as_os_str().as_encoded_bytes().starts_with(b"file:")
     }
 
     pub(super) fn canonical_database_path(path: &Path) -> Result<std::path::PathBuf, StorageError> {

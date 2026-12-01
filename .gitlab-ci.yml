@@ -119,6 +119,11 @@ workflow:
       auto_cancel:
         on_job_failure: none
     # #1178: a native failure must not cancel the other platform's evidence.
+    # The paths of ci/migration-safety.yml's rule, but for Cargo.lock and
+    # vauchi-core/Cargo.toml: with those here, any merge request changing a
+    # dependency lost fail-fast, and one with a failed job kept its place
+    # in the build lane for two hours (vauchi/private#1467).
+    # check:ci-self-tests (migration-fail-fast) holds this to the job's list.
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         paths:
@@ -134,8 +139,6 @@ workflow:
           - vauchi-core/tests/migration_commit_durability.rs
           - vauchi-core/tests/shred_profile_scope.rs
           - vauchi-core/tests/profile_directory_authority.rs
-          - Cargo.lock
-          - vauchi-core/Cargo.toml
       auto_cancel:
         on_job_failure: none
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

@@ -427,6 +427,7 @@
   "contact_detail.delete_contact_button": "Kontakt löschen",
   "contact_detail.double_tap_to_edit_hint": "Doppelt tippen zum Bearbeiten",
   "contact_detail.double_tap_to_view_hint": "Doppeltippen, um Kontaktdetails anzuzeigen",
+  "contact_detail.edit_note_button": "Notiz bearbeiten",
   "contact_detail.exchange_status_label": "Austauschstatus",
   "contact_detail.field_action.call": "Anrufen",
   "contact_detail.field_action.open_in_google_maps": "In Google Maps öffnen",

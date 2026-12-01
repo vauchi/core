@@ -285,7 +285,27 @@ file-size:advisory:
   # of each kind runs at once. A new lane starts unordered; the merge
   # request and train lanes are set to oldest_first through the API. A stale
   # lock: `just gitlab resource-group-reset core cold-rebuild-tree-<kind>`.
+  # build:tests is the one job of a pipeline that takes it; the e2e jobs
+  # wait for build:tests and then take their pipeline's own group, so a car
+  # queues once, not three times (vauchi/private#1467). In merge request
+  # pipelines only validate:content-contracts takes it now.
   resource_group: cold-rebuild-tree-${CI_MERGE_REQUEST_EVENT_TYPE}
+
+# Of a merge request's pipelines, only its merge train car runs the build
+# and what needs it: build:tests and its test jobs, lint:semver and the two
+# e2e jobs (maintainer, 2026-12-01, vauchi/private#1467). They ran twice
+# per merge request, in its merged_result pipeline and again in the car,
+# and merge requests took 74 to 130 minutes for 36 to 55 minutes of jobs.
+# The accepted cost: a merge request's own pipeline no longer proves that
+# it builds and passes its tests and e2e; a break shows in the train and
+# ejects that car. The car's pipeline must pass for the merge, so nothing
+# merges without them while core merges on a train (projects.tf,
+# repos_on_merge_trains). Main, tags and schedules keep their rules.
+# check:ci-self-tests (train-lane-once) evaluates these rules per pipeline kind.
+.merge-train-car-only:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_EVENT_TYPE != "merge_train"
+      when: never
 
 # Cosign pinned version + checksum (used by update:swift-bindings and publish:maven)
 # Single source of truth for cosign binary integrity — update BOTH values together.
@@ -720,8 +740,9 @@ lint:format:
   extends: [.linux-runner-nocache, .lint-format, .validation-rust, .timeout-quick]
   needs: []
 
-# The MR pipeline's one compile (vauchi/private#1212). The test jobs below
-# run the binaries this job archives, so this is the only MR job that
+# The train car's one compile (vauchi/private#1212); a merge request's own
+# pipeline has none (.merge-train-car-only). The test jobs below
+# run the binaries this job archives, so this is the only job that
 # holds the cold-rebuild-tree lock: one build per pipeline waits for the
 # lock instead of a dozen one-to-six-minute warm jobs across every open
 # pipeline (core pipeline 3049298754: 39 minutes of shell jobs, 2,021
@@ -743,6 +764,7 @@ build:tests:
   # where test:vectors runs. ci/tests/build-tests-needs.test.sh holds the
   # in-file dependents to it.
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -856,7 +878,7 @@ lint:semver:
   # the heaviest cold build here (60m timeout hit in pipeline 2699666347).
   # It runs after build:tests instead of holding the lock: the build has
   # already warmed the tree and sccache by then, so a cold runner cannot
-  # herd it against the build, and the MR pipeline holds the lock once.
+  # herd it against the build, and the car's pipeline holds the lock once.
   extends: [.linux-runner, .timeout-long]
   stage: lint
   needs:
@@ -894,6 +916,7 @@ lint:semver:
     # vauchi-platform: include_bytes! references sibling themes/ repo —
     # skipped until themes are vendored or a similar workaround is applied
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -1109,6 +1132,7 @@ test:core:
       junit: target/nextest/ci/junit.xml
     expire_in: 1 week
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -1132,6 +1156,7 @@ test:vectors:
     - !reference [.archive-setup, script]
     - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/core-vectors.tar.zst -E 'test(protocol_test_vectors)'
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_MERGE_REQUEST_IID
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -1347,7 +1372,13 @@ test:formal-extended:
 test:e2e-smoke:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
-  needs: []
+  # After build:tests, which every change starting this job also starts,
+  # instead of a second wait for the lane; one e2e job of the pipeline at a
+  # time, as when both held the lane (vauchi/private#1467).
+  needs:
+    - job: build:tests
+      artifacts: false
+  resource_group: e2e-of-pipeline-${CI_PIPELINE_ID}
   allow_failure:
     exit_codes: [3]
   variables:
@@ -1360,6 +1391,7 @@ test:e2e-smoke:
   after_script:
     - rm -rf "${CI_PROJECT_DIR}/../e2e-for-core-${CI_JOB_ID}" "${CI_PROJECT_DIR}/../core-target-${CI_JOB_ID}"
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -1378,7 +1410,13 @@ test:e2e-smoke:
 test:e2e-tui-journey:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: test
-  needs: []
+  # As test:e2e-smoke, but optional: a change to this job's own scripts
+  # starts no build:tests (vauchi/private#1467).
+  needs:
+    - job: build:tests
+      optional: true
+      artifacts: false
+  resource_group: e2e-of-pipeline-${CI_PIPELINE_ID}
   allow_failure:
     exit_codes: [3]
   variables:
@@ -1394,6 +1432,7 @@ test:e2e-tui-journey:
   after_script:
     - rm -rf "${CI_PROJECT_DIR}/../e2e-tui-for-core-${CI_JOB_ID}" "${CI_PROJECT_DIR}/../core-tui-target-${CI_JOB_ID}"
   rules:
+    - !reference [.merge-train-car-only, rules]
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes:
         compare_to: refs/heads/$CI_DEFAULT_BRANCH
@@ -1413,6 +1452,9 @@ test:e2e-tui-journey:
 
 test:cucumber:
   extends: [.run-archive, .validation-rust]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-rust, rules]
   allow_failure: false
   before_script:
     - !reference [.self-hosted, before_script]
@@ -1440,6 +1482,9 @@ test:cucumber:
 
 test:platform:
   extends: [.run-archive, .validation-platform]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-platform, rules]
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]
@@ -1463,6 +1508,9 @@ test:platform:
 # default-feature builds; it runs in `test:reachability` below.
 test:app:
   extends: [.run-archive, .validation-rust]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-rust, rules]
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]
@@ -1500,6 +1548,9 @@ test:app:
 # for the feature on a non-mobile target.
 test:dev-logging:
   extends: [.run-archive, .validation-rust]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-rust, rules]
   before_script:
     - !reference [.self-hosted, before_script]
   script:
@@ -1522,6 +1573,9 @@ test:dev-logging:
 #   Phase 1 Task 1.4.
 test:reachability:
   extends: [.run-archive, .validation-rust]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-rust, rules]
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]

@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Align the job-private TUI assembly with a candidate Core's released contract."""
+"""Align the job-private TUI assembly with a candidate Core's released contract
+and build it with that Core's cohort runtime when the Core defines one."""
 
 import argparse
 import json
@@ -51,6 +52,35 @@ def _point_dependency(text, name, dependency, split_comment):
     return rewritten
 
 
+COHORT_FEATURE = "notice-core"
+
+
+# A Core whose vauchi-app defines the cohort runtime refuses to sync in a
+# build without it (private#1375), so the TUI must carry it for the journeys
+# to exercise that Core. e2e's own manifest drives TUI binaries and is left
+# alone.
+def _cohort_app(core_dir, data):
+    dependencies = data.get("dependencies", {})
+    if "tui-display" not in dependencies:
+        return None
+    core_app = Path(core_dir) / "vauchi-app" / "Cargo.toml"
+    if not core_app.is_file():
+        raise ValueError(f"{core_app} is missing; cannot tell whether the TUI needs {COHORT_FEATURE}")
+    if COHORT_FEATURE not in tomllib.loads(core_app.read_text(encoding="utf-8")).get("features", {}):
+        return None
+    app = dependencies.get("vauchi-app")
+    if not isinstance(app, dict) or "path" not in app or Path(app["path"]).resolve() != core_app.parent.resolve():
+        raise ValueError(f"the TUI's vauchi-app must be pointed at {core_app.parent} to take {COHORT_FEATURE}")
+    if app.keys() - {"path", "features", "default-features", "optional", "package", "version"}:
+        raise ValueError("unsupported vauchi-app dependency attributes")
+    features = app.get("features", [])
+    if not isinstance(features, list) or not all(isinstance(feature, str) for feature in features):
+        raise ValueError("the TUI's vauchi-app features must be a list of names")
+    if COHORT_FEATURE in features:
+        return None
+    return {**app, "features": features + [COHORT_FEATURE]}
+
+
 def point_tui_cohort(core_dir, manifest, checkout=checkout_release):
     core_manifest = Path(core_dir) / "Cargo.toml"
     manifest = Path(manifest)
@@ -58,6 +88,9 @@ def point_tui_cohort(core_dir, manifest, checkout=checkout_release):
     helpers["_release_tag"](core_manifest)
     helpers["_manifests"](manifest)
     data = tomllib.loads(manifest.read_text(encoding="utf-8"))
+    app = _cohort_app(core_dir, data)
+    if app is not None:
+        _point_dependency(manifest.read_text(encoding="utf-8"), "vauchi-app", app, helpers["_comment"])
     components = []
     for name, repository in [("tui-display", "tui-display"), ("vauchi-linux-hw", "linux-hw")]:
         dependency = data.get("dependencies", {}).get(name)
@@ -93,6 +126,8 @@ def point_tui_cohort(core_dir, manifest, checkout=checkout_release):
         text = manifest.read_text(encoding="utf-8")
         for name, _, local in components:
             text = _point_dependency(text, name, local, helpers["_comment"])
+        if app is not None:
+            text = _point_dependency(text, "vauchi-app", app, helpers["_comment"])
         manifest.write_text(text, encoding="utf-8")
     except Exception:
         shutil.rmtree(owned)

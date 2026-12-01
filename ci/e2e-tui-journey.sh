@@ -18,7 +18,9 @@
 #
 # Each attempt aligns its job-private consumer, tagged TUI renderer and
 # hardware shell with that Core's contract. Otherwise a contract move cannot compile
-# the journeys and also hides candidate-only regressions (#773).
+# the journeys and also hides candidate-only regressions (#773). The TUI also
+# takes that Core's cohort runtime (notice-core) when the Core defines it: a
+# Core with cohorts refuses to sync without it (private#1375).
 #
 # The relays the journeys run against stay at e2e's pins and do not depend
 # on this Core, so E2E_PINNED_BIN_CACHE keeps them between jobs: building

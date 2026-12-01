@@ -7,6 +7,8 @@
 //! engine's sync handler, 3,271 app tests and e2e's 279 CLI tests passed:
 //! they asserted the screen and the commands, never the request.
 
+// `testing` turns on vauchi-core's notice-core, so the engine here always
+// syncs through cohorts, whether or not this crate's own notice-core is on.
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use vauchi_app::ui::{AppEngine, UserAction, WorkflowEngine};
@@ -33,14 +35,11 @@ struct World {
 fn alice_with_a_contact() -> World {
     let gateway = MockRelay::start();
     gateway.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
-    #[cfg(feature = "notice-core")]
-    {
-        gateway.answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
-        gateway.answer_ohttp_action(
-            "cohort_write",
-            serde_json::json!({"status": "ok", "written": "stored"}),
-        );
-    }
+    gateway.answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
+    gateway.answer_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "ok", "written": "stored"}),
+    );
     let application = MockRelay::start();
     let dir = tempfile::tempdir().expect("tempdir");
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
@@ -67,19 +66,6 @@ fn alice_with_a_contact() -> World {
     }
 }
 
-fn assert_synced(world: &World) {
-    #[cfg(feature = "notice-core")]
-    assert_fixed_cohort_slots(world);
-    #[cfg(not(feature = "notice-core"))]
-    {
-        let actions = world.gateway.ohttp_actions();
-        assert!(
-            actions.iter().any(|action| action == "fetch"),
-            "no fetch reached the relay: {actions:?}"
-        );
-    }
-}
-
 // @internal
 #[test]
 fn the_sync_chip_puts_a_request_on_the_relay() {
@@ -91,7 +77,7 @@ fn the_sync_chip_puts_a_request_on_the_relay() {
     });
 
     assert_eq!(before, Vec::<String>::new());
-    assert_synced(&world);
+    assert_fixed_cohort_slots(&world);
 }
 
 // @internal
@@ -101,7 +87,7 @@ fn coming_to_the_foreground_puts_a_request_on_the_relay() {
 
     let _ = world.engine.handle_action(UserAction::AppForegrounded);
 
-    assert_synced(&world);
+    assert_fixed_cohort_slots(&world);
 }
 
 // @internal
@@ -111,7 +97,7 @@ fn a_wakeup_with_a_due_sync_puts_a_request_on_the_relay() {
 
     world.engine.on_wakeup();
 
-    assert_synced(&world);
+    assert_fixed_cohort_slots(&world);
 }
 
 // @internal
@@ -130,7 +116,6 @@ fn a_wakeup_inside_the_sync_gate_puts_nothing_on_the_relay() {
 }
 
 // @internal
-#[cfg(feature = "notice-core")]
 #[test]
 fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
     let mut world = alice_with_a_contact();
@@ -149,7 +134,6 @@ fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
     assert_fixed_cohort_slots(&world);
 }
 
-#[cfg(feature = "notice-core")]
 fn assert_fixed_cohort_slots(world: &World) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vauchi_core::notice::session::FAST;

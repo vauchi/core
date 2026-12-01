@@ -8,40 +8,11 @@ use std::io::Write;
 
 use flate2::{Compression, write::ZlibEncoder};
 use vauchi_core::Vauchi;
-use vauchi_core::backup::{FullBackupEnvelope, FullBackupIdentityData};
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::ContactCard;
+use vauchi_core::backup::FullBackupEnvelope;
 use vauchi_core::crypto::{HKDF, SymmetricKey, derive_key_argon2id, encrypt};
 use zeroize::Zeroizing;
 
-const PASSWORD: &str = "correct-horse-battery-staple";
-
-pub(super) fn legacy_backup() -> Vec<u8> {
-    let mut source = Vauchi::in_memory().unwrap();
-    source.create_identity("Alice").unwrap();
-    let identity = source.identity().unwrap();
-    let data = FullBackupIdentityData {
-        display_name: identity.display_name().into(),
-        master_seed: *identity.master_seed(),
-        device_index: identity.device_index(),
-        device_name: identity.device_info().device_name().into(),
-    };
-    let bob = Contact::from_exchange(
-        [0x42; 32],
-        ContactCard::new("Bob"),
-        SymmetricKey::generate(),
-        10,
-    );
-    vauchi_core::backup::export_full_backup(
-        &data,
-        std::slice::from_ref(&bob),
-        Some(&ContactCard::new("Alice")),
-        &[("work".into(), "Work".into(), vec![bob.id().into()])],
-        PASSWORD,
-        20,
-    )
-    .unwrap()
-}
+use vauchi_core_testkit::scenarios::full_backup::{PASSWORD, legacy_backup};
 
 pub(super) fn encode_legacy(envelope: &FullBackupEnvelope) -> String {
     let plaintext = Zeroizing::new(serde_json::to_vec(envelope).unwrap());

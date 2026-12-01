@@ -248,7 +248,7 @@ impl WeakPassword {
     }
 }
 
-fn legacy_backup() -> Vec<u8> {
+pub fn legacy_backup() -> Vec<u8> {
     let mut source = Vauchi::in_memory().unwrap();
     source.create_identity("Alice").unwrap();
     let identity = source.identity().unwrap();

@@ -12,7 +12,7 @@ use common::assert_refuses_with;
 use vauchi_core::{ContactCard, Vauchi};
 use vauchi_core_testkit::scenarios::duress::{self, APP_PIN};
 use vauchi_core_testkit::scenarios::duress_mode::decoys;
-use vauchi_core_testkit::scenarios::duress_mode::setup::{self, STRONG_APP_PASSWORD};
+use vauchi_core_testkit::scenarios::duress_mode::setup;
 use vauchi_core_testkit::scenarios::duress_mode::{DuressNotes, PinTried};
 
 fn install() -> Vauchi {
@@ -118,14 +118,21 @@ fn malformed_pins_are_refused_for_the_pin_rule_or_the_assertion_fails() {
 
 // @internal
 #[test]
-fn six_digits_are_taken_or_the_assertion_names_the_other_reason() {
-    setup::assert_six_ascii_digits_pass_the_pin_rule(&mut install());
+fn six_digits_are_taken_or_the_assertion_names_the_refusal() {
+    let mut with_password = install();
+    with_password.setup_app_password(APP_PIN).unwrap();
+    setup::assert_six_ascii_digits_are_accepted(&mut with_password);
 
+    let mut without_password = install();
+    assert_refuses_with(
+        || setup::assert_six_ascii_digits_are_accepted(&mut without_password),
+        "six ASCII digits were refused",
+    );
     let mut clashing = install();
     clashing.setup_app_password("654321").unwrap();
     assert_refuses_with(
-        || setup::assert_six_ascii_digits_pass_the_pin_rule(&mut clashing),
-        "six ASCII digits were refused for a reason other than the missing app password",
+        || setup::assert_six_ascii_digits_are_accepted(&mut clashing),
+        "six ASCII digits were refused",
     );
 }
 
@@ -153,39 +160,6 @@ fn the_missing_app_password_assertions_refuse_what_they_do_not_see() {
     assert_refuses_with(
         || setup::assert_refused_and_still_off(&with_duress),
         "left duress enabled",
-    );
-}
-
-// @internal
-#[test]
-fn password_requirements_refuse_a_credential_the_rule_lets_through() {
-    for requirement in ["Minimum length", "Hard to guess", "Different from app"] {
-        setup::assert_password_requirement(requirement);
-    }
-    assert_refuses_with(
-        || setup::assert_password_requirement("Typed twice"),
-        "no check for the requirement",
-    );
-    assert_refuses_with(
-        || setup::assert_duress_password_refused_as_weak("plum-violin-orbit-meadow-duress"),
-        "was not named as the weak credential",
-    );
-    assert_refuses_with(
-        || setup::assert_app_password_refused_as_weak(STRONG_APP_PASSWORD),
-        "was not named as the weak credential",
-    );
-    assert_refuses_with(
-        || {
-            setup::assert_duress_password_refused_as_equal(
-                STRONG_APP_PASSWORD,
-                "plum-violin-orbit-meadow-duress",
-            );
-        },
-        "the app password was accepted as the duress password",
-    );
-    assert_refuses_with(
-        || setup::assert_app_password_change_refused_as_weak("lantern-quartz-harbor-thistle"),
-        "a weak new app password was not refused as weak",
     );
 }
 

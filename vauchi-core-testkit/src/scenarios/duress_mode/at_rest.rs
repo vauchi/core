@@ -23,6 +23,11 @@ pub struct OnDisk {
 }
 
 impl OnDisk {
+    /// An empty profile file under a key of its own.
+    pub fn fresh() -> Self {
+        Self::under(SymmetricKey::generate())
+    }
+
     fn under(key: SymmetricKey) -> Self {
         let dir = tempfile::tempdir().expect("temporary directory");
         OnDisk {

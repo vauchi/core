@@ -5,18 +5,19 @@
 //! Under duress the foreground holds no real key or seed, and the file's
 //! duress content opens under the mask key alone (ADR-080).
 
+use std::path::Path;
+
 use sha2::{Digest, Sha256};
-use vauchi_core::crypto::decrypt;
+use vauchi_core::crypto::{HKDF, decrypt, derive_key_argon2id};
 use vauchi_core::storage::Storage;
-use vauchi_core::{SymmetricKey, Vauchi};
+use vauchi_core::{Contact, ContactCard, Identity, SymmetricKey, Vauchi};
 
 use super::DURESS_PIN;
-use super::at_rest::OnDisk;
-use super::edits::Footprint;
+use super::edits::{Footprint, unlock_duress, unlock_real};
 use crate::helpers::duress_mask_key;
 
 const BACKUP_PASSWORD: &str = "correct-horse-battery-staple-mask-9";
-const REAL_ALERT: &str = "REAL-DISTRESS-MARKER";
+pub const REAL_ALERT: &str = "REAL-DISTRESS-MARKER";
 
 fn restore_full(backup: &str) -> Vauchi {
     let mut restored = Vauchi::in_memory().expect("fresh install");
@@ -77,6 +78,39 @@ pub fn assert_real_seed_not_accessible(vauchi: &Vauchi, real: &Footprint, real_p
     );
 }
 
+// ── The real profile's emergency alert ──────────────────────────────────────
+
+/// A real emergency message and trusted contacts in the real profile, which
+/// is left in front: a verified contact, trusted for recovery, who is also
+/// the broadcast's recipient.
+pub fn configure_a_real_alert(vauchi: &mut Vauchi) {
+    unlock_real(vauchi);
+    let trusted = Contact::from_exchange(
+        *Identity::create("Trusted Tess", 0).signing_public_key(),
+        ContactCard::new("Trusted Tess"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let id = trusted.id().to_string();
+    vauchi.add_contact(trusted).expect("contact");
+    vauchi.verify_contact_fingerprint(&id).expect("verified");
+    vauchi.toggle_recovery_trust(&id).expect("recovery trust");
+    vauchi
+        .configure_emergency_broadcast(vec![id], REAL_ALERT.into(), false)
+        .expect("emergency broadcast");
+    let status = vauchi.get_emergency_wipe_status().expect("status");
+    assert!(
+        status.broadcast_configured && status.trusted_contact_count >= 1,
+        "the real profile did not take the alert it was given"
+    );
+}
+
+/// The real alert is planted, then the duress session is entered again.
+pub fn plant_a_real_alert_and_return_to_duress(vauchi: &mut Vauchi) {
+    configure_a_real_alert(vauchi);
+    unlock_duress(vauchi);
+}
+
 pub fn assert_no_real_emergency_message(vauchi: &Vauchi) {
     let config = vauchi.load_emergency_config().expect("load");
     assert!(
@@ -85,40 +119,104 @@ pub fn assert_no_real_emergency_message(vauchi: &Vauchi) {
     );
 }
 
-/// The keys a credential could stand behind: its digest, and the hashes the
-/// install keeps to check it.
-fn keys_the_duress_credential_could_give(disk: &OnDisk) -> Vec<(&'static str, SymmetricKey)> {
-    let mut candidates = vec![(
-        "the SHA-256 of the duress PIN",
-        SymmetricKey::from_bytes(Sha256::digest(DURESS_PIN.as_bytes()).into()),
-    )];
-    let config = disk
-        .storage()
-        .identity()
-        .load_password_config()
-        .expect("config loads")
-        .expect("an app password is set");
-    candidates.push((
-        "the stored duress hash",
-        SymmetricKey::from_bytes(*config.duress_hash().expect("a duress hash")),
-    ));
-    candidates.push((
-        "the stored app password hash",
-        SymmetricKey::from_bytes(*config.password_hash()),
-    ));
+// ── The key of the real database ────────────────────────────────────────────
+
+const LABELS_CORE_DERIVES_KEYS_UNDER: [&[u8]; 6] = [
+    b"Vauchi_Shred_Key_v2",
+    b"Vauchi_Storage_Key_v2",
+    b"Vauchi_FileKey_Key_v2",
+    b"Vauchi_Duress_Mask_Key_v1",
+    b"Vauchi_Storage_Key_Check_v1",
+    b"",
+];
+
+/// The salts the file holds in plain: the duress one and the app password's.
+fn salts_in_the_file(path: &Path) -> Vec<Vec<u8>> {
+    let conn = rusqlite::Connection::open(path).expect("the file opens as plain SQLite");
+    ["duress_salt", "password_salt"]
+        .into_iter()
+        .filter_map(|column| {
+            conn.query_row(
+                &format!("SELECT {column} FROM identity WHERE id = 1"),
+                [],
+                |row| row.get::<_, Option<Vec<u8>>>(0),
+            )
+            .ok()
+            .flatten()
+        })
+        .collect()
+}
+
+/// What someone holding the file and the duress PIN can compute: Core's own
+/// Argon2id of the PIN under each plain salt, the PIN's SHA-256, and HKDF of
+/// each of those under the labels Core derives its keys under.
+pub fn keys_the_duress_pin_can_give(path: &Path, pin: &str) -> Vec<(String, SymmetricKey)> {
+    let salts = salts_in_the_file(path);
+    let mut inputs: Vec<(String, Vec<u8>, Option<Vec<u8>>)> = vec![
+        ("the PIN".into(), pin.as_bytes().to_vec(), None),
+        (
+            "the SHA-256 of the PIN".into(),
+            Sha256::digest(pin.as_bytes()).to_vec(),
+            None,
+        ),
+    ];
+    for salt in &salts {
+        let argon = derive_key_argon2id(pin.as_bytes(), salt).expect("Argon2id");
+        inputs.push((
+            "the Argon2id of the PIN".into(),
+            argon.as_bytes().to_vec(),
+            Some(salt.clone()),
+        ));
+    }
+    let mut candidates = Vec::new();
+    for (name, ikm, salt) in &inputs {
+        if let Ok(raw) = <[u8; 32]>::try_from(ikm.as_slice()) {
+            candidates.push((
+                format!("{name} used as the key"),
+                SymmetricKey::from_bytes(raw),
+            ));
+        }
+        for label in LABELS_CORE_DERIVES_KEYS_UNDER {
+            for salt in [None, salt.as_deref()] {
+                let derived = HKDF::derive_key(salt, ikm, label);
+                candidates.push((
+                    format!(
+                        "HKDF of {name} under {:?}{}",
+                        String::from_utf8_lossy(label),
+                        if salt.is_some() { " with the salt" } else { "" }
+                    ),
+                    SymmetricKey::from_bytes(*derived),
+                ));
+            }
+        }
+    }
     candidates
 }
 
-pub fn assert_real_database_key_not_derivable_from_the_duress_credential(disk: &OnDisk) {
-    drop(disk.storage());
-    for (name, key) in keys_the_duress_credential_could_give(disk) {
-        let opened = Storage::open(&disk.path, key);
-        assert!(opened.is_err(), "the real database opens under {name}");
+pub fn assert_real_database_key_not_derivable_from_the_duress_credential(
+    path: &Path,
+    storage_key: &SymmetricKey,
+) {
+    assert!(
+        Storage::open(path, storage_key.clone()).is_ok(),
+        "the real database does not open under its own key, so nothing below proves anything"
+    );
+    let candidates = keys_the_duress_pin_can_give(path, DURESS_PIN);
+    assert!(
+        candidates.len() > 20,
+        "the attacker tried only {} keys",
+        candidates.len()
+    );
+    for (name, key) in candidates {
+        assert!(
+            Storage::open(path, key).is_err(),
+            "the real database opens under {name}"
+        );
     }
 }
 
-fn sealed_duress_content(disk: &OnDisk) -> Vec<u8> {
-    rusqlite::Connection::open(&disk.path)
+fn sealed_duress_content(path: &Path) -> Vec<u8> {
+    rusqlite::Connection::open(path)
         .expect("the file opens as plain SQLite")
         .query_row("SELECT content_encrypted FROM duress_content", [], |row| {
             row.get(0)
@@ -127,10 +225,10 @@ fn sealed_duress_content(disk: &OnDisk) -> Vec<u8> {
 }
 
 pub fn assert_duress_content_opens_under_the_mask_key_only(
-    disk: &OnDisk,
+    path: &Path,
     storage_key: &SymmetricKey,
 ) {
-    let sealed = sealed_duress_content(disk);
+    let sealed = sealed_duress_content(path);
     assert!(
         decrypt(storage_key, &sealed).is_err(),
         "the duress content opens under the storage key"

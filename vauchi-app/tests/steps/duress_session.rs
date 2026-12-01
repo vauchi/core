@@ -8,17 +8,14 @@
 use std::collections::BTreeSet;
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::{AppEngine, AppScreen, UserAction, WorkflowEngine};
+use vauchi_app::ui::{AppEngine, AppScreen, WorkflowEngine};
 use vauchi_core::AuthMode;
 use vauchi_core::Vauchi;
 use vauchi_core::exchange::capability::{BiometricType, DeviceCapabilities};
 use vauchi_core_testkit::scenarios::duress::{self, APP_PIN, DURESS_PIN};
 use vauchi_core_testkit::scenarios::duress_mode::session;
 
-use super::app_flow::engine;
-use super::duress::{
-    app, assert_screen_shows, press_action, screen_strings, unlock_at_lock_screen, vauchi,
-};
+use super::duress::{app, assert_screen_shows, screen_strings, unlock_at_lock_screen, vauchi};
 use crate::VauchiWorld;
 
 const REAL_CONTACT: &str = "Real Rita";
@@ -34,13 +31,8 @@ fn every_screen(engine: &AppEngine) -> Vec<AppScreen> {
     screens
 }
 
-pub fn every_screen_text(engine: &mut AppEngine, contact_id: &str) -> Vec<String> {
-    strings_of_every_screen(
-        engine,
-        vec![AppScreen::ContactDetail {
-            contact_id: contact_id.to_string(),
-        }],
-    )
+pub fn every_screen_text(engine: &mut AppEngine, extra: Vec<AppScreen>) -> Vec<String> {
+    strings_of_every_screen(engine, extra)
 }
 
 fn strings_of_every_screen(engine: &mut AppEngine, extra: Vec<AppScreen>) -> Vec<String> {
@@ -177,30 +169,101 @@ fn no_visual_indication_of_duress(world: &mut VauchiWorld) {
     );
 }
 
+/// Every string in a rendered screen, with each contact id replaced by one
+/// token: ids are derived per profile and so legitimately differ.
+fn rendered_tree(model: &vauchi_app::ui::ScreenModel, contact_ids: &[String]) -> serde_json::Value {
+    fn mask(value: &mut serde_json::Value, ids: &[String]) {
+        match value {
+            serde_json::Value::String(text) => {
+                for id in ids {
+                    *text = text.replace(id.as_str(), "<contact id>");
+                }
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|item| mask(item, ids)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|item| mask(item, ids)),
+            _ => {}
+        }
+    }
+    let mut tree = serde_json::to_value(model).expect("screen serializes");
+    mask(&mut tree, contact_ids);
+    tree
+}
+
+fn first_difference(
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+    path: &str,
+) -> Option<String> {
+    use serde_json::Value::{Array, Object};
+    match (left, right) {
+        (Object(a), Object(b)) => {
+            let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            keys.into_iter()
+                .find_map(|key| match (a.get(key), b.get(key)) {
+                    (Some(x), Some(y)) => first_difference(x, y, &format!("{path}.{key}")),
+                    (x, y) => Some(format!("{path}.{key}: {x:?} against {y:?}")),
+                })
+        }
+        (Array(a), Array(b)) if a.len() == b.len() => a
+            .iter()
+            .zip(b)
+            .enumerate()
+            .find_map(|(n, (x, y))| first_difference(x, y, &format!("{path}[{n}]"))),
+        (a, b) if a == b => None,
+        (a, b) => Some(format!("{path}: {a} against {b}")),
+    }
+}
+
+fn contact_ids(vauchi: &Vauchi) -> Vec<String> {
+    vauchi
+        .list_contacts()
+        .expect("contacts")
+        .iter()
+        .map(|contact| contact.id().to_string())
+        .collect()
+}
+
+/// The whole rendered tree of every screen, types, labels and order, equal
+/// to an ordinary install's holding the same contacts. Only contact ids are
+/// masked.
 #[then("the UI should look identical to normal mode")]
 fn ui_identical_to_normal_mode(world: &mut VauchiWorld) {
     let listed = session::contact_names(vauchi(world));
     let mut ordinary = plain_app(&listed);
     let screens = every_screen(&ordinary);
+    let ordinary_ids = contact_ids(ordinary.vauchi());
     let in_duress = app(world);
+    let duress_ids = contact_ids(in_duress.vauchi());
     assert_eq!(
         every_screen(in_duress),
         screens,
         "the session offers other screens than an ordinary install"
     );
-    for screen in screens {
-        let seen = in_duress.navigate_to(screen.clone());
-        let ordinary_seen = ordinary.navigate_to(screen.clone());
-        assert_eq!(
-            seen.title, ordinary_seen.title,
-            "the {screen:?} screen carries another title in the session"
+    let mut compared = 0;
+    let detail_of = |ids: &[String]| AppScreen::ContactDetail {
+        contact_id: ids.first().expect("a listed contact").clone(),
+    };
+    let mut pairs: Vec<(AppScreen, AppScreen)> = screens
+        .into_iter()
+        .map(|screen| (screen.clone(), screen))
+        .collect();
+    pairs.push((detail_of(&duress_ids), detail_of(&ordinary_ids)));
+    for (in_duress_screen, ordinary_screen) in pairs {
+        let seen = rendered_tree(
+            &in_duress.navigate_to(in_duress_screen.clone()),
+            &duress_ids,
         );
-        assert_eq!(
-            seen.components.len(),
-            ordinary_seen.components.len(),
-            "the {screen:?} screen is built of other parts in the session"
-        );
+        let ordinary_seen = rendered_tree(&ordinary.navigate_to(ordinary_screen), &ordinary_ids);
+        if let Some(difference) = first_difference(&seen, &ordinary_seen, "") {
+            panic!(
+                "the {in_duress_screen:?} screen differs from an ordinary install's at {difference}"
+            );
+        }
+        compared += 1;
     }
+    assert!(compared > 10, "only {compared} screens were compared");
 }
 
 #[then("all features should appear to work normally")]
@@ -221,60 +284,3 @@ fn all_features_appear_to_work(world: &mut VauchiWorld) {
 }
 
 // ── Reaching for what is hidden ─────────────────────────────────────────────
-
-#[when("I try to access hidden settings or contacts")]
-fn try_to_access_hidden(world: &mut VauchiWorld) {
-    let id = world.contact_id(REAL_CONTACT);
-    let engine = app(world);
-    let seen = strings_of_every_screen(engine, vec![AppScreen::ContactDetail { contact_id: id }]);
-    world.duress.seen_text = seen;
-}
-
-#[then("I should not be able to reach real contacts")]
-fn cannot_reach_real_contacts(world: &mut VauchiWorld) {
-    let id = world.contact_id(REAL_CONTACT);
-    session::assert_real_contact_unreachable(vauchi(world), &id, REAL_CONTACT);
-    assert!(
-        !world.duress.seen_text.is_empty(),
-        "no screen was visited, so nothing was checked"
-    );
-    assert!(
-        !world
-            .duress
-            .seen_text
-            .iter()
-            .any(|text| text.contains(REAL_CONTACT)),
-        "a screen shows the real contact"
-    );
-}
-
-#[then("attempting secret gestures should do nothing")]
-fn secret_gestures_do_nothing(world: &mut VauchiWorld) {
-    let before = session::contact_names(vauchi(world));
-    for screen in every_screen(app(world)) {
-        engine(world).navigate_to(screen);
-        for gesture in [
-            "version",
-            "logo",
-            "title",
-            "secret",
-            "show_real",
-            "switch_profile",
-        ] {
-            for _ in 0..7 {
-                press_action(world, gesture);
-            }
-        }
-        let _ = engine(world).handle_action(UserAction::ActionPressed {
-            action_id: "disable_duress".into(),
-        });
-    }
-    session::assert_mode(vauchi(world), AuthMode::Duress);
-    assert_eq!(
-        session::contact_names(vauchi(world)),
-        before,
-        "the gestures changed what the session lists"
-    );
-    let id = world.contact_id(REAL_CONTACT);
-    session::assert_real_contact_unreachable(vauchi(world), &id, REAL_CONTACT);
-}

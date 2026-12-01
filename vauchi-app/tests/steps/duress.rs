@@ -162,6 +162,27 @@ pub fn asks_for(world: &mut VauchiWorld, id: &str) -> bool {
         })
 }
 
+/// The error a text or PIN input on the screen shows, if any.
+pub fn input_error(world: &mut VauchiWorld, id: &str) -> Option<String> {
+    engine(world)
+        .current_screen()
+        .components
+        .iter()
+        .find_map(|component| match component {
+            Component::TextInput {
+                id: shown,
+                validation_error,
+                ..
+            }
+            | Component::PinInput {
+                id: shown,
+                validation_error,
+                ..
+            } if shown == id => validation_error.clone(),
+            _ => None,
+        })
+}
+
 pub fn screen_strings(world: &mut VauchiWorld) -> Vec<String> {
     let screen = engine(world).current_screen();
     let json = serde_json::to_value(&screen).expect("screen serializes");

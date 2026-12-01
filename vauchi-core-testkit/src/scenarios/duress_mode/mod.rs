@@ -6,7 +6,6 @@
 //! one is called by its Gherkin step and by the annotated proof test.
 
 pub mod at_rest;
-pub mod backup;
 pub mod conceal;
 pub mod cover;
 pub mod decoy_use;
@@ -27,17 +26,16 @@ pub use super::duress::{APP_PIN, DURESS_PIN};
 pub struct DuressNotes {
     pub device_has_biometrics: Option<bool>,
     pub app_password: Option<String>,
-    pub seen_text: Vec<String>,
     pub real_footprint: Option<edits::Footprint>,
     pub setup_read: Option<conceal::SetupAsRead>,
     pub pins_tried: Vec<PinTried>,
     pub landing_screen: Option<String>,
     pub installs: Option<Box<at_rest::TwoInstalls>>,
-    pub sent: Option<worker::SentByTheSameEdit>,
+    pub sent: Option<worker::EditAndSyncInBothModes>,
+    pub device_sync: Option<worker::DeviceSyncInBothModes>,
     pub journaled: Option<cover::JournaledAfterTheSameEdits>,
     pub update: Option<Box<worker::UpdateUnderDuress>>,
     pub phone: Option<Box<worker::PhoneInDuress>>,
-    pub backup: Option<Box<backup::BackupMade>>,
     pub after_wipe: Option<worker::AfterAWipeFromTheTablet>,
     pub real_public_id: Option<String>,
     pub duress_behind_biometrics: bool,

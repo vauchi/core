@@ -13,7 +13,6 @@ pub mod common_context;
 pub mod contacts;
 pub mod demo_contact;
 pub mod duress;
-pub mod duress_backup;
 pub mod duress_lock;
 pub mod duress_mode;
 pub mod duress_session;

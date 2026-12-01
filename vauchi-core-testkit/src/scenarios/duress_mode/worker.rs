@@ -17,10 +17,10 @@ use crate::linked_peer::{LinkedPeer, link_contacts};
 use crate::relay_installs::{Install, Relays, sync};
 use crate::signed_gateway::NOW;
 
-const APP_PIN: &str = "real-pin-2468";
-const DURESS_PIN: &str = "135791";
+pub const APP_PIN: &str = "real-pin-2468";
+pub const DURESS_PIN: &str = "135791";
 
-const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
+pub const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
     erase_guardian_set: false,
     wipe_other_devices: true,
 };
@@ -83,46 +83,396 @@ fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {
     sync(bob);
 }
 
-/// How many messages Alice's next sync sends after she adds a public field,
-/// unlocked with `credential`.
-fn sent_by_an_edit_and_sync(credential: &str, expected_mode: AuthMode) -> usize {
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// ── What a sync puts on the wire ────────────────────────────────────────────
+
+/// One `send` the relay's gateway decapsulated: how long its ciphertext is
+/// and what is left of the request once the ciphertext, the recipient token
+/// and the origin hint are set aside.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WireMessage {
+    pub ciphertext_len: usize,
+    pub shape: serde_json::Value,
+    pub ciphertext: String,
+}
+
+/// The `send`s the gateway took after the first `seen` inner requests.
+fn sends_after(relays: &Relays, seen: usize) -> Vec<WireMessage> {
+    use base64::Engine as _;
+    relays
+        .outer
+        .ohttp_inner_requests()
+        .into_iter()
+        .skip(seen)
+        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .filter(|request| request.get("action").and_then(|a| a.as_str()) == Some("send"))
+        .map(|mut request| {
+            let ciphertext = request["ciphertext"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let ciphertext_len = base64::engine::general_purpose::STANDARD
+                .decode(&ciphertext)
+                .map_or(0, |bytes| bytes.len());
+            for field in ["ciphertext", "recipient_id", "origin_hint"] {
+                if let Some(value) = request.get_mut(field) {
+                    *value = serde_json::json!("<set aside>");
+                }
+            }
+            WireMessage {
+                ciphertext_len,
+                shape: request,
+                ciphertext,
+            }
+        })
+        .collect()
+}
+
+fn inner_requests_so_far(relays: &Relays) -> usize {
+    relays.outer.ohttp_inner_requests().len()
+}
+
+/// What an edit and a sync did, in one mode: how many messages the sync
+/// reported, what reached the relay, and what the other side then holds.
+#[derive(Debug)]
+pub struct EditAndSync {
+    pub sent: usize,
+    pub on_the_wire: Vec<WireMessage>,
+    pub bob_holds_of_alice: Vec<String>,
+}
+
+fn edit_and_sync(credential: &str, expected_mode: AuthMode) -> EditAndSync {
     let mut world = world(credential, expected_mode);
     // Alice holds the responder's ratchet, which sends once Bob has.
     bob_shares_an_email(&mut world.bob, &world.linked.host_contact_id);
     sync(&mut world.alice);
-    let field = ContactField::new(FieldType::Email, "Work", "alice@work.invalid", 0);
+    let field = ContactField::new(FieldType::Email, "Work", WORK_EMAIL, 0);
     let field_id = field.id().to_string();
     world.alice.add_own_field(field).expect("field");
     world.alice.set_own_field_public(&field_id).expect("public");
 
-    match sync(&mut world.alice) {
+    let seen = inner_requests_so_far(&world.relays);
+    let sent = match sync(&mut world.alice) {
         VauchiSyncOutcome::Ok { sent, .. } => sent,
         other => panic!("{other:?}"),
+    };
+    let on_the_wire = sends_after(&world.relays, seen);
+    sync(&mut world.bob);
+    let bob_holds_of_alice = world
+        .bob
+        .get_contact(&world.linked.host_contact_id)
+        .expect("lookup")
+        .expect("Alice is Bob's contact")
+        .card()
+        .fields()
+        .iter()
+        .map(|field| field.value().to_string())
+        .collect();
+    EditAndSync {
+        sent,
+        on_the_wire,
+        bob_holds_of_alice,
     }
 }
 
-/// What an edit and a sync send in a normal session and in a duress one.
-pub struct SentByTheSameEdit {
-    pub real: usize,
-    pub under_duress: usize,
+const WORK_EMAIL: &str = "alice@work.invalid";
+
+/// How many times each mode runs: the relay's messages vary in size from one
+/// run to the next (the ciphertext of one edit spans about 70 bytes), so a
+/// single pair of runs cannot say whether sizes agree.
+const RUNS_PER_MODE: usize = 8;
+
+/// The same edit and sync, repeatedly, in a normal session and in a duress one.
+pub struct EditAndSyncInBothModes {
+    pub real: Vec<EditAndSync>,
+    pub under_duress: Vec<EditAndSync>,
 }
 
-pub fn the_same_edit_and_sync_in_both_modes() -> SentByTheSameEdit {
-    SentByTheSameEdit {
-        real: sent_by_an_edit_and_sync(APP_PIN, AuthMode::Normal),
-        under_duress: sent_by_an_edit_and_sync(DURESS_PIN, AuthMode::Duress),
+pub fn the_same_edit_and_sync_in_both_modes() -> EditAndSyncInBothModes {
+    EditAndSyncInBothModes {
+        real: (0..RUNS_PER_MODE)
+            .map(|_| edit_and_sync(APP_PIN, AuthMode::Normal))
+            .collect(),
+        under_duress: (0..RUNS_PER_MODE)
+            .map(|_| edit_and_sync(DURESS_PIN, AuthMode::Duress))
+            .collect(),
     }
 }
 
-pub fn assert_the_sync_runs_as_in_normal_mode(sent: &SentByTheSameEdit) {
-    assert_eq!(
-        sent.real, 1,
-        "a normal session's sync does not send the edit, so there is nothing to compare"
+fn sizes(runs: &[EditAndSync]) -> Vec<usize> {
+    runs.iter()
+        .flat_map(|run| run.on_the_wire.iter().map(|m| m.ciphertext_len))
+        .collect()
+}
+
+fn shapes(runs: &[EditAndSync]) -> Vec<Vec<String>> {
+    runs.iter()
+        .map(|run| {
+            let mut shapes: Vec<String> = run
+                .on_the_wire
+                .iter()
+                .map(|m| m.shape.to_string())
+                .collect();
+            shapes.sort_unstable();
+            shapes
+        })
+        .collect()
+}
+
+/// The duress sizes fall within the spread the real ones show across runs,
+/// on either side, and their mean is within half that spread of the real
+/// one's: a cover of another size shows as a bias, not only as an outlier.
+fn assert_sizes_within_the_real_spread(real: &[usize], duress: &[usize], what: &str) {
+    let (low, high) = (
+        *real.iter().min().expect("real sizes"),
+        *real.iter().max().expect("real sizes"),
     );
-    assert_eq!(
-        sent.under_duress, sent.real,
-        "a duress session's sync sends another number of messages than a normal one"
+    let spread = high - low;
+    for size in duress {
+        assert!(
+            *size + spread >= low && *size <= high + spread,
+            "{what}: {size} bytes against real sizes {low} to {high}"
+        );
+    }
+    let mean = |sizes: &[usize]| sizes.iter().sum::<usize>() / sizes.len().max(1);
+    let (real_mean, duress_mean) = (mean(real), mean(duress));
+    assert!(
+        real_mean.abs_diff(duress_mean) <= spread / 2,
+        "{what}: the mean is {duress_mean} bytes against {real_mean} for real ones"
     );
+}
+
+/// The sync reports the same messages, and the relay sees the same number
+/// of requests of the same shape, whichever mode sent them.
+pub fn assert_the_sync_runs_as_in_normal_mode(both: &EditAndSyncInBothModes) {
+    for run in &both.real {
+        assert_eq!(
+            run.sent, 1,
+            "a normal session's sync does not send the edit, so there is nothing to compare"
+        );
+        assert!(
+            !run.on_the_wire.is_empty(),
+            "the relay saw no message from the normal session's sync"
+        );
+    }
+    for run in &both.under_duress {
+        assert_eq!(
+            run.sent, 1,
+            "a duress session's sync sends another number of messages than a normal one"
+        );
+    }
+    let real_shapes = shapes(&both.real);
+    let duress_shapes = shapes(&both.under_duress);
+    assert_eq!(
+        real_shapes[0].len(),
+        duress_shapes[0].len(),
+        "the relay saw another number of messages from the duress session's sync"
+    );
+    assert!(
+        duress_shapes.iter().all(|shape| shape == &real_shapes[0]),
+        "a duress sync's requests have another shape than a normal one's"
+    );
+}
+
+/// What the sync sends is cover: Bob does not come to hold the field, and
+/// the plain text of the field is in no message.
+pub fn assert_no_real_data_reaches_bob_or_the_relay(both: &EditAndSyncInBothModes) {
+    for run in &both.real {
+        assert!(
+            run.bob_holds_of_alice.iter().any(|v| v == WORK_EMAIL),
+            "Bob does not receive the edit in a normal session, so nothing was held back"
+        );
+    }
+    for run in &both.under_duress {
+        assert!(
+            !run.bob_holds_of_alice.iter().any(|v| v == WORK_EMAIL),
+            "Bob received the real edit from a duress session"
+        );
+        for message in &run.on_the_wire {
+            assert!(
+                !message.ciphertext.contains(WORK_EMAIL),
+                "a duress message carries the field in plain text"
+            );
+        }
+    }
+}
+
+pub fn assert_cover_on_the_wire_has_the_real_items_size(both: &EditAndSyncInBothModes) {
+    assert_sizes_within_the_real_spread(
+        &sizes(&both.real),
+        &sizes(&both.under_duress),
+        "a duress message is of another size than the real one it stands for",
+    );
+    let real_ciphertexts: Vec<&String> = both
+        .real
+        .iter()
+        .flat_map(|run| run.on_the_wire.iter().map(|m| &m.ciphertext))
+        .collect();
+    for run in &both.under_duress {
+        for message in &run.on_the_wire {
+            assert!(
+                !real_ciphertexts.contains(&&message.ciphertext),
+                "the duress ciphertext is the real one"
+            );
+        }
+    }
+}
+
+// ── The same on the owner's other device ────────────────────────────────────
+
+/// Alice's phone and tablet, linked through the relay.
+fn phone_and_tablet(credential: &str, expected_mode: AuthMode) -> PhoneInDuress {
+    let relays = Relays::start();
+    let phone_install = Install::new();
+    let mut phone = phone_install.open(&relays);
+    phone.create_identity("Alice").expect("identity");
+    let tablet_install = Install::new();
+    let mut tablet = tablet_install.open(&relays);
+    link_tablet(&phone, &mut tablet);
+    phone.setup_app_password(APP_PIN).expect("app password");
+    phone
+        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .expect("duress PIN");
+    assert_eq!(
+        phone.authenticate(credential).expect("unlock"),
+        expected_mode,
+        "the credential opened the wrong profile"
+    );
+    PhoneInDuress {
+        relays,
+        phone_install,
+        phone,
+        _tablet_install: tablet_install,
+        tablet,
+    }
+}
+
+/// What reached the relay for the tablet, and what the tablet then holds.
+#[derive(Debug)]
+pub struct DeviceSync {
+    pub on_the_wire: Vec<WireMessage>,
+    pub tablet_holds: Vec<String>,
+}
+
+fn edit_and_sync_to_the_tablet(credential: &str, expected_mode: AuthMode) -> DeviceSync {
+    let mut alice = phone_and_tablet(credential, expected_mode);
+    alice
+        .phone
+        .add_own_field(ContactField::new(
+            FieldType::Phone,
+            "Phone",
+            DEVICE_PHONE,
+            0,
+        ))
+        .expect("field");
+    // The real journal is out of a duress session's reach: the real profile
+    // comes back, journals what the session's edits owe, and syncs.
+    if expected_mode == AuthMode::Duress {
+        assert_eq!(
+            alice.phone.authenticate(APP_PIN).expect("unlock"),
+            AuthMode::Normal,
+            "the real profile did not come back"
+        );
+    }
+    let seen = inner_requests_so_far(&alice.relays);
+    sync(&mut alice.phone);
+    let on_the_wire = sends_after(&alice.relays, seen);
+    sync(&mut alice.tablet);
+    let tablet_holds = alice
+        .tablet
+        .own_card()
+        .expect("card")
+        .expect("the tablet's own card")
+        .fields()
+        .iter()
+        .map(|field| field.value().to_string())
+        .collect();
+    DeviceSync {
+        on_the_wire,
+        tablet_holds,
+    }
+}
+
+const DEVICE_PHONE: &str = "+41 79 000 11 22";
+
+pub struct DeviceSyncInBothModes {
+    pub real: Vec<DeviceSync>,
+    pub under_duress: Vec<DeviceSync>,
+}
+
+pub fn the_same_edit_reaches_the_tablet_in_both_modes() -> DeviceSyncInBothModes {
+    DeviceSyncInBothModes {
+        real: (0..RUNS_PER_MODE)
+            .map(|_| edit_and_sync_to_the_tablet(APP_PIN, AuthMode::Normal))
+            .collect(),
+        under_duress: (0..RUNS_PER_MODE)
+            .map(|_| edit_and_sync_to_the_tablet(DURESS_PIN, AuthMode::Duress))
+            .collect(),
+    }
+}
+
+fn device_sizes(runs: &[DeviceSync]) -> Vec<usize> {
+    runs.iter()
+        .flat_map(|run| run.on_the_wire.iter().map(|m| m.ciphertext_len))
+        .collect()
+}
+
+fn device_shapes(runs: &[DeviceSync]) -> Vec<Vec<String>> {
+    runs.iter()
+        .map(|run| {
+            let mut shapes: Vec<String> = run
+                .on_the_wire
+                .iter()
+                .map(|m| m.shape.to_string())
+                .collect();
+            shapes.sort_unstable();
+            shapes
+        })
+        .collect()
+}
+
+/// The relay sees as many messages of the same shape and of sizes within
+/// the real ones' spread for a duress edit as for a real one, and the
+/// tablet applies nothing of it.
+pub fn assert_cover_for_the_other_device_matches_the_real_item_on_the_wire(
+    both: &DeviceSyncInBothModes,
+) {
+    let real_shapes = device_shapes(&both.real);
+    assert!(
+        real_shapes.iter().all(|shape| !shape.is_empty()),
+        "the relay saw nothing of the real edit, so there is nothing to compare"
+    );
+    let duress_shapes = device_shapes(&both.under_duress);
+    assert!(
+        duress_shapes
+            .iter()
+            .all(|shape| shape.len() == real_shapes[0].len()),
+        "the relay saw another number of messages for the duress edit"
+    );
+    assert!(
+        duress_shapes.iter().all(|shape| shape == &real_shapes[0]),
+        "a cover message differs from the real one outside its ciphertext"
+    );
+    assert_sizes_within_the_real_spread(
+        &device_sizes(&both.real),
+        &device_sizes(&both.under_duress),
+        "a cover message is of another size than the real one",
+    );
+    for run in &both.real {
+        assert!(
+            run.tablet_holds.iter().any(|v| v == DEVICE_PHONE),
+            "the tablet does not receive a real edit, so nothing was held back"
+        );
+    }
+    for run in &both.under_duress {
+        assert!(
+            !run.tablet_holds.iter().any(|v| v == DEVICE_PHONE),
+            "the tablet applied a cover item as a real edit"
+        );
+    }
 }
 
 // ── A real update arriving under duress ─────────────────────────────────────
@@ -219,7 +569,7 @@ pub fn assert_the_update_is_visible_in_real_mode(update: &UpdateUnderDuress) {
 // ── Leaving Vauchi from another device ──────────────────────────────────────
 
 /// Links a fresh install to `phone`'s identity the way the app does.
-fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
+pub fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
     let initiator = phone.device_link_initiator().expect("initiator");
     let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
     let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), NOW).expect("responder");
@@ -260,29 +610,7 @@ pub struct PhoneInDuress {
 }
 
 pub fn phone_in_duress_with_a_linked_tablet() -> PhoneInDuress {
-    let relays = Relays::start();
-    let phone_install = Install::new();
-    let mut phone = phone_install.open(&relays);
-    phone.create_identity("Alice").expect("identity");
-    let tablet_install = Install::new();
-    let mut tablet = tablet_install.open(&relays);
-    link_tablet(&phone, &mut tablet);
-    phone.setup_app_password(APP_PIN).expect("app password");
-    phone
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-        .expect("duress PIN");
-    assert_eq!(
-        phone.authenticate(DURESS_PIN).expect("unlock"),
-        AuthMode::Duress,
-        "the duress PIN did not open duress mode"
-    );
-    PhoneInDuress {
-        relays,
-        phone_install,
-        phone,
-        _tablet_install: tablet_install,
-        tablet,
-    }
+    phone_and_tablet(DURESS_PIN, AuthMode::Duress)
 }
 
 /// What a wipe from the tablet left on the phone.

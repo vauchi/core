@@ -12,13 +12,11 @@ use std::sync::{Arc, Mutex};
 use crate::common::linked_peer::link_contacts;
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
+use duress_worker::{APP_PIN, DURESS_PIN};
 use vauchi_core::activity_log::RETENTION_SECS;
 use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core_testkit::scenarios::duress_mode::worker as duress_worker;
-
-const APP_PIN: &str = "real-pin-2468";
-const DURESS_PIN: &str = "135791";
 
 /// Bob shares an email with Alice and sends it.
 fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str) {

@@ -205,3 +205,27 @@ pub fn assert_real_vocabulary_unchanged(vauchi: &mut Vauchi, before: &Footprint)
     assert_eq!(now.tags, before.tags, "the real tags changed");
     assert_eq!(now.places, before.places, "the real places changed");
 }
+
+/// What the real profile keeps for a contact: a tag, a place and a group.
+pub const REAL_VOCABULARY_MARKERS: [&str; 3] = ["RealTagX", "RealPlaceY", "RealGroupZ"];
+
+/// Gives the real profile a tag, a named place and a group around
+/// `contact_id`, then enters duress again. Returns the group's id.
+pub fn plant_real_vocabulary_and_return_to_duress(vauchi: &mut Vauchi, contact_id: &str) -> String {
+    unlock_real(vauchi);
+    vauchi
+        .add_tag_to_contact(contact_id, "RealTagX")
+        .expect("tag");
+    vauchi
+        .set_exchange_location(contact_id, 47.0, 8.0)
+        .expect("location");
+    vauchi
+        .name_exchange_place(contact_id, "RealPlaceY")
+        .expect("place");
+    let group = vauchi.create_group("RealGroupZ").expect("group");
+    vauchi
+        .add_contact_to_group(group.id(), contact_id)
+        .expect("member");
+    unlock_duress(vauchi);
+    group.id().to_string()
+}

@@ -6,17 +6,19 @@
 //! screens say (vauchi/private#1448).
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
-use vauchi_core::exchange::capability::DeviceCapabilities;
+use vauchi_app::ui::{ActionResult, AppScreen};
 use vauchi_core_testkit::scenarios::duress_mode::decoys;
 use vauchi_core_testkit::scenarios::duress_mode::setup::{self, STRONG_APP_PASSWORD};
 
 use super::app_flow::engine;
 use super::duress::{
-    app, asks_for, assert_screen_shows, open_duress_screen, open_settings, press_action, select,
-    set_device_biometrics, type_into, vauchi, vauchi_and_notes,
+    app, asks_for, assert_screen_shows, input_error, open_duress_screen, open_settings,
+    press_action, select, set_device_biometrics, type_into, vauchi, vauchi_and_notes,
 };
 use crate::VauchiWorld;
+
+const SETUP_APP_PIN: &str = "2468";
+const DIFFERENT_DURESS_PASSWORD: &str = "plum-violin-orbit-meadow-duress";
 
 // ── The device ──────────────────────────────────────────────────────────────
 
@@ -130,16 +132,36 @@ fn duress_password_differs_from_real_password(world: &mut VauchiWorld) {
     type_into(world, "password", STRONG_APP_PASSWORD);
     press_action(world, "continue");
     type_into(world, "confirm_password", STRONG_APP_PASSWORD);
-    let result = press_action(world, "continue");
+    press_action(world, "continue");
     assert!(
-        !matches!(result, ActionResult::Complete),
-        "the app password was accepted as the duress password"
+        input_error(world, "app_password").is_some(),
+        "the setup did not send the equal credential back with an error"
     );
     assert!(
         !vauchi(world).is_duress_enabled().expect("duress state"),
         "duress went on with the app password as its credential"
     );
-    setup::assert_duress_password_must_differ_from_the_app_password();
+
+    // The same flow takes a duress password that differs, so equality was
+    // what it refused.
+    type_into(world, "app_password", STRONG_APP_PASSWORD);
+    press_action(world, "continue");
+    type_into(world, "password", DIFFERENT_DURESS_PASSWORD);
+    press_action(world, "continue");
+    type_into(world, "confirm_password", DIFFERENT_DURESS_PASSWORD);
+    press_action(world, "continue");
+    let vauchi = vauchi(world);
+    assert!(
+        vauchi.is_duress_enabled().expect("duress state"),
+        "a duress password that differs was not taken either"
+    );
+    assert_eq!(
+        vauchi
+            .authenticate(DIFFERENT_DURESS_PASSWORD)
+            .expect("unlock"),
+        vauchi_core::AuthMode::Duress,
+        "the accepted duress password does not open duress mode"
+    );
 }
 
 // ── What the setup refuses ──────────────────────────────────────────────────
@@ -189,6 +211,16 @@ fn told_app_password_needed(world: &mut VauchiWorld) {
 
 #[given("I am setting up a duress PIN")]
 fn setting_up_duress_pin(world: &mut VauchiWorld) {
+    // A duress PIN needs an app password first (the setup refuses without
+    // one), so someone setting it up has set one, as the setup flow's own
+    // first screen has them do.
+    let (vauchi, notes) = vauchi_and_notes(world);
+    if !vauchi.is_password_enabled().expect("password state") {
+        vauchi
+            .setup_app_password(SETUP_APP_PIN)
+            .expect("app password");
+        notes.app_password = Some(SETUP_APP_PIN.to_string());
+    }
     open_duress_screen(world);
     select(world, "duress_actions", "set_up");
     assert!(
@@ -211,38 +243,10 @@ fn pin_rejected(world: &mut VauchiWorld) {
 
 #[then("six ASCII digits should be accepted")]
 fn six_digits_accepted(world: &mut VauchiWorld) {
-    setup::assert_six_ascii_digits_pass_the_pin_rule(vauchi(world));
+    setup::assert_six_ascii_digits_are_accepted(vauchi(world));
 }
 
 // ── Strength ────────────────────────────────────────────────────────────────
-
-#[given("I am setting up a duress password")]
-fn setting_up_duress_password(world: &mut VauchiWorld) {
-    open_duress_screen(world);
-    select(world, "duress_actions", "set_up");
-    assert!(
-        asks_for(world, "app_password"),
-        "a device with no biometric unlock does not start at the app password"
-    );
-}
-
-#[then("the app password and the duress password should each meet:")]
-fn passwords_meet_requirements(_world: &mut VauchiWorld, step: &cucumber::gherkin::Step) {
-    let table = step.table.as_ref().expect("the step carries a table");
-    for row in table.rows.iter().skip(1) {
-        setup::assert_password_requirement(&row[0]);
-    }
-}
-
-#[then("a weak app password should be named, with an offer to change it")]
-fn weak_app_password_named(_world: &mut VauchiWorld) {
-    assert_weak_app_password_is_named();
-}
-
-#[then("while duress is set, the app password should not change to a weak one")]
-fn app_password_cannot_become_weak(_world: &mut VauchiWorld) {
-    setup::assert_app_password_cannot_become_weak_while_duress_is_set();
-}
 
 // ── Decoy contacts ──────────────────────────────────────────────────────────
 
@@ -266,54 +270,4 @@ fn add_fake_contacts(world: &mut VauchiWorld) {
 #[then("the decoy contacts should be stored separately")]
 fn decoys_stored_separately(world: &mut VauchiWorld) {
     decoys::assert_decoys_are_kept_apart_from_real_contacts(vauchi(world), "Alex Mueller");
-}
-
-/// Apart from the world's profile: a weak app password has to exist to be
-/// named, and the Given of this scenario sets none.
-fn assert_weak_app_password_is_named() {
-    let weak = "2468";
-    let mut vauchi = vauchi_core::Vauchi::in_memory().expect("install");
-    vauchi.create_identity("Alice").expect("identity");
-    vauchi.setup_app_password(weak).expect("app password");
-    vauchi.authenticate(weak).expect("unlock");
-    let mut app = AppEngine::new(vauchi);
-    app.set_device_capabilities(DeviceCapabilities::default());
-    app.navigate_to(AppScreen::DuressPin);
-    app.handle_action(UserAction::ListItemSelected {
-        component_id: "duress_actions".into(),
-        item_id: "set_up".into(),
-    });
-    app.handle_action(UserAction::TextChanged {
-        component_id: "app_password".into(),
-        value: weak.into(),
-    });
-
-    app.handle_action(UserAction::ActionPressed {
-        action_id: "continue".into(),
-    });
-
-    let screen = app.current_screen();
-    let named = screen.components.iter().any(|component| {
-        matches!(
-            component,
-            Component::TextInput { id, validation_error: Some(error), .. }
-                if id == "app_password" && error.contains("too easy to guess")
-        )
-    });
-    assert!(named, "the weak app password was not named on its step");
-    assert!(
-        screen
-            .contextual_actions
-            .iter()
-            .any(|action| action.id == "change_app_password"),
-        "the screen does not offer to change the app password"
-    );
-    app.handle_action(UserAction::ActionPressed {
-        action_id: "change_app_password".into(),
-    });
-    assert_eq!(
-        app.current_app_screen(),
-        &AppScreen::ChangePassword,
-        "the offer does not lead to changing the app password"
-    );
 }

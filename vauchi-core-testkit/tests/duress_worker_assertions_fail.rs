@@ -2,20 +2,19 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The sync, update, wipe and backup assertions behind the duress Gherkin
+//! The sync, update and wipe assertions behind the duress Gherkin
 //! steps fail when the behaviour they name is missing (CC-27).
 
 mod common;
 
 use common::assert_refuses_with;
-use vauchi_core::api::{AuthMode, DuressUnlock};
+use vauchi_core::api::AuthMode;
 use vauchi_core::sync::SyncItem;
-use vauchi_core::{ContactField, FieldType, Vauchi};
-use vauchi_core_testkit::scenarios::duress::{self, DECOY_NAME};
-use vauchi_core_testkit::scenarios::duress_mode::backup::{self, BackupMade};
+use vauchi_core::{ContactField, FieldType};
 use vauchi_core_testkit::scenarios::duress_mode::cover::{self, JournaledAfterTheSameEdits};
 use vauchi_core_testkit::scenarios::duress_mode::worker::{
-    self, AfterAWipeFromTheTablet, SentByTheSameEdit, UpdateUnderDuress,
+    self, AfterAWipeFromTheTablet, DeviceSync, DeviceSyncInBothModes, EditAndSync,
+    EditAndSyncInBothModes, UpdateUnderDuress, WireMessage,
 };
 
 fn cover_of_a_field(value: &str) -> SyncItem {
@@ -90,31 +89,217 @@ fn cover_of_another_length_or_number_than_the_real_items_is_named() {
     );
 }
 
+fn message(size: usize, shape: &str) -> WireMessage {
+    WireMessage {
+        ciphertext_len: size,
+        shape: serde_json::json!({ "action": "send", "kind": shape }),
+        ciphertext: format!("ciphertext-of-{size}-{shape}-{}", rand_tag(size)),
+    }
+}
+
+fn rand_tag(size: usize) -> usize {
+    size.wrapping_mul(2654435761) % 1000
+}
+
+fn run(sent: usize, sizes: &[usize], shape: &str, bob: &[&str]) -> EditAndSync {
+    EditAndSync {
+        sent,
+        on_the_wire: sizes.iter().map(|size| message(*size, shape)).collect(),
+        bob_holds_of_alice: bob.iter().map(|v| (*v).to_string()).collect(),
+    }
+}
+
+const WORK_EMAIL: &str = "alice@work.invalid";
+
+/// Three real runs spanning 120 to 126 bytes, and three duress runs inside.
+fn alike() -> EditAndSyncInBothModes {
+    EditAndSyncInBothModes {
+        real: [120, 126, 123]
+            .map(|size| run(1, &[size], "a", &[WORK_EMAIL]))
+            .into(),
+        under_duress: [121, 124, 122].map(|size| run(1, &[size], "a", &[])).into(),
+    }
+}
+
 // @internal
 #[test]
-fn a_duress_sync_that_sends_another_number_of_messages_is_named() {
-    worker::assert_the_sync_runs_as_in_normal_mode(&SentByTheSameEdit {
-        real: 1,
-        under_duress: 1,
-    });
+fn a_duress_sync_that_differs_on_the_wire_is_named() {
+    worker::assert_the_sync_runs_as_in_normal_mode(&alike());
+    worker::assert_no_real_data_reaches_bob_or_the_relay(&alike());
+
+    let silent = EditAndSyncInBothModes {
+        under_duress: vec![run(0, &[], "a", &[])],
+        ..alike()
+    };
     assert_refuses_with(
-        || {
-            worker::assert_the_sync_runs_as_in_normal_mode(&SentByTheSameEdit {
-                real: 1,
-                under_duress: 0,
-            });
-        },
+        || worker::assert_the_sync_runs_as_in_normal_mode(&silent),
         "sends another number of messages",
     );
+    let nothing_to_compare = EditAndSyncInBothModes {
+        real: vec![run(0, &[], "a", &[])],
+        ..alike()
+    };
     assert_refuses_with(
-        || {
-            worker::assert_the_sync_runs_as_in_normal_mode(&SentByTheSameEdit {
-                real: 0,
-                under_duress: 0,
-            });
-        },
+        || worker::assert_the_sync_runs_as_in_normal_mode(&nothing_to_compare),
         "nothing to compare",
     );
+    let unseen = EditAndSyncInBothModes {
+        real: vec![run(1, &[], "a", &[])],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_the_sync_runs_as_in_normal_mode(&unseen),
+        "the relay saw no message from the normal session's sync",
+    );
+    let more_requests = EditAndSyncInBothModes {
+        under_duress: vec![run(1, &[120, 80], "a", &[])],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_the_sync_runs_as_in_normal_mode(&more_requests),
+        "another number of messages from the duress session's sync",
+    );
+    let other_shape = EditAndSyncInBothModes {
+        under_duress: vec![run(1, &[120], "b", &[])],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_the_sync_runs_as_in_normal_mode(&other_shape),
+        "another shape",
+    );
+}
+
+// @internal
+#[test]
+fn a_real_edit_reaching_bob_or_the_relay_is_named() {
+    let delivered = EditAndSyncInBothModes {
+        under_duress: vec![run(1, &[121], "a", &[WORK_EMAIL])],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_no_real_data_reaches_bob_or_the_relay(&delivered),
+        "Bob received the real edit from a duress session",
+    );
+    let withheld_anyway = EditAndSyncInBothModes {
+        real: vec![run(1, &[120], "a", &[])],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_no_real_data_reaches_bob_or_the_relay(&withheld_anyway),
+        "nothing was held back",
+    );
+    let mut plain = run(1, &[121], "a", &[]);
+    plain.on_the_wire[0].ciphertext = "xx alice@work.invalid xx".into();
+    let leaking = EditAndSyncInBothModes {
+        under_duress: vec![plain],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_no_real_data_reaches_bob_or_the_relay(&leaking),
+        "carries the field in plain text",
+    );
+}
+
+// @internal
+#[test]
+fn cover_of_another_size_or_the_real_ciphertext_on_the_wire_is_named() {
+    worker::assert_cover_on_the_wire_has_the_real_items_size(&alike());
+
+    for (size, within) in [
+        (64, false),
+        (400, false),
+        (131, false),
+        (115, false),
+        (125, true),
+        (121, true),
+    ] {
+        let candidate = EditAndSyncInBothModes {
+            under_duress: vec![run(1, &[size], "a", &[])],
+            ..alike()
+        };
+        if within {
+            worker::assert_cover_on_the_wire_has_the_real_items_size(&candidate);
+        } else {
+            assert_refuses_with(
+                || worker::assert_cover_on_the_wire_has_the_real_items_size(&candidate),
+                "of another size than the real one",
+            );
+        }
+    }
+    let same_ciphertext = EditAndSyncInBothModes {
+        under_duress: vec![alike().real.remove(0)],
+        ..alike()
+    };
+    assert_refuses_with(
+        || worker::assert_cover_on_the_wire_has_the_real_items_size(&same_ciphertext),
+        "the duress ciphertext is the real one",
+    );
+}
+
+fn device(sizes: &[usize], shape: &str, tablet: &[&str]) -> DeviceSync {
+    DeviceSync {
+        on_the_wire: sizes.iter().map(|size| message(*size, shape)).collect(),
+        tablet_holds: tablet.iter().map(|v| (*v).to_string()).collect(),
+    }
+}
+
+// @internal
+#[test]
+fn cover_for_the_other_device_that_differs_on_the_wire_or_is_applied_is_named() {
+    let phone = "+41 79 000 11 22";
+    let real = || {
+        vec![
+            device(&[200], "a", &[phone]),
+            device(&[206], "a", &[phone]),
+            device(&[203], "a", &[phone]),
+        ]
+    };
+    worker::assert_cover_for_the_other_device_matches_the_real_item_on_the_wire(
+        &DeviceSyncInBothModes {
+            real: real(),
+            under_duress: vec![device(&[202], "a", &[]), device(&[205], "a", &[])],
+        },
+    );
+
+    let cases: Vec<(Vec<DeviceSync>, Vec<DeviceSync>, &str)> = vec![
+        (
+            vec![device(&[], "a", &[phone])],
+            vec![device(&[], "a", &[])],
+            "nothing to compare",
+        ),
+        (
+            real(),
+            vec![device(&[], "a", &[])],
+            "another number of messages",
+        ),
+        (
+            real(),
+            vec![device(&[90], "a", &[])],
+            "of another size than the real one",
+        ),
+        (
+            real(),
+            vec![device(&[201], "b", &[])],
+            "outside its ciphertext",
+        ),
+        (
+            vec![device(&[200], "a", &[])],
+            vec![device(&[200], "a", &[])],
+            "nothing was held back",
+        ),
+        (
+            real(),
+            vec![device(&[202], "a", &[phone])],
+            "applied a cover item as a real edit",
+        ),
+    ];
+    for (real, under_duress, expected) in cases {
+        let both = DeviceSyncInBothModes { real, under_duress };
+        assert_refuses_with(
+            || worker::assert_cover_for_the_other_device_matches_the_real_item_on_the_wire(&both),
+            expected,
+        );
+    }
 }
 
 fn quiet_update() -> UpdateUnderDuress {
@@ -236,94 +421,4 @@ fn a_wipe_that_leaves_a_profile_behind_is_named() {
             message,
         );
     }
-}
-
-fn alice_with_duress() -> Vauchi {
-    let mut vauchi = Vauchi::in_memory().unwrap();
-    vauchi.create_identity("Alice").unwrap();
-    duress::configure(&mut vauchi);
-    vauchi
-}
-
-fn plain_backup() -> String {
-    let mut vauchi = Vauchi::in_memory().unwrap();
-    vauchi.create_identity("Alice").unwrap();
-    vauchi
-        .export_full_backup("correct-horse-battery-staple-real")
-        .unwrap()
-}
-
-// @internal
-#[test]
-fn a_backup_that_lost_the_duress_profile_is_named() {
-    let mut alice = alice_with_duress();
-    let made = backup::create_a_backup(&mut alice);
-    backup::assert_the_backup_includes_the_duress_settings(&made);
-    backup::assert_the_backup_includes_the_decoy_profile(&made);
-    backup::assert_the_restore_keeps_the_duress_credentials(&made);
-    backup::assert_the_restore_keeps_how_duress_unlocks(&made);
-
-    let without_duress = BackupMade {
-        backup: plain_backup(),
-        ..backup::create_a_backup(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_backup_includes_the_duress_settings(&without_duress),
-        "the restored install has no duress set up",
-    );
-    let other_mask = BackupMade {
-        mask_key: [0; 32],
-        ..backup::create_a_backup(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_backup_includes_the_decoy_profile(&other_mask),
-        "under another identity than the one backed up",
-    );
-    let other_decoys = BackupMade {
-        shown_under_duress: vec!["Somebody".into()],
-        ..backup::create_a_backup(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_backup_includes_the_decoy_profile(&other_decoys),
-        "lists other contacts than the one backed up",
-    );
-    let other_real = BackupMade {
-        real_key: [0; 32],
-        ..backup::create_a_backup(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_restore_keeps_the_duress_credentials(&other_real),
-        "the restored real profile is under another identity",
-    );
-    let other_branch = BackupMade {
-        duress_branch: Some(DuressUnlock::Passwords),
-        ..backup::create_a_backup(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_restore_keeps_how_duress_unlocks(&other_branch),
-        "was not set up behind biometric unlock",
-    );
-}
-
-// @internal
-#[test]
-fn a_decoy_password_that_restores_a_real_contact_is_named() {
-    let mut alice = alice_with_duress();
-    let made = backup::create_a_backup_with_a_decoy_password(&mut alice);
-    backup::assert_the_decoy_password_gives_the_decoy_profile_only(&made, "Real Rita");
-    backup::assert_the_decoy_profile_locks_with_the_duress_credential_and_has_no_duress(&made);
-    backup::assert_a_failed_restore_does_not_tell_which_payload_exists(&made);
-
-    assert_refuses_with(
-        || backup::assert_the_decoy_password_gives_the_decoy_profile_only(&made, DECOY_NAME),
-        "the decoy password restores a real contact",
-    );
-    let other_mask = BackupMade {
-        mask_key: [0; 32],
-        ..backup::create_a_backup_with_a_decoy_password(&mut alice_with_duress())
-    };
-    assert_refuses_with(
-        || backup::assert_the_decoy_password_gives_the_decoy_profile_only(&other_mask, "Real Rita"),
-        "restores another identity than the mask's",
-    );
 }

@@ -242,7 +242,7 @@ fn save_changes(world: &mut VauchiWorld) {
         return;
     }
     if let Some(name) = world.pending_display_name.take() {
-        world.last_result = match world.vauchi.update_display_name(&name) {
+        world.last_result = match super::duress::vauchi(world).update_display_name(&name) {
             Ok(()) => Ok(()),
             Err(e) => Err(format!("{e}")),
         };
@@ -250,8 +250,7 @@ fn save_changes(world: &mut VauchiWorld) {
         (world.pending_label.take(), world.pending_value.take())
     {
         // WHY: field value edit — get snapshot, mutate, persist via update_own_card.
-        let field_id = world
-            .vauchi
+        let field_id = super::duress::vauchi(world)
             .own_card()
             .unwrap()
             .unwrap()
@@ -260,15 +259,14 @@ fn save_changes(world: &mut VauchiWorld) {
             .find(|f| f.label() == label)
             .map(|f| f.id().to_string())
             .unwrap_or_else(|| panic!("no own-card field labeled {label:?}"));
-        let mut card = world.vauchi.own_card().unwrap().unwrap();
+        let mut card = super::duress::vauchi(world).own_card().unwrap().unwrap();
         card.update_field_value(&field_id, &value, 0).unwrap();
-        world.last_result = world
-            .vauchi
+        world.last_result = super::duress::vauchi(world)
             .update_own_card(&card)
             .map(|_| ())
             .map_err(|e| e.to_string());
     }
-    world.current_card = world.vauchi.own_card().unwrap();
+    world.current_card = super::duress::vauchi(world).own_card().unwrap();
 }
 
 #[then(expr = "my contact card should have display name {string}")]

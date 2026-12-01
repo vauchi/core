@@ -20,37 +20,47 @@ use crate::VauchiWorld;
 #[when("the app syncs")]
 fn the_app_syncs(world: &mut VauchiWorld) {
     world.duress.sent = Some(worker::the_same_edit_and_sync_in_both_modes());
+    world.duress.device_sync = Some(worker::the_same_edit_reaches_the_tablet_in_both_modes());
     world.duress.journaled = Some(cover::the_same_edits_in_both_modes());
+}
+
+fn synced(world: &VauchiWorld) -> &worker::EditAndSyncInBothModes {
+    world.duress.sent.as_ref().expect("the app did not sync")
+}
+
+fn journaled(world: &VauchiWorld) -> &cover::JournaledAfterTheSameEdits {
+    world
+        .duress
+        .journaled
+        .as_ref()
+        .expect("the app did not sync")
 }
 
 #[then("the sync should run as it does in normal mode")]
 fn sync_runs_as_in_normal_mode(world: &mut VauchiWorld) {
-    let sent = world.duress.sent.as_ref().expect("the app did not sync");
-    worker::assert_the_sync_runs_as_in_normal_mode(sent);
+    worker::assert_the_sync_runs_as_in_normal_mode(synced(world));
 }
 
 #[then("no real contact data should be synced")]
 fn no_real_data_synced(world: &mut VauchiWorld) {
-    let journaled = world
-        .duress
-        .journaled
-        .as_ref()
-        .expect("the app did not sync");
-    cover::assert_nothing_real_is_journaled(journaled);
+    worker::assert_no_real_data_reaches_bob_or_the_relay(synced(world));
+    cover::assert_nothing_real_is_journaled(journaled(world));
 }
 
 #[then("what it sends should be cover items of the real items' lengths")]
 fn sends_cover_of_the_real_lengths(world: &mut VauchiWorld) {
-    let journaled = world
-        .duress
-        .journaled
-        .as_ref()
-        .expect("the app did not sync");
-    cover::assert_cover_has_the_real_items_lengths(journaled);
+    worker::assert_cover_on_the_wire_has_the_real_items_size(synced(world));
+    cover::assert_cover_has_the_real_items_lengths(journaled(world));
 }
 
 #[then("the other device should treat a cover item as nothing")]
-fn other_device_treats_cover_as_nothing(_world: &mut VauchiWorld) {
+fn other_device_treats_cover_as_nothing(world: &mut VauchiWorld) {
+    let device_sync = world
+        .duress
+        .device_sync
+        .as_ref()
+        .expect("the app did not sync");
+    worker::assert_cover_for_the_other_device_matches_the_real_item_on_the_wire(device_sync);
     cover::assert_a_received_cover_item_changes_nothing();
 }
 

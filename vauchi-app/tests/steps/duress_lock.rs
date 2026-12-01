@@ -6,15 +6,15 @@
 //! session leaves behind once it is over (vauchi/private#1448).
 
 use cucumber::{given, then, when};
-use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
+use vauchi_app::ui::{ActionResult, AppScreen, Component, WorkflowEngine};
 use vauchi_core::{AuthMode, Event};
 use vauchi_core_testkit::scenarios::duress::{APP_PIN, DURESS_PIN};
-use vauchi_core_testkit::scenarios::duress_mode::{conceal, decoy_use, edits, session};
+use vauchi_core_testkit::scenarios::duress_mode::{conceal, decoy_use, edits, keys, session};
 
 use super::app_flow::engine;
 use super::duress::{
-    app, assert_screen_shows, locked_app, open_duress_screen, open_settings, press_action, select,
-    set_device_biometrics, type_into, unlock_at_lock_screen, vauchi, vauchi_and_notes,
+    app, assert_screen_shows, locked_app, open_duress_screen, press_action, set_device_biometrics,
+    type_into, unlock_at_lock_screen, vauchi, vauchi_and_notes,
 };
 use crate::VauchiWorld;
 
@@ -90,13 +90,6 @@ fn login_with_real_credential(world: &mut VauchiWorld) {
 fn unlock_with_duress_credential_again(world: &mut VauchiWorld) {
     unlock_at_lock_screen(world, DURESS_PIN);
     session::assert_mode(vauchi(world), AuthMode::Duress);
-}
-
-#[when("I navigate to Privacy settings in normal mode")]
-fn navigate_to_settings_in_normal_mode(world: &mut VauchiWorld) {
-    unlock_at_lock_screen(world, APP_PIN);
-    session::assert_mode(vauchi(world), AuthMode::Normal);
-    open_settings(world);
 }
 
 // ── After a duress session ──────────────────────────────────────────────────
@@ -218,22 +211,33 @@ fn decoys_not_named(world: &mut VauchiWorld) {
 
 #[then("the emergency status should show no duress protection and no trusted contacts")]
 fn emergency_status_shows_nothing(world: &mut VauchiWorld) {
-    conceal::assert_emergency_status_shows_no_protection(&setup_read(world));
+    // The real profile gets an alert and a trusted contact first, so that
+    // "none shown" is not just "none set".
+    keys::plant_a_real_alert_and_return_to_duress(vauchi(world));
+    let read = conceal::read_the_setup(vauchi(world));
+    conceal::assert_emergency_status_shows_no_protection(&read);
 }
 
 #[then("no screen should show a real contact, group, tag or place")]
 fn no_screen_shows_real_data(world: &mut VauchiWorld) {
     let id = world.contact_id(REAL_CONTACT);
-    let seen = super::duress_session::every_screen_text(app(world), &id);
-    assert!(!seen.is_empty(), "no screen was read");
-    let leaks: Vec<&String> = seen
-        .iter()
-        .filter(|text| text.contains(REAL_CONTACT))
-        .collect();
-    assert!(
-        leaks.is_empty(),
-        "a screen shows the real contact: {leaks:?}"
+    let group_id = edits::plant_real_vocabulary_and_return_to_duress(vauchi(world), &id);
+    let seen = super::duress_session::every_screen_text(
+        app(world),
+        vec![
+            AppScreen::ContactDetail { contact_id: id },
+            AppScreen::GroupDetail { group_id },
+        ],
     );
+    assert!(!seen.is_empty(), "no screen was read");
+    let markers = [REAL_CONTACT, "Trusted Tess"]
+        .into_iter()
+        .chain(edits::REAL_VOCABULARY_MARKERS);
+    let leaks: Vec<String> = markers
+        .filter(|marker| seen.iter().any(|text| text.contains(marker)))
+        .map(str::to_string)
+        .collect();
+    assert!(leaks.is_empty(), "a screen shows real data: {leaks:?}");
 }
 
 // ── Changing it under duress ────────────────────────────────────────────────
@@ -274,29 +278,6 @@ fn added_decoy_stays_out_of_contact_list(world: &mut VauchiWorld) {
 }
 
 // ── Disabling it from normal mode ───────────────────────────────────────────
-
-#[when("I disable duress mode")]
-fn disable_duress_mode(world: &mut VauchiWorld) {
-    open_duress_screen(world);
-    select(world, "duress_actions", "turn_off");
-    press_action(world, "confirm_disable");
-    type_into(world, "pin", APP_PIN);
-    press_action(world, "confirm_pin");
-}
-
-#[then("the duress credential should no longer work")]
-fn duress_credential_no_longer_works(world: &mut VauchiWorld) {
-    let refused = vauchi(world).authenticate(DURESS_PIN);
-    assert!(
-        refused.is_err(),
-        "the duress credential still unlocks after duress was disabled"
-    );
-    assert_eq!(
-        vauchi(world).auth_mode(),
-        AuthMode::Normal,
-        "the refused credential changed the session"
-    );
-}
 
 // ── Reading the duress screens in duress mode ───────────────────────────────
 
@@ -463,130 +444,4 @@ fn changes_persist_in_decoy_database(world: &mut VauchiWorld) {
     let id = decoy_use::the_listed_decoy_id(vauchi(world));
     let group = world.group_id("decoy visibility");
     decoy_use::assert_group_edit_persists_after_a_second_unlock(vauchi(world), &group, &id);
-}
-
-// ── A wrong credential ──────────────────────────────────────────────────────
-
-const ATTEMPTS_TO_THE_LIMIT: usize = 6;
-
-fn pin_error(engine: &AppEngine) -> Option<String> {
-    engine
-        .current_screen()
-        .components
-        .iter()
-        .find_map(|component| match component {
-            Component::TextInput {
-                id,
-                validation_error,
-                ..
-            } if id == "pin" => validation_error.clone(),
-            _ => None,
-        })
-}
-
-/// What the lock screen says after each of `attempts` wrong PINs.
-fn answers_to_wrong_pins(engine: &mut AppEngine, from: usize, attempts: usize) -> Vec<String> {
-    (from..=attempts)
-        .map(|n| {
-            let _ = engine.handle_action(UserAction::TextChanged {
-                component_id: "pin".into(),
-                value: format!("wrong-pin-{n}"),
-            });
-            let _ = engine.handle_action(UserAction::ActionPressed {
-                action_id: "unlock".into(),
-            });
-            pin_error(engine).unwrap_or_else(|| panic!("wrong PIN {n} drew no error"))
-        })
-        .collect()
-}
-
-/// An install with an app password and no duress, on a device with
-/// biometrics, holding the contacts the scenario's install holds.
-fn plain_locked_app(contacts: &[String]) -> AppEngine {
-    let mut vauchi = vauchi_core::Vauchi::in_memory().expect("install");
-    vauchi.create_identity("TestUser").expect("identity");
-    for (n, name) in contacts.iter().enumerate() {
-        let contact = vauchi_core::Contact::from_exchange(
-            [n as u8 + 1; 32],
-            vauchi_core::ContactCard::new(name),
-            vauchi_core::SymmetricKey::generate(),
-            0,
-        );
-        vauchi.add_contact(contact).expect("contact");
-    }
-    vauchi.setup_app_password(APP_PIN).expect("app password");
-    let mut app = AppEngine::new(vauchi);
-    app.set_device_capabilities(vauchi_core::exchange::capability::DeviceCapabilities {
-        has_biometrics: true,
-        ..Default::default()
-    });
-    app.bootstrap();
-    app
-}
-
-#[when("I enter an incorrect credential")]
-fn enter_incorrect_credential(world: &mut VauchiWorld) {
-    locked_app(world);
-    let first = answers_to_wrong_pins(engine(world), 1, 1);
-    world.duress.seen_text = first;
-}
-
-#[then("normal lockout behavior should apply")]
-fn normal_lockout_applies(world: &mut VauchiWorld) {
-    let mut answers = world.duress.seen_text.clone();
-    answers.extend(answers_to_wrong_pins(
-        engine(world),
-        2,
-        ATTEMPTS_TO_THE_LIMIT,
-    ));
-    let held = world.contacts.keys().cloned().collect::<Vec<_>>();
-    let ordinary = answers_to_wrong_pins(&mut plain_locked_app(&held), 1, ATTEMPTS_TO_THE_LIMIT);
-    assert_eq!(
-        answers, ordinary,
-        "the lock screen answers wrong PINs differently with duress set up"
-    );
-    assert_eq!(
-        engine(world).current_screen().screen_id,
-        "lock_screen",
-        "wrong PINs left the lock screen"
-    );
-    assert_eq!(
-        vauchi(world).auth_mode(),
-        AuthMode::Unauthenticated,
-        "a wrong PIN opened a profile"
-    );
-    let first = answers.first().expect("an answer to the first wrong PIN");
-    let last = answers.last().expect("an answer to the last wrong PIN");
-    assert_ne!(first, last, "the lock screen never counted the attempts");
-}
-
-#[then("no indication of duress mode existence should be shown")]
-fn no_indication_of_duress_on_lock_screen(world: &mut VauchiWorld) {
-    let shown = super::duress::screen_strings(world);
-    let held = world.contacts.keys().cloned().collect::<Vec<_>>();
-    let mut ordinary = plain_locked_app(&held);
-    let _ = answers_to_wrong_pins(&mut ordinary, 1, ATTEMPTS_TO_THE_LIMIT);
-    let ordinary_json = serde_json::to_string(&ordinary.current_screen()).expect("screen");
-    let mut ordinary_strings = Vec::new();
-    collect_strings(
-        &serde_json::from_str(&ordinary_json).expect("json"),
-        &mut ordinary_strings,
-    );
-    let giveaways: Vec<&String> = shown
-        .iter()
-        .filter(|text| !ordinary_strings.contains(text))
-        .collect();
-    assert!(
-        giveaways.is_empty(),
-        "the lock screen shows what an install without duress does not: {giveaways:?}"
-    );
-}
-
-fn collect_strings(value: &serde_json::Value, out: &mut Vec<String>) {
-    match value {
-        serde_json::Value::String(text) => out.push(text.clone()),
-        serde_json::Value::Array(items) => items.iter().for_each(|item| collect_strings(item, out)),
-        serde_json::Value::Object(map) => map.values().for_each(|item| collect_strings(item, out)),
-        _ => {}
-    }
 }

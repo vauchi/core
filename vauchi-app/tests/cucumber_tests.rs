@@ -97,6 +97,9 @@ pub struct VauchiWorld {
         Option<Box<vauchi_core_testkit::scenarios::contact_fingerprint::ContactFingerprint>>,
     /// What a duress scenario carries between steps beyond the profile itself.
     pub duress: Box<vauchi_core_testkit::scenarios::duress_mode::DuressNotes>,
+    /// The file the scenario's own profile lives in, so a step can read it as
+    /// someone holding the device would.
+    pub profile_file: Box<vauchi_core_testkit::scenarios::duress_mode::at_rest::OnDisk>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -114,7 +117,9 @@ impl std::fmt::Debug for VauchiWorld {
 
 impl VauchiWorld {
     fn new() -> Self {
-        let mut vauchi = Vauchi::in_memory().unwrap();
+        let profile_file =
+            Box::new(vauchi_core_testkit::scenarios::duress_mode::at_rest::OnDisk::fresh());
+        let mut vauchi = profile_file.open();
         vauchi.create_identity("TestUser").unwrap();
         VauchiWorld {
             vauchi,
@@ -155,6 +160,7 @@ impl VauchiWorld {
             security_log: None,
             contact_fingerprint: None,
             duress: Box::default(),
+            profile_file,
         }
     }
 

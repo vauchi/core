@@ -13,48 +13,9 @@
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use crate::common::relay_installs::{Install, Relays, sync};
-use crate::common::signed_gateway::NOW;
-use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi};
-use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+use duress_worker::{APP_PIN, DURESS_PIN, LEAVE_AND_WIPE, link_tablet};
+use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core_testkit::scenarios::duress_mode::worker as duress_worker;
-
-const APP_PIN: &str = "real-pin-2468";
-const DURESS_PIN: &str = "135791";
-
-const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
-    erase_guardian_set: false,
-    wipe_other_devices: true,
-};
-
-/// Links a fresh install to `phone`'s identity the way the app does: the
-/// phone confirms the link and saves the new registry
-/// (`device_link_machine.rs`), the tablet adopts the response.
-fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
-    let initiator = phone.device_link_initiator().unwrap();
-    let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
-    let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), NOW).unwrap();
-    let encrypted_request = responder.create_request(NOW).unwrap();
-    let (confirmation, request) = initiator.prepare_confirmation(&encrypted_request).unwrap();
-    let proof = ProximityProof::manual_confirmation(
-        initiator.qr().link_key(),
-        &confirmation.confirmation_code,
-        NOW,
-    );
-    let (encrypted_response, registry, _tablet_info) =
-        initiator.confirm_link(&request, &proof, NOW).unwrap();
-    DeviceSyncOrchestrator::persist_device_registry_change(
-        phone.storage(),
-        phone.identity().unwrap(),
-        &registry,
-        NOW,
-    )
-    .unwrap();
-    let response = responder.process_response(&encrypted_response).unwrap();
-    tablet
-        .adopt_device_link_response(&response, "Tablet".into())
-        .unwrap();
-}
 
 /// Alice's phone and tablet on file-backed installs, linked; the phone has
 /// an app password and a duress PIN.

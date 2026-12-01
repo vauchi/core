@@ -97,20 +97,25 @@ fn real_contacts_not_readable(world: &mut VauchiWorld) {
 }
 
 #[then("the real database key should not be derivable from the duress credential")]
-fn real_key_not_derivable(_world: &mut VauchiWorld) {
-    let disk = at_rest::alice(true);
-    keys::assert_real_database_key_not_derivable_from_the_duress_credential(&disk);
+fn real_key_not_derivable(world: &mut VauchiWorld) {
+    keys::assert_real_database_key_not_derivable_from_the_duress_credential(
+        &world.profile_file.path,
+        world.profile_file.storage_key(),
+    );
 }
 
 #[then("the foreground should hold no real key, seed or emergency message")]
 fn foreground_holds_nothing_real(world: &mut VauchiWorld) {
+    keys::plant_a_real_alert_and_return_to_duress(vauchi(world));
     no_real_key_reachable(world);
     real_seed_not_accessible(world);
     keys::assert_no_real_emergency_message(vauchi(world));
 }
 
 #[then("the duress content should open under the mask key only")]
-fn duress_content_opens_under_mask_key_only(_world: &mut VauchiWorld) {
-    let disk = at_rest::alice(true);
-    keys::assert_duress_content_opens_under_the_mask_key_only(&disk, disk.storage_key());
+fn duress_content_opens_under_mask_key_only(world: &mut VauchiWorld) {
+    keys::assert_duress_content_opens_under_the_mask_key_only(
+        &world.profile_file.path,
+        world.profile_file.storage_key(),
+    );
 }

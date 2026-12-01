@@ -86,10 +86,18 @@ build_block=$(job_block "build:tests")
 build_paths=$(change_paths "$build_block")
 [ -n "$build_paths" ] || { echo "FAIL: build:tests has no trigger paths" >&2; exit 1; }
 
+# A need marked `optional: true` is left out: GitLab creates the pipeline
+# without build:tests and starts the job without waiting (the e2e jobs
+# wait for build:tests only where a merge train car builds, private#1467).
 dependents=$(awk '
-    /^[a-z][^ ]*:$/ { job = substr($0, 1, length($0) - 1); next }
-    /^[^[:space:]]/ { job = "" }
-    job != "" && (/^ *- *job: *build:tests *$/ || /^ *- *build:tests *$/ || /^ *extends:.*\.run-archive/) { print job }
+    function flush() { if (pending != "") print pending; pending = "" }
+    /^[a-z][^ ]*:$/ { flush(); job = substr($0, 1, length($0) - 1); next }
+    /^[^[:space:]]/ { flush(); job = "" }
+    pending != "" && /^ *optional: *true *$/ { pending = ""; next }
+    pending != "" && (/^ *- / || /^  [^ ]/) { flush() }
+    job != "" && /^ *- *job: *build:tests *$/ { pending = job; next }
+    job != "" && (/^ *- *build:tests *$/ || /^ *extends:.*\.run-archive/) { print job }
+    END { flush() }
 ' "$ci_config" | sort -u)
 [ -n "$dependents" ] || { echo "FAIL: no job needs build:tests; is the parse broken?" >&2; exit 1; }
 

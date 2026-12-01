@@ -14,10 +14,14 @@
 #   build:tests, tags none of them;
 # - a job that needs one of them, without `optional: true`, runs only
 #   where that job runs, or GitLab refuses the pipeline;
-# - of the three, build:tests alone takes the lane; the e2e jobs hold no
-#   resource group: test:e2e-smoke waits for build:tests and
-#   test:e2e-tui-journey for both (optional needs, as neither always
-#   runs), so the full compiles of one pipeline still run one at a time;
+# - of the three, build:tests alone takes the build lane, so a pipeline
+#   waits there once. The e2e jobs wait in a second lane,
+#   e2e-tree-${CI_MERGE_REQUEST_EVENT_TYPE}, and inside a pipeline
+#   test:e2e-smoke follows build:tests and test:e2e-tui-journey follows
+#   both (optional needs, as neither always runs). At most one build and
+#   one e2e compile of each pipeline kind run at a time: concurrent cold
+#   compiles took 57 to 60 min against 25 solo. The journeys' kept relay
+#   binaries (save_cache in ci/e2e-tui-journey.sh) rely on that lane too;
 # - no job names a resource group after a pipeline or job id: GitLab
 #   keeps every resource group it creates, one per pipeline for ever.
 #
@@ -54,6 +58,8 @@ fi
 lane_jobs="build:tests test:e2e-smoke test:e2e-tui-journey"
 # shellcheck disable=SC2016 # GitLab expands it, not this shell
 shared_lane='cold-rebuild-tree-${CI_MERGE_REQUEST_EVENT_TYPE}'
+# shellcheck disable=SC2016 # GitLab expands it, not this shell
+e2e_lane='e2e-tree-${CI_MERGE_REQUEST_EVENT_TYPE}'
 kinds="merged_result detached merge_train main tag schedule"
 
 failures=0
@@ -353,9 +359,15 @@ for job in $lane_jobs; do
         continue
     fi
     case "$lane" in
-        "" | null | "~") pass "$job holds no resource group" ;;
-        "$shared_lane") fail "$job takes the lane itself, a second wait in one pipeline" ;;
-        *) fail "$job holds resource group '$lane'; needs order the e2e jobs, not a group" ;;
+        "$e2e_lane") pass "$job waits in the e2e lane" ;;
+        "$shared_lane") fail "$job takes the build lane itself, a second wait in one pipeline" ;;
+        *)
+            if [ "$job" = test:e2e-tui-journey ]; then
+                fail "test:e2e-tui-journey holds '$lane', not the e2e lane $e2e_lane: journeys of different cars run at once, and save_cache in ci/e2e-tui-journey.sh, which replaces the shared E2E_PINNED_BIN_CACHE directory (rm -rf, then mv), nests one job's copy inside another's"
+            else
+                fail "$job holds '$lane', not the e2e lane $e2e_lane: e2e compiles of different cars overlap without bound"
+            fi
+            ;;
     esac
     if grep -q "^$job [a-z]* build:tests\$" "$work/needs"; then
         pass "$job waits for build:tests"

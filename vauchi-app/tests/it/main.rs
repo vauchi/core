@@ -168,6 +168,7 @@ mod deletion_grace_period_tests;
 mod delivery_screen_tests;
 mod demo_contact_retirement_tests;
 mod demo_presentation_tests;
+mod demo_tip_rotation_tests;
 mod device_link_bridge_tests;
 mod device_link_join_guard_tests;
 mod device_link_live_device_tests;

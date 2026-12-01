@@ -82,6 +82,7 @@ mod location_capture_opt_in_tests;
 mod lock_screen_engine_tests;
 #[cfg(feature = "testing")]
 mod missed_background_run_tests;
+mod my_card_undo_tests;
 mod my_info_engine_tests;
 mod network_cost_tests;
 mod offline_update_queue_tests;

@@ -65,11 +65,10 @@ fn understand_real_updates(_world: &mut VauchiWorld) {}
 
 // ── Auto-remove after first real exchange ─────────────────────────────────
 
-/// Simulates completing a first real exchange by adding a test contact and calling auto_remove.
+/// Adds a real contact; retiring the demo is Core's job, not the step's.
 #[when("I complete my first real exchange")]
 fn complete_first_real_exchange(world: &mut VauchiWorld) {
     world.add_test_contact("RealContact");
-    world.vauchi.auto_remove_demo_contact().unwrap();
 }
 
 /// Asserts the demo contact was auto-removed after acquiring a real contact.

@@ -138,6 +138,18 @@ impl SyncChromeStatus {
     }
 }
 
+/// Moves the Vauchi Tips banner to its next tip once the current one has
+/// been shown for its interval (vauchi/private#903).
+pub(super) fn advance_due_demo_tip(vauchi: &vauchi_core::api::Vauchi) {
+    let now = vauchi.clock().unix_seconds();
+    let due = vauchi
+        .demo_contact_state()
+        .is_ok_and(|state| state.is_update_due(now));
+    if due && let Err(error) = vauchi.advance_demo_contact() {
+        tracing::warn!(?error, "demo tip not advanced");
+    }
+}
+
 impl AppEngine {
     /// Set the frontend-reported network reachability.
     ///

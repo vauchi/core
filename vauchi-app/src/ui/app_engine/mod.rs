@@ -546,6 +546,8 @@ impl AppEngine {
             tracing::warn!("[AppEngine] Failed to surface pending safety alerts: {error:?}");
         }
 
+        overlays::advance_due_demo_tip(&vauchi);
+
         // Check if a backup reminder is due (only if identity exists and not on lock/onboarding).
         let pending_backup_reminder = matches!(screen, AppScreen::MyInfo | AppScreen::Contacts)
             && vauchi

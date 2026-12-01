@@ -105,6 +105,7 @@ impl AppEngine {
         self.run_pending_restore();
         self.sync_if_due();
         let notifications = self.poll_notifications();
+        super::overlays::advance_due_demo_tip(&self.vauchi);
         if self.current_screen() != before {
             self.re_present_after_heartbeat();
         }

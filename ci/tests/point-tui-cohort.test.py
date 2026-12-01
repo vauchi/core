@@ -23,6 +23,8 @@ class TuiCohortTest(unittest.TestCase):
         self.core = self.root / "core"
         self.core.mkdir()
         (self.core / "Cargo.toml").write_text("[workspace.dependencies]\n" + NEW)
+        (self.core / "vauchi-app").mkdir()
+        self.core_app_features("network = []\n")
         self.consumer = self.root / "consumer"
         self.consumer.mkdir()
         self.manifest = self.consumer / "Cargo.toml"
@@ -38,6 +40,15 @@ class TuiCohortTest(unittest.TestCase):
 
     def contract(self, path):
         return tomllib.loads(path.read_text())["dependencies"]["vauchi-contract"]
+
+    def core_app_features(self, features):
+        (self.core / "vauchi-app" / "Cargo.toml").write_text('[package]\nname = "vauchi-app"\n[features]\n' + features)
+
+    def app_line(self, features='["network"]'):
+        return f'vauchi-app = {{ path = "{self.core}/vauchi-app", features = {features} }}\n'
+
+    def app(self):
+        return tomllib.loads(self.manifest.read_text())["dependencies"]["vauchi-app"]
 
     # @internal
     def test_consumer_and_tagged_renderer_share_the_candidate_contract(self):
@@ -147,6 +158,66 @@ class TuiCohortTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             POINT(self.core, self.manifest, self.checkout)
         self.assertEqual(self.manifest.read_text(), self.original)
+        self.assertEqual(self.checkouts, [])
+
+    # @internal
+    def test_the_tui_takes_the_cohort_runtime_when_its_core_defines_it(self):
+        self.core_app_features('network = []\nnotice-core = ["vauchi-core/notice-core", "dev-build"]\n')
+        self.manifest.write_text(self.original + self.app_line())
+        self.assertEqual(self.app()["features"], ["network"])
+        POINT(self.core, self.manifest, self.checkout)
+        self.assertEqual(self.app(), {"path": f"{self.core}/vauchi-app", "features": ["network", "notice-core"]})
+        self.assertEqual(self.contract(self.manifest)["tag"], "v0.102.0")
+
+    # @internal
+    def test_a_core_without_the_cohort_feature_leaves_the_tui_features_alone(self):
+        self.manifest.write_text(self.original + self.app_line())
+        POINT(self.core, self.manifest, self.checkout)
+        self.assertEqual(self.app(), {"path": f"{self.core}/vauchi-app", "features": ["network"]})
+        self.assertEqual(self.contract(self.manifest)["tag"], "v0.102.0")
+
+    # @internal
+    def test_a_cohort_feature_already_enabled_is_not_repeated(self):
+        self.core_app_features('notice-core = []\n')
+        self.manifest.write_text(self.original + self.app_line('["notice-core", "network"]'))
+        POINT(self.core, self.manifest, self.checkout)
+        self.assertEqual(self.app()["features"], ["notice-core", "network"])
+
+    # @internal
+    def test_a_consumer_that_is_not_the_tui_keeps_its_app_features(self):
+        self.core_app_features('notice-core = []\n')
+        self.manifest.write_text("[dependencies]\n" + OLD + self.app_line())
+        POINT(self.core, self.manifest, self.checkout)
+        self.assertEqual(self.app()["features"], ["network"])
+
+    # @internal
+    def test_a_tui_whose_app_dependency_cannot_take_the_cohort_runtime_fails_before_mutation(self):
+        self.core_app_features('notice-core = []\n')
+        pointed = self.app_line()
+        for altered in [
+            "",
+            pointed.replace(f"{self.core}/vauchi-app", f"{self.root}/elsewhere/vauchi-app"),
+            'vauchi-app = { git = "https://gitlab.com/vauchi/core.git", tag = "v0.112.0", version = "=0.112.0", features = ["network"] }\n',
+            pointed.replace('["network"]', '"network"'),
+            f'\n[dependencies.vauchi-app]\npath = "{self.core}/vauchi-app"\nfeatures = ["network"]\n',
+        ]:
+            with self.subTest(dependency=altered):
+                self.manifest.write_text(self.original + altered)
+                before = self.manifest.read_bytes()
+                with self.assertRaises(ValueError):
+                    POINT(self.core, self.manifest, self.checkout)
+                self.assertEqual(self.manifest.read_bytes(), before)
+                self.assertEqual(self.checkouts, [])
+                self.assertEqual(list(self.consumer.iterdir()), [self.manifest])
+
+    # @internal
+    def test_a_tui_against_a_core_without_an_app_manifest_fails_before_mutation(self):
+        (self.core / "vauchi-app" / "Cargo.toml").unlink()
+        self.manifest.write_text(self.original + self.app_line())
+        before = self.manifest.read_bytes()
+        with self.assertRaises(ValueError):
+            POINT(self.core, self.manifest, self.checkout)
+        self.assertEqual(self.manifest.read_bytes(), before)
         self.assertEqual(self.checkouts, [])
 
 

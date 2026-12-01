@@ -361,8 +361,27 @@ impl<'a> ContactManager<'a> {
             origin: crate::api::events::EventOrigin::Local,
         });
         self.trigger_first_contact_moment(contact.card().display_name());
+        self.retire_demo_contact();
 
         Ok(())
+    }
+
+    /// Ends the onboarding demo once a real contact exists.
+    ///
+    /// Best-effort for the same reason as the first-contact milestone: the
+    /// contact is already saved, and a banner left showing is not worth
+    /// failing the add over.
+    pub(crate) fn retire_demo_contact(&self) {
+        let Ok(mut state) = self.storage.ux().load_or_create_demo_contact_state() else {
+            return;
+        };
+        if !state.is_active {
+            return;
+        }
+        state.auto_remove();
+        if let Err(e) = self.storage.ux().save_demo_contact_state(&state) {
+            tracing::warn!(target: "vauchi.demo_contact", error = %e, "demo contact not retired");
+        }
     }
 
     /// Fires the first-contact milestone, if it has not fired before.

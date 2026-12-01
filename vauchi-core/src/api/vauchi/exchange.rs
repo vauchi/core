@@ -277,8 +277,9 @@ impl ProfileEngine {
             self.finish_contact_upsert(event);
         }
         if let Some(name) = first_contact_name {
-            ContactManager::new(&self.storage, self.events.clone())
-                .trigger_first_contact_moment(&name);
+            let contacts = ContactManager::new(&self.storage, self.events.clone());
+            contacts.trigger_first_contact_moment(&name);
+            contacts.retire_demo_contact();
         }
         Ok(())
     }

@@ -286,7 +286,7 @@ impl ContactDetailEngine {
             } else {
                 self.personal_note.clone()
             },
-            edit_text: self.t("action.edit"),
+            edit_text: self.t("contact_detail.edit_note_button"),
             save_text: self.t("action.save"),
             cancel_text: self.t("action.cancel"),
             edit_action_id: "edit_personal_note".into(),
@@ -419,7 +419,8 @@ impl ContactDetailEngine {
         // Their fields — read-only, no visibility column.
         // Each field is followed by an inline-editable private note.
         let contact_fields_a11y = self.t("fields.a11y_contact_fields");
-        for field in &self.fields {
+        let edit_note = self.t("contact_detail.edit_note_button");
+        for (index, field) in self.fields.iter().enumerate() {
             let row_actions = self
                 .field_links
                 .get(&field.id)
@@ -431,9 +432,16 @@ impl ContactDetailEngine {
                     label: link.label.clone(),
                 })
                 .collect();
+            // One list per field keeps each field's note beside it; only the
+            // first carries the heading, or it repeats once per field.
+            let title = if index == 0 {
+                contact_fields_a11y.clone()
+            } else {
+                String::new()
+            };
             components.push(Component::FieldList {
                 id: format!("field_{}", field.id),
-                title: contact_fields_a11y.clone(),
+                title,
                 fields: vec![field.clone()],
                 visibility_mode: VisibilityMode::ReadOnly,
                 available_scopes: vec![],
@@ -454,7 +462,7 @@ impl ContactDetailEngine {
                 } else {
                     note_value
                 },
-                edit_text: self.t("action.edit"),
+                edit_text: edit_note.clone(),
                 save_text: self.t("action.save"),
                 cancel_text: self.t("action.cancel"),
                 edit_action_id: format!("edit_field_note:{}", field.id),

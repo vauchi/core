@@ -231,7 +231,7 @@ impl Projection {
         }
         Ok(PresentationNode::List {
             id: vauchi_core::BindingId::new(id)?,
-            label: Some(title.to_owned()),
+            label: (!title.is_empty()).then(|| title.to_owned()),
             rows,
             searchable: false,
             search_placeholder: None,

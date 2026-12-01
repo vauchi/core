@@ -86,7 +86,11 @@ fn note_input(children: &[PresentationNode]) -> BindingId {
 fn a_note_written_on_a_shared_field_is_saved() {
     let (mut engine, screen) = bobs_screen();
     let (surface_id, children) = field_note(&screen);
-    let editing = activate(&mut engine, surface_id, &note_action(&children, "Edit"));
+    let editing = activate(
+        &mut engine,
+        surface_id,
+        &note_action(&children, "Edit note"),
+    );
     let (surface_id, children) = field_note(&editing);
     let typed = engine
         .dispatch(Event::ValueChanged {

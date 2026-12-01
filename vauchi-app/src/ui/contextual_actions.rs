@@ -73,9 +73,7 @@ impl ContextualActionCoordinator {
         undo: ActionSpec,
         action_id: String,
     ) -> Result<Vec<Command>, ContextualActionCoordinatorError> {
-        if self.pending_undo.is_some() {
-            return Err(ContextualActionCoordinatorError::UndoAlreadyActive);
-        }
+        self.end_pending_undo();
         let primary = self
             .bar
             .primary
@@ -92,6 +90,13 @@ impl ContextualActionCoordinator {
         });
         self.bar.primary = Some(undo);
         Ok(vec![self.set_bar_command()])
+    }
+
+    /// Makes a pending Undo final and puts the surface's own primary back.
+    pub fn end_pending_undo(&mut self) {
+        if let Some(pending) = self.pending_undo.take() {
+            self.bar.primary = Some(pending.original_primary);
+        }
     }
 
     pub fn rebase(

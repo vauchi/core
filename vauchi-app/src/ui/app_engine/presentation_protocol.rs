@@ -379,6 +379,8 @@ impl AppEngine {
             }
         }
 
+        let activated_surface =
+            matches!(event, Event::ActionActivated { .. }).then(|| event_surface_id.clone());
         let route = if let Some(action) = native_action {
             ContextualSurfaceRoute::UserAction(action)
         } else {
@@ -430,6 +432,13 @@ impl AppEngine {
                 Ok(commands)
             }
             ContextualSurfaceRoute::UserAction(action) => {
+                // An Undo lasts only until the next other action on its
+                // surface (vauchi/private#846).
+                if let Some(surface_id) = &activated_surface
+                    && let Some(coordinator) = self.contextual_actions.get_mut(surface_id)
+                {
+                    coordinator.end_pending_undo();
+                }
                 self.activate_visible_screen(event_screen);
                 let dismissal = self.dismiss_open_overlay();
                 let mut commands = self.reduce_user_action(action, cause)?;
@@ -587,6 +596,15 @@ impl AppEngine {
             visible.get(1).map(|entry| entry.0.clone()),
             surface_id,
         );
+        // Leaving a surface makes its Undo final (vauchi/private#846).
+        for (surface_id, coordinator) in &mut self.contextual_actions {
+            if !visible
+                .iter()
+                .any(|(visible_id, ..)| visible_id == surface_id)
+            {
+                coordinator.end_pending_undo();
+            }
+        }
         for (surface_id, _, contextual) in &visible {
             self.rebase_contextual_actions(surface_id.clone(), contextual.context_bar().clone())?;
         }

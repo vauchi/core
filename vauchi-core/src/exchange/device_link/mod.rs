@@ -208,6 +208,43 @@ mod tests {
         assert_eq!(updated_registry.device_count(), 2);
     }
 
+    /// Enrolment at link (private#1486) exists only with `notice-core`;
+    /// without it the new entry is the one it always was. Only this unit
+    /// build shows the second half: the `it` suite needs `testing`, which
+    /// turns `notice-core` on.
+    #[test]
+    fn a_linked_device_is_signed_into_the_cohort_only_with_notice_core() {
+        let master_seed = [0x42u8; 32];
+        let identity =
+            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let registry = create_test_registry(&identity);
+        let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
+        let scanned = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
+        let mut responder =
+            DeviceLinkResponder::from_qr(scanned, "My Phone".to_string(), 0u64).unwrap();
+        let encrypted_request = responder.create_request(0u64).unwrap();
+        let (_, request) = initiator.prepare_confirmation(&encrypted_request).unwrap();
+
+        let (_, registry, new_device) = initiator
+            .confirm_link(
+                &request,
+                &create_valid_proof(initiator.qr(), &request),
+                0u64,
+            )
+            .unwrap();
+
+        let entry = registry.find_device(new_device.device_id()).unwrap();
+        let expected = if cfg!(feature = "notice-core") {
+            (Some(1), 1)
+        } else {
+            (None, 0)
+        };
+        assert_eq!(
+            (entry.notice_cohort, entry.notice_capability_version),
+            expected
+        );
+    }
+
     #[test]
     fn test_device_link_qr_wrong_magic() {
         let data = BASE64.encode(b"XXXX01\x00\x00\x00");

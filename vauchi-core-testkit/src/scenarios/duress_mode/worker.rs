@@ -79,7 +79,7 @@ pub fn duress_world() -> World {
 
 /// Bob shares an email with Alice and sends it: his tick becomes the
 /// minute's batches, and the clock moves to the next minute.
-fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str, relays: &Relays) {
+pub fn bob_shares_an_email(bob: &mut Vauchi, alice_at_bob: &str, relays: &Relays) {
     let mut card = bob.own_card().expect("card").expect("own card");
     let field = ContactField::new(FieldType::Email, "Email", "bob@example.invalid", 0);
     let field_id = field.id().to_string();

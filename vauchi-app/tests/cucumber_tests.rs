@@ -342,7 +342,9 @@ fn main() {
     // assert on real backup bytes, restores and installs; the Argon2id parameter
     // scenario cannot run under test-kdf, and the password-backup scenario names
     // format 0x06 where Core writes 0x07 (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 153;
+    // 181 since 2026-12-02: the count the wired run passes on features main
+    // after the Panic Button, backup, Security and duress bindings (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 181;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

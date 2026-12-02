@@ -8,7 +8,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 use crate::crypto::SigningKeyPair;
-use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
+use crate::identity::{DeviceInfo, DeviceRegistry, Identity, RegisteredDevice};
 
 use super::super::ExchangeError;
 use super::qr::DeviceLinkQR;
@@ -183,9 +183,11 @@ impl DeviceLinkInitiator {
         let signing_key = SigningKeyPair::from_seed(&self.master_seed);
         updated_registry
             .add_device(
-                new_device_info
-                    .to_registered(&self.master_seed)
-                    .with_signing_key(request.device_signing_public_key),
+                enrolled_at_link(
+                    new_device_info
+                        .to_registered(&self.master_seed)
+                        .with_signing_key(request.device_signing_public_key),
+                ),
                 &signing_key,
             )
             .map_err(|_| ExchangeError::CryptoError)?;
@@ -358,9 +360,11 @@ impl DeviceLinkInitiatorRestored {
         let signing_key = SigningKeyPair::from_seed(&self.master_seed);
         updated_registry
             .add_device(
-                new_device_info
-                    .to_registered(&self.master_seed)
-                    .with_signing_key(request.device_signing_public_key),
+                enrolled_at_link(
+                    new_device_info
+                        .to_registered(&self.master_seed)
+                        .with_signing_key(request.device_signing_public_key),
+                ),
                 &signing_key,
             )
             .map_err(|_| ExchangeError::CryptoError)?;
@@ -397,6 +401,25 @@ impl Drop for DeviceLinkInitiatorRestored {
     fn drop(&mut self) {
         self.master_seed.zeroize();
     }
+}
+
+/// The new device's entry with the cohort the root assigns at link, before
+/// the registry is signed, so a linked device is enrolled as
+/// `create_identity` enrols a first device (maintainer, 2026-12-01). ADR-081:
+/// alpha and beta have one cohort. Shared by both initiators so the
+/// enrolment cannot drift between them.
+#[cfg(feature = "notice-core")]
+fn enrolled_at_link(entry: RegisteredDevice) -> RegisteredDevice {
+    RegisteredDevice {
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+        ..entry
+    }
+}
+
+#[cfg(not(feature = "notice-core"))]
+fn enrolled_at_link(entry: RegisteredDevice) -> RegisteredDevice {
+    entry
 }
 
 /// Validates a proximity proof cryptographically.

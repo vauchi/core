@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! When the app wakes and syncs: the heartbeat's next `ScheduleWakeup`, the
-//! platform scheduler's sync tick, and the live-session checks that set the
-//! cadence (ADR-044 Am2a, #603).
+//! platform scheduler's sync tick, the live-session checks that set the
+//! cadence, and the step that advances those sessions (ADR-044 Am2a, #603).
 use super::AppEngine;
 use crate::notification_types::PendingNotification;
 use crate::ui::WorkflowEngine;
@@ -204,6 +204,47 @@ impl AppEngine {
         }
         #[cfg(not(all(feature = "network-http", feature = "storage")))]
         false
+    }
+
+    /// Advance every live relay session (device-link initiator/responder,
+    /// link-mode initiator/responder, multi-stage exchange) one protocol step
+    /// and tick the active engine's wall-clock. No-op for each idle session.
+    /// Shared by `poll_notifications` (the OS-notification cadence) and
+    /// `on_wakeup` (the core-scheduled wakeup, ADR-044 Am2a Option C) —
+    /// retiring the frontend's `requires_poll` loop that called
+    /// `poll_notifications` directly. Events logged by the advances surface as
+    /// notifications on the next `poll_notifications` / `on_wakeup`.
+    pub(super) fn advance_relay_sessions(&mut self) {
+        self.drain_events_to_log();
+
+        // Slice 32l T3.1b: advance the device-link initiator one relay step (no-op when idle).
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        self.advance_device_link_session();
+        // M5 B3 Slice 3: advance the device-link join (responder) one relay step.
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        self.advance_device_link_responder_session();
+        // ADR-049: advance the link-mode responder one relay step
+        // (no-op off the DeepLinkResponder screen / with no live machine).
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        self.advance_link_responder_session();
+        // ADR-049: advance the link-mode initiator one relay step
+        // (no-op off the LinkExchange screen / with no live machine).
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        self.advance_link_initiator_session();
+        // Slice 32m T1.2b: advance the multi-stage machine one
+        // protocol step (no-op when idle / no active session).
+        self.advance_multi_stage_session();
+
+        let now = self.vauchi.clock().unix_seconds();
+        // Active-engine wall-clock tick — bounded-wait stall failure (cable
+        // DirectTransport `Waiting`; ADR-021, T1.3) plus the BLE engine's
+        // asymmetric-discovery fallback `BleConnect` (F0 backoff). Any commands
+        // it emits ride `pending_commands` to the shell.
+        let tick_cmds = self.engine.tick(now);
+        if !tick_cmds.is_empty() {
+            self.extend_pending_commands(tick_cmds);
+        }
+        self.release_ble_session_behind_a_terminal_chrome();
     }
 }
 

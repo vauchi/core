@@ -15,7 +15,9 @@ use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::{NOW, SignedGateway};
+use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
 struct Phone {
     vauchi: Vauchi,
@@ -63,24 +65,75 @@ fn phone_with_a_tablet(online: bool) -> Phone {
     }
 }
 
+/// My phone and a tablet linked to it the way the app links one, on
+/// file-backed installs that sync over cohorts.
+struct PhoneAndTablet {
+    relays: Relays,
+    _phone_install: Install,
+    phone: Vauchi,
+    _tablet_install: Install,
+    tablet: Vauchi,
+}
+
+fn phone_and_a_linked_tablet() -> PhoneAndTablet {
+    let relays = Relays::start();
+    let phone_install = Install::new();
+    let mut phone = phone_install.open(&relays);
+    phone.create_identity("Alice").expect("identity");
+    let tablet_install = Install::new();
+    let mut tablet = tablet_install.open(&relays);
+    link_tablet(&phone, &mut tablet);
+    PhoneAndTablet {
+        relays,
+        _phone_install: phone_install,
+        phone,
+        _tablet_install: tablet_install,
+        tablet,
+    }
+}
+
+/// The key prefix `vauchi` lists for its own device.
+fn this_device(vauchi: &Vauchi) -> String {
+    vauchi
+        .list_devices()
+        .expect("devices")
+        .into_iter()
+        .find(|device| device.is_current)
+        .expect("the current device is listed")
+        .public_key_prefix
+}
+
+/// Whether `vauchi` lists the device with key prefix `prefix` as active.
+fn listed_active(vauchi: &Vauchi, prefix: &str) -> Option<bool> {
+    vauchi
+        .list_devices()
+        .expect("devices")
+        .into_iter()
+        .find(|device| device.public_key_prefix == prefix)
+        .map(|device| device.is_active)
+}
+
 // @scenario: device_management :: Unlink current device
 #[test]
 #[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn removing_my_identity_from_this_phone_sends_once_then_wipes() {
-    let mut phone = phone_with_a_tablet(true);
-    let before = phone.outer.received().len();
+    let mut alice = phone_and_a_linked_tablet();
+    let phone = this_device(&alice.phone);
+    let before = alice.relays.mark();
 
-    let removal = phone
-        .vauchi
-        .remove_identity_from_this_device(false)
-        .unwrap();
+    let removal = alice.phone.remove_identity_from_this_device(false).unwrap();
 
     assert_eq!(removal, DeviceRemoval::OtherDevicesTold);
-    assert!(
-        phone.outer.received().len() > before,
-        "the removal must sync once"
+    // The removal syncs once: `deliver_since` asserts that exactly one
+    // tick's slots were written since the mark.
+    alice.relays.deliver_since(before);
+    assert!(alice.phone.identity().is_none(), "the phone is wiped");
+    sync(&mut alice.tablet);
+    assert_eq!(
+        listed_active(&alice.tablet, &phone),
+        Some(false),
+        "the tablet was not told the phone left"
     );
-    assert!(phone.vauchi.identity().is_none(), "the phone is wiped");
 }
 
 // @scenario: device_management :: Removing a device while offline stops before wiping

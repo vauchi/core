@@ -12,6 +12,8 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use std::time::Duration;
+
 use crate::common::relay_installs::{Install, Relays, sync};
 use duress_worker::{APP_PIN, DURESS_PIN, LEAVE_AND_WIPE, link_tablet};
 use vauchi_core::api::{AuthMode, Vauchi};
@@ -94,7 +96,9 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWip
     } = alice_with_the_phone_unlocked(credential, expected_mode);
 
     tablet.schedule_identity_deletion(LEAVE_AND_WIPE).unwrap();
+    let before = relays.mark();
     assert!(tablet.tell_other_devices_to_wipe().unwrap());
+    relays.deliver_since(before);
     sync(&mut phone);
 
     let app_told_it_was_wiped = phone.was_wiped_by_another_device();
@@ -131,17 +135,49 @@ fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
     duress_worker::assert_every_profile_on_the_device_was_destroyed(&after);
 }
 
+impl Alice {
+    /// The phone leaves Vauchi with the wipe choice; the tick it wrote, if
+    /// any, is delivered and the tablet syncs once.
+    fn leave_on_the_phone(&mut self) {
+        self.phone
+            .schedule_identity_deletion(LEAVE_AND_WIPE)
+            .unwrap();
+        let before = self.relays.mark();
+        self.phone.tell_other_devices_to_wipe().unwrap();
+        // Under duress the leave runs on the mask, which wrote no tick in
+        // the private#1486 baseline (2026-12-02); then the minute only passes.
+        if self.wrote_since(before) {
+            self.relays.deliver_since(before);
+        } else {
+            self.relays.clock.advance(Duration::from_secs(60));
+        }
+        sync(&mut self.tablet);
+    }
+
+    fn wrote_since(&self, mark: usize) -> bool {
+        self.relays
+            .outer
+            .ohttp_inner_requests()
+            .iter()
+            .skip(mark)
+            .filter_map(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+            .any(|request| request["action"] == "cohort_write")
+    }
+
+    /// The phone syncs, its tick is delivered, and the tablet syncs.
+    fn sync_the_phone_then_the_tablet(&mut self) {
+        let before = self.relays.mark();
+        sync(&mut self.phone);
+        self.relays.deliver_since(before);
+        sync(&mut self.tablet);
+    }
+}
+
 /// Alice after her phone, unlocked with `credential`, left Vauchi with the
 /// wipe choice and the tablet synced once.
 fn the_phone_left(credential: &str, expected_mode: AuthMode) -> Alice {
     let mut alice = alice_with_the_phone_unlocked(credential, expected_mode);
-
-    alice
-        .phone
-        .schedule_identity_deletion(LEAVE_AND_WIPE)
-        .unwrap();
-    alice.phone.tell_other_devices_to_wipe().unwrap();
-    sync(&mut alice.tablet);
+    alice.leave_on_the_phone();
     alice
 }
 
@@ -159,9 +195,17 @@ fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
 #[test]
 #[ignore = "private#1375: linked devices are not enrolled in a cohort yet; device-link bootstrap gate in the cohort retirement map"]
 fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
+    let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
+    let after_the_duress_leave = alice.tablet();
+    // Positive control: in the same world the real profile's own leave
+    // reaches the tablet, so the untouched tablet above is not one that
+    // nothing can reach.
+    assert_eq!(alice.phone.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
+    alice.leave_on_the_phone();
+
     assert_eq!(
-        the_phone_left(DURESS_PIN, AuthMode::Duress).tablet(),
-        (false, true)
+        (after_the_duress_leave, alice.tablet()),
+        ((false, true), (true, false))
     );
 }
 
@@ -171,15 +215,17 @@ fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
 fn no_later_sync_of_the_phone_delivers_a_wipe_it_asked_for_under_duress() {
     let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
 
-    sync(&mut alice.phone);
-    sync(&mut alice.tablet);
+    alice.sync_the_phone_then_the_tablet();
     let after_the_duress_sync = alice.tablet();
     assert_eq!(alice.phone.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
-    sync(&mut alice.phone);
-    sync(&mut alice.tablet);
+    alice.sync_the_phone_then_the_tablet();
+    let after_the_real_sync = alice.tablet();
+    // Positive control: the real profile's own leave then reaches the
+    // tablet the same way, so no wipe above is not merely no delivery.
+    alice.leave_on_the_phone();
 
     assert_eq!(
-        (after_the_duress_sync, alice.tablet()),
-        ((false, true), (false, true))
+        (after_the_duress_sync, after_the_real_sync, alice.tablet()),
+        ((false, true), (false, true), (true, false))
     );
 }

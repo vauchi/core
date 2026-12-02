@@ -718,12 +718,14 @@ pub fn leave_vauchi_on_the_tablet_and_wipe(alice: PhoneInDuress) -> AfterAWipeFr
     tablet
         .schedule_identity_deletion(LEAVE_AND_WIPE)
         .expect("the tablet schedules the deletion");
+    let before = relays.mark();
     assert!(
         tablet
             .tell_other_devices_to_wipe()
             .expect("the tablet tells the others"),
         "the tablet did not send the wipe"
     );
+    relays.deliver_since(before);
     sync(&mut phone);
 
     let app_told_it_was_wiped = phone.was_wiped_by_another_device();

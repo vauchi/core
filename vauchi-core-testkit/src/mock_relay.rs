@@ -169,6 +169,10 @@ struct MockGateway {
     /// How many more `fetch` requests the gateway serves before answering
     /// `429` (private#691); `None` never limits.
     fetch_quota: Option<usize>,
+    /// The relay's clock as a client clock and how many seconds the relay
+    /// runs behind it, when cohort periods publish only once they end.
+    publication: Option<(Arc<dyn vauchi_core::clock::Clock>, i64)>,
+    not_published: usize,
 }
 
 pub struct MockRelay {
@@ -266,7 +270,27 @@ impl MockRelay {
             queued_answers: std::collections::BTreeMap::new(),
             before_replies: std::collections::BTreeMap::new(),
             fetch_quota: None,
+            publication: None,
+            not_published: 0,
         });
+    }
+
+    /// Answers a cohort batch or chunk `not_published` until its period has
+    /// ended by the relay's clock, which is `clock` less `behind_secs`
+    /// (negative: ahead), as relay `src/cohort.rs` `published()` does;
+    /// expiry is not modelled. Without this call every period is served at
+    /// once, an unserved one as an empty batch (vauchi/private#1478).
+    pub fn publish_cohort_periods_by(
+        &self,
+        clock: Arc<dyn vauchi_core::clock::Clock>,
+        behind_secs: i64,
+    ) {
+        self.with_gateway(|gateway| gateway.publication = Some((clock, behind_secs)));
+    }
+
+    /// How many cohort requests were answered `not_published`.
+    pub fn not_published_answers(&self) -> usize {
+        self.with_gateway(|gateway| gateway.not_published)
     }
 
     /// Serves `allowed` more mailbox fetches, then answers every fetch
@@ -575,6 +599,29 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("gzip in memory")
 }
 
+/// The relay's refusal of a cohort period it has not published yet, under
+/// [`MockRelay::publish_cohort_periods_by`].
+fn unpublished(
+    gateway: &MockGateway,
+    action: &str,
+    request: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    let (clock, behind) = gateway.publication.as_ref()?;
+    let length = match request["tier"].as_str()? {
+        "fast" => 60,
+        "background" => 4 * 3_600,
+        _ => return None,
+    };
+    let period = match action {
+        "cohort_batch" => request["at"].as_u64()? / length,
+        "cohort_chunk" => request["period"].as_u64()?,
+        _ => return None,
+    };
+    let relay_now = clock.unix_seconds().checked_add_signed(-behind)?;
+    (relay_now < period.saturating_add(1).saturating_mul(length))
+        .then(|| serde_json::json!({"status": "error", "error": "not_published"}))
+}
+
 fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
     let Ok((padded_request, server_response)) = gateway.server.decapsulate(body) else {
         return CannedResponse::status(400);
@@ -603,7 +650,10 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
     if let Some(hook) = gateway.before_replies.remove(&action) {
         hook();
     }
-    let reply = if action == "content" {
+    let reply = if let Some(refusal) = unpublished(gateway, &action, &request) {
+        gateway.not_published += 1;
+        refusal
+    } else if action == "content" {
         use base64::Engine as _;
         let path = request
             .get("path")

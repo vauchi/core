@@ -29,21 +29,23 @@ pub const LEAVE_AND_WIPE: DeletionChoice = DeletionChoice {
 
 /// Alice, with an app password and a duress PIN, who met Bob in a cohort
 /// exchange; both on file-backed installs, Alice unlocked with the
-/// credential asked for.
+/// credential asked for. The duress tests in `vauchi-core/tests/it` arrange
+/// their worlds from it.
 pub struct World {
-    relays: Relays,
-    alice_install: Install,
-    alice: Vauchi,
-    _bob_install: Install,
-    bob: Vauchi,
-    met: Met,
+    pub relays: Relays,
+    pub alice_install: Install,
+    pub alice: Vauchi,
+    pub _bob_install: Install,
+    pub bob: Vauchi,
+    pub met: Met,
 }
 
 pub fn world(credential: &str, expected_mode: AuthMode) -> World {
     world_on(Install::new(), credential, expected_mode)
 }
 
-fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -> World {
+/// [`world`] on an install the caller prepared, such as one with a keychain.
+pub fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -> World {
     let relays = Relays::start();
     let mut alice = alice_install.open(&relays);
     alice.create_identity("Alice").expect("identity");

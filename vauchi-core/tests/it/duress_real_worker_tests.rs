@@ -9,10 +9,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::common::cohort_relay::{Met, cohort_meet};
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
-use duress_worker::{APP_PIN, DURESS_PIN};
+use duress_worker::{APP_PIN, DURESS_PIN, World, world, world_on};
 use vauchi_core::activity_log::RETENTION_SECS;
 use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core::contact_card::{ContactField, FieldType};
@@ -42,44 +41,6 @@ fn card_values(alice: &Vauchi, bob_at_alice: &str) -> Vec<String> {
         .iter()
         .map(|field| field.value().to_string())
         .collect()
-}
-
-/// Alice, with an app password and a duress PIN, who met Bob in a cohort exchange; both on
-/// file-backed installs, Alice unlocked with `credential`.
-struct World {
-    relays: Relays,
-    alice_install: Install,
-    alice: Vauchi,
-    _bob_install: Install,
-    bob: Vauchi,
-    met: Met,
-}
-
-fn world(credential: &str, expected_mode: AuthMode) -> World {
-    world_on(Install::new(), credential, expected_mode)
-}
-
-fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -> World {
-    let relays = Relays::start();
-    let mut alice = alice_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    let bob_install = Install::new();
-    let mut bob = bob_install.open(&relays);
-    bob.create_identity("Bob").unwrap();
-    let met = cohort_meet(&alice, &bob, NOW);
-    alice.setup_app_password(APP_PIN).unwrap();
-    alice
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-        .unwrap();
-    assert_eq!(alice.authenticate(credential).unwrap(), expected_mode);
-    World {
-        relays,
-        alice_install,
-        alice,
-        _bob_install: bob_install,
-        bob,
-        met,
-    }
 }
 
 // @scenario: duress_mode :: Duress mode with notification

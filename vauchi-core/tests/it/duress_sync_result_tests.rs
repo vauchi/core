@@ -12,13 +12,15 @@
 
 use std::time::Duration;
 
-use crate::common::cohort_relay::{Met, cohort_meet};
+use crate::common::cohort_relay::Met;
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
 use vauchi_core::activity_log::RETENTION_SECS;
 use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core::contact_card::{ContactField, FieldType};
-use vauchi_core_testkit::scenarios::duress_mode::worker::{APP_PIN, DURESS_PIN};
+use vauchi_core_testkit::scenarios::duress_mode::worker::{
+    self as duress_worker, APP_PIN, DURESS_PIN,
+};
 
 /// Alice under duress, who met Bob, and an ordinary install holding what
 /// her mask holds: her name and no contact.
@@ -34,19 +36,14 @@ struct World {
 }
 
 fn world() -> World {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    let bob_install = Install::new();
-    let mut bob = bob_install.open(&relays);
-    bob.create_identity("Bob").unwrap();
-    let met = cohort_meet(&alice, &bob, NOW);
-    alice.setup_app_password(APP_PIN).unwrap();
-    alice
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-        .unwrap();
-    assert_eq!(alice.authenticate(DURESS_PIN).unwrap(), AuthMode::Duress);
+    let duress_worker::World {
+        relays,
+        alice_install,
+        alice,
+        _bob_install: bob_install,
+        bob,
+        met,
+    } = duress_worker::world(DURESS_PIN, AuthMode::Duress);
     assert!(alice.list_contacts().unwrap().is_empty());
     let ordinary_install = Install::new();
     let mut ordinary = ordinary_install.open(&relays);

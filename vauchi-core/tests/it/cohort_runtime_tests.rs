@@ -303,3 +303,9 @@ mod locked_new_peer;
 
 #[path = "cohort_runtime/relay_scope.rs"]
 mod relay_scope;
+
+#[path = "cohort_runtime/record_capture.rs"]
+mod record_capture;
+
+#[path = "cohort_runtime/record_secrecy.rs"]
+mod record_secrecy;

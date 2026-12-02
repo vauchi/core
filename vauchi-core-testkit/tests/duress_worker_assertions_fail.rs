@@ -9,6 +9,7 @@ mod common;
 
 use common::assert_refuses_with;
 use vauchi_core::api::AuthMode;
+use vauchi_core::notice::session::FAST;
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType};
 use vauchi_core_testkit::scenarios::duress_mode::cover::{self, JournaledAfterTheSameEdits};
@@ -106,6 +107,7 @@ fn run(sent: usize, sizes: &[usize], shape: &str, bob: &[&str]) -> EditAndSync {
         sent,
         on_the_wire: sizes.iter().map(|size| message(*size, shape)).collect(),
         bob_holds_of_alice: bob.iter().map(|v| (*v).to_string()).collect(),
+        ordinary_sent: 1,
     }
 }
 
@@ -121,23 +123,49 @@ fn alike() -> EditAndSyncInBothModes {
     }
 }
 
+/// One run whose sync wrote one cohort tick, every slot of shape `shape`.
+fn tick(sent: usize, shape: &str, bob: &[&str]) -> EditAndSync {
+    let slot = |class: &str, slot: usize, size: usize| WireMessage {
+        ciphertext_len: size,
+        shape: serde_json::json!({ "action": "cohort_write", "class": class, "slot": slot, "kind": shape }),
+        ciphertext: format!("ciphertext-of-{class}-{slot}-{shape}"),
+    };
+    EditAndSync {
+        sent,
+        on_the_wire: (0..FAST.notices)
+            .map(|index| slot("notice", index, 96))
+            .chain((0..FAST.contents).map(|index| slot("content", index, 576)))
+            .collect(),
+        bob_holds_of_alice: bob.iter().map(|v| (*v).to_string()).collect(),
+        ordinary_sent: 1,
+    }
+}
+
+/// Three real and three duress syncs, each one full tick.
+fn ticks_alike() -> EditAndSyncInBothModes {
+    EditAndSyncInBothModes {
+        real: (0..3).map(|_| tick(1, "a", &[WORK_EMAIL])).collect(),
+        under_duress: (0..3).map(|_| tick(1, "a", &[])).collect(),
+    }
+}
+
 // @internal
 #[test]
 fn a_duress_sync_that_differs_on_the_wire_is_named() {
-    worker::assert_the_sync_runs_as_in_normal_mode(&alike());
+    worker::assert_the_sync_runs_as_in_normal_mode(&ticks_alike());
     worker::assert_no_real_data_reaches_bob_or_the_relay(&alike());
 
     let silent = EditAndSyncInBothModes {
-        under_duress: vec![run(0, &[], "a", &[])],
-        ..alike()
+        under_duress: vec![tick(0, "a", &[])],
+        ..ticks_alike()
     };
     assert_refuses_with(
         || worker::assert_the_sync_runs_as_in_normal_mode(&silent),
-        "sends another number of messages",
+        "reports another number of messages",
     );
     let nothing_to_compare = EditAndSyncInBothModes {
-        real: vec![run(0, &[], "a", &[])],
-        ..alike()
+        real: vec![tick(0, "a", &[])],
+        ..ticks_alike()
     };
     assert_refuses_with(
         || worker::assert_the_sync_runs_as_in_normal_mode(&nothing_to_compare),
@@ -145,23 +173,33 @@ fn a_duress_sync_that_differs_on_the_wire_is_named() {
     );
     let unseen = EditAndSyncInBothModes {
         real: vec![run(1, &[], "a", &[])],
-        ..alike()
+        ..ticks_alike()
     };
     assert_refuses_with(
         || worker::assert_the_sync_runs_as_in_normal_mode(&unseen),
         "the relay saw no message from the normal session's sync",
     );
+    let short_of_a_tick = EditAndSyncInBothModes {
+        real: vec![run(1, &[120], "a", &[WORK_EMAIL])],
+        ..ticks_alike()
+    };
+    assert_refuses_with(
+        || worker::assert_the_sync_runs_as_in_normal_mode(&short_of_a_tick),
+        "a normal session's sync wrote another number of slots than one tick",
+    );
+    let mut more_requests = tick(1, "a", &[]);
+    more_requests.on_the_wire.push(message(80, "a"));
     let more_requests = EditAndSyncInBothModes {
-        under_duress: vec![run(1, &[120, 80], "a", &[])],
-        ..alike()
+        under_duress: vec![more_requests],
+        ..ticks_alike()
     };
     assert_refuses_with(
         || worker::assert_the_sync_runs_as_in_normal_mode(&more_requests),
-        "another number of messages from the duress session's sync",
+        "a duress session's sync wrote another number of slots than one tick",
     );
     let other_shape = EditAndSyncInBothModes {
-        under_duress: vec![run(1, &[120], "b", &[])],
-        ..alike()
+        under_duress: vec![tick(1, "b", &[])],
+        ..ticks_alike()
     };
     assert_refuses_with(
         || worker::assert_the_sync_runs_as_in_normal_mode(&other_shape),
@@ -307,10 +345,7 @@ fn quiet_update() -> UpdateUnderDuress {
         foreground_events: Vec::new(),
         real_unlock: AuthMode::Normal,
         real_card_values: vec!["bob@example.invalid".into()],
-        categories_logged_for_bob: vec![
-            "card_update_delivered".into(),
-            "card_update_received".into(),
-        ],
+        categories_logged_for_bob: vec!["card_update_received".into()],
         notifications_claimed: 0,
     }
 }

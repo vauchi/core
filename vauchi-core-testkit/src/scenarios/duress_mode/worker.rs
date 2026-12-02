@@ -179,6 +179,27 @@ pub struct EditAndSync {
     pub sent: usize,
     pub on_the_wire: Vec<WireMessage>,
     pub bob_holds_of_alice: Vec<String>,
+    /// What an ordinary install holding only the mask's content reports
+    /// sent for the same edit and sync.
+    pub ordinary_sent: usize,
+}
+
+/// An ordinary install holding what the mask holds, Alice's name and no
+/// contact, makes the same edit and sync on `relays`.
+fn an_ordinary_install_s_edit_and_sync(relays: &Relays) -> usize {
+    let install = Install::new();
+    let mut ordinary = install.open(relays);
+    ordinary.create_identity("Alice").expect("identity");
+    sync(&mut ordinary);
+    relays.clock.advance(Duration::from_secs(60));
+    let field = ContactField::new(FieldType::Email, "Work", WORK_EMAIL, 0);
+    let field_id = field.id().to_string();
+    ordinary.add_own_field(field).expect("field");
+    ordinary.set_own_field_public(&field_id).expect("public");
+    match sync(&mut ordinary) {
+        VauchiSyncOutcome::Ok { sent, .. } => sent,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn edit_and_sync(credential: &str, expected_mode: AuthMode) -> EditAndSync {
@@ -214,6 +235,7 @@ fn edit_and_sync(credential: &str, expected_mode: AuthMode) -> EditAndSync {
         sent,
         on_the_wire,
         bob_holds_of_alice,
+        ordinary_sent: an_ordinary_install_s_edit_and_sync(&world.relays),
     }
 }
 
@@ -314,8 +336,9 @@ pub fn assert_the_sync_runs_as_in_normal_mode(both: &EditAndSyncInBothModes) {
     }
     for run in &both.under_duress {
         assert_eq!(
-            run.sent, 1,
-            "a duress session's sync sends another number of messages than a normal one"
+            run.sent, run.ordinary_sent,
+            "a duress session's sync reports another number of messages than an ordinary \
+             install holding the mask's content"
         );
         assert!(
             one_tick(run),

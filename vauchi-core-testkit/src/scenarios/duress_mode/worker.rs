@@ -14,6 +14,7 @@ use vauchi_core::api::{AuthMode, DeletionChoice, Vauchi, VauchiSyncOutcome};
 use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
 use vauchi_core::notice::session::FAST;
+use vauchi_core::sync::DeviceLinkIntent;
 
 use crate::cohort_relay::{Met, cohort_meet};
 use crate::relay_installs::{Install, Relays, sync};
@@ -653,8 +654,32 @@ pub fn assert_the_update_is_visible_in_real_mode(update: &UpdateUnderDuress) {
 
 // ── Leaving Vauchi from another device ──────────────────────────────────────
 
-/// Links a fresh install to `phone`'s identity the way the app does.
+/// Links a fresh install to `phone`'s identity the way the app does when
+/// the phone holds nothing to carry over.
 pub fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
+    link(phone, tablet, None);
+}
+
+/// Links a fresh install to `phone`'s identity with the phone's contacts
+/// and own card in the link response, as the app links a phone that holds
+/// some (private#658).
+pub fn link_tablet_with_the_phone_s_state(phone: &Vauchi, tablet: &mut Vauchi) {
+    let identity = phone.identity().expect("identity");
+    let registry = phone
+        .storage()
+        .device()
+        .load_device_registry_if_own(identity)
+        .expect("registry")
+        .expect("the phone's registry");
+    let state =
+        DeviceSyncOrchestrator::new(phone.storage(), identity.create_device_info(NOW), registry)
+            .create_full_sync_payload(DeviceLinkIntent::AddDevice)
+            .expect("the phone's state")
+            .to_json();
+    link(phone, tablet, Some(&state));
+}
+
+fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>) {
     let initiator = phone.device_link_initiator().expect("initiator");
     let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
     let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), NOW).expect("responder");
@@ -667,9 +692,11 @@ pub fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
         &confirmation.confirmation_code,
         NOW,
     );
-    let (encrypted_response, registry, _tablet_info) = initiator
-        .confirm_link(&request, &proof, NOW)
-        .expect("the phone confirms the link");
+    let (encrypted_response, registry, _tablet_info) = match state {
+        Some(state) => initiator.confirm_link_with_sync(&request, state, &proof, NOW),
+        None => initiator.confirm_link(&request, &proof, NOW),
+    }
+    .expect("the phone confirms the link");
     DeviceSyncOrchestrator::persist_device_registry_change(
         phone.storage(),
         phone.identity().expect("identity"),

@@ -118,6 +118,7 @@ mod contact_card_bio_tests;
 mod contact_card_coverage_tests;
 mod contact_card_field_tests;
 mod contact_card_tests;
+mod contact_carriage_to_linked_devices_tests;
 mod contact_delete_archive_tests;
 mod contact_delete_cleanup_tests;
 mod contact_favorites_notes_tests;

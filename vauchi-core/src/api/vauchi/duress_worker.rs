@@ -38,6 +38,16 @@ impl Vauchi {
         &mut self,
         run: impl FnOnce(&mut ProfileEngine) -> VauchiResult<VauchiSyncOutcome>,
     ) -> VauchiResult<VauchiSyncOutcome> {
+        if self.held.is_none() {
+            return run(&mut self.foreground);
+        }
+        the_mask_s_own(self.sync_the_real_profile_as_worker(run))
+    }
+
+    fn sync_the_real_profile_as_worker(
+        &mut self,
+        run: impl FnOnce(&mut ProfileEngine) -> VauchiResult<VauchiSyncOutcome>,
+    ) -> VauchiResult<VauchiSyncOutcome> {
         let Some(held) = self.held.as_mut() else {
             return run(&mut self.foreground);
         };
@@ -79,6 +89,34 @@ impl Vauchi {
     fn end_the_duress_session_wiped_by(&mut self, wiped: ProfileEngine) {
         self.held = None;
         self.foreground = wiped;
+    }
+}
+
+/// What a sync run as the real profile's worker returns to the caller: the
+/// mask's own result (ADR-080; maintainer, 2026-12-02, vauchi/private#1482).
+/// The mask receives and sends nothing itself, so it reports nothing
+/// received or sent and no milestone; of the worker's result only what any
+/// install on this device gets from the relay crosses: whether the sync ran
+/// now, how much the relay served, and its version policy.
+fn the_mask_s_own(outcome: VauchiResult<VauchiSyncOutcome>) -> VauchiResult<VauchiSyncOutcome> {
+    match outcome {
+        Ok(VauchiSyncOutcome::Ok {
+            fetched,
+            version_policy,
+            ..
+        }) => Ok(VauchiSyncOutcome::Ok {
+            received: 0,
+            fetched,
+            rejected: 0,
+            unresolved: 0,
+            reject_reasons: String::new(),
+            sent: 0,
+            acknowledged: 0,
+            errors: Vec::new(),
+            version_policy,
+            aha_moments: Vec::new(),
+        }),
+        other => other,
     }
 }
 

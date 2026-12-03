@@ -444,3 +444,41 @@ fn a_profile_the_rollback_guard_refuses_opens_to_the_reset() {
     );
     destroy(app);
 }
+
+/// The real password refused by the guard while the app runs: the next
+/// batch is the reset, not the app's screens (vauchi/private#1492).
+#[cfg(feature = "notice-core")]
+// @internal
+#[test]
+fn a_refused_real_password_replaces_the_running_app_with_the_reset() {
+    const PASSWORD: &str = "correct-horse-battery-staple-app";
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = SwitchableKeyring::new();
+    let app = open(&dir, keyring.clone());
+    // SAFETY: `app` is a live handle owned by the test.
+    let running = unsafe { &*app };
+    let with_engine = |act: &mut dyn FnMut(&mut vauchi_core::api::Vauchi)| {
+        let mut slot = running.lock_engine().unwrap();
+        act(slot.as_mut().expect("the app is open").vauchi_mut());
+    };
+    with_engine(&mut |vauchi| {
+        vauchi.create_identity("Alice").unwrap();
+        vauchi.setup_app_password(PASSWORD).unwrap();
+    });
+    keyring
+        .save_key(
+            "notice_anchor",
+            &vauchi_core::notice::rollback_guard::Anchor::State([9; 16]).to_bytes(),
+        )
+        .unwrap();
+    let mut unlocked = None;
+    with_engine(&mut |vauchi| unlocked = Some(vauchi.authenticate(PASSWORD).is_ok()));
+
+    let shown = initial(app);
+
+    assert_eq!(
+        (unlocked, surface(&shown)),
+        (Some(false), "storage_lock.untrusted".to_owned())
+    );
+    destroy(app);
+}

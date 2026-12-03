@@ -6,11 +6,13 @@
 //! profile's rounds, so secure storage looks the same with and without a
 //! mask, and under duress.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use vauchi_core::api::AuthMode;
+use vauchi_core::api::{AuthMode, VauchiSyncOutcome};
 
-use super::state_loss_world::{ALICE, World};
+use super::state_loss_world::{ALICE, REFUSED, World};
 
 const ANCHOR: &str = "notice_anchor";
 const APP_PASSWORD: &str = "correct-horse-battery-staple-app";
@@ -41,6 +43,27 @@ fn alice_with(mask: Mask) -> World {
             AuthMode::Duress
         );
     }
+    world
+}
+
+/// Alice syncs `ROUNDS` times with a duress mask set up; then, her real
+/// profile healthy or with its anchor taken out of the keychain, her app
+/// opens again and she unlocks with the duress password.
+fn duress_session(untrusted: bool) -> World {
+    let mut world = alice_with(Mask::SetUp);
+    for _ in 0..ROUNDS {
+        let [alice, bob] = world.round();
+        alice.unwrap();
+        bob.unwrap();
+    }
+    if untrusted {
+        world.keychain(ALICE).forget(ANCHOR);
+    }
+    world.with_closed(ALICE, |_| {});
+    assert_eq!(
+        world.clients[ALICE].authenticate(DURESS_PASSWORD).unwrap(),
+        AuthMode::Duress
+    );
     world
 }
 
@@ -101,4 +124,101 @@ fn under_duress_a_sync_collecting_delayed_fetches_runs_the_real_profile_s_round(
         (Ok(()), named + 2),
         "the real profile's first round writes a genesis id and names its plan"
     );
+}
+
+/// Point 7 of slice 3 (vauchi/private#1492, ADR-080): the real profile's
+/// notice state cannot be trusted, and the person unlocks with the duress
+/// password. The mask's sync looks like an almost unused app's: it returns
+/// what the mask itself would, never the real profile's refusal. The next
+/// unlock with the app password is refused.
+// @internal
+#[test]
+fn under_duress_a_refused_real_profile_leaves_the_mask_s_sync_quiet() {
+    let mut world = duress_session(true);
+    let (under_duress, wrote) = world.sync_in_place(ALICE);
+    let quiet = matches!(
+        under_duress,
+        Ok(VauchiSyncOutcome::Ok {
+            received: 0,
+            sent: 0,
+            ref errors,
+            ..
+        }) if errors.is_empty()
+    );
+    world.with_closed(ALICE, |_| {});
+    assert_eq!(
+        world.clients[ALICE].authenticate(APP_PASSWORD).unwrap(),
+        AuthMode::Normal
+    );
+    let (unlocked, _) = world.sync_in_place(ALICE);
+    assert_eq!(
+        (
+            quiet,
+            format!("{under_duress:?}").contains("untrusted"),
+            wrote,
+            unlocked.map(|_| ())
+        ),
+        (true, false, 0, Err(REFUSED.to_owned()))
+    );
+}
+
+/// What the holder of a duress session can read of one sync: the outcome
+/// as the platform shows it, the last sync time, when the next sync is
+/// due, and the events the foreground dispatched. `fetched`, the relay's
+/// count, is left out: a refused real profile fetches nothing, which the
+/// mask's result cannot change (vauchi/private#1482).
+#[derive(Debug, PartialEq)]
+struct Observed {
+    outcome: String,
+    last_sync_time_set: bool,
+    next_sync_due_in_seconds: Option<u64>,
+    foreground_events: usize,
+}
+
+/// A duress session's sync over a real profile that is healthy, or whose
+/// notice state cannot be trusted.
+fn observed_under_duress(untrusted: bool) -> Observed {
+    let mut world = duress_session(untrusted);
+    let alice = &mut world.clients[ALICE];
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    let count = dispatched.clone();
+    alice.add_event_handler(Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let (outcome, _) = world.sync_in_place(ALICE);
+    let alice = &world.clients[ALICE];
+    Observed {
+        outcome: match outcome {
+            Ok(VauchiSyncOutcome::Ok {
+                received,
+                rejected,
+                unresolved,
+                reject_reasons,
+                sent,
+                acknowledged,
+                errors,
+                aha_moments,
+                ..
+            }) => format!(
+                "Ok {received} {rejected} {unresolved} {reject_reasons:?} {sent} {acknowledged} {errors:?} {aha_moments:?}"
+            ),
+            other => format!("{other:?}"),
+        },
+        last_sync_time_set: alice.last_sync_time().is_some(),
+        next_sync_due_in_seconds: alice
+            .time_until_sync_due()
+            .map(|due| due.as_secs_f64().round() as u64),
+        foreground_events: dispatched.load(Ordering::SeqCst),
+    }
+}
+
+// @internal
+#[test]
+fn a_duress_sync_over_a_refused_real_profile_looks_like_one_over_a_healthy_one() {
+    let healthy = observed_under_duress(false);
+    assert_eq!(
+        healthy.outcome, "Ok 0 0 0 \"\" 0 0 [] []",
+        "the healthy session must sync, or the comparison proves nothing"
+    );
+    assert_eq!(observed_under_duress(true), healthy);
 }

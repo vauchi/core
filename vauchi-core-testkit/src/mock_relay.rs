@@ -173,6 +173,12 @@ struct MockGateway {
     /// runs behind it, when cohort periods publish only once they end.
     publication: Option<(Arc<dyn vauchi_core::clock::Clock>, i64)>,
     not_published: usize,
+    /// The relay's cohort store, when the read path is served as relay
+    /// `src/cohort.rs` serves it (vauchi/private#1489).
+    cohort_store: Option<super::cohort_store::CohortStore>,
+    /// How many more cohort batch and chunk requests the gateway serves
+    /// before answering `429`; `None` never limits.
+    cohort_read_quota: Option<usize>,
 }
 
 pub struct MockRelay {
@@ -272,7 +278,58 @@ impl MockRelay {
             fetch_quota: None,
             publication: None,
             not_published: 0,
+            cohort_store: None,
+            cohort_read_quota: None,
         });
+    }
+
+    /// Serves cohort registrations, writes, batches and chunks from a store
+    /// that behaves as relay `src/cohort.rs` and `src/cohort_api.rs`: writes
+    /// filed under the relay's period, chunks of `CHUNK_BYTES` padded with
+    /// zeros, `not_published` until a period ends and `expired` once it has
+    /// left retention, both by the relay's clock (`clock` less
+    /// `behind_secs`). Takes precedence over canned cohort answers.
+    pub fn serve_cohort_reads_as_the_relay(
+        &self,
+        clock: Arc<dyn vauchi_core::clock::Clock>,
+        behind_secs: i64,
+    ) {
+        self.with_gateway(|gateway| {
+            gateway.cohort_store = Some(super::cohort_store::CohortStore::new(clock, behind_secs));
+        });
+    }
+
+    /// What the other devices of the cohort wrote: records the store adds
+    /// to every period it serves, by tier, class and period.
+    pub fn fill_cohort_periods(&self, filler: super::cohort_store::Filler) {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_mut()
+                .expect("serve_cohort_reads_as_the_relay first")
+                .fill_with(filler);
+        });
+    }
+
+    /// What the store has served on the read path so far.
+    pub fn cohort_read_meter(&self) -> super::cohort_store::ReadMeter {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_ref()
+                .map(|store| store.meter)
+                .unwrap_or_default()
+        })
+    }
+
+    /// Serves `allowed` more cohort batch and chunk requests, then answers
+    /// `429` until [`Self::lift_cohort_read_limit`].
+    pub fn limit_cohort_reads(&self, allowed: usize) {
+        self.with_gateway(|gateway| gateway.cohort_read_quota = Some(allowed));
+    }
+
+    pub fn lift_cohort_read_limit(&self) {
+        self.with_gateway(|gateway| gateway.cohort_read_quota = None);
     }
 
     /// Answers a cohort batch or chunk `not_published` until its period has
@@ -650,7 +707,24 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
     if let Some(hook) = gateway.before_replies.remove(&action) {
         hook();
     }
-    let reply = if let Some(refusal) = unpublished(gateway, &action, &request) {
+    let read = matches!(action.as_str(), "cohort_batch" | "cohort_chunk");
+    if read && let Some(quota) = gateway.cohort_read_quota.as_mut() {
+        if *quota == 0 {
+            gateway.actions.push(action);
+            return CannedResponse::rate_limited(Some(1));
+        }
+        *quota -= 1;
+    }
+    let stored = gateway
+        .cohort_store
+        .as_mut()
+        .and_then(|store| store.reply(&action, &request));
+    let reply = if let Some(reply) = stored {
+        if reply["error"] == super::cohort_store::NOT_PUBLISHED {
+            gateway.not_published += 1;
+        }
+        reply
+    } else if let Some(refusal) = unpublished(gateway, &action, &request) {
         gateway.not_published += 1;
         refusal
     } else if action == "content" {
@@ -731,12 +805,16 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
     if let Some(window) = &gateway.delay_window_header {
         headers.push(("Vauchi-Ohttp-Delay-Window".into(), window.clone()));
     }
+    let body = server_response
+        .encapsulate(&padded_reply)
+        .expect("encapsulate reply");
+    if read && let Some(store) = gateway.cohort_store.as_mut() {
+        store.meter.body_bytes += body.len();
+    }
     CannedResponse {
         status: 200,
         headers,
-        body: server_response
-            .encapsulate(&padded_reply)
-            .expect("encapsulate reply"),
+        body,
     }
 }
 

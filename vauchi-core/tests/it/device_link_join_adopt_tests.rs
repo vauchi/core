@@ -58,8 +58,8 @@ fn adopt_device_link_response_creates_matching_identity() {
         Identity::from_device_link(master_seed, "Alice".into(), 0, "Initiator".into(), now());
 
     let response = make_response(master_seed, "Alice");
-    // The joining device is device index 1 of the same identity.
-    assert_eq!(response.device_index(), 1);
+    // The joining device takes a drawn number of the same identity.
+    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_index()));
     assert_eq!(response.display_name(), "Alice");
 
     let mut joiner = Vauchi::in_memory().unwrap();

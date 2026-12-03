@@ -105,7 +105,7 @@ fn joined() -> (Vauchi, DeviceRegistry, u32, [u8; 32]) {
 fn a_joined_device_stores_the_key_the_registry_names_for_it() {
     let (joiner, registry, device_index, device_id) = joined();
 
-    assert_eq!(device_index, 1);
+    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&device_index));
     let entry = registry.find_device(&device_id).unwrap();
     assert_eq!(
         entry.signing_public_key,

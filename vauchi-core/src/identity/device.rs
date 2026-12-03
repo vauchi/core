@@ -24,8 +24,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod capability;
+mod linked_index;
 mod reconcile;
 use capability::append_device_capabilities;
+pub use linked_index::LINKED_DEVICE_INDEXES;
 pub use reconcile::Reconciled;
 
 /// Device type classification based on device name.

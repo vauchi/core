@@ -366,6 +366,7 @@ mod link_mode_tests;
 mod link_pake_tests;
 mod link_responder_tests;
 mod link_two_party_exchange_tests;
+mod linked_device_index_tests;
 mod local_data_retention_tests;
 mod local_keys_tests;
 mod locales_dir_tests;

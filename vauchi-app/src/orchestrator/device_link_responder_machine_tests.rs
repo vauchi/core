@@ -283,7 +283,7 @@ fn full_join_completes() {
         .take_response()
         .expect("response present after ResponseReady");
     assert_eq!(response.display_name(), "Alice");
-    assert_eq!(response.device_index(), 1);
+    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_index()));
 }
 
 /// The host saves the new device before it sends the seed, so a seed

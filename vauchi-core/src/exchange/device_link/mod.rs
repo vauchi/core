@@ -200,10 +200,15 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed_a);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), 1); // Second device gets index 1
+        assert_eq!(response.device_index(), new_device.device_index());
+        assert!(crate::identity::LINKED_DEVICE_INDEXES.contains(&new_device.device_index()));
 
         assert_eq!(new_device.device_name(), "My Phone");
-        assert_eq!(new_device.device_index(), 1);
+        assert!(
+            updated_registry
+                .find_device(new_device.device_id())
+                .is_some()
+        );
 
         assert_eq!(updated_registry.device_count(), 2);
     }
@@ -645,7 +650,7 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), 1);
+        assert_eq!(response.device_index(), new_device.device_index());
         assert_eq!(new_device.device_name(), "My Phone");
         assert_eq!(updated_registry.device_count(), 2);
     }
@@ -727,7 +732,7 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), 1);
+        assert_eq!(response.device_index(), new_device.device_index());
         assert_eq!(new_device.device_name(), "My Phone");
         assert_eq!(updated_registry.device_count(), 2);
     }

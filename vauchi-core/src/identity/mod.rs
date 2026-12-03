@@ -31,9 +31,9 @@ pub mod password_config;
 
 pub use backup::IdentityBackup;
 pub use device::{
-    BroadcastDevice, DeviceError, DeviceInfo, DeviceRegistry, DeviceType, MAX_DEVICES,
-    PinnedDeviceKeys, Reconciled, RegisteredDevice, RegistryBroadcast, check_identity_collision,
-    classify_device_type,
+    BroadcastDevice, DeviceError, DeviceInfo, DeviceRegistry, DeviceType, LINKED_DEVICE_INDEXES,
+    MAX_DEVICES, PinnedDeviceKeys, Reconciled, RegisteredDevice, RegistryBroadcast,
+    check_identity_collision, classify_device_type,
 };
 
 use crate::crypto::X25519KeyPair;

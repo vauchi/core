@@ -111,14 +111,14 @@ fn both_link_builders_sign_the_new_device_into_the_cohort() {
     let (_, from_the_initiator, tablet) = initiator
         .confirm_link(&request, &proof, NOW)
         .expect("the initiator confirms");
-    let (_, from_the_restored_initiator, _) = restored
+    let (_, from_the_restored_initiator, restored_tablet) = restored
         .confirm_link(&request, &proof, NOW)
         .expect("the restored initiator confirms");
 
     assert_eq!(
         (
             enrolment(&from_the_initiator, tablet.device_id()),
-            enrolment(&from_the_restored_initiator, tablet.device_id())
+            enrolment(&from_the_restored_initiator, restored_tablet.device_id())
         ),
         ((Some(1), 1), (Some(1), 1))
     );

@@ -170,7 +170,7 @@ impl DeviceLinkInitiator {
         );
         validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
 
-        let device_index = self.registry.next_device_index();
+        let device_index = linked_device_index(&self.registry, &self.master_seed);
 
         let new_device_info = DeviceInfo::derive(
             &self.master_seed,
@@ -343,7 +343,7 @@ impl DeviceLinkInitiatorRestored {
         );
         validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
 
-        let device_index = self.registry.next_device_index();
+        let device_index = linked_device_index(&self.registry, &self.master_seed);
 
         let new_device_info = DeviceInfo::derive(
             &self.master_seed,
@@ -484,6 +484,15 @@ fn refuse_an_unusable_device_key(
         return Err(ExchangeError::DeviceKeyRefused);
     }
     Ok(())
+}
+
+/// Drawn, not counted: a sibling's registry may not list a device this one
+/// linked, and a counted number would then repeat it, keys and all
+/// (vauchi/private#1492).
+fn linked_device_index(registry: &DeviceRegistry, master_seed: &[u8; 32]) -> u32 {
+    registry.draw_linked_device_index(master_seed, || {
+        u32::from_le_bytes(crate::crypto::random_bytes::<4>())
+    })
 }
 
 fn refuse_a_taken_device_name(

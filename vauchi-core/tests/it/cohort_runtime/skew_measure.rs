@@ -267,7 +267,7 @@ fn assert_no_update_lost(rows: &[Row]) {
 fn the_test_relay_publishes_a_cohort_minute_only_once_its_own_clock_ends_it() {
     for (rule, at_the_minute) in [
         (None, Attempt::Ok { read: true }),
-        (Some(5), Attempt::NotPublished),
+        (Some(5), Attempt::NotYet),
     ] {
         let mut world = World::new(rule);
         world.advance_to(NOW + 30);

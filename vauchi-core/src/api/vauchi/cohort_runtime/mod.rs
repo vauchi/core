@@ -61,8 +61,11 @@ impl ProfileEngine {
             let window = if saved.tick.is_some_and(|tick| tick >= now / 60) {
                 fetch::BatchWindow::empty(saved.cursors.clone())
             } else {
-                fetch::BatchWindow::download(&transport, &saved.cursors, own.created_at, now)?
+                fetch::BatchWindow::download(&transport, &saved.cursors, own.created_at, now, true)?
             };
+            if let Some(retry_after_secs) = window.not_yet() {
+                return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
+            }
             let prepared =
                 self.storage
                     .notices()

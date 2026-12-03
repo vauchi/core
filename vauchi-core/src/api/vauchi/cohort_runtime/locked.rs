@@ -72,7 +72,8 @@ pub(in crate::api) fn receive(
         clock.clone(),
     )
     .with_request_window(clock.clone(), lease.unlocked_at, 86_400);
-    let downloaded = BatchWindow::download(&transport, &lease.cursors, lease.created_at, now);
+    let downloaded =
+        BatchWindow::download(&transport, &lease.cursors, lease.created_at, now, false);
     if let Some(DelayWindowAdvert::Advertised(window)) = transport.delay_window_advert() {
         storage
             .ohttp_cache()

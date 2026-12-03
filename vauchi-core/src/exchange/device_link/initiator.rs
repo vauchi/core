@@ -414,6 +414,13 @@ fn linked_device_entry(
 /// the registry is signed, so a linked device is enrolled as
 /// `create_identity` enrols a first device (maintainer, 2026-12-01). ADR-081:
 /// alpha and beta have one cohort.
+///
+/// Assumes both sides of a link run the same build mode: the request states
+/// nothing of the joiner's build, so a joiner without `notice-core` is
+/// signed in too and then refuses to sync. Such a build cannot sync at all
+/// on main, and that gate is removed for every build before the alpha
+/// (private#1486). Lifting the assumption needs the joiner to state its
+/// capability in the link request, a format change for a later slice.
 #[cfg(feature = "notice-core")]
 fn enrolled_at_link(entry: RegisteredDevice) -> RegisteredDevice {
     RegisteredDevice {

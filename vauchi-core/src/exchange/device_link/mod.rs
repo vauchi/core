@@ -246,6 +246,51 @@ mod tests {
         );
     }
 
+    /// Pins today's mixed-build behaviour (private#1486): the request holds
+    /// only the joiner's name, nonce, signing key and timestamp, so the
+    /// initiator's own build alone decides enrolment, and a joiner built
+    /// without `notice-core` is signed in all the same. Letting the joiner
+    /// state its capability changes the request format and fails this first.
+    // @internal
+    #[test]
+    fn the_initiator_s_build_alone_decides_enrolment() {
+        let master_seed = [0x42u8; 32];
+        let identity =
+            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let registry = create_test_registry(&identity);
+        let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
+        let scanned = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
+        let mut responder =
+            DeviceLinkResponder::from_qr(scanned, "My Phone".to_string(), 0u64).unwrap();
+        let encrypted_request = responder.create_request(0u64).unwrap();
+        let (_, request) = initiator.prepare_confirmation(&encrypted_request).unwrap();
+
+        let (_, registry, new_device) = initiator
+            .confirm_link(
+                &request,
+                &create_valid_proof(initiator.qr(), &request),
+                0u64,
+            )
+            .unwrap();
+
+        let name_length_prefix = 4;
+        let nonce_key_and_timestamp = 32 + 32 + 8;
+        assert_eq!(
+            (
+                request.to_bytes().len(),
+                registry
+                    .find_device(new_device.device_id())
+                    .unwrap()
+                    .notice_cohort
+                    .is_some()
+            ),
+            (
+                name_length_prefix + "My Phone".len() + nonce_key_and_timestamp,
+                cfg!(feature = "notice-core")
+            )
+        );
+    }
+
     #[test]
     fn test_device_link_qr_wrong_magic() {
         let data = BASE64.encode(b"XXXX01\x00\x00\x00");

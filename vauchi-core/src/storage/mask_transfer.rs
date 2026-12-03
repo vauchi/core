@@ -126,23 +126,23 @@ impl Storage {
             .identity("", now)?
             .ok_or_else(|| StorageError::InvalidData("the mask profile has no seed".into()))?;
         let saved = self.device().load_device_registry_if_own(&old)?;
-        let identity = loop {
-            let index = u32::from_le_bytes(crate::crypto::random_bytes::<4>()) | 0x8000_0000;
-            let candidate = Identity::from_device_link(
-                *old.master_seed(),
-                old.display_name().to_owned(),
-                index,
-                old.device_info().device_name().to_owned(),
-                now,
-            );
-            if candidate.device_id() != old.device_id()
-                && saved
-                    .as_ref()
-                    .is_none_or(|registry| registry.find_device(candidate.device_id()).is_none())
-            {
-                break candidate;
-            }
-        };
+        let index = crate::identity::draw_restored_device_index(
+            old.master_seed(),
+            |device_id| {
+                device_id == old.device_id()
+                    || saved
+                        .as_ref()
+                        .is_some_and(|registry| registry.find_device(device_id).is_some())
+            },
+            || u32::from_le_bytes(crate::crypto::random_bytes::<4>()),
+        );
+        let identity = Identity::from_device_link(
+            *old.master_seed(),
+            old.display_name().to_owned(),
+            index,
+            old.device_info().device_name().to_owned(),
+            now,
+        );
         // Saving only storage bytes preserves the real identity shown by the
         // mask's public_values (ADR-080), while retaining the new device index.
         self.identity()

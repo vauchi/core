@@ -291,17 +291,15 @@ impl ProfileEngine {
     }
 }
 
-/// A device index no device of this identity has used. Indexes are handed
-/// out from 0 as devices link, so a random one in the upper half of the
-/// range stays clear of them and of any device a stale backup does not list.
+/// A device index no device of this identity has used: random in the
+/// restored half, clear of the first device's, the counted and the linked
+/// numbers and of any device a stale backup does not list.
 fn restored_device_index(seed: &[u8; 32], registry: Option<&DeviceRegistry>) -> u32 {
-    loop {
-        let index = u32::from_le_bytes(crate::crypto::random_bytes::<4>()) | 0x8000_0000;
-        let device_id = device_id_at(seed, index);
-        if registry.is_none_or(|registry| registry.find_device(&device_id).is_none()) {
-            return index;
-        }
-    }
+    crate::identity::draw_restored_device_index(
+        seed,
+        |device_id| registry.is_some_and(|registry| registry.find_device(device_id).is_some()),
+        || u32::from_le_bytes(crate::crypto::random_bytes::<4>()),
+    )
 }
 
 /// The backup's registry, unless another identity signed it. A backup made

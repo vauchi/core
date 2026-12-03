@@ -110,17 +110,21 @@ fn reuse_after(sides: &[usize], loss: Loss) -> [Vec<String>; 2] {
     [ALICE, BOB].map(|side| reused_addresses(&world, side, before[side]))
 }
 
-fn delivery_after(sides: &[usize], loss: Loss) {
+/// Whether each side came to hold the other's edit after `loss`, and what
+/// was seen: when each first held it, and the alarms each side raised.
+fn delivery_after(sides: &[usize], loss: Loss) -> ([bool; 2], String) {
     let (mut world, _) = lost(sides, loss);
     let first = deliveries_after_loss(&mut world);
-    assert!(
-        first.iter().all(Option::is_some),
-        "first held the other's edit: Alice {:?}, Bob {:?}; alarms (receiver, sender) Alice {:?}, Bob {:?}",
-        first[ALICE],
-        first[BOB],
-        world.alarms(ALICE),
-        world.alarms(BOB)
-    );
+    (
+        [first[ALICE].is_some(), first[BOB].is_some()],
+        format!(
+            "first held the other's edit: Alice {:?}, Bob {:?}; alarms (receiver, sender) Alice {:?}, Bob {:?}",
+            first[ALICE],
+            first[BOB],
+            world.alarms(ALICE),
+            world.alarms(BOB)
+        ),
+    )
 }
 
 /// The number of Bob's edit `values` holds, 0 for none.
@@ -223,19 +227,22 @@ fn a_side_that_discards_its_notice_state_never_goes_back_to_an_older_card() {
 #[test]
 #[ignore = "vauchi/private#1486: after Alice discards her notice state, Bob does not read her edit in 10 simulated days: first held the other's edit: Alice Some(\"round 1\"), Bob None; Bob's receiver alarms TwoRecordsAtOneAddress and TwoOpeningsOnOneNumber, his sender TwoRecordsAtOneAddress and RefreshConflict"]
 fn after_one_side_discards_its_notice_state_both_directions_deliver_again() {
-    delivery_after(&[ALICE], Loss::Everything);
+    let (delivered, seen) = delivery_after(&[ALICE], Loss::Everything);
+    assert_eq!(delivered, [true, true], "{seen}");
 }
 
 // @internal
 #[test]
 #[ignore = "vauchi/private#1486: after both discard their notice state, neither reads the other's edit in 10 simulated days: first held the other's edit: Alice None, Bob None; both senders alarm TwoRecordsAtOneAddress and RefreshConflict"]
 fn after_both_sides_discard_their_notice_state_both_directions_deliver_again() {
-    delivery_after(&[ALICE, BOB], Loss::Everything);
+    let (delivered, seen) = delivery_after(&[ALICE, BOB], Loss::Everything);
+    assert_eq!(delivered, [true, true], "{seen}");
 }
 
 // @internal
 #[test]
 #[ignore = "vauchi/private#1486: after Alice loses only her checkpoint, neither reads the other's edit in 10 simulated days and nothing alarms: first held the other's edit: Alice None, Bob None"]
 fn after_one_side_loses_only_its_checkpoint_both_directions_deliver_again() {
-    delivery_after(&[ALICE], Loss::Checkpoint);
+    let (delivered, seen) = delivery_after(&[ALICE], Loss::Checkpoint);
+    assert_eq!(delivered, [true, true], "{seen}");
 }

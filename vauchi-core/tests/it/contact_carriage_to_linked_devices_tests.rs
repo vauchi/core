@@ -33,7 +33,7 @@ fn card_values(owner: &Vauchi, contact_id: &str) -> Vec<String> {
 
 // @scenario: sync_updates :: Contact updates reach all my devices
 #[test]
-#[ignore = "private#1375: linked devices are not enrolled in a cohort yet; device-link bootstrap gate in the cohort retirement map"]
+#[ignore = "private#1486: no contact carriage after a link yet, so a contact never addresses a device linked after the exchange; device-link bootstrap gate in the cohort retirement map"]
 fn a_contacts_edit_reaches_a_device_i_linked_after_we_met() {
     let relays = Relays::start();
     let phone_install = Install::new();

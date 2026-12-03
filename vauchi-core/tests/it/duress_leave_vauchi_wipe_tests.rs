@@ -183,7 +183,7 @@ fn the_phone_left(credential: &str, expected_mode: AuthMode) -> Alice {
 
 // @internal
 #[test]
-#[ignore = "private#1375: linked devices are not enrolled in a cohort yet; device-link bootstrap gate in the cohort retirement map"]
+#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
     assert_eq!(
         the_phone_left(APP_PIN, AuthMode::Normal).tablet(),
@@ -193,7 +193,7 @@ fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
 
 // @internal
 #[test]
-#[ignore = "private#1375: linked devices are not enrolled in a cohort yet; device-link bootstrap gate in the cohort retirement map"]
+#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
     let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
     let after_the_duress_leave = alice.tablet();
@@ -211,7 +211,7 @@ fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
 
 // @internal
 #[test]
-#[ignore = "private#1375: linked devices are not enrolled in a cohort yet; device-link bootstrap gate in the cohort retirement map"]
+#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn no_later_sync_of_the_phone_delivers_a_wipe_it_asked_for_under_duress() {
     let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
 

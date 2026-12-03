@@ -7,15 +7,32 @@
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::byte_reader::ByteReader;
 use crate::crypto::HKDF;
+
+use super::super::ExchangeError;
 
 type HmacSha256 = Hmac<Sha256>;
 
 /// QR code magic bytes for device linking.
 pub(super) const DEVICE_LINK_MAGIC: &[u8; 4] = b"WBDL";
 
-/// Protocol version for device linking.
-pub(super) const DEVICE_LINK_VERSION: u8 = 1;
+/// Protocol version for device linking, named by the QR, the request and
+/// the response alike. Version 2 gave the response's device number its
+/// 16-byte field and the request and response their version byte
+/// (vauchi/private#1500, #1501).
+pub(super) const DEVICE_LINK_VERSION: u8 = 2;
+
+/// Reads the version byte a request or response leads with. Only
+/// [`DEVICE_LINK_VERSION`] is read further: there is no older handling a
+/// rewritten byte could select.
+pub(super) fn read_link_version(reader: &mut ByteReader<'_>) -> Result<(), ExchangeError> {
+    match reader.array::<1>() {
+        Some([DEVICE_LINK_VERSION]) => Ok(()),
+        Some(_) => Err(ExchangeError::InvalidProtocolVersion),
+        None => Err(ExchangeError::InvalidQRFormat),
+    }
+}
 
 /// Link QR expiration time in seconds: 5 minutes (ADR-035).
 pub(super) const LINK_QR_EXPIRY_SECONDS: u64 = 300;

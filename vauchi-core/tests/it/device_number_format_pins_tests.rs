@@ -4,8 +4,9 @@
 
 //! The exact bytes and JSON of every format that carries a device's number,
 //! for one known input (vauchi/private#1500). Giving the number its own type
-//! changes none of them: a peer, a backup file and the stored profile see
-//! what they saw before.
+//! changed none of them. Device linking version 2 then gave the link
+//! response a version byte and a 16-byte number field; the bytes it had
+//! before are kept here as an input that is refused.
 
 use vauchi_core::backup::{
     FullBackupIdentityData, GuardianBackupMetadata, IdentitySection, export_full_backup,
@@ -14,7 +15,7 @@ use vauchi_core::backup::{
 use vauchi_core::crypto::{
     HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id,
 };
-use vauchi_core::exchange::DeviceLinkResponse;
+use vauchi_core::exchange::{DeviceLinkResponse, ExchangeError};
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::{Identity, Storage, Vauchi};
 
@@ -73,18 +74,54 @@ fn an_identity_only_backup_seals_the_stored_identity_bytes() {
     assert_eq!(decrypt(&key, ciphertext).unwrap(), identity_bytes());
 }
 
-// @internal
-#[test]
-fn a_link_response_carries_the_number_little_endian_after_the_name() {
-    let registry = DeviceRegistry::new(
+fn link_registry() -> DeviceRegistry {
+    DeviceRegistry::new(
         DeviceInfo::derive(&SEED, DeviceNumber::first_device(), "Phone".into(), 1_000)
             .to_registered(&SEED),
         &SigningKeyPair::from_seed(&SEED),
+    )
+}
+
+// @internal
+#[test]
+fn a_link_response_carries_its_version_then_the_number_in_16_bytes() {
+    let registry_json = link_registry().to_json();
+    let response = DeviceLinkResponse::with_sync_payload(
+        SEED,
+        "Alice".into(),
+        NUMBER,
+        link_registry(),
+        "{}".into(),
     );
-    let registry_json = registry.to_json();
-    let response =
-        DeviceLinkResponse::with_sync_payload(SEED, "Alice".into(), NUMBER, registry, "{}".into());
     let expected = [
+        &[2u8][..],
+        &SEED,
+        &[5, 0, 0, 0],
+        b"Alice",
+        &NUMBER_LE,
+        &[0; 12],
+        &(registry_json.len() as u32).to_le_bytes(),
+        registry_json.as_bytes(),
+        &[2, 0, 0, 0],
+        b"{}",
+    ]
+    .concat();
+
+    assert_eq!(response.to_bytes(), expected);
+    let read = DeviceLinkResponse::from_bytes(&expected).unwrap();
+    assert_eq!(
+        (read.device_number(), read.sync_payload_json()),
+        (NUMBER, "{}")
+    );
+}
+
+/// The bytes this file pinned before the response named a version
+/// (vauchi/private#1500): a 4-byte number and no version byte.
+// @internal
+#[test]
+fn a_link_response_as_version_1_wrote_it_is_refused_as_another_version() {
+    let registry_json = link_registry().to_json();
+    let version_1 = [
         &SEED[..],
         &[5, 0, 0, 0],
         b"Alice",
@@ -96,12 +133,12 @@ fn a_link_response_carries_the_number_little_endian_after_the_name() {
     ]
     .concat();
 
-    assert_eq!(response.to_bytes(), expected);
-    assert_eq!(
-        DeviceLinkResponse::from_bytes(&expected)
-            .unwrap()
-            .device_number(),
-        NUMBER
+    let result = DeviceLinkResponse::from_bytes(&version_1);
+
+    assert!(
+        matches!(result, Err(ExchangeError::InvalidProtocolVersion)),
+        "{:?}",
+        result.err()
     );
 }
 

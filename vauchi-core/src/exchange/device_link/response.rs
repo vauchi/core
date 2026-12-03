@@ -22,6 +22,7 @@ use crate::crypto::{SymmetricKey, decrypt, encrypt};
 use crate::identity::{DeviceNumber, DeviceRegistry};
 
 use super::super::ExchangeError;
+use super::types::{DEVICE_LINK_VERSION, read_link_version};
 
 /// Response from existing device containing the encrypted seed.
 ///
@@ -125,7 +126,10 @@ impl DeviceLinkResponse {
         &self.sync_payload_json
     }
 
-    /// Serializes the response for transmission.
+    /// Serializes the response for transmission: `version (1) || master seed
+    /// (32) || name_len (4, LE) || name || device number (16) || registry_len
+    /// (4, LE) || registry JSON || sync_len (4, LE) || sync payload JSON`.
+    /// The link key's AEAD covers all of it, the version included.
     pub fn to_bytes(&self) -> Vec<u8> {
         let name_bytes = self.display_name.as_bytes();
         let name_len = (name_bytes.len() as u32).to_le_bytes();
@@ -136,10 +140,11 @@ impl DeviceLinkResponse {
         let sync_len = (sync_bytes.len() as u32).to_le_bytes();
 
         let mut data = Vec::new();
+        data.push(DEVICE_LINK_VERSION);
         data.extend_from_slice(&self.master_seed);
         data.extend_from_slice(&name_len);
         data.extend_from_slice(name_bytes);
-        data.extend_from_slice(&self.device_number.to_le_bytes());
+        data.extend_from_slice(&self.device_number.to_link_field());
         data.extend_from_slice(&registry_len);
         data.extend_from_slice(registry_bytes);
         data.extend_from_slice(&sync_len);
@@ -150,25 +155,29 @@ impl DeviceLinkResponse {
     /// Deserializes a response from bytes.
     ///
     /// Every field is read through a bounds-checked cursor, so a short or
-    /// lying length prefix is refused instead of slicing past the end. The
-    /// trailing sync payload is optional: missing or cut short, it decodes
-    /// as empty (older formats did not carry it).
+    /// lying length prefix is refused instead of slicing past the end.
+    /// Another version is refused before any field is read, a number wider
+    /// than 32 bits is refused, and so is a response cut short or followed
+    /// by more bytes.
     pub fn from_bytes(data: &[u8]) -> Result<Self, ExchangeError> {
         let mut reader = ByteReader::new(data);
         let invalid = || ExchangeError::InvalidQRFormat;
 
+        read_link_version(&mut reader)?;
         let master_seed: [u8; 32] = reader.array().ok_or_else(invalid)?;
         let display_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
-        let device_number = DeviceNumber::read_le(&mut reader).ok_or_else(invalid)?;
+        let device_number = DeviceNumber::from_link_field(reader.array().ok_or_else(invalid)?)
+            .ok_or(ExchangeError::UnsupportedDeviceNumber)?;
         let registry_json = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
         let registry = DeviceRegistry::from_json(&registry_json).map_err(|_| invalid())?;
 
-        let sync_payload_json = match reader.prefixed() {
-            Some(bytes) => String::from_utf8(bytes.to_vec()).map_err(|_| invalid())?,
-            None => String::new(),
-        };
+        let sync_payload_json = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
+            .map_err(|_| invalid())?;
+        if !reader.is_at_end() {
+            return Err(invalid());
+        }
 
         Ok(DeviceLinkResponse {
             master_seed,

@@ -73,6 +73,11 @@ pub enum ExchangeError {
     #[error("Device signing key refused")]
     DeviceKeyRefused,
 
+    /// A device link response gave this device a number wider than this
+    /// version derives keys for (vauchi/private#1500).
+    #[error("Device number not supported by this version")]
+    UnsupportedDeviceNumber,
+
     #[error("OOB nonce echo missing or mismatched")]
     OobNonceMismatch,
 
@@ -255,6 +260,7 @@ impl ExchangeError {
             Self::InvalidSignature
             | Self::IdentityMismatch
             | Self::DeviceKeyRefused
+            | Self::UnsupportedDeviceNumber
             | Self::OobNonceMismatch
             | Self::OobNonceReplayed
             | Self::ExchangeKeyMismatch

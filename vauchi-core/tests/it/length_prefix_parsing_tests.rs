@@ -12,8 +12,9 @@ use proptest::prelude::*;
 use vauchi_core::exchange::{DeviceLinkRequest, ExchangeError};
 use vauchi_core::identity::Identity;
 
-fn with_name_len(mut bytes: Vec<u8>, len: u32) -> Vec<u8> {
-    bytes[..4].copy_from_slice(&len.to_le_bytes());
+/// `bytes` with the name length that starts at `at` replaced by `len`.
+fn with_name_len(mut bytes: Vec<u8>, at: usize, len: u32) -> Vec<u8> {
+    bytes[at..at + 4].copy_from_slice(&len.to_le_bytes());
     bytes
 }
 
@@ -23,7 +24,7 @@ fn a_link_request_with_a_maximal_name_length_is_refused() {
     let bytes = DeviceLinkRequest::new("Phone".into(), [0x07; 32], 1_700_000_000).to_bytes();
     for len in [u32::MAX, u32::MAX - 3, u32::MAX - 35] {
         assert!(matches!(
-            DeviceLinkRequest::from_bytes(&with_name_len(bytes.clone(), len)),
+            DeviceLinkRequest::from_bytes(&with_name_len(bytes.clone(), 1, len)),
             Err(ExchangeError::InvalidQRFormat)
         ));
     }
@@ -34,7 +35,7 @@ fn a_link_request_with_a_maximal_name_length_is_refused() {
 fn identity_bytes_with_a_maximal_name_length_are_refused() {
     let bytes = Identity::create("Alice", 0).to_storage_bytes();
     for len in [u32::MAX, u32::MAX - 3, u32::MAX - 35] {
-        assert!(Identity::from_storage_bytes(&with_name_len(bytes.to_vec(), len), 0).is_err());
+        assert!(Identity::from_storage_bytes(&with_name_len(bytes.to_vec(), 0, len), 0).is_err());
     }
 }
 

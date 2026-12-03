@@ -18,6 +18,7 @@
 use crate::crypto::{SymmetricKey, decrypt, encrypt};
 
 use super::super::ExchangeError;
+use super::types::{DEVICE_LINK_VERSION, read_link_version};
 
 /// Request from new device to link with existing identity.
 #[derive(Clone, Debug)]
@@ -49,12 +50,15 @@ impl DeviceLinkRequest {
         }
     }
 
-    /// Serializes the request for transmission.
+    /// Serializes the request for transmission: `version (1) || name_len
+    /// (4, LE) || name || nonce (32) || device signing key (32) || timestamp
+    /// (8, LE)`. The link key's AEAD covers all of it, the version included.
     pub fn to_bytes(&self) -> Vec<u8> {
         let name_bytes = self.device_name.as_bytes();
         let name_len = (name_bytes.len() as u32).to_le_bytes();
 
         let mut data = Vec::new();
+        data.push(DEVICE_LINK_VERSION);
         data.extend_from_slice(&name_len);
         data.extend_from_slice(name_bytes);
         data.extend_from_slice(&self.nonce);
@@ -63,16 +67,22 @@ impl DeviceLinkRequest {
         data
     }
 
-    /// Deserializes a request from bytes.
+    /// Deserializes a request from bytes. Another version is refused before
+    /// any field is read; a request cut short or followed by more bytes is
+    /// refused.
     pub fn from_bytes(data: &[u8]) -> Result<Self, ExchangeError> {
         let mut reader = crate::byte_reader::ByteReader::new(data);
         let invalid = || ExchangeError::InvalidQRFormat;
 
+        read_link_version(&mut reader)?;
         let device_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
         let nonce: [u8; 32] = reader.array().ok_or_else(invalid)?;
         let device_signing_public_key: [u8; 32] = reader.array().ok_or_else(invalid)?;
         let timestamp = u64::from_le_bytes(reader.array().ok_or_else(invalid)?);
+        if !reader.is_at_end() {
+            return Err(invalid());
+        }
 
         Ok(DeviceLinkRequest {
             device_name,

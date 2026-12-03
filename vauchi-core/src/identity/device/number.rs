@@ -46,6 +46,26 @@ impl DeviceNumber {
     pub(crate) fn read_le(reader: &mut ByteReader<'_>) -> Option<Self> {
         reader.array().map(Self::from_le_bytes)
     }
+
+    /// The 16-byte field a device link carries: the number's little-endian
+    /// bytes, then zeros. The field already has the width every number will
+    /// have (vauchi/private#1500), so widening changes what it holds, not
+    /// where it sits.
+    pub(crate) fn to_link_field(self) -> [u8; 16] {
+        let mut field = [0u8; 16];
+        let (low, _) = field.split_at_mut(4);
+        low.copy_from_slice(&self.to_le_bytes());
+        field
+    }
+
+    /// The number in a device link's 16-byte field; `None` when the field
+    /// holds more than 32 bits, which this version cannot derive keys for.
+    pub(crate) fn from_link_field(field: [u8; 16]) -> Option<Self> {
+        let (low, high) = field.split_first_chunk::<4>()?;
+        high.iter()
+            .all(|byte| *byte == 0)
+            .then(|| Self::from_le_bytes(*low))
+    }
 }
 
 impl std::fmt::Debug for DeviceNumber {

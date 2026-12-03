@@ -265,7 +265,7 @@ mod tests {
     }
 
     /// Pins today's mixed-build behaviour (private#1486): the request holds
-    /// only the joiner's name, nonce, signing key and timestamp, so the
+    /// only its version, the joiner's name, nonce, signing key and timestamp, so the
     /// initiator's own build alone decides enrolment, and a joiner built
     /// without `notice-core` is signed in all the same. Letting the joiner
     /// state its capability changes the request format and fails this first.
@@ -274,7 +274,7 @@ mod tests {
     fn the_initiator_s_build_alone_decides_enrolment() {
         let (request, registry, new_device) = my_phone_linked();
 
-        let name_length_prefix = 4;
+        let version_and_name_length = 1 + 4;
         let nonce_key_and_timestamp = 32 + 32 + 8;
         assert_eq!(
             (
@@ -286,7 +286,7 @@ mod tests {
                     .is_some()
             ),
             (
-                name_length_prefix + "My Phone".len() + nonce_key_and_timestamp,
+                version_and_name_length + "My Phone".len() + nonce_key_and_timestamp,
                 cfg!(feature = "notice-core")
             )
         );
@@ -472,13 +472,15 @@ mod tests {
 
     #[test]
     fn test_device_link_request_truncated_bytes() {
-        let result = DeviceLinkRequest::from_bytes(&[0u8; 10]);
+        let result =
+            DeviceLinkRequest::from_bytes(&[DEVICE_LINK_VERSION, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(matches!(result, Err(ExchangeError::InvalidQRFormat)));
     }
 
     #[test]
     fn test_device_link_response_truncated_bytes() {
-        let result = DeviceLinkResponse::from_bytes(&[0u8; 10]);
+        let result =
+            DeviceLinkResponse::from_bytes(&[DEVICE_LINK_VERSION, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert!(matches!(result, Err(ExchangeError::InvalidQRFormat)));
     }
 

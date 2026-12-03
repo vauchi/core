@@ -179,25 +179,6 @@ fn the_linking_device_refuses_a_request_as_version_1_wrote_it() {
 
 // @internal
 #[test]
-fn a_link_response_carries_its_version_and_a_16_byte_number() {
-    let registry = registry();
-    let registry_json = registry.to_json();
-    let response = DeviceLinkResponse::with_sync_payload(
-        SEED,
-        "Alice".into(),
-        DeviceNumber::from_u32(0x1234_5678),
-        registry,
-        "{}".into(),
-    );
-
-    assert_eq!(response.to_bytes(), response_bytes(&registry_json));
-    let read = DeviceLinkResponse::from_bytes(&response_bytes(&registry_json)).unwrap();
-    assert_eq!(read.device_number(), DeviceNumber::from_u32(0x1234_5678));
-    assert_eq!(read.sync_payload_json(), "{}");
-}
-
-// @internal
-#[test]
 fn a_link_response_of_another_version_is_refused() {
     let whole = response_bytes(&registry().to_json());
     for (case, bytes) in [
@@ -233,6 +214,42 @@ fn a_link_response_cut_short_or_followed_by_more_bytes_is_refused() {
     assert!(
         matches!(result, Err(ExchangeError::InvalidQRFormat)),
         "trailing byte: {:?}",
+        result.err()
+    );
+}
+
+// @internal
+#[test]
+fn a_link_response_whose_number_needs_more_than_32_bits_is_refused() {
+    let whole = response_bytes(&registry().to_json());
+    let number_at = 1 + 32 + 4 + "Alice".len();
+    for upper in 4..16 {
+        let mut wider = whole.clone();
+        wider[number_at + upper] = 1;
+        let result = DeviceLinkResponse::from_bytes(&wider);
+        assert!(
+            matches!(result, Err(ExchangeError::UnsupportedDeviceNumber)),
+            "byte {upper}: {:?}",
+            result.err()
+        );
+    }
+}
+
+// @internal
+#[test]
+fn the_joining_device_refuses_a_number_wider_than_32_bits() {
+    let qr = DeviceLinkQR::generate(&alice(), NOW);
+    let key = SymmetricKey::from_bytes(*qr.link_key());
+    let responder =
+        vauchi_core::exchange::DeviceLinkResponder::from_qr(qr, "Tablet".into(), NOW).unwrap();
+    let mut wider = response_bytes(&registry().to_json());
+    wider[1 + 32 + 4 + "Alice".len() + 15] = 0x80;
+
+    let result = responder.process_response(&encrypt(&key, &wider).unwrap());
+
+    assert!(
+        matches!(result, Err(ExchangeError::UnsupportedDeviceNumber)),
+        "{:?}",
         result.err()
     );
 }

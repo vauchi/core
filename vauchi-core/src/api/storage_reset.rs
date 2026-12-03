@@ -8,11 +8,13 @@
 use std::path::{Path, PathBuf};
 
 use crate::api::legacy_pre_signed_file;
-use crate::api::shred::BRK_KEY_NAME;
+use crate::api::shred::{BRK_KEY_NAME, NOTICE_ANCHOR_NAME};
 use crate::storage::{KeyAccess, SecureStorage, StorageError};
 
-/// Every secure-storage name that holds a key opening the database.
-const STORAGE_KEY_NAMES: [&str; 2] = ["smk", "storage_bootstrap"];
+/// Every secure-storage name that holds a key opening the database, and
+/// the notice rollback anchor, which would refuse the next profile made
+/// here (vauchi/private#1492).
+const STORAGE_KEY_NAMES: [&str; 3] = ["smk", "storage_bootstrap", NOTICE_ANCHOR_NAME];
 
 fn remove_error(error: std::io::Error) -> StorageError {
     StorageError::InvalidData(format!("could not remove a storage file: {}", error.kind()))

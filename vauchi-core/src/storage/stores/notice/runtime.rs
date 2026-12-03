@@ -63,6 +63,18 @@ impl NoticeStore<'_> {
         })
     }
 
+    /// Whether any direction state is saved. A profile that sealed holds
+    /// some, which tells a lost checkpoint from a new profile
+    /// (vauchi/private#1492).
+    pub(crate) fn holds_direction_state(&self) -> Result<bool, StorageError> {
+        self.ensure_seal_usable()?;
+        Ok(self
+            .conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM notice_states)", [], |row| {
+                row.get(0)
+            })?)
+    }
+
     pub(crate) fn runtime_snapshot(
         &self,
         own_device_id: &[u8; 32],

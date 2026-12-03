@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The rollback guard in a sync round (vauchi/private#1492): checked under
+//! the notice-writer lock before anything is prepared, the new state id
+//! drawn in the plan commit, and secure storage told after the commit and
+//! before the first send.
+//!
+//! A profile without secure storage is not guarded yet and syncs as before:
+//! the hard refusal waits for the consumers that build engines without one.
+
+use super::super::ProfileEngine;
+use super::super::storage_keys::keychain_error;
+use super::state::Checkpoint;
+use crate::api::VauchiResult;
+use crate::api::shred::NOTICE_ANCHOR_NAME;
+use crate::notice::rollback_guard::{Anchor, Decision, Held, Lineage, StateId, decide};
+use crate::storage::{SecureStorage, StorageError};
+
+/// A round's passed check: what secure storage names, which the next plan
+/// descends from.
+pub(super) struct Guard<'a> {
+    secure: &'a dyn SecureStorage,
+    anchor: Anchor,
+}
+
+impl ProfileEngine {
+    /// `None` when the profile has no secure storage to guard it with.
+    pub(super) fn check_rollback(
+        &self,
+        checkpoint: Option<Lineage>,
+    ) -> VauchiResult<Option<Guard<'_>>> {
+        let Some(secure) = self.secure_storage.as_deref() else {
+            return Ok(None);
+        };
+        let stored = match secure
+            .load_key(NOTICE_ANCHOR_NAME)
+            .map_err(keychain_error)?
+        {
+            Some(bytes) => Some(Anchor::from_bytes(&bytes).ok_or_else(untrusted)?),
+            None => None,
+        };
+        let held = match checkpoint {
+            Some(state) => Held::State(state),
+            None if self.storage.notices().holds_direction_state()? => Held::Sealed,
+            None => Held::Nothing,
+        };
+        let anchor = match (decide(held, stored), checkpoint, stored) {
+            (Decision::Refuse, ..) => return Err(untrusted().into()),
+            (Decision::GoOn, _, Some(anchor)) => anchor,
+            (Decision::WriteGenesis, ..) => {
+                write(secure, Anchor::Genesis(crate::crypto::random_bytes()))?
+            }
+            (Decision::CloseGap, Some(state), _) => write(secure, Anchor::State(state.id))?,
+            _ => return Err(untrusted().into()),
+        };
+        Ok(Some(Guard { secure, anchor }))
+    }
+}
+
+impl Guard<'_> {
+    pub(super) fn parent(&self) -> StateId {
+        self.anchor.id()
+    }
+
+    /// Names the state the round committed, before anything of it is sent.
+    /// A round that committed no new plan writes nothing.
+    pub(super) fn confirm(&self, committed: Option<Lineage>) -> VauchiResult<()> {
+        match committed {
+            Some(state) if state.id != self.anchor.id() => {
+                write(self.secure, Anchor::State(state.id)).map(|_| ())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Draws the state id of a plan commit, descending from `parent`; a profile
+/// without a guard keeps whatever it held.
+pub(super) fn stamp(state: &mut Checkpoint, parent: Option<StateId>) {
+    if let Some(parent) = parent {
+        state.lineage = Some(Lineage {
+            id: crate::crypto::random_bytes(),
+            parent,
+        });
+    }
+}
+
+fn write(secure: &dyn SecureStorage, anchor: Anchor) -> VauchiResult<Anchor> {
+    secure
+        .save_key(NOTICE_ANCHOR_NAME, &anchor.to_bytes())
+        .map_err(keychain_error)?;
+    Ok(anchor)
+}
+
+fn untrusted() -> StorageError {
+    StorageError::NoticeStateUntrusted
+}

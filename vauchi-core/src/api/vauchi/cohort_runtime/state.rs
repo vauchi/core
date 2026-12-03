@@ -10,9 +10,11 @@ use super::fetch::Cursors;
 use super::receive::Inbox;
 use crate::api::{VauchiError, VauchiResult};
 use crate::notice::groups::Groups;
-use crate::notice::saved::{Kind, load, save};
+use crate::notice::rollback_guard::{Lineage, StateId};
+use crate::notice::saved::{Kind, is_earlier_format, load, save};
 use crate::notice::session::Session;
 use crate::notice::session_plan::SessionPlan;
+use crate::storage::StorageError;
 
 // WHY: a pilot checkpoint has bounded disk-input and allocation headroom (private#1375).
 const MAX_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
@@ -53,6 +55,9 @@ pub(super) struct Checkpoint {
     pub(super) cursors: Cursors,
     pub(super) inboxes: Vec<Inbox>,
     pub(super) scope: Option<[u8; 32]>,
+    /// The state id and parent the last plan commit drew; `None` until a
+    /// guarded profile commits its first plan (vauchi/private#1492).
+    pub(super) lineage: Option<Lineage>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -71,6 +76,7 @@ struct Wire {
     cursors: Cursors,
     inboxes: Vec<Inbox>,
     scope: [u8; 32],
+    lineage: Option<(StateId, StateId)>,
 }
 
 impl Checkpoint {
@@ -95,6 +101,7 @@ impl Checkpoint {
             cursors: self.cursors.clone(),
             inboxes: self.inboxes.clone(),
             scope: self.scope.ok_or_else(unavailable)?,
+            lineage: self.lineage.map(|state| (state.id, state.parent)),
         };
         let bytes = save(Kind::Runtime, &wire).map_err(|_| unavailable())?;
         if bytes.len() > MAX_CHECKPOINT_BYTES {
@@ -109,6 +116,9 @@ impl Checkpoint {
         };
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(unavailable());
+        }
+        if is_earlier_format(Kind::Runtime, bytes) {
+            return Err(StorageError::NoticeStateUntrusted.into());
         }
         let wire: Wire = load(Kind::Runtime, bytes).map_err(|_| unavailable())?;
         if wire.known.len() > 65_536
@@ -191,6 +201,7 @@ impl Checkpoint {
             cursors: wire.cursors,
             inboxes: wire.inboxes,
             scope: Some(wire.scope),
+            lineage: wire.lineage.map(|(id, parent)| Lineage { id, parent }),
         })
     }
 }

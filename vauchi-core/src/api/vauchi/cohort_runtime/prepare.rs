@@ -9,6 +9,7 @@ use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::groups::VisibleCard;
+use crate::notice::rollback_guard::StateId;
 use crate::notice::session::FAST;
 use crate::notice::session_plan::SessionPlan;
 use crate::storage::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
@@ -34,6 +35,7 @@ pub(super) fn draft(
     observed: &NoticeRuntimeSnapshot,
     now: u64,
     window: &BatchWindow,
+    parent: Option<StateId>,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut state = Checkpoint::decode(observed.state())?;
     let context = Context::read(engine)?.ok_or_else(unavailable)?;
@@ -107,6 +109,7 @@ pub(super) fn draft(
     );
     state.tick = Some(tick);
     state.context = Some(context.digest);
+    super::guard::stamp(&mut state, parent);
     finish_draft(state, pairs, &context, true, read)
 }
 

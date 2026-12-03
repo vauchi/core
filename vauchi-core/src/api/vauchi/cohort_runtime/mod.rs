@@ -5,6 +5,7 @@
 
 mod context;
 mod fetch;
+mod guard;
 mod inbox;
 mod lease;
 mod locked;
@@ -39,6 +40,7 @@ impl ProfileEngine {
             .notices()
             .runtime_snapshot(identity.device_id())?;
         let saved = Checkpoint::decode(observed.state())?;
+        let guard = self.check_rollback(saved.lineage)?;
         context::check_scope(saved.scope, &self.config.relay)?;
         let registry = self
             .storage
@@ -79,7 +81,13 @@ impl ProfileEngine {
                         if !current.same_observation(&observed) {
                             return Err(crate::storage::StorageError::NoticeMoved.into());
                         }
-                        prepare::draft(self, current, now, &window)
+                        prepare::draft(
+                            self,
+                            current,
+                            now,
+                            &window,
+                            guard.as_ref().map(guard::Guard::parent),
+                        )
                     })?;
             let value = match prepared {
                 Preparation::Deferred(retry_after_secs) => {
@@ -97,7 +105,11 @@ impl ProfileEngine {
             let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
                 && !self.is_mask()
                 && self.storage.has_receive_key();
+            let committed = value.state.lineage;
             let mut prepared = Prepared::capture(&self.storage, writer, value, allow_locked, now)?;
+            if let Some(guard) = &guard {
+                guard.confirm(committed)?;
+            }
             let sent = (|| -> VauchiResult<()> {
                 let registration = transport.cohort_register(&CohortRegisterRequest {
                     cohort: prepared.cohort,

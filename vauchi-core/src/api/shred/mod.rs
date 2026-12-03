@@ -26,6 +26,9 @@ pub(crate) const BOOTSTRAP_KEY_NAME: &str = "storage_bootstrap";
 /// Secure-storage name of the Background Receive Key, kept in the
 /// after-first-unlock class (ADR-033 amendment 2026-11-07).
 pub(crate) const BRK_KEY_NAME: &str = "brk";
+/// Secure-storage name of the notice rollback guard's anchor: the state id
+/// last allowed to send, one per profile file (vauchi/private#1492).
+pub(crate) const NOTICE_ANCHOR_NAME: &str = "notice_anchor";
 
 /// Trait for sending relay purge requests during shred operations.
 ///

@@ -13,7 +13,9 @@ use crate::api::pre_signed::legacy_pre_signed_file;
 use crate::storage::secure::{KeyAccess, SecureStorage};
 use crate::storage::secure_file::{confirmed_absent, validate_profile_root};
 
-use super::{BOOTSTRAP_KEY_NAME, BRK_KEY_NAME, SMK_KEY_NAME, ShredError, ShredReport};
+use super::{
+    BOOTSTRAP_KEY_NAME, BRK_KEY_NAME, NOTICE_ANCHOR_NAME, SMK_KEY_NAME, ShredError, ShredReport,
+};
 pub(super) use crate::storage::secure_file::secure_overwrite_file;
 
 /// Public entry point for secure file overwrite, callable from other modules.
@@ -22,15 +24,17 @@ pub(crate) fn secure_overwrite_file_public(path: &Path) -> Result<(), std::io::E
 }
 
 /// Deletes every key in secure storage that opens stored data, the BRK
-/// with the SMK (ADR-033 amendment 2026-11-07); true when every delete
-/// succeeded.
+/// with the SMK (ADR-033 amendment 2026-11-07), and the notice rollback
+/// anchor, which would refuse the next profile made here
+/// (vauchi/private#1492); true when every delete succeeded.
 pub(super) fn destroy_storage_keys(secure_storage: &dyn SecureStorage) -> bool {
     let smk = secure_storage.secure_delete_key(SMK_KEY_NAME).is_ok();
     let bootstrap = secure_storage.secure_delete_key(BOOTSTRAP_KEY_NAME).is_ok();
     let brk = secure_storage
         .secure_delete_key_with_access(BRK_KEY_NAME, KeyAccess::AfterFirstUnlock)
         .is_ok();
-    smk && bootstrap && brk
+    let anchor = secure_storage.secure_delete_key(NOTICE_ANCHOR_NAME).is_ok();
+    smk && bootstrap && brk && anchor
 }
 
 pub(super) fn secure_delete_database_files(database: &Path) -> bool {

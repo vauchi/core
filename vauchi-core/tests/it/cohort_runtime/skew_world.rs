@@ -116,6 +116,21 @@ impl World {
     /// `older`: that device was created the given seconds before the
     /// other, which is created at `NOW` and meets it at once.
     pub(super) fn with_older(publication_skew: Option<i64>, older: Option<(Who, u64)>) -> Self {
+        Self::build(publication_skew, older, true)
+    }
+
+    /// W and R not met yet: R is enrolled in the cohort, so it can sync
+    /// with no contact, and meets W at [`Self::meet`].
+    pub(super) fn unmet(publication_skew: i64) -> Self {
+        Self::build(Some(publication_skew), None, false)
+    }
+
+    /// W and R meet now.
+    pub(super) fn meet(&mut self) {
+        self.met = cohort_meet(&self.writer, &self.reader, self.now());
+    }
+
+    fn build(publication_skew: Option<i64>, older: Option<(Who, u64)>, meet: bool) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x78), window_of(NOW));
         accept_cohort_writes(&outer);
@@ -144,7 +159,17 @@ impl World {
             Who::Writer => (made_first, made_second),
             Who::Reader => (made_second, made_first),
         };
-        let met = cohort_meet(&writer, &reader, NOW);
+        let met = if meet {
+            cohort_meet(&writer, &reader, NOW)
+        } else {
+            reader
+                .cohort_exchange_session(&reader.own_card().unwrap().unwrap())
+                .unwrap();
+            Met {
+                b_at_a: String::new(),
+                a_at_b: String::new(),
+            }
+        };
         World {
             outer,
             _application: application,
@@ -275,6 +300,20 @@ impl World {
     /// The relay minute the first write was filed under.
     pub(super) fn earliest_filed_minute(&self) -> Option<u64> {
         self.filed.keys().next().copied()
+    }
+
+    /// The relay minutes `who`'s writes were filed under.
+    pub(super) fn filed_minutes(&self, who: Who) -> Vec<u64> {
+        let client = match who {
+            Who::Writer => &self.writer,
+            Who::Reader => &self.reader,
+        };
+        let device = serde_json::json!(STANDARD.encode(client.identity().unwrap().device_id()));
+        self.filed
+            .iter()
+            .filter(|(_, writes)| writes.iter().any(|write| write["device"] == device))
+            .map(|(minute, _)| *minute)
+            .collect()
     }
 
     /// When the shell wakes this client next, in wall seconds.

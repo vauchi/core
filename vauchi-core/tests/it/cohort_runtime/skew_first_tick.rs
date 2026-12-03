@@ -119,3 +119,85 @@ fn a_new_devices_first_sync_reads_the_minute_before_its_creation_served_empty() 
     );
     assert_eq!(world.batches_read(Who::Reader).first(), Some(&before));
 }
+
+/// `who` syncs at its wakes from `from` until a sync is `Ok`.
+fn sync_until_ok(world: &mut World, who: Who, from: u64) {
+    let mut at = from;
+    for _ in 0..60 {
+        world.advance_to(at);
+        if matches!(world.attempt(who, Shape::Foreground), Attempt::Ok { .. }) {
+            return;
+        }
+        at = world.next_wake(who, Shape::Foreground);
+    }
+    panic!("{who:?} never synced");
+}
+
+/// The fast period after the last one `who`'s successful syncs read: its
+/// cursor.
+fn cursor(world: &World, who: Who) -> Option<u64> {
+    world
+        .batches_read(who)
+        .iter()
+        .filter(|batch| batch.starts_with("\"fast\""))
+        .filter_map(|batch| batch.rsplit('/').next()?.parse::<u64>().ok())
+        .max()
+        .map(|at| at / 60 + 1)
+}
+
+/// R syncs with no contact (`no_contact_at`), meets W (`met_at`), W edits
+/// and syncs at once, then R syncs from `read_at` for three minutes, on a
+/// relay 5 s behind. R's cursor at the meeting, the minutes W's writes
+/// were filed under, and what R ends holding of W.
+fn met_after_a_no_contact_sync(
+    no_contact_at: u64,
+    met_at: u64,
+    read_at: u64,
+) -> (Option<u64>, Vec<u64>, Vec<String>) {
+    let mut world = World::unmet(5);
+    sync_until_ok(&mut world, Who::Reader, no_contact_at);
+    let cursor = cursor(&world, Who::Reader);
+    world.advance_to(met_at);
+    world.meet();
+    world.edit(EDIT);
+    sync_until_ok(&mut world, Who::Writer, met_at);
+    let mut at = read_at;
+    while at < read_at + 180 {
+        world.advance_to(at);
+        world.attempt(Who::Reader, Shape::Foreground);
+        at = world.next_wake(Who::Reader, Shape::Foreground);
+    }
+    (
+        cursor,
+        world.filed_minutes(Who::Writer),
+        world.reader_view(),
+    )
+}
+
+/// Red team F1 (r26120315275914208): R syncs with no contact at T+5,
+/// meets W at T+6, W writes at once; R must still read W's first tick.
+// @internal
+#[test]
+fn a_contact_met_after_a_no_contact_sync_is_read_red_team_sequence() {
+    let t = NOW + 60;
+    let (cursor, filed, held) = met_after_a_no_contact_sync(t + 5, t + 6, t + 60);
+    eprintln!(
+        "red team: R's cursor {cursor:?} (T/60 = {}), W filed under {filed:?}, R holds {held:?}",
+        t / 60
+    );
+    assert_eq!(held, [EDIT]);
+}
+
+/// Review F1 (r26120315350519307): R syncs with no contact at minute M,
+/// meets W at M+30 s, W syncs; R syncs after M+60 s.
+// @internal
+#[test]
+fn a_contact_met_after_a_no_contact_sync_is_read_review_sequence() {
+    let m = NOW + 120;
+    let (cursor, filed, held) = met_after_a_no_contact_sync(m, m + 30, m + 60);
+    eprintln!(
+        "review: R's cursor {cursor:?} (M = {}), W filed under {filed:?}, R holds {held:?}",
+        m / 60
+    );
+    assert_eq!(held, [EDIT]);
+}

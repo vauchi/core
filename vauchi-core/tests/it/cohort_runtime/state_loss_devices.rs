@@ -134,6 +134,15 @@ fn two_devices_linked_from_different_devices_of_one_identity_seal_at_no_address_
         &exchange_key(&bob),
         week(NOW)..=week(NOW),
     );
+    let all_synced = results
+        .iter()
+        .all(|(watch, laptop)| watch == "Ok(())" && laptop == "Ok(())");
+    assert!(
+        all_synced && !by_watch.is_empty() && !by_laptop.is_empty(),
+        "both linked devices must sync and write, or the scan proves nothing: records written by the watch {}, by the laptop {}; syncs {results:?}",
+        by_watch.len(),
+        by_laptop.len()
+    );
     let early: Vec<_> = by_watch.iter().map(|(t, r)| (t, r.as_slice())).collect();
     let late: Vec<_> = by_laptop.iter().map(|(t, r)| (t, r.as_slice())).collect();
     assert_eq!(
@@ -179,6 +188,7 @@ fn a_profile_put_back_to_an_older_copy_of_its_files_seals_at_no_address_twice() 
     };
     world.with_closed(ALICE, |dir| copy(dir, saved.path()));
     let from = world.written[ALICE].len();
+    let mut rolled_back_at = None;
     for round in 0..9 {
         if round % 3 == 0 {
             world.edit(ALICE);
@@ -197,7 +207,13 @@ fn a_profile_put_back_to_an_older_copy_of_its_files_seals_at_no_address_twice() 
                 }
                 copy(saved.path(), dir);
             });
+            rolled_back_at = Some(world.written[ALICE].len());
         }
     }
+    let after_rollback = world.wrote_since(ALICE, rolled_back_at.unwrap());
+    assert!(
+        after_rollback > 0,
+        "Alice must write after the rollback, or the scan proves nothing: {after_rollback} records"
+    );
     assert_eq!(reused_addresses(&world, ALICE, from), Vec::<String>::new());
 }

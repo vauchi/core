@@ -177,6 +177,12 @@ impl World {
         [self.tick(ALICE), self.tick(BOB)]
     }
 
+    /// How many records `side` wrote after its `mark`th. A scan for reused
+    /// addresses over none of them would find none and prove nothing.
+    pub(super) fn wrote_since(&self, side: usize, mark: usize) -> usize {
+        self.written[side].len().saturating_sub(mark)
+    }
+
     /// The values `side` holds on the other's card.
     pub(super) fn sees(&self, side: usize) -> Vec<String> {
         self.clients[side]

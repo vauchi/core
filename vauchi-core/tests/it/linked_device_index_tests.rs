@@ -58,7 +58,9 @@ fn the_linked_range_holds_neither_the_first_device_nor_a_counted_or_restored_num
 fn links_from_two_registries_that_do_not_know_each_other_get_different_numbers_and_keys() {
     let (alice, registry) = phone_and_tablet();
     let mut same = Vec::new();
+    let mut compared = 0;
     for seed in 0..LINK_PAIRS {
+        compared += 1;
         let by_phone = drawn(&alice, &registry, &DeterministicRng::from_seed(seed));
         let by_tablet = drawn(
             &alice,
@@ -70,7 +72,7 @@ fn links_from_two_registries_that_do_not_know_each_other_get_different_numbers_a
             same.push(seed);
         }
     }
-    assert_eq!(same, Vec::<u64>::new());
+    assert_eq!((compared, same), (LINK_PAIRS, Vec::<u64>::new()));
 }
 
 // @internal

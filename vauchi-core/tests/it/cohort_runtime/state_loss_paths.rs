@@ -91,9 +91,20 @@ fn assert_pair_goes_on(world: &mut World, before: Vec<Option<Vec<u8>>>) {
     assert_eq!(reused_addresses(world, ALICE, from), Vec::<String>::new());
 }
 
-// @internal
-#[test]
-fn a_full_backup_restored_on_a_new_install_is_a_new_device_with_new_seed_epochs() {
+/// Fails unless Alice's every sync after `mark` succeeded and she wrote:
+/// a scan over no records finds no reuse and proves nothing.
+fn assert_alice_synced_and_wrote(world: &World, mark: usize, results: &[Result<(), String>]) {
+    let wrote = world.wrote_since(ALICE, mark);
+    assert!(
+        results.iter().all(Result::is_ok) && wrote > 0,
+        "Alice must sync and write after the path, or the scan proves nothing: {wrote} records; syncs {results:?}"
+    );
+}
+
+/// Alice's install replaced by a restore of a full backup made after the
+/// warm-up; returns the world, where Alice's records stood, and her device
+/// id and seed epoch ids before.
+fn restored_from_a_full_backup() -> (World, usize, ([u8; 32], [[u8; 16]; 2])) {
     let mut world = warmed();
     let from = world.written[ALICE].len();
     let backed_up = (
@@ -106,13 +117,29 @@ fn a_full_backup_restored_on_a_new_install_is_a_new_device_with_new_seed_epochs(
     let (install, mut client) = world.fresh_install();
     client.import_full_backup(&backup, BACKUP_PASSWORD).unwrap();
     world.move_to(ALICE, (install, client));
+    (world, from, backed_up)
+}
+
+// @internal
+#[test]
+fn a_full_backup_restored_on_a_new_install_is_a_new_device_with_new_seed_epochs() {
+    let (world, _, backed_up) = restored_from_a_full_backup();
     let restored = (
         *world.clients[ALICE].identity().unwrap().device_id(),
         seed_ids(&world),
     );
     assert_ne!(restored.0, backed_up.0);
     assert!(restored.1.iter().all(|id| !backed_up.1.contains(id)));
-    rounds_with_edits(&mut world);
+}
+
+// @internal
+#[test]
+#[ignore = "vauchi/private#1492: a restored install is not enrolled in the cohort, so it never writes and the reuse scan cannot run: Alice must sync and write after the path, or the scan proves nothing: 0 records; syncs [Err(\"invalid state: cohort session state unavailable\") x6]"]
+fn a_restored_install_syncs_and_seals_at_no_address_twice() {
+    let (mut world, from, _) = restored_from_a_full_backup();
+    let mark = world.written[ALICE].len();
+    let (_, alice) = rounds_with_edits(&mut world);
+    assert_alice_synced_and_wrote(&world, mark, &alice);
     assert_eq!(reused_addresses(&world, ALICE, from), Vec::<String>::new());
 }
 
@@ -176,7 +203,9 @@ fn a_contact_met_again_after_removal_has_new_seed_epochs_and_repeats_no_address(
     );
     let after = seed_ids(&world);
     assert!(after.iter().all(|id| !before.contains(id)));
-    rounds_with_edits(&mut world);
+    let mark = world.written[ALICE].len();
+    let (_, alice) = rounds_with_edits(&mut world);
+    assert_alice_synced_and_wrote(&world, mark, &alice);
     assert_eq!(reused_addresses(&world, ALICE, from), Vec::<String>::new());
 }
 

@@ -107,6 +107,13 @@ fn reuse_after(sides: &[usize], loss: Loss) -> [Vec<String>; 2] {
         alice.unwrap();
         bob.unwrap();
     }
+    let wrote = [ALICE, BOB].map(|side| world.wrote_since(side, before[side]));
+    assert!(
+        wrote.iter().all(|count| *count > 0),
+        "both sides must write after the loss, or the scan proves nothing: records written by Alice {}, by Bob {}",
+        wrote[ALICE],
+        wrote[BOB]
+    );
     [ALICE, BOB].map(|side| reused_addresses(&world, side, before[side]))
 }
 
@@ -145,6 +152,7 @@ fn an_undecodable_checkpoint_fails_every_later_sync_and_its_peer_reads_nothing_n
     let held = world.sees(BOB);
     world.lose(ALICE, Loss::CheckpointVersion(NEXT_FORMAT));
     world.edit(ALICE);
+    let marks = [world.written[ALICE].len(), world.written[BOB].len()];
     let mut alice = Vec::new();
     for _ in 0..ROUNDS_AFTER {
         let [result, bob] = world.round();
@@ -155,6 +163,14 @@ fn an_undecodable_checkpoint_fails_every_later_sync_and_its_peer_reads_nothing_n
     alice.push(result);
     bob.unwrap();
     assert_eq!(alice, vec![Err(UNAVAILABLE.to_owned()); ROUNDS_AFTER + 1]);
+    assert_eq!(
+        [
+            world.wrote_since(ALICE, marks[ALICE]) == 0,
+            world.wrote_since(BOB, marks[BOB]) > 0
+        ],
+        [true, true],
+        "Alice writes nothing while Bob keeps syncing and writing"
+    );
     assert_eq!(world.sees(BOB), held);
 }
 

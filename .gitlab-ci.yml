@@ -856,8 +856,11 @@ build:tests:
     - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing --archive-file "$ARCHIVE_DIR/app.tar.zst"
     - cargo nextest archive -p vauchi-app --features vauchi-app/test-support --test reachability --archive-file "$ARCHIVE_DIR/app-reachability.tar.zst"
     - cargo nextest archive -p vauchi-platform --features test-kdf --archive-file "$ARCHIVE_DIR/platform.tar.zst"
-    - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
-    - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
+    # The dev-logging legs also build the dev-only notice core, so the
+    # hosts' reset for a profile it refuses is tested (vauchi/private#1492);
+    # this job runs in no tag pipeline (ci/tests/notice-core-hosts.test.sh).
+    - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
+    - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
     # Cucumber is harness=false, which nextest cannot archive: build the
     # binary and keep it as is.
     - |

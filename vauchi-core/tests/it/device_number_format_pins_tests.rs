@@ -1,0 +1,241 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The exact bytes and JSON of every format that carries a device's number,
+//! for one known input (vauchi/private#1500). Giving the number its own type
+//! changes none of them: a peer, a backup file and the stored profile see
+//! what they saw before.
+
+use vauchi_core::backup::{
+    FullBackupIdentityData, GuardianBackupMetadata, IdentitySection, export_full_backup,
+    export_guardian_backup, import_full_backup, import_guardian_backup,
+};
+use vauchi_core::crypto::{
+    HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id,
+};
+use vauchi_core::exchange::DeviceLinkResponse;
+use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::{Identity, Storage, Vauchi};
+
+const SEED: [u8; 32] = [0x5e; 32];
+const SEED_B64: &str = "Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=";
+const NUMBER: u32 = 0x1234_5678;
+const NUMBER_LE: [u8; 4] = [0x78, 0x56, 0x34, 0x12];
+const PASSWORD: &str = "correct horse battery staple";
+const IDENTITY_SECTION_JSON: &str = r#"{"display_name":"Alice","master_seed_b64":"Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=","device_index":305419896,"device_name":"Phone"}"#;
+
+fn identity() -> Identity {
+    Identity::from_device_link(SEED, "Alice".into(), NUMBER, "Phone".into(), 1_000)
+}
+
+/// `name_len || name || seed || number || device_name_len || device_name`
+fn identity_bytes() -> Vec<u8> {
+    [
+        &[5, 0, 0, 0][..],
+        b"Alice",
+        &SEED,
+        &NUMBER_LE,
+        &[5, 0, 0, 0],
+        b"Phone",
+    ]
+    .concat()
+}
+
+fn backup_identity() -> FullBackupIdentityData {
+    FullBackupIdentityData {
+        display_name: "Alice".into(),
+        master_seed: SEED,
+        device_index: NUMBER,
+        device_name: "Phone".into(),
+    }
+}
+
+// @internal
+#[test]
+fn the_stored_identity_carries_the_number_little_endian_after_the_seed() {
+    assert_eq!(identity().to_storage_bytes().as_slice(), identity_bytes());
+
+    let stored = Identity::from_storage_bytes(&identity_bytes(), 0).unwrap();
+    assert_eq!(stored.device_index(), NUMBER);
+    assert_eq!(stored.device_id(), identity().device_id());
+}
+
+// @internal
+#[test]
+fn an_identity_only_backup_seals_the_stored_identity_bytes() {
+    let backup = identity().export_backup(PASSWORD).unwrap();
+    let (version, sealed) = backup.as_bytes().split_first().unwrap();
+    let (salt, ciphertext) = sealed.split_first_chunk::<16>().unwrap();
+    let key = derive_key_argon2id(PASSWORD.as_bytes(), salt).unwrap();
+
+    assert_eq!(*version, 0x02);
+    assert_eq!(decrypt(&key, ciphertext).unwrap(), identity_bytes());
+}
+
+// @internal
+#[test]
+fn a_link_response_carries_the_number_little_endian_after_the_name() {
+    let registry = DeviceRegistry::new(
+        DeviceInfo::derive(&SEED, 0, "Phone".into(), 1_000).to_registered(&SEED),
+        &SigningKeyPair::from_seed(&SEED),
+    );
+    let registry_json = registry.to_json();
+    let response =
+        DeviceLinkResponse::with_sync_payload(SEED, "Alice".into(), NUMBER, registry, "{}".into());
+    let expected = [
+        &SEED[..],
+        &[5, 0, 0, 0],
+        b"Alice",
+        &NUMBER_LE,
+        &(registry_json.len() as u32).to_le_bytes(),
+        registry_json.as_bytes(),
+        &[2, 0, 0, 0],
+        b"{}",
+    ]
+    .concat();
+
+    assert_eq!(response.to_bytes(), expected);
+    assert_eq!(
+        DeviceLinkResponse::from_bytes(&expected)
+            .unwrap()
+            .device_index(),
+        NUMBER
+    );
+}
+
+// @internal
+#[test]
+fn a_backup_identity_section_carries_the_number_as_a_json_integer() {
+    let section = IdentitySection {
+        display_name: "Alice".into(),
+        master_seed_b64: SEED_B64.into(),
+        device_index: NUMBER,
+        device_name: "Phone".into(),
+    };
+
+    assert_eq!(
+        serde_json::to_string(&section).unwrap(),
+        IDENTITY_SECTION_JSON
+    );
+    let read: IdentitySection = serde_json::from_str(IDENTITY_SECTION_JSON).unwrap();
+    assert_eq!(read.device_index, NUMBER);
+}
+
+// @internal
+#[test]
+fn a_legacy_and_a_guardian_backup_carry_the_number_in_their_identity_section() {
+    let legacy = export_full_backup(&backup_identity(), &[], None, &[], PASSWORD, 1).unwrap();
+    let key = SymmetricKey::from_bytes([7; 32]);
+    let metadata = GuardianBackupMetadata::new(2, 4, [0x24; 16]).unwrap();
+    let guardian =
+        export_guardian_backup(&backup_identity(), &[], None, &[], &key, metadata, 1).unwrap();
+
+    for envelope in [
+        import_full_backup(&legacy, PASSWORD).unwrap(),
+        import_guardian_backup(&guardian, &key).unwrap(),
+    ] {
+        assert_eq!(
+            serde_json::to_string(&envelope.sections.identity).unwrap(),
+            IDENTITY_SECTION_JSON
+        );
+    }
+}
+
+/// The JSON of the v7 snapshot whose payload opens under `PASSWORD`.
+fn opened_snapshot_json(backup: &[u8]) -> String {
+    let (header, payloads) = backup.split_at(49);
+    let (first, second) = payloads.split_at(payloads.len() / 2);
+    let framed = [(&header[17..33], first), (&header[33..49], second)]
+        .into_iter()
+        .find_map(|(salt, payload)| {
+            let base = derive_key_argon2id(PASSWORD.as_bytes(), salt).unwrap();
+            let prk = HKDF::extract(None, base.as_bytes());
+            let key = HKDF::expand(&prk, b"vauchi-backup-v7-payload", 32).unwrap();
+            decrypt_with_ad(
+                &SymmetricKey::from_bytes(key.try_into().unwrap()),
+                payload,
+                header,
+            )
+            .ok()
+        })
+        .expect("one payload opens under the password");
+    let length = u32::from_be_bytes(framed[..4].try_into().unwrap()) as usize;
+    let mut json = String::new();
+    std::io::Read::read_to_string(
+        &mut flate2::read::ZlibDecoder::new(&framed[4..4 + length]),
+        &mut json,
+    )
+    .unwrap();
+    json
+}
+
+// @internal
+#[test]
+fn a_full_backup_snapshot_carries_the_number_in_its_identity_section() {
+    // A restore is the only public way to a known seed; it draws the number.
+    let legacy = export_full_backup(&backup_identity(), &[], None, &[], PASSWORD, 1).unwrap();
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi
+        .import_full_backup(&hex::encode(legacy), PASSWORD)
+        .unwrap();
+    let number = vauchi.identity().unwrap().device_index();
+
+    let backup = hex::decode(vauchi.export_full_backup(PASSWORD).unwrap()).unwrap();
+
+    assert_eq!(backup[0], 7);
+    let section = format!(
+        r#""identity":{{"display_name":"Alice","master_seed_b64":"{SEED_B64}","device_index":{number},"device_name":"Phone"}}"#
+    );
+    let json = opened_snapshot_json(&backup);
+    assert!(json.contains(&section), "{json}");
+}
+
+// @internal
+#[test]
+fn the_stored_device_info_carries_the_number_as_a_json_integer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vauchi.db");
+    let key = SymmetricKey::from_bytes([3; 32]);
+    let storage = Storage::open(&path, key.clone()).unwrap();
+
+    storage
+        .device()
+        .save_device_info(&[1; 32], NUMBER, "Phone", 1_000)
+        .unwrap();
+
+    let sealed: Vec<u8> = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT device_info_encrypted FROM device_info WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let ids = ["1"; 32].join(",");
+    assert_eq!(
+        String::from_utf8(decrypt(&key, &sealed).unwrap()).unwrap(),
+        format!(
+            r#"{{"created_at":1000,"device_id":[{ids}],"device_index":305419896,"device_name":"Phone"}}"#
+        )
+    );
+    assert_eq!(
+        storage.device().load_device_info().unwrap().unwrap().1,
+        NUMBER
+    );
+}
+
+// @internal
+#[test]
+fn a_data_export_device_carries_the_number_as_a_json_integer() {
+    let device = vauchi_core::api::gdpr::GdprDevice {
+        device_name: "Phone".into(),
+        device_index: NUMBER,
+        created_at: 1_000,
+    };
+
+    assert_eq!(
+        serde_json::to_string(&device).unwrap(),
+        r#"{"device_name":"Phone","device_index":305419896,"created_at":1000}"#
+    );
+}

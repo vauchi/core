@@ -212,6 +212,7 @@ mod tests {
     /// without it the new entry is the one it always was. Only this unit
     /// build shows the second half: the `it` suite needs `testing`, which
     /// turns `notice-core` on.
+    // @internal
     #[test]
     fn a_linked_device_is_signed_into_the_cohort_only_with_notice_core() {
         let master_seed = [0x42u8; 32];

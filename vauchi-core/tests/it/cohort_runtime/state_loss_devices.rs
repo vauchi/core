@@ -172,48 +172,76 @@ fn a_device_linked_again_after_its_revocation_is_a_new_device_with_new_seed_epoc
     );
 }
 
+/// Copies the files of the profile directory `from` into `to`.
+fn copy_files(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// Replaces the files of the profile directory `dir` with those in `saved`.
+fn put_back(saved: &std::path::Path, dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    copy_files(saved, dir);
+}
+
+/// Alice's files are put back to a copy taken three rounds earlier, as
+/// restoring an older backup of the app's files would; her keychain stays as
+/// it was, as it does on a phone.
 // @internal
 #[test]
-#[ignore = "vauchi/private#1492: SECURITY, single-use keys used twice: a profile whose files are put back to a copy taken 6 minutes earlier, as restoring an older backup of the app's files would, seals a different record at a chain position it already used: left [\"seed epoch chain position 4 (a different record)\"], right [] (3 of 3 runs)"]
+#[ignore = "vauchi/private#1492: SECURITY, single-use keys used twice: a profile whose files are put back to a copy taken three rounds earlier, its keychain kept, goes on syncing: every sync of Alice after her files were put back must be refused: [Ok(()), Ok(()), Ok(()), Ok(()), Ok(()), Ok(())] (3 of 3 runs); without that check her scan finds seed epoch chain position 4 (a different record)"]
 fn a_profile_put_back_to_an_older_copy_of_its_files_seals_at_no_address_twice() {
     let mut world = warmed();
     let saved = tempfile::tempdir().unwrap();
-    let copy = |from: &std::path::Path, to: &std::path::Path| {
-        for entry in std::fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_file() {
-                std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-            }
-        }
-    };
-    world.with_closed(ALICE, |dir| copy(dir, saved.path()));
-    let from = world.written[ALICE].len();
-    let mut rolled_back_at = None;
-    for round in 0..9 {
+    world.with_closed(ALICE, |dir| copy_files(dir, saved.path()));
+    let from = [world.written[ALICE].len(), world.written[BOB].len()];
+    world.edit(ALICE);
+    world.edit(BOB);
+    for _ in 0..3 {
+        let [alice, bob] = world.round();
+        alice.unwrap();
+        bob.unwrap();
+    }
+    world.with_closed(ALICE, |dir| put_back(saved.path(), dir));
+    let put_back_at = [world.written[ALICE].len(), world.written[BOB].len()];
+    let mut alice = Vec::new();
+    for round in 0..6 {
         if round % 3 == 0 {
             world.edit(ALICE);
             world.edit(BOB);
         }
-        let [alice, bob] = world.round();
-        alice.unwrap();
-        bob.unwrap();
-        if round == 2 {
-            world.with_closed(ALICE, |dir| {
-                for entry in std::fs::read_dir(dir).unwrap() {
-                    let entry = entry.unwrap();
-                    if entry.file_type().unwrap().is_file() {
-                        std::fs::remove_file(entry.path()).unwrap();
-                    }
-                }
-                copy(saved.path(), dir);
-            });
-            rolled_back_at = Some(world.written[ALICE].len());
-        }
+        let [alice_result, bob_result] = world.round();
+        alice.push(alice_result.map(|_| ()));
+        bob_result.unwrap();
     }
-    let after_rollback = world.wrote_since(ALICE, rolled_back_at.unwrap());
+    // TODO(vauchi/private#1492): name the typed refusal once slice 2 adds it.
     assert!(
-        after_rollback > 0,
-        "Alice must write after the rollback, or the scan proves nothing: {after_rollback} records"
+        alice.iter().all(Result::is_err),
+        "every sync of Alice after her files were put back must be refused: {alice:?}"
     );
-    assert_eq!(reused_addresses(&world, ALICE, from), Vec::<String>::new());
+    assert_eq!(
+        world.wrote_since(ALICE, put_back_at[ALICE]),
+        0,
+        "Alice must write nothing once refused"
+    );
+    assert!(
+        world.wrote_since(BOB, put_back_at[BOB]) > 0,
+        "Bob must go on writing, or the scan of his records proves nothing"
+    );
+    assert_eq!(
+        [
+            reused_addresses(&world, ALICE, from[ALICE]),
+            reused_addresses(&world, BOB, from[BOB])
+        ],
+        [Vec::<String>::new(), Vec::new()]
+    );
 }

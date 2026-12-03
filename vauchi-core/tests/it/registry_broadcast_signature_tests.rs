@@ -4,7 +4,7 @@
 
 //! Device registry and its broadcast: the broadcast's signature covers its
 //! contents and its freshness windows are exact, and the registry's
-//! version, device index and primary transfer behave as documented
+//! version and primary transfer behave as documented
 //! (vauchi/private#522).
 
 use vauchi_core::Identity;
@@ -74,13 +74,12 @@ fn registry_of_three() -> (
 
 // @internal
 #[test]
-fn each_added_device_bumps_the_registry_version_and_next_index() {
+fn each_added_device_bumps_the_registry_version() {
     let alice = Identity::create("Alice", 0);
     let fresh = alice.initial_device_registry();
     let (_, registry, _) = registry_of_three();
 
     assert_eq!(registry.version(), fresh.version() + 2);
-    assert_eq!(registry.next_device_index(), 3);
 }
 
 // @internal

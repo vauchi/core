@@ -512,7 +512,14 @@ impl DeviceRegistry {
         }
     }
 
-    /// Returns the next available device index.
+    /// The number of devices this registry lists, revoked ones included.
+    /// Linking no longer takes it as the new device's number: a sibling's
+    /// registry may not list a device this one linked, so counting handed
+    /// that device's number, and its keys, out again (vauchi/private#1492).
+    /// Kept only because removing a public method fails the semver check.
+    #[deprecated(
+        note = "a linked device draws its number with `draw_linked_device_index` (vauchi/private#1492)"
+    )]
     pub fn next_device_index(&self) -> u32 {
         self.devices.iter().map(|_| 1u32).sum::<u32>()
     }

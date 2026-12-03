@@ -22,13 +22,14 @@ const WALKED: u64 = 4_623_820;
 /// The guard re-reads the anchor between its plan commit and its write.
 const REREAD: bool = true;
 
-/// Where, inside one copy's round, the other copy's whole round runs.
+/// The step of one copy's round that the other copy's whole round runs
+/// just before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Window {
-    BeforeCommit,
-    BeforeReread,
-    BeforeWrite,
-    BeforeSend,
+    Commit,
+    Reread,
+    AnchorWrite,
+    Send,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,14 +58,14 @@ const OPS: [Op; 15] = [
     Op::Resend(0),
     Op::Resend(1),
     Op::Twin,
-    Op::Race(0, Window::BeforeCommit),
-    Op::Race(0, Window::BeforeReread),
-    Op::Race(0, Window::BeforeWrite),
-    Op::Race(0, Window::BeforeSend),
-    Op::Race(1, Window::BeforeCommit),
-    Op::Race(1, Window::BeforeReread),
-    Op::Race(1, Window::BeforeWrite),
-    Op::Race(1, Window::BeforeSend),
+    Op::Race(0, Window::Commit),
+    Op::Race(0, Window::Reread),
+    Op::Race(0, Window::AnchorWrite),
+    Op::Race(0, Window::Send),
+    Op::Race(1, Window::Commit),
+    Op::Race(1, Window::Reread),
+    Op::Race(1, Window::AnchorWrite),
+    Op::Race(1, Window::Send),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,7 +164,7 @@ impl Machine {
 
     fn other_round_at(&mut self, copy: usize, race: Option<(usize, Window)>, at: Window) {
         if race.is_some_and(|(_, window)| window == at) {
-            if at == Window::BeforeWrite {
+            if at == Window::AnchorWrite {
                 self.raced_inside_the_write = true;
             }
             self.round(1 - copy, Stop::Whole, None);
@@ -176,7 +177,7 @@ impl Machine {
         };
         if self.check(&files) {
             let seen = self.anchor;
-            self.other_round_at(copy, race, Window::BeforeCommit);
+            self.other_round_at(copy, race, Window::Commit);
             let parent = seen.expect("a passed check names a state").id();
             let id = self.fresh();
             let plan = self.plans.len();
@@ -189,13 +190,13 @@ impl Machine {
             files.pending = Some(plan);
             files.position += 1;
             if stop == Stop::Whole {
-                self.other_round_at(copy, race, Window::BeforeReread);
+                self.other_round_at(copy, race, Window::Reread);
                 if REREAD && self.anchor != seen {
                     self.refuse();
                 } else {
-                    self.other_round_at(copy, race, Window::BeforeWrite);
+                    self.other_round_at(copy, race, Window::AnchorWrite);
                     self.anchor = Some(Anchor::State(id));
-                    self.other_round_at(copy, race, Window::BeforeSend);
+                    self.other_round_at(copy, race, Window::Send);
                     self.sent.push(plan);
                     files.pending = None;
                 }
@@ -321,7 +322,7 @@ fn two_live_copies_use_a_key_twice_only_when_one_runs_inside_the_other_s_anchor_
         (found.first_broken, found.shortest_limit, found.sequences),
         (
             None,
-            Some(vec![Op::Twin, Op::Race(0, Window::BeforeWrite)]),
+            Some(vec![Op::Twin, Op::Race(0, Window::AnchorWrite)]),
             WALKED
         )
     );

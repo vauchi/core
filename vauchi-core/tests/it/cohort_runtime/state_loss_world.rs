@@ -113,11 +113,6 @@ impl World {
         (twin, client)
     }
 
-    /// `side`'s profile directory.
-    pub(super) fn profile_dir(&self, side: usize) -> std::path::PathBuf {
-        self.installs[side].dir.path().to_owned()
-    }
-
     /// A fresh install on this world's relays, not yet holding an identity.
     pub(super) fn fresh_install(&self) -> (Install, Vauchi) {
         let install = Install::new();

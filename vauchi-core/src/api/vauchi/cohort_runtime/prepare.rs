@@ -12,9 +12,10 @@ use crate::notice::groups::VisibleCard;
 use crate::notice::rollback_guard::StateId;
 use crate::notice::session::FAST;
 use crate::notice::session_plan::SessionPlan;
-use crate::storage::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
+use crate::storage::{NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortTier;
+use zeroize::Zeroizing;
 
 pub(super) struct Value {
     pub(super) state: Checkpoint,
@@ -141,18 +142,7 @@ fn read_on(
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
     let mut writes = Vec::new();
     for pair in pairs {
-        writes.push((
-            pair.sender,
-            pair.pair.sender.save().map_err(|_| unavailable())?,
-        ));
-        writes.push((
-            pair.receiver,
-            pair.pair.receiver.save().map_err(|_| unavailable())?,
-        ));
-        writes.push((
-            pair.pending,
-            pair.pair.pending.save().map_err(|_| unavailable())?,
-        ));
+        save_into(&mut writes, pair)?;
     }
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
@@ -279,6 +269,27 @@ fn reconcile_groups(
     Ok(())
 }
 
+/// Adds a pair's directions and pending keys to a draft's writes, each at
+/// the snapshot it was loaded at; the pair, for what follows.
+fn save_into(
+    writes: &mut Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
+    pair: ObservedPair,
+) -> VauchiResult<Pair> {
+    writes.push((
+        pair.sender,
+        pair.pair.sender.save().map_err(|_| unavailable())?,
+    ));
+    writes.push((
+        pair.receiver,
+        pair.pair.receiver.save().map_err(|_| unavailable())?,
+    ));
+    writes.push((
+        pair.pending,
+        pair.pair.pending.save().map_err(|_| unavailable())?,
+    ));
+    Ok(pair.pair)
+}
+
 fn finish_draft(
     state: Checkpoint,
     pairs: Vec<ObservedPair>,
@@ -289,21 +300,12 @@ fn finish_draft(
     let mut writes = Vec::new();
     let mut ready = Vec::new();
     for pair in pairs {
-        if write_directions {
-            writes.push((
-                pair.sender,
-                pair.pair.sender.save().map_err(|_| unavailable())?,
-            ));
-            writes.push((
-                pair.receiver,
-                pair.pair.receiver.save().map_err(|_| unavailable())?,
-            ));
-            writes.push((
-                pair.pending,
-                pair.pair.pending.save().map_err(|_| unavailable())?,
-            ));
-        }
-        ready.push(pair.pair);
+        let pair = if write_directions {
+            save_into(&mut writes, pair)?
+        } else {
+            pair.pair
+        };
+        ready.push(pair);
     }
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,

@@ -47,8 +47,12 @@ pub(super) struct World {
 
 impl World {
     pub(super) fn met() -> Self {
+        Self::met_on([Install::new(), Install::new()])
+    }
+
+    /// Alice and Bob met on the installs given, Alice's first.
+    pub(super) fn met_on(installs: [Install; 2]) -> Self {
         let relays = Relays::start();
-        let installs = [Install::new(), Install::new()];
         let clients: Vec<Vauchi> = installs
             .iter()
             .zip(["Alice", "Bob"])

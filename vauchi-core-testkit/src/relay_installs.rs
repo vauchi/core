@@ -64,8 +64,10 @@ impl Relays {
 pub struct Install {
     pub dir: tempfile::TempDir,
     key: SymmetricKey,
-    /// With a keychain the install keeps its keys there, the Background
-    /// Receive Key among them, as a phone does (vauchi/private#1093).
+    /// The OS keychain's test double, held apart from the directory, so
+    /// putting the directory's files back leaves it as it was. With it the
+    /// install keeps its keys there, the Background Receive Key among them,
+    /// as a phone does (vauchi/private#1093, #1492).
     keychain: Option<Arc<MemoryKeyStorage>>,
 }
 
@@ -76,7 +78,18 @@ impl Default for Install {
 }
 
 impl Install {
+    /// An install with a keychain: secure storage is a hard dependency on
+    /// every platform (owner, 2026-12-03, vauchi/private#1492).
     pub fn new() -> Self {
+        Install {
+            keychain: Some(Arc::new(MemoryKeyStorage::new())),
+            ..Install::without_keychain()
+        }
+    }
+
+    /// An install whose shell keeps the storage key itself, as one did before
+    /// keys moved to secure storage.
+    pub fn without_keychain() -> Self {
         Install {
             dir: tempfile::tempdir().unwrap(),
             key: SymmetricKey::generate(),
@@ -84,11 +97,10 @@ impl Install {
         }
     }
 
-    pub fn with_keychain() -> Self {
-        Install {
-            keychain: Some(Arc::new(MemoryKeyStorage::new())),
-            ..Install::new()
-        }
+    /// The install's keychain, for a test that empties it or reads what it
+    /// holds; `None` for [`Install::without_keychain`].
+    pub fn keychain(&self) -> Option<&Arc<MemoryKeyStorage>> {
+        self.keychain.as_ref()
     }
 
     pub fn open(&self, relays: &Relays) -> Vauchi {

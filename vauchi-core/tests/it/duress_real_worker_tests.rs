@@ -56,11 +56,8 @@ fn a_real_update_received_under_duress_is_applied_and_reaches_no_foreground_even
 // @scenario: duress_mode :: Duress mode with notification
 #[test]
 fn the_worker_applies_a_real_update_whose_ratchet_is_under_the_receive_key() {
-    let seen = a_real_update_received_under_duress(world_on(
-        Install::with_keychain(),
-        DURESS_PIN,
-        AuthMode::Duress,
-    ));
+    let seen =
+        a_real_update_received_under_duress(world_on(Install::new(), DURESS_PIN, AuthMode::Duress));
 
     assert_eq!(seen, UpdateUnderDuress::applied_unseen());
 }

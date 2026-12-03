@@ -45,7 +45,7 @@ pub fn world(credential: &str, expected_mode: AuthMode) -> World {
     world_on(Install::new(), credential, expected_mode)
 }
 
-/// [`world`] on an install the caller prepared, such as one with a keychain.
+/// [`world`] on an install the caller prepared.
 pub fn world_on(alice_install: Install, credential: &str, expected_mode: AuthMode) -> World {
     let relays = Relays::start();
     let mut alice = alice_install.open(&relays);

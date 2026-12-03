@@ -13,9 +13,10 @@ use vauchi_core::notice::keys::{Label, seed_epoch};
 use vauchi_core::notice::session::FAST;
 use vauchi_core::storage::{MemoryKeyStorage, NoticeStateKind};
 
-use super::state_loss::warmed;
+use super::state_loss::{warm, warmed};
 use super::state_loss_reuse::{exchange_key, reused_addresses};
 use super::state_loss_world::{ALICE, BOB, World};
+use crate::common::relay_installs::Install;
 
 const BACKUP_PASSWORD: &str = "orbit-plum-violin-meadow-backup-7";
 const APP_PASSWORD: &str = "correct-horse-battery-staple-app";
@@ -165,7 +166,7 @@ fn an_identity_only_restore_brings_back_no_contact_to_write_toward() {
 // @internal
 #[test]
 fn moving_the_storage_key_into_the_keychain_reseals_notice_state_unchanged() {
-    let mut world = warmed();
+    let mut world = warm(World::met_on([Install::without_keychain(), Install::new()]));
     let before = alice_directions(&world);
     world.clients[ALICE].set_secure_storage(Arc::new(MemoryKeyStorage::new()));
     world.clients[ALICE].migrate_to_smk().unwrap();

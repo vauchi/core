@@ -160,6 +160,59 @@ fn new_fails_on_invalid_qr_data() {
     );
 }
 
+/// A host still on version 1 shows a QR this joiner refuses as another
+/// version, before it posts a request (vauchi/private#1500).
+// @internal
+#[test]
+fn a_version_1_qr_is_refused_before_any_request() {
+    let identity = Identity::from_device_link(
+        [0x11; 32],
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Primary Device".into(),
+        0,
+    );
+    let signed = [
+        &[1u8][..],
+        identity.signing_public_key(),
+        &[0x77; 32],
+        &NOW.to_be_bytes(),
+    ]
+    .concat();
+    let qr_data = base64::engine::general_purpose::STANDARD.encode(
+        [
+            b"WBDL".as_slice(),
+            &signed,
+            identity.sign(&signed).as_bytes(),
+        ]
+        .concat(),
+    );
+    let broker = FakeBroker::new();
+
+    let result = DeviceLinkResponderMachine::new(
+        DeviceLinkJoinInvitation {
+            qr_data,
+            broker_code: BROKER_CODE.to_string(),
+            relay_url: None,
+            local_rendezvous: None,
+        },
+        "My Phone".to_string(),
+        TIMEOUT,
+    );
+
+    assert!(
+        matches!(
+            result,
+            Err(ResponderMachineError::InvalidQr(
+                vauchi_core::exchange::ExchangeError::InvalidProtocolVersion
+            ))
+        ),
+        "{:?}",
+        result.err()
+    );
+    assert!(broker.claims.borrow().is_empty());
+}
+
 // @internal
 #[test]
 fn first_advance_posts_request_and_emits_confirmation_code() {

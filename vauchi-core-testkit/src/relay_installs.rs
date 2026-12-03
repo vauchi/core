@@ -17,7 +17,9 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
 use vauchi_core::rng::OsSecureRng;
 use vauchi_core::sleeper::FakeSleeper;
-use vauchi_core::storage::{MemoryKeyStorage, SecureStorage};
+use vauchi_core::storage::SecureStorage;
+
+use crate::keychain::Keychain;
 use vauchi_protocol::ohttp_key::window_of;
 
 pub struct Relays {
@@ -68,7 +70,7 @@ pub struct Install {
     /// putting the directory's files back leaves it as it was. With it the
     /// install keeps its keys there, the Background Receive Key among them,
     /// as a phone does (vauchi/private#1093, #1492).
-    keychain: Option<Arc<MemoryKeyStorage>>,
+    keychain: Option<Arc<Keychain>>,
 }
 
 impl Default for Install {
@@ -82,7 +84,7 @@ impl Install {
     /// every platform (owner, 2026-12-03, vauchi/private#1492).
     pub fn new() -> Self {
         Install {
-            keychain: Some(Arc::new(MemoryKeyStorage::new())),
+            keychain: Some(Arc::new(Keychain::new())),
             ..Install::without_keychain()
         }
     }
@@ -99,7 +101,7 @@ impl Install {
 
     /// The install's keychain, for a test that empties it or reads what it
     /// holds; `None` for [`Install::without_keychain`].
-    pub fn keychain(&self) -> Option<&Arc<MemoryKeyStorage>> {
+    pub fn keychain(&self) -> Option<&Arc<Keychain>> {
         self.keychain.as_ref()
     }
 

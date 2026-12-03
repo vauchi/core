@@ -129,6 +129,13 @@ pub enum StorageError {
     /// reachable); a later attempt may succeed (vauchi/private#580).
     #[error("Secure storage is unavailable")]
     SecureStorageUnavailable,
+
+    /// The profile's notice state is neither the state that last sent nor
+    /// its one successor, or was saved in an earlier format: sealing from it
+    /// could use a single-use key twice, so it seals nothing until a full
+    /// reset (vauchi/private#1492).
+    #[error("Notice state cannot be trusted; the profile needs a reset")]
+    NoticeStateUntrusted,
 }
 
 impl From<rusqlite::Error> for StorageError {

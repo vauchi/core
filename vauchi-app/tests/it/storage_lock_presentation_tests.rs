@@ -7,7 +7,7 @@
 //! retries; data that cannot be read offers to start over and deletes
 //! nothing until the person confirms.
 
-use vauchi_app::i18n::Locale;
+use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::ui::{StorageLockPresentation, StorageLockReason, StorageLockStep};
 use vauchi_core::{ActionSpec, Command, ContextBar, Event, InteractionId, SurfaceId};
 
@@ -263,4 +263,93 @@ fn an_unavailable_keychain_offers_only_try_again() {
         lock.dispatch(Event::BiometricUnlockSucceeded),
         StorageLockStep::Commands(_)
     ));
+}
+
+/// The text a batch shows, in order.
+fn shown(batch: &[Command]) -> String {
+    format!("{batch:?}")
+}
+
+/// A profile whose saved state cannot be trusted offers starting over and
+/// nothing else: no retry, no prompt (vauchi/private#1492).
+// @internal
+#[test]
+fn an_untrusted_profile_offers_only_start_over_and_deletes_nothing_until_confirmed() {
+    let mut lock = StorageLockPresentation::new(StorageLockReason::Untrusted, Locale::ENGLISH);
+    let untrusted = lock.initial_commands();
+    let (_, bar) = context_bar(&untrusted);
+
+    let confirm = commands(press_primary(&mut lock, &untrusted));
+
+    assert_eq!(
+        (
+            asks_for_prompt(&untrusted),
+            bar.secondary,
+            shown(&untrusted)
+                .contains(&get_string(Locale::ENGLISH, "storage_lock.untrusted_title")),
+            shown(&confirm).contains(&get_string(
+                Locale::ENGLISH,
+                "storage_lock.untrusted_confirm_title"
+            )),
+            press_primary(&mut lock, &confirm)
+        ),
+        (false, None, true, true, StorageLockStep::StartOverConfirmed)
+    );
+}
+
+// @internal
+#[test]
+fn cancelling_an_untrusted_profile_s_confirmation_goes_back_to_it() {
+    let mut lock = StorageLockPresentation::new(StorageLockReason::Untrusted, Locale::ENGLISH);
+    let untrusted = lock.initial_commands();
+    let confirm = commands(press_primary(&mut lock, &untrusted));
+
+    let back = commands(press_back(&mut lock, &confirm));
+
+    assert_eq!(context_bar(&back).0, context_bar(&untrusted).0);
+    assert!(matches!(
+        press_primary(&mut lock, &back),
+        StorageLockStep::Commands(_)
+    ));
+}
+
+// @internal
+#[test]
+fn an_untrusted_profile_is_not_reopened_by_a_prompt_or_a_forged_retry() {
+    let mut lock = StorageLockPresentation::new(StorageLockReason::Untrusted, Locale::ENGLISH);
+    let untrusted = lock.initial_commands();
+    let (surface, _) = context_bar(&untrusted);
+    let forged =
+        ["try_again", "storage_lock.try_again", "unlock"].map(|id| Event::ActionActivated {
+            surface_id: surface.clone(),
+            interaction_id: InteractionId::new(id).unwrap(),
+        });
+
+    for event in forged
+        .into_iter()
+        .chain(std::iter::once(Event::BiometricUnlockSucceeded))
+    {
+        let step = lock.dispatch(event.clone());
+
+        assert!(
+            matches!(step, StorageLockStep::Commands(_)),
+            "{event:?} must not retry or start over, got {step:?}"
+        );
+    }
+}
+
+// @internal
+#[test]
+fn the_untrusted_screens_have_their_strings() {
+    let mut lock = StorageLockPresentation::new(StorageLockReason::Untrusted, Locale::ENGLISH);
+    let untrusted = lock.initial_commands();
+    let confirm = commands(press_primary(&mut lock, &untrusted));
+
+    for (name, batch) in [("untrusted", untrusted), ("confirm", confirm)] {
+        assert!(
+            !shown(&batch).contains("Missing:"),
+            "{name} screen renders a missing string: {}",
+            shown(&batch)
+        );
+    }
 }

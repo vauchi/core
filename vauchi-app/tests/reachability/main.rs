@@ -54,6 +54,7 @@ mod recovery_claim_review;
 mod recovery_help;
 mod session_pin;
 mod settings;
+mod storage_lock;
 mod support;
 mod tag_promotion;
 mod tags;

@@ -34,6 +34,9 @@ pub enum StorageLockReason {
     Unreadable,
     /// The keychain failed for another reason; a later attempt may succeed.
     Unavailable,
+    /// The profile's saved state can no longer be trusted: only starting
+    /// over goes on, and a retry is never offered (vauchi/private#1492).
+    Untrusted,
 }
 
 /// What the caller does next.
@@ -51,11 +54,14 @@ enum Screen {
     Locked,
     Unreadable,
     Unavailable,
+    Untrusted,
     ConfirmStartOver,
 }
 
 pub struct StorageLockPresentation {
     screen: Screen,
+    /// The screen a confirmation goes back to, and whose copy it uses.
+    confirm_from: Screen,
     locale: Locale,
     render_context: RenderContext,
     kept_state_file: Option<crate::ui::restorable_state::KeptStateFile>,
@@ -75,6 +81,7 @@ impl StorageLockPresentation {
     pub fn new(reason: StorageLockReason, locale: Locale) -> Self {
         Self {
             screen: screen_for(reason),
+            confirm_from: screen_for(reason),
             locale,
             render_context: RenderContext::default(),
             kept_state_file: None,
@@ -213,13 +220,14 @@ impl StorageLockPresentation {
                 self.retry_from_tap = false;
                 StorageLockStep::RetryOpen
             }
-            (Screen::Unreadable, START_OVER) => {
+            (Screen::Unreadable | Screen::Untrusted, START_OVER) => {
+                self.confirm_from = self.screen;
                 self.screen = Screen::ConfirmStartOver;
                 StorageLockStep::Commands(self.render())
             }
             (Screen::ConfirmStartOver, CONFIRM_START_OVER) => StorageLockStep::StartOverConfirmed,
             (Screen::ConfirmStartOver, BACK) => {
-                self.screen = Screen::Unreadable;
+                self.screen = self.confirm_from;
                 StorageLockStep::Commands(self.render())
             }
             _ => StorageLockStep::Commands(self.rejection()),
@@ -351,9 +359,21 @@ impl StorageLockPresentation {
                 None,
                 false,
             ),
+            Screen::Untrusted => (
+                "storage_lock.untrusted",
+                "storage_lock.untrusted_title",
+                "storage_lock.untrusted_body",
+                (START_OVER, "storage_lock.start_over"),
+                None,
+                false,
+            ),
             Screen::ConfirmStartOver => (
                 "storage_lock.confirm_start_over",
-                "storage_lock.confirm_title",
+                if self.confirm_from == Screen::Untrusted {
+                    "storage_lock.untrusted_confirm_title"
+                } else {
+                    "storage_lock.confirm_title"
+                },
                 "storage_lock.confirm_body",
                 (CONFIRM_START_OVER, "storage_lock.confirm_start_over"),
                 None,
@@ -405,5 +425,6 @@ fn screen_for(reason: StorageLockReason) -> Screen {
         StorageLockReason::Locked => Screen::Locked,
         StorageLockReason::Unreadable => Screen::Unreadable,
         StorageLockReason::Unavailable => Screen::Unavailable,
+        StorageLockReason::Untrusted => Screen::Untrusted,
     }
 }

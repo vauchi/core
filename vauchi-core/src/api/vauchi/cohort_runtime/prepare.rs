@@ -28,6 +28,9 @@ pub(super) struct Value {
 pub(super) enum Preparation {
     Ready(Box<Value>),
     Deferred(u64),
+    /// A further catch-up step in a minute whose tick is sent: applied,
+    /// nothing written to the relay.
+    Read(Box<ReadResult>),
 }
 
 pub(super) fn draft(
@@ -44,6 +47,13 @@ pub(super) fn draft(
     validate_plan(&state, &context)?;
     let tick = now / 60;
     if state.tick.is_some_and(|previous| previous >= tick) {
+        if state.tick == Some(tick)
+            && state.plan.is_none()
+            && state.context == Some(context.digest)
+            && window.read_from.is_some()
+        {
+            return read_on(engine, state, &context, now, window);
+        }
         if state.tick != Some(tick) || state.plan.is_none() || state.context != Some(context.digest)
         {
             return deferred(state, now);
@@ -111,6 +121,44 @@ pub(super) fn draft(
     state.context = Some(context.digest);
     super::guard::stamp(&mut state, parent);
     finish_draft(state, pairs, &context, true, read)
+}
+
+/// A further step of a catch-up in a minute whose tick is already sent
+/// (vauchi/private#1489): what was read is applied and the directions and
+/// cursors saved, as a tick's draft saves them; no tick is written, so a
+/// device writes at most one a fast period.
+fn read_on(
+    engine: &ProfileEngine,
+    mut state: Checkpoint,
+    context: &Context,
+    now: u64,
+    window: &BatchWindow,
+) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
+    let mut pairs = load_pairs(engine, &state, context, now)?;
+    if pairs.len() * 2 != state.roster.len() {
+        return deferred(state, now);
+    }
+    let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
+    let mut writes = Vec::new();
+    for pair in pairs {
+        writes.push((
+            pair.sender,
+            pair.pair.sender.save().map_err(|_| unavailable())?,
+        ));
+        writes.push((
+            pair.receiver,
+            pair.pair.receiver.save().map_err(|_| unavailable())?,
+        ));
+        writes.push((
+            pair.pending,
+            pair.pair.pending.save().map_err(|_| unavailable())?,
+        ));
+    }
+    Ok(NoticeRuntimeDraft {
+        state: state.encode()?,
+        writes,
+        value: Preparation::Read(Box::new(read)),
+    })
 }
 
 fn validate_plan(state: &Checkpoint, context: &Context) -> VauchiResult<()> {

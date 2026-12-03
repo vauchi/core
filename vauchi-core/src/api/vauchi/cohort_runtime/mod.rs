@@ -59,8 +59,14 @@ impl ProfileEngine {
             &self.config.relay.server_url,
             self.config.relay.connect_timeout_ms,
         );
+        // WHY: a device whose cursors are behind reads on in the same
+        // minute, without a second tick, once the tick's plan is sent
+        // (vauchi/private#1489). Decided from the saved cursors, so a
+        // restart does not stop a catch-up.
+        let read_on = saved.plan.is_none() && saved.cursors.behind(now);
+        let mut more = false;
         let result = (|| {
-            let window = if saved.tick.is_some_and(|tick| tick >= now / 60) {
+            let window = if saved.tick.is_some_and(|tick| tick >= now / 60) && !read_on {
                 fetch::BatchWindow::empty(saved.cursors.clone())
             } else {
                 let read_from = if saved.cursors.all_set() {
@@ -74,6 +80,7 @@ impl ProfileEngine {
             if let Some(retry_after_secs) = window.not_yet() {
                 return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
             }
+            more = window.more();
             let prepared =
                 self.storage
                     .notices()
@@ -92,6 +99,25 @@ impl ProfileEngine {
             let value = match prepared {
                 Preparation::Deferred(retry_after_secs) => {
                     return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
+                }
+                Preparation::Read(read) => {
+                    let mut read = *read;
+                    self.finish_read(
+                        std::mem::take(&mut read.events),
+                        std::mem::take(&mut read.incoming),
+                    );
+                    return Ok(VauchiSyncOutcome::Ok {
+                        received: read.received,
+                        fetched: read.fetched,
+                        rejected: 0,
+                        unresolved: 0,
+                        reject_reasons: String::new(),
+                        sent: 0,
+                        acknowledged: 0,
+                        errors: Vec::new(),
+                        version_policy: transport.last_version_policy(),
+                        aha_moments: Vec::new(),
+                    });
                 }
                 Preparation::Ready(value) => *value,
             };
@@ -133,6 +159,7 @@ impl ProfileEngine {
                 aha_moments: Vec::new(),
             })
         })();
+        self.relay().cohort_reads_pending = more && result.is_ok();
         self.keep_delay_window_advert(transport.delay_window_advert());
         result
     }

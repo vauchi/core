@@ -365,6 +365,11 @@ pub(crate) struct RelayTransport {
     next_sync_allowed: Option<std::time::Instant>,
     /// Timestamp of last successful exchange (for C1 post-exchange delay).
     last_exchange_time: Option<std::time::Instant>,
+    /// The last cohort sync stopped at its step bound with periods left to
+    /// read, so the next sync is due at once (vauchi/private#1489). In
+    /// memory only: after a restart the next sync continues from the
+    /// cursor at the normal cadence.
+    cohort_reads_pending: bool,
 }
 
 #[cfg(feature = "network-http")]
@@ -378,6 +383,7 @@ impl RelayTransport {
             delayed_ohttp: crate::network::DelayedRequests::shared(),
             next_sync_allowed: None,
             last_exchange_time: None,
+            cohort_reads_pending: false,
         }))
     }
 }

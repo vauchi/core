@@ -20,12 +20,30 @@ const BACKGROUND_PERIOD: u64 = 4 * 3_600;
 // so a relay that never publishes cannot hold a client's place silently
 // (maintainer, 2026-12-03, vauchi/private#1478). A sync that read earlier
 // periods applies them, moves its cursor onto the refused one and writes
-// its tick (maintainer, 2026-12-03, "apply what was read"); a write filed
-// a minute back is still read, as a new reader starts a minute early.
+// its tick (maintainer, 2026-12-03, "apply what was read"); the refused
+// period is read at the next sync, and a write filed a minute back is
+// still read, as a new reader starts a minute early.
 const NOT_YET_SECONDS: u64 = FAST_PERIOD;
-// TODO(private#1375): larger absences need bounded replay/spooling before release.
-const MAX_WINDOW_PERIODS: u64 = 2_048;
+// WHY: a returning device reads everything since its cursor in bounded
+// steps, oldest first (maintainer, 2026-12-03, vauchi/private#1489). One
+// step downloads at most 65 chunks, 4 MiB: at the pacer's 20 requests a
+// second, a step of a busy cohort (30 devices open: 3 chunks and 2 batch
+// requests a period, 21 periods) or of empty periods (65 periods, 130
+// batch requests) takes about 5 to 7 seconds of pacing, which a
+// foreground user and a background session both allow; a whole period
+// of 330 devices (26 chunks) always fits. Every period looked at costs at
+// least one, so a walk over empty periods is bounded too. The total time
+// to catch up is set by the pacer, not by the step.
+const STEP_CHUNKS: usize = 65;
 const MAX_WINDOW_BYTES: usize = 64 * 1024 * 1024;
+// WHY: the relay keeps a period 120 days after it ends (relay
+// `src/cohort.rs` `RETENTION_SECONDS`, ADR-081 decision 5) and answers
+// `expired` after. Such a period is skipped, never an error. An `expired`
+// for a period the client's own clock says is younger than 119 days (a day
+// for clock disagreement) is not believed: the sync fails and is retried,
+// so a relay cannot make a client skip periods it still keeps silently.
+const RETENTION_SECONDS: u64 = 120 * 86_400;
+const SKIP_EXPIRED_AFTER_SECONDS: u64 = RETENTION_SECONDS - 86_400;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Cursors {
@@ -37,6 +55,14 @@ impl Cursors {
     /// Every tier has read before: where a device starts no longer matters.
     pub(super) fn all_set(&self) -> bool {
         self.fast.is_some() && self.background.is_some()
+    }
+
+    /// A tier has ended periods left to read: a catch-up not finished.
+    pub(super) fn behind(&self, now: u64) -> bool {
+        self.fast.is_some_and(|period| period < now / FAST_PERIOD)
+            || self
+                .background
+                .is_some_and(|period| period < now / BACKGROUND_PERIOD)
     }
 
     pub(super) fn validate(&self) -> VauchiResult<()> {
@@ -59,7 +85,15 @@ pub(super) struct BatchWindow {
     pub(super) read_from: Option<u64>,
     downloaded: usize,
     read: bool,
+    more: bool,
     not_yet: Option<u64>,
+}
+
+/// What the relay answered for one class of one period.
+enum Batch {
+    Ready { records: usize, chunks: usize },
+    NotYet,
+    Expired,
 }
 
 impl BatchWindow {
@@ -71,6 +105,7 @@ impl BatchWindow {
             read_from: None,
             downloaded: 0,
             read: false,
+            more: false,
             not_yet: None,
         }
     }
@@ -80,6 +115,11 @@ impl BatchWindow {
     /// written now.
     pub(super) fn not_yet(&self) -> Option<u64> {
         self.not_yet.filter(|_| !self.read)
+    }
+
+    /// The step stopped at its bound with ended periods left to read.
+    pub(super) fn more(&self) -> bool {
+        self.more
     }
 
     /// `read_from`: the time a tier without a cursor starts reading at.
@@ -95,6 +135,7 @@ impl BatchWindow {
     ) -> VauchiResult<Self> {
         let mut window = Self::empty(cursors.clone());
         window.read_from = Some(read_from);
+        let mut budget = STEP_CHUNKS;
         // WHY: the fast tier starts one period early (maintainer,
         // 2026-12-03, vauchi/private#1478): a relay behind files a write
         // made early in a minute under its previous one. Only fast slots
@@ -115,59 +156,88 @@ impl BatchWindow {
         ] {
             let first = cursor.unwrap_or(start);
             let end = now / seconds;
-            if end.saturating_sub(first) > MAX_WINDOW_PERIODS {
-                return Err(unavailable());
-            }
-            let mut next = Some(first.max(end));
-            for period in first..end {
+            let mut period = first;
+            while period < end {
+                if budget == 0 {
+                    window.more = true;
+                    break;
+                }
                 let elapsed = now.saturating_sub(period.saturating_add(1).saturating_mul(seconds));
                 let may_wait =
                     wait_for_newest && period.saturating_add(1) == end && elapsed < NOT_YET_SECONDS;
-                let Some(notices) = window.class::<96>(
+                let notices = match window.batch::<96>(
                     transport,
                     tier,
                     CohortClass::Notice,
                     period,
                     seconds,
                     may_wait,
-                )?
-                else {
-                    let retry = not_yet_retry(elapsed);
-                    window.not_yet = Some(window.not_yet.map_or(retry, |other| other.min(retry)));
-                    next = Some(period);
-                    break;
+                )? {
+                    Batch::NotYet => {
+                        window.not_yet = Some(not_yet_retry(elapsed));
+                        break;
+                    }
+                    Batch::Expired => {
+                        period = past_expired(period, seconds, now, &mut budget)?;
+                        continue;
+                    }
+                    Batch::Ready { records, chunks } => (records, chunks),
                 };
-                window.notices.extend(notices);
-                let contents = window
-                    .class::<576>(
-                        transport,
-                        tier,
-                        CohortClass::Content,
-                        period,
-                        seconds,
-                        false,
-                    )?
-                    .ok_or_else(unavailable)?;
-                window.contents.extend(contents);
+                let contents = match window.batch::<576>(
+                    transport,
+                    tier,
+                    CohortClass::Content,
+                    period,
+                    seconds,
+                    false,
+                )? {
+                    Batch::NotYet => return Err(unavailable()),
+                    Batch::Expired => {
+                        period = past_expired(period, seconds, now, &mut budget)?;
+                        continue;
+                    }
+                    Batch::Ready { records, chunks } => (records, chunks),
+                };
+                let cost = (notices.1 + contents.1).max(1);
+                if cost > budget && window.read {
+                    window.more = true;
+                    break;
+                }
+                budget = budget.saturating_sub(cost);
+                let read =
+                    window.chunks::<96>(transport, tier, CohortClass::Notice, period, notices)?;
+                window.notices.extend(read);
+                let read = window.chunks::<576>(
+                    transport,
+                    tier,
+                    CohortClass::Content,
+                    period,
+                    contents,
+                )?;
+                window.contents.extend(read);
                 window.read = true;
+                period += 1;
             }
             match tier {
-                CohortTier::Fast => window.cursors.fast = next,
-                CohortTier::Background => window.cursors.background = next,
+                CohortTier::Fast => window.cursors.fast = Some(period),
+                CohortTier::Background => window.cursors.background = Some(period),
             }
         }
         Ok(window)
     }
 
-    fn class<const N: usize>(
-        &mut self,
+    /// One class's batch of one period. `not_published` is "not yet" only
+    /// when `may_wait`; `expired` is a period to skip; anything else that
+    /// is not a well-formed batch is a failure.
+    fn batch<const N: usize>(
+        &self,
         transport: &HttpTransport,
         tier: CohortTier,
         class: CohortClass,
         period: u64,
         seconds: u64,
         may_wait: bool,
-    ) -> VauchiResult<Option<Vec<[u8; N]>>> {
+    ) -> VauchiResult<Batch> {
         if N != class.record_bytes() {
             return Err(unavailable());
         }
@@ -178,11 +248,12 @@ impl BatchWindow {
             class,
             at,
         })?;
-        if may_wait
-            && metadata.status == "error"
-            && metadata.error.as_deref() == Some("not_published")
-        {
-            return Ok(None);
+        if metadata.status == "error" {
+            match metadata.error.as_deref() {
+                Some("not_published") if may_wait => return Ok(Batch::NotYet),
+                Some("expired") => return Ok(Batch::Expired),
+                _ => {}
+            }
         }
         let records = metadata.records.ok_or_else(unavailable)?;
         let chunks = metadata.chunks.ok_or_else(unavailable)?;
@@ -204,6 +275,17 @@ impl BatchWindow {
         {
             return Err(unavailable());
         }
+        Ok(Batch::Ready { records, chunks })
+    }
+
+    fn chunks<const N: usize>(
+        &mut self,
+        transport: &HttpTransport,
+        tier: CohortTier,
+        class: CohortClass,
+        period: u64,
+        (records, chunks): (usize, usize),
+    ) -> VauchiResult<Vec<[u8; N]>> {
         let mut result = Vec::new();
         for index in 0..chunks {
             self.downloaded = self
@@ -231,8 +313,22 @@ impl BatchWindow {
             result
                 .extend(records_in_chunk::<N>(records, index, &bytes).map_err(|_| unavailable())?);
         }
-        Ok(Some(result))
+        Ok(result)
     }
+}
+
+/// The period to read next after `period` was refused `expired`: past
+/// every period the client's clock also takes for expired, the relay
+/// keeping no older one either. One unit of the step's budget. A period
+/// the client takes for kept is a failure.
+fn past_expired(period: u64, seconds: u64, now: u64, budget: &mut usize) -> VauchiResult<u64> {
+    let ended = period.saturating_add(1).saturating_mul(seconds);
+    if ended.saturating_add(SKIP_EXPIRED_AFTER_SECONDS) > now {
+        return Err(unavailable());
+    }
+    *budget = budget.saturating_sub(1);
+    let kept = now.saturating_sub(SKIP_EXPIRED_AFTER_SECONDS) / seconds;
+    Ok(kept.max(period.saturating_add(1)))
 }
 
 /// Seconds until Core asks again for a period that ended `elapsed` seconds

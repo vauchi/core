@@ -411,6 +411,12 @@ impl ProfileEngine {
         {
             let now = self.clock.unix_seconds();
             let wait = match outcome {
+                // A catch-up step that stopped at its bound continues at
+                // once, not at the next minute (vauchi/private#1489).
+                VauchiSyncOutcome::Ok { .. } if self.relay().cohort_reads_pending => {
+                    self.last_sync_unix_seconds = Some(now);
+                    1
+                }
                 VauchiSyncOutcome::Ok { .. } => {
                     self.last_sync_unix_seconds = Some(now);
                     60 - now % 60

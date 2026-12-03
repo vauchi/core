@@ -73,10 +73,13 @@ fn repeated_locked_reads_store_one_card_without_mailbox_or_publication_requests(
                 request["cohort"].as_u64().unwrap()
             ))
             .collect::<Vec<_>>(),
+        // Both classes' batches first: their counts decide whether the
+        // period fits the step before any chunk is fetched
+        // (vauchi/private#1489).
         vec![
             ("cohort_batch", 1),
-            ("cohort_chunk", 1),
             ("cohort_batch", 1),
+            ("cohort_chunk", 1),
             ("cohort_chunk", 1)
         ]
     );

@@ -61,7 +61,7 @@ impl PlatformAppEngine {
                         let device_info = identity.device_info();
                         return Ok(DomainCommandResult::Devices {
                             devices: vec![crate::types::MobileDeviceInfo {
-                                device_index: device_info.device_number().to_u32(),
+                                device_index: 0,
                                 device_name: device_info.device_name().to_string(),
                                 is_current: true,
                                 is_active: true,

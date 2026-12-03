@@ -21,6 +21,7 @@ pub mod keys;
 pub mod pairing;
 pub mod publish;
 pub mod record;
+pub mod rollback_guard;
 pub mod saved;
 pub mod seal;
 pub mod session;

@@ -173,6 +173,30 @@ impl Cohort {
         &self.outer
     }
 
+    /// R meets a new contact now, one that never syncs.
+    pub(super) fn meet_new_contact(&mut self) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(self._application.url())
+            .with_ohttp_relay_url(self.outer.url());
+        let seed = 0x1489_2000 + self._peers.len() as u64;
+        let mut peer = Vauchi::new_with(
+            config,
+            self.clock.clone(),
+            DeterministicRng::shared(seed),
+            None,
+        )
+        .unwrap()
+        .with_monotonic(self.monotonic.clone())
+        .with_sleeper(Arc::new(FakeSleeper::new()));
+        peer.set_ohttp_key_for_testing(OhttpClient::new(self.outer.ohttp_key_config()).unwrap());
+        peer.create_identity("X").unwrap();
+        cohort_meet(&peer, &self.reader, self.clock.unix_seconds());
+        self._peers.push(peer);
+        self._dirs.push(dir);
+    }
+
     /// W stops showing R the field it added.
     pub(super) fn revoke(&mut self) {
         let card = self.writer.own_card().unwrap().unwrap();

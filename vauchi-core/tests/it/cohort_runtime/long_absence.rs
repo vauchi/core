@@ -7,6 +7,9 @@
 //! tier; a device with no cursor starts one fast period before its
 //! creation, so its first window is `age / 60 + 1` fast periods.
 
+use vauchi_core::api::VauchiSyncOutcome;
+
+use super::read_cost::Cohort;
 use super::skew_world::{Attempt, Shape, Who, World};
 use crate::common::signed_gateway::NOW;
 
@@ -95,10 +98,11 @@ fn a_device_created_up_to_the_window_before_its_first_exchange_syncs_and_holds_t
     assert_eq!(failed(&rows), Vec::<String>::new());
 }
 
+/// A device reads from its first cohort exchange, not from its creation
+/// (maintainer, 2026-12-03, vauchi/private#1489).
 // @internal
 #[test]
-#[ignore = "vauchi/private#1478: a read window over 2048 fast periods fails every sync with \"cohort session state unavailable\""]
-fn a_device_whose_window_starts_long_ago_completes_its_sync_and_holds_the_edit() {
+fn a_device_created_long_before_its_first_exchange_syncs_and_holds_the_edit() {
     let mut rows = Vec::new();
     for (age, label) in [
         (2_048 * MINUTE, "2048 min"),
@@ -114,11 +118,52 @@ fn a_device_whose_window_starts_long_ago_completes_its_sync_and_holds_the_edit()
             ));
         }
     }
-    for (absence, label) in [(3 * DAY, "3 days"), (121 * DAY, "121 days")] {
-        rows.push((
-            format!("both offline {label} after reading"),
-            offline_after_reading(absence),
+    assert_eq!(failed(&rows), Vec::<String>::new());
+}
+
+/// The rule for a device with no cursor leaves a cursor alone: R read
+/// with W at `NOW`, W edits a minute later, R meets X half an hour later
+/// and only then syncs. R still reads from its cursor and holds W's edit.
+// @internal
+#[test]
+fn a_contact_met_later_does_not_move_the_cursor_of_a_device_that_has_read() {
+    let mut cohort = Cohort::new(2, 1);
+    cohort.advance_to(NOW);
+    for reader in [false, true] {
+        assert!(matches!(
+            cohort.sync(reader).outcome,
+            Ok(VauchiSyncOutcome::Ok { .. })
         ));
     }
+    cohort.advance_to(NOW + 60);
+    cohort.edit();
+    assert!(matches!(
+        cohort.sync(false).outcome,
+        Ok(VauchiSyncOutcome::Ok { .. })
+    ));
+    cohort.advance_to(NOW + 30 * MINUTE);
+    cohort.meet_new_contact();
+    let outcome = cohort.sync(true).outcome;
+    assert!(
+        matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
+        "{outcome:?}"
+    );
+    assert!(cohort.reader_holds_the_edit());
+}
+
+/// Offline long after reading needs a catch-up rule, not a start rule.
+// @internal
+#[test]
+#[ignore = "vauchi/private#1489: catch-up rule; a read window over 2048 fast periods fails every sync with \"cohort session state unavailable\""]
+fn a_device_offline_long_after_reading_completes_its_sync_and_holds_the_edit() {
+    let rows: Vec<_> = [(3 * DAY, "3 days"), (121 * DAY, "121 days")]
+        .into_iter()
+        .map(|(absence, label)| {
+            (
+                format!("both offline {label} after reading"),
+                offline_after_reading(absence),
+            )
+        })
+        .collect();
     assert_eq!(failed(&rows), Vec::<String>::new());
 }

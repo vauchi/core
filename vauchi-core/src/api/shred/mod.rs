@@ -126,6 +126,10 @@ pub struct ShredVerification {
     /// Whether the Background Receive Key is absent from SecureStorage
     /// (expected: true after shred).
     pub brk_absent: bool,
+    /// Whether the notice rollback anchor is absent from SecureStorage
+    /// (expected: true after shred): one left behind refuses the next
+    /// profile made on the install (vauchi/private#1492).
+    pub notice_anchor_absent: bool,
     /// Whether the database file is absent (expected: true after shred).
     pub database_absent: bool,
     /// Whether the data directory is absent (expected: true after shred).

@@ -23,8 +23,8 @@ use crate::storage::{DeletionState, Storage};
 
 use super::storage::{destroy_storage_keys, secure_delete_database_files, secure_overwrite_file};
 use super::{
-    BOOTSTRAP_KEY_NAME, BRK_KEY_NAME, PurgeSender, RevocationSender, SMK_KEY_NAME, ShredError,
-    ShredReport, ShredToken, ShredVerification,
+    BOOTSTRAP_KEY_NAME, BRK_KEY_NAME, NOTICE_ANCHOR_NAME, PurgeSender, RevocationSender,
+    SMK_KEY_NAME, ShredError, ShredReport, ShredToken, ShredVerification,
 };
 
 /// Orchestrates cryptographic shredding of all identity data.
@@ -192,6 +192,11 @@ impl<'a> ShredManager<'a> {
             .load_key_with_access(BRK_KEY_NAME, KeyAccess::AfterFirstUnlock)
             .map(|k| k.is_none())
             .unwrap_or(false);
+        let notice_anchor_absent = self
+            .secure_storage
+            .load_key(NOTICE_ANCHOR_NAME)
+            .map(|k| k.is_none())
+            .unwrap_or(false);
         let database_absent = confirmed_absent(&self.database_path());
         let data_dir_absent = confirmed_absent(&self.data_dir);
         let pre_signed_absent = confirmed_absent(&legacy_pre_signed_file(&self.data_dir));
@@ -199,6 +204,7 @@ impl<'a> ShredManager<'a> {
         let all_clear = smk_absent
             && bootstrap_key_absent
             && brk_absent
+            && notice_anchor_absent
             && database_absent
             && pre_signed_absent
             && data_dir_absent;
@@ -207,6 +213,7 @@ impl<'a> ShredManager<'a> {
             smk_absent,
             bootstrap_key_absent,
             brk_absent,
+            notice_anchor_absent,
             database_absent,
             data_dir_absent,
             pre_signed_absent,

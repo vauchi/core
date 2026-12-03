@@ -518,6 +518,7 @@ mod reciprocity_answer_tests;
 mod reciprocity_confirm_receive_tests;
 mod reciprocity_sync_tests;
 mod reciprocity_tokens_tests;
+mod recovered_device_number_tests;
 mod recovery_after_revocation_tests;
 mod recovery_binding_tests;
 mod recovery_boundary_tests;

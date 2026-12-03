@@ -315,3 +315,12 @@ mod skew_world;
 
 #[path = "cohort_runtime/skew_measure.rs"]
 mod skew_measure;
+
+#[path = "cohort_runtime/state_loss_world.rs"]
+mod state_loss_world;
+
+#[path = "cohort_runtime/state_loss_reuse.rs"]
+mod state_loss_reuse;
+
+#[path = "cohort_runtime/state_loss.rs"]
+mod state_loss;

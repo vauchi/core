@@ -212,9 +212,9 @@ mod tests {
     /// without it the new entry is the one it always was. Only this unit
     /// build shows the second half: the `it` suite needs `testing`, which
     /// turns `notice-core` on.
-    // @internal
-    #[test]
-    fn a_linked_device_is_signed_into_the_cohort_only_with_notice_core() {
+    /// "My Phone" asks to join Alice's first device, which confirms: the
+    /// request it sent, and the registry and device the confirmation made.
+    fn my_phone_linked() -> (DeviceLinkRequest, DeviceRegistry, DeviceInfo) {
         let master_seed = [0x42u8; 32];
         let identity =
             Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
@@ -225,14 +225,15 @@ mod tests {
             DeviceLinkResponder::from_qr(scanned, "My Phone".to_string(), 0u64).unwrap();
         let encrypted_request = responder.create_request(0u64).unwrap();
         let (_, request) = initiator.prepare_confirmation(&encrypted_request).unwrap();
+        let proof = create_valid_proof(initiator.qr(), &request);
+        let (_, registry, new_device) = initiator.confirm_link(&request, &proof, 0u64).unwrap();
+        (request, registry, new_device)
+    }
 
-        let (_, registry, new_device) = initiator
-            .confirm_link(
-                &request,
-                &create_valid_proof(initiator.qr(), &request),
-                0u64,
-            )
-            .unwrap();
+    // @internal
+    #[test]
+    fn a_linked_device_is_signed_into_the_cohort_only_with_notice_core() {
+        let (_, registry, new_device) = my_phone_linked();
 
         let entry = registry.find_device(new_device.device_id()).unwrap();
         let expected = if cfg!(feature = "notice-core") {
@@ -254,24 +255,7 @@ mod tests {
     // @internal
     #[test]
     fn the_initiator_s_build_alone_decides_enrolment() {
-        let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
-        let registry = create_test_registry(&identity);
-        let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
-        let scanned = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
-        let mut responder =
-            DeviceLinkResponder::from_qr(scanned, "My Phone".to_string(), 0u64).unwrap();
-        let encrypted_request = responder.create_request(0u64).unwrap();
-        let (_, request) = initiator.prepare_confirmation(&encrypted_request).unwrap();
-
-        let (_, registry, new_device) = initiator
-            .confirm_link(
-                &request,
-                &create_valid_proof(initiator.qr(), &request),
-                0u64,
-            )
-            .unwrap();
+        let (request, registry, new_device) = my_phone_linked();
 
         let name_length_prefix = 4;
         let nonce_key_and_timestamp = 32 + 32 + 8;

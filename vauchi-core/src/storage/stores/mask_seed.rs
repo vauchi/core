@@ -75,7 +75,7 @@ impl MaskSeedStore<'_> {
         Ok(Some(Identity::from_device_link(
             *seed.as_bytes(),
             display_name.to_owned(),
-            saved.device_info().device_index(),
+            saved.device_info().device_number(),
             saved.device_info().device_name().to_owned(),
             now,
         )))

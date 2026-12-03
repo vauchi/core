@@ -17,6 +17,7 @@
 //! Feature: contact_exchange.feature, sync_updates.feature
 
 use crate::common;
+use vauchi_core::identity::DeviceNumber;
 
 use common::helpers::{create_vauchi_with_card, setup_ratchets};
 use vauchi_core::{
@@ -317,12 +318,14 @@ fn first_exchange_journals_contact_added_for_linked_devices() {
     let identity = alice.identity().unwrap();
     let seed = *identity.master_seed();
     let mut registry = DeviceRegistry::new(
-        DeviceInfo::derive(&seed, 0, "phone".into(), 0).to_registered(&seed),
+        DeviceInfo::derive(&seed, DeviceNumber::first_device(), "phone".into(), 0)
+            .to_registered(&seed),
         identity.signing_keypair(),
     );
     registry
         .add_device(
-            DeviceInfo::derive(&seed, 1, "tablet".into(), 0).to_registered(&seed),
+            DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "tablet".into(), 0)
+                .to_registered(&seed),
             identity.signing_keypair(),
         )
         .unwrap();

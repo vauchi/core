@@ -12,7 +12,9 @@ use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{
+    DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast,
+};
 use vauchi_core::sync::device_sync::DeviceLinkIntent;
 use vauchi_core::sync::{DeviceSyncPayload, SyncItem};
 use vauchi_core::{Storage, Vauchi};
@@ -22,13 +24,28 @@ pub fn create_test_storage() -> Storage {
     Storage::in_memory(key).unwrap()
 }
 
-pub fn create_test_device(master_seed: &[u8; 32], index: u32, name: &str) -> DeviceInfo {
-    DeviceInfo::derive(master_seed, index, name.to_string(), 0)
+pub fn create_test_device(master_seed: &[u8; 32], number: DeviceNumber, name: &str) -> DeviceInfo {
+    DeviceInfo::derive(master_seed, number, name.to_string(), 0)
 }
 
 pub fn create_test_registry(master_seed: &[u8; 32], device: &DeviceInfo) -> DeviceRegistry {
     let signing_key = SigningKeyPair::from_seed(master_seed);
     DeviceRegistry::new(device.to_registered(master_seed), &signing_key)
+}
+
+/// Device A, the identity's first device, and device B, in a registry the
+/// identity of `master_seed` signed.
+pub fn two_devices(master_seed: &[u8; 32]) -> (DeviceInfo, DeviceInfo, DeviceRegistry) {
+    let device_a = create_test_device(master_seed, DeviceNumber::first_device(), "Device A");
+    let device_b = create_test_device(master_seed, DeviceNumber::from_u32(1), "Device B");
+    let mut registry = create_test_registry(master_seed, &device_a);
+    registry
+        .add_device(
+            device_b.to_registered(master_seed),
+            &SigningKeyPair::from_seed(master_seed),
+        )
+        .unwrap();
+    (device_a, device_b, registry)
 }
 
 pub fn create_test_contact(name: &str) -> Contact {
@@ -46,7 +63,7 @@ pub fn link_tablet(vauchi: &Vauchi) -> (DeviceRegistry, [u8; 32]) {
     let identity = vauchi.identity().expect("link_tablet needs an identity");
     let seed = *identity.master_seed();
     let mut registry = identity.initial_device_registry();
-    let tablet = DeviceInfo::derive(&seed, 1, "tablet".into(), 0);
+    let tablet = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "tablet".into(), 0);
     let tablet_id = *tablet.device_id();
     registry
         .add_device(tablet.to_registered(&seed), identity.signing_keypair())
@@ -86,7 +103,7 @@ pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
         .set_identity(Identity::from_device_link(
             seed,
             "Alice".into(),
-            1,
+            DeviceNumber::from_u32(1),
             "Alice tablet".into(),
             now,
         ))

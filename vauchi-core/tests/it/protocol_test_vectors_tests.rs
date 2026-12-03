@@ -19,6 +19,7 @@
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
+use vauchi_core::identity::DeviceNumber;
 
 use serde::{Deserialize, Serialize};
 use vauchi_core::Vauchi;
@@ -249,7 +250,12 @@ fn compute_identity(master_seed: [u8; 32]) -> IdentityVector {
     let signing = SigningKeyPair::from_seed(&master_seed);
     let exchange_seed = HKDF::derive_key(None, &master_seed, EXCHANGE_SEED_INFO.as_bytes());
     let exchange = X25519KeyPair::from_bytes(*exchange_seed);
-    let device = DeviceInfo::derive(&master_seed, 0, "vector-device".to_string(), 0);
+    let device = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "vector-device".to_string(),
+        0,
+    );
     IdentityVector {
         master_seed: hex::encode(master_seed),
         signing_public_key: hex::encode(signing.public_key().as_bytes()),
@@ -660,7 +666,7 @@ fn compute_backup() -> BackupVector {
     let identity = FullBackupIdentityData {
         display_name: "Vector".to_string(),
         master_seed,
-        device_index: 0,
+        device_number: DeviceNumber::first_device(),
         device_name: "vector-device".to_string(),
     };
     let created_at = 1_793_000_000;
@@ -682,7 +688,7 @@ fn compute_backup() -> BackupVector {
         hkdf_info: BACKUP_INFO.to_string(),
         display_name: identity.display_name.clone(),
         master_seed: hex::encode(master_seed),
-        device_index: identity.device_index,
+        device_index: identity.device_number.to_u32(),
         device_name: identity.device_name.clone(),
         created_at,
         salt: hex::encode(salt),
@@ -747,7 +753,10 @@ fn backup_vector_imports_with_production_argon2id() {
     assert_eq!(envelope.version, 3);
     assert_eq!(envelope.created_at, v.created_at);
     assert_eq!(envelope.sections.identity.display_name, v.display_name);
-    assert_eq!(envelope.sections.identity.device_index, v.device_index);
+    assert_eq!(
+        envelope.sections.identity.device_index.to_u32(),
+        v.device_index
+    );
     let seed =
         vauchi_core::backup::extract_master_seed(&envelope.sections.identity).expect("master seed");
     assert_eq!(hex::encode(*seed), v.master_seed);
@@ -766,7 +775,7 @@ pub(crate) fn vauchi_with_vector_identity() -> Vauchi {
     let identity = FullBackupIdentityData {
         display_name: "Vector".to_string(),
         master_seed: seed(V6_SEED_BYTE),
-        device_index: 0,
+        device_number: DeviceNumber::first_device(),
         device_name: "vector-device".to_string(),
     };
     let legacy = export_full_backup(&identity, &[], None, &[], V6_PASSWORD, V6_CREATED_AT)
@@ -863,7 +872,7 @@ fn backup_v6_vector_imports_with_production_argon2id_and_refuses_a_wrong_passwor
     assert_eq!(identity.device_info().device_name(), v.device_name);
     super::protocol_test_vectors_backup_v7_tests::assert_restore_registered_a_fresh_device(
         &vauchi,
-        v.device_index,
+        DeviceNumber::from_u32(v.device_index),
         false,
     );
 }

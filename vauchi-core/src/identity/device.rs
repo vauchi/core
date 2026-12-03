@@ -25,12 +25,14 @@ use thiserror::Error;
 
 mod capability;
 mod linked_index;
+mod number;
 mod reconcile;
 mod restored_index;
 use capability::append_device_capabilities;
 pub use linked_index::LINKED_DEVICE_INDEXES;
+pub use number::DeviceNumber;
 pub use reconcile::Reconciled;
-pub use restored_index::{RESTORED_DEVICE_INDEXES, draw_restored_device_index};
+pub use restored_index::{RESTORED_DEVICE_INDEXES, draw_restored_device_number};
 
 /// Device type classification based on device name.
 ///
@@ -113,10 +115,10 @@ pub enum DeviceError {
 
 /// Device-specific cryptographic material and metadata.
 pub struct DeviceInfo {
-    /// Unique device identifier (32 bytes, derived from master_seed + device_index).
+    /// Unique device identifier (32 bytes, derived from master_seed + device_number).
     device_id: [u8; 32],
-    /// Device index used for deterministic key derivation.
-    device_index: u32,
+    /// The number this device's keys are derived from.
+    device_number: DeviceNumber,
     /// Device-specific X25519 keypair for communication.
     device_exchange_keypair: X25519KeyPair,
     /// Human-readable device name.
@@ -126,32 +128,32 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
-    /// Derives device keys from master seed and device index.
+    /// Derives device keys from master seed and device number.
     ///
     /// `now` is the Unix-epoch second stamped into `created_at`. Production
     /// callers source it from a [`Clock`](crate::clock::Clock) on the next
     /// architectural layer (e.g. `Vauchi::clock().unix_seconds()`).
     pub fn derive(
         master_seed: &[u8; 32],
-        device_index: u32,
+        device_number: DeviceNumber,
         device_name: String,
         now: u64,
     ) -> Self {
-        let index_bytes = device_index.to_le_bytes();
+        let number_bytes = device_number.to_le_bytes();
 
-        // Derive device ID: master_seed as IKM, index embedded in info
+        // Derive device ID: master_seed as IKM, number embedded in info
         let mut id_info = DEVICE_ID_INFO.to_vec();
-        id_info.extend_from_slice(&index_bytes);
+        id_info.extend_from_slice(&number_bytes);
         let device_id = HKDF::derive_key(None, master_seed, &id_info);
 
         let mut exchange_info = DEVICE_EXCHANGE_INFO.to_vec();
-        exchange_info.extend_from_slice(&index_bytes);
+        exchange_info.extend_from_slice(&number_bytes);
         let exchange_seed = HKDF::derive_key(None, master_seed, &exchange_info);
         let device_exchange_keypair = X25519KeyPair::from_bytes(*exchange_seed);
 
         Self {
             device_id: *device_id,
-            device_index,
+            device_number,
             device_exchange_keypair,
             device_name,
             created_at: now,
@@ -163,9 +165,9 @@ impl DeviceInfo {
         &self.device_id
     }
 
-    /// Returns the device index.
-    pub fn device_index(&self) -> u32 {
-        self.device_index
+    /// Returns the number this device's keys are derived from.
+    pub fn device_number(&self) -> DeviceNumber {
+        self.device_number
     }
 
     /// Returns the device exchange public key.
@@ -518,7 +520,7 @@ impl DeviceRegistry {
     /// that device's number, and its keys, out again (vauchi/private#1492).
     /// Kept only because removing a public method fails the semver check.
     #[deprecated(
-        note = "a linked device draws its number with `draw_linked_device_index` (vauchi/private#1492)"
+        note = "a linked device draws its number with `draw_linked_device_number` (vauchi/private#1492)"
     )]
     pub fn next_device_index(&self) -> u32 {
         self.devices.iter().map(|_| 1u32).sum::<u32>()

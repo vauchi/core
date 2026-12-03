@@ -13,6 +13,8 @@ use vauchi_core::crypto::{HKDF, SymmetricKey, decrypt_with_ad};
 
 #[cfg(not(feature = "test-kdf"))]
 use vauchi_core::Vauchi;
+#[cfg(not(feature = "test-kdf"))]
+use vauchi_core::identity::DeviceNumber;
 
 use crate::protocol_test_vectors_tests::{Argon2Params, hex32, load};
 #[cfg(not(feature = "test-kdf"))]
@@ -124,7 +126,7 @@ pub(crate) fn compute_backup_v7() -> BackupV7Vector {
         hkdf_info: BACKUP_V7_INFO.to_string(),
         display_name: identity.display_name().to_string(),
         master_seed: hex::encode(seed(V6_SEED_BYTE)),
-        device_index: identity.device_index(),
+        device_index: identity.device_number().to_u32(),
         device_name: "vector-device".to_string(),
         created_at: crate::protocol_test_vectors_tests::V6_CREATED_AT,
         file_id: hex::encode(&header[1..17]),
@@ -221,24 +223,28 @@ fn backup_v7_vector_imports_with_production_argon2id_and_refuses_a_wrong_passwor
     assert_eq!(hex::encode(identity.master_seed()), v.master_seed);
     assert_eq!(identity.display_name(), v.display_name);
     assert_eq!(identity.device_info().device_name(), v.device_name);
-    assert_restore_registered_a_fresh_device(&vauchi, v.device_index, v.retains_backed_up_device());
+    assert_restore_registered_a_fresh_device(
+        &vauchi,
+        DeviceNumber::from_u32(v.device_index),
+        v.retains_backed_up_device(),
+    );
 }
 
 #[cfg(not(feature = "test-kdf"))]
 pub(crate) fn assert_restore_registered_a_fresh_device(
     vauchi: &Vauchi,
-    backed_up_index: u32,
+    backed_up: DeviceNumber,
     retains_backed_up_device: bool,
 ) {
     let identity = vauchi.identity().expect("restored identity");
     let backed_up_device = vauchi_core::identity::device::DeviceInfo::derive(
         identity.master_seed(),
-        backed_up_index,
+        backed_up,
         String::new(),
         0,
     );
     assert_ne!(identity.device_id(), backed_up_device.device_id());
-    assert_eq!(identity.device_index() & 0x8000_0000, 0x8000_0000);
+    assert_eq!(identity.device_number().to_u32() & 0x8000_0000, 0x8000_0000);
     let registry = vauchi
         .storage()
         .device()
@@ -271,5 +277,9 @@ fn newly_generated_backup_v7_vector_imports_as_a_fresh_device() {
     let identity = vauchi.identity().expect("restored identity");
     assert_eq!(hex::encode(identity.master_seed()), v.master_seed);
     assert_eq!(identity.display_name(), v.display_name);
-    assert_restore_registered_a_fresh_device(&vauchi, v.device_index, v.retains_backed_up_device());
+    assert_restore_registered_a_fresh_device(
+        &vauchi,
+        DeviceNumber::from_u32(v.device_index),
+        v.retains_backed_up_device(),
+    );
 }

@@ -5,6 +5,7 @@
 //! Tests for identity
 //! Extracted from mod.rs
 
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::*;
 
 // @scenario: identity_management :: Create new identity on first launch
@@ -29,7 +30,7 @@ fn test_backup_restore_roundtrip() {
 #[test]
 fn test_identity_has_device_info() {
     let identity = Identity::create("Alice", 0);
-    assert_eq!(identity.device_index(), 0);
+    assert_eq!(identity.device_number(), DeviceNumber::first_device());
     assert_eq!(identity.device_info().device_name(), "Primary Device");
 }
 
@@ -40,7 +41,7 @@ fn test_backup_restore_preserves_device_info() {
     let original = Identity::from_device_link(
         master_seed,
         "Alice".to_string(),
-        3,
+        DeviceNumber::from_u32(3),
         "My Phone".to_string(),
         0,
     );
@@ -49,7 +50,7 @@ fn test_backup_restore_preserves_device_info() {
     let backup = original.export_backup(password).unwrap();
     let restored = Identity::import_backup(&backup, password, 0).unwrap();
 
-    assert_eq!(restored.device_index(), 3);
+    assert_eq!(restored.device_number(), DeviceNumber::from_u32(3));
     assert_eq!(restored.device_info().device_name(), "My Phone");
     assert_eq!(restored.device_id(), original.device_id());
 }

@@ -9,7 +9,9 @@ use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{
+    DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast,
+};
 use vauchi_core::sync::DeviceLinkIntent;
 use vauchi_core::{SigningKeyPair, Storage, X25519KeyPair};
 
@@ -21,7 +23,7 @@ fn identity_and_registry(
     let identity = Identity::from_device_link(
         seed,
         name.into(),
-        device_index,
+        DeviceNumber::from_u32(device_index),
         format!("{name} device {device_index}"),
         1,
     );
@@ -41,7 +43,12 @@ fn linked_device_receives_signed_peer_registry_but_no_live_ratchet() {
     let bob_device_key = SigningKeyPair::generate();
     let mut bob_registry =
         bob.initial_device_registry_naming(*bob_device_key.public_key().as_bytes());
-    let bob_second = DeviceInfo::derive(&[20u8; 32], 1, "Bob laptop".into(), 1);
+    let bob_second = DeviceInfo::derive(
+        &[20u8; 32],
+        DeviceNumber::from_u32(1),
+        "Bob laptop".into(),
+        1,
+    );
     bob_registry
         .add_device(
             bob_second
@@ -92,8 +99,13 @@ fn linked_device_receives_signed_peer_registry_but_no_live_ratchet() {
     assert_eq!(payload.contact_device_registries.len(), 1);
 
     let target_storage = Storage::in_memory(SymmetricKey::generate()).unwrap();
-    let alice2 =
-        Identity::from_device_link([10u8; 32], "Alice".into(), 1, "Alice device 1".into(), 1);
+    let alice2 = Identity::from_device_link(
+        [10u8; 32],
+        "Alice".into(),
+        DeviceNumber::from_u32(1),
+        "Alice device 1".into(),
+        1,
+    );
     let mut target = DeviceSyncOrchestrator::new(
         &target_storage,
         alice2.create_device_info(1),
@@ -142,7 +154,12 @@ fn forged_peer_registry_in_owner_sync_is_rejected_atomically() {
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)
         .unwrap();
     let attacker = SigningKeyPair::from_seed(&[60u8; 32]);
-    let attacker_device = DeviceInfo::derive(&[61u8; 32], 0, "attacker".into(), 1);
+    let attacker_device = DeviceInfo::derive(
+        &[61u8; 32],
+        DeviceNumber::first_device(),
+        "attacker".into(),
+        1,
+    );
     let attacker_registry =
         DeviceRegistry::new(attacker_device.to_registered(&[61u8; 32]), &attacker);
     payload
@@ -177,7 +194,7 @@ fn owner_sync_replaces_an_older_peer_registry_with_the_newer_one() {
     let contact =
         Contact::from_exchange(bob_pk, ContactCard::new("Bob"), SymmetricKey::generate(), 1);
     let contact_id = contact.id().to_string();
-    let bob_phone = DeviceInfo::derive(&bob_seed, 0, "Phone".into(), 1);
+    let bob_phone = DeviceInfo::derive(&bob_seed, DeviceNumber::first_device(), "Phone".into(), 1);
     let bob_phone_key = SigningKeyPair::generate();
     let mut bob_registry = DeviceRegistry::new(
         bob_phone
@@ -197,7 +214,7 @@ fn owner_sync_replaces_an_older_peer_registry_with_the_newer_one() {
     let older = sign_as_phone(&bob_registry, 1);
     bob_registry
         .add_device(
-            DeviceInfo::derive(&bob_seed, 1, "Laptop".into(), 1)
+            DeviceInfo::derive(&bob_seed, DeviceNumber::from_u32(1), "Laptop".into(), 1)
                 .to_registered(&bob_seed)
                 .with_signing_key(*SigningKeyPair::generate().public_key().as_bytes()),
             &bob,

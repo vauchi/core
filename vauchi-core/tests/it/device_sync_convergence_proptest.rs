@@ -20,14 +20,19 @@ use proptest::prelude::*;
 use vauchi_core::Storage;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::sync::{FieldStamp, SyncItem};
 
 const SEED: [u8; 32] = [0x7c; 32];
 const KEYS: u8 = 4; // distinct fields edited
 
 fn device(index: u32) -> DeviceInfo {
-    DeviceInfo::derive(&SEED, index, format!("device-{index}"), 0)
+    DeviceInfo::derive(
+        &SEED,
+        DeviceNumber::from_u32(index),
+        format!("device-{index}"),
+        0,
+    )
 }
 
 fn two_device_registry() -> DeviceRegistry {

@@ -19,7 +19,7 @@ use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::exchange::X25519KeyPair;
-use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::identity::{DeviceNumber, RegistryBroadcast};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::sync::registry_activation::{ActivationState, ActivationTracker};
 use vauchi_core::{SymmetricKey, Vauchi};
@@ -50,7 +50,7 @@ fn install_linked_registry(wb: &Vauchi) -> (vauchi_core::identity::DeviceRegistr
         .load_or_create_device_signing_key(wb.identity().unwrap())
         .unwrap();
     let mut registry = identity.initial_device_registry_naming(*device_key.public_key().as_bytes());
-    let tablet = DeviceInfo::derive(&SEED, 1, "tablet".into(), 0);
+    let tablet = DeviceInfo::derive(&SEED, DeviceNumber::from_u32(1), "tablet".into(), 0);
     let tablet_id = *tablet.device_id();
     registry
         .add_device(tablet.to_registered(&SEED), identity.signing_keypair())
@@ -215,14 +215,14 @@ fn full_sync_transfers_activation_state_to_a_joining_device() {
         .save_activation(&bob_id, &tracker)
         .unwrap();
 
-    let a1_device = create_test_device(&master_seed, 0, "Device A");
+    let a1_device = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let a1_registry = create_test_registry(&master_seed, &a1_device);
     let payload = DeviceSyncOrchestrator::new(&a1, a1_device, a1_registry)
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)
         .unwrap();
 
     let a2 = create_test_storage();
-    let a2_device = create_test_device(&master_seed, 1, "Device B");
+    let a2_device = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let a2_registry = create_test_registry(&master_seed, &a2_device);
     DeviceSyncOrchestrator::new(&a2, a2_device, a2_registry)
         .apply_full_sync(payload)
@@ -407,13 +407,13 @@ fn full_sync_transfers_activation_state_without_an_outstanding_push() {
     a1.registry_activation()
         .save_activation(&bob_id, &tracker)
         .unwrap();
-    let a1_device = create_test_device(&master_seed, 0, "Device A");
+    let a1_device = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let a1_registry = create_test_registry(&master_seed, &a1_device);
     let payload = DeviceSyncOrchestrator::new(&a1, a1_device, a1_registry)
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)
         .unwrap();
     let a2 = create_test_storage();
-    let a2_device = create_test_device(&master_seed, 1, "Device B");
+    let a2_device = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let a2_registry = create_test_registry(&master_seed, &a2_device);
 
     DeviceSyncOrchestrator::new(&a2, a2_device, a2_registry)

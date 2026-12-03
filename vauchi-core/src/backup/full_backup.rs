@@ -51,6 +51,7 @@ use crate::crypto::{
     SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id, encrypt, encrypt_with_ad,
     random_bytes,
 };
+use crate::identity::DeviceNumber;
 
 use super::key_shard::{CEREMONY_ID_LENGTH, GuardianBackupMetadata};
 
@@ -104,7 +105,7 @@ type HmacSha256 = Hmac<Sha256>;
 pub struct FullBackupIdentityData {
     pub display_name: String,
     pub master_seed: [u8; 32],
-    pub device_index: u32,
+    pub device_number: DeviceNumber,
     pub device_name: String,
 }
 
@@ -190,7 +191,8 @@ impl std::fmt::Debug for BackupSections {
 pub struct IdentitySection {
     pub display_name: String,
     pub master_seed_b64: String,
-    pub device_index: u32,
+    /// The JSON key is the format's spelling, kept since v3.
+    pub device_index: DeviceNumber,
     pub device_name: String,
 }
 
@@ -348,7 +350,7 @@ pub fn export_full_backup(
     let identity = IdentitySection {
         display_name: identity_data.display_name.clone(),
         master_seed_b64: BASE64.encode(identity_data.master_seed),
-        device_index: identity_data.device_index,
+        device_index: identity_data.device_number,
         device_name: identity_data.device_name.clone(),
     };
 
@@ -428,7 +430,7 @@ pub fn export_guardian_backup(
     let identity = IdentitySection {
         display_name: identity_data.display_name.clone(),
         master_seed_b64: BASE64.encode(identity_data.master_seed),
-        device_index: identity_data.device_index,
+        device_index: identity_data.device_number,
         device_name: identity_data.device_name.clone(),
     };
 
@@ -676,7 +678,7 @@ mod tests {
         let identity = FullBackupIdentityData {
             display_name: "Alice".into(),
             master_seed: [0x42; 32],
-            device_index: 0,
+            device_number: DeviceNumber::first_device(),
             device_name: "Test device".into(),
         };
         let key = SymmetricKey::generate();

@@ -4,14 +4,17 @@
 //! A device's cohort support is authenticated, versioned and mergeable.
 
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Reconciled, RegistryBroadcast};
+use vauchi_core::identity::{
+    DeviceInfo, DeviceNumber, DeviceRegistry, Reconciled, RegistryBroadcast,
+};
 
 #[path = "notice_capability_acceptance_tests.rs"]
 mod acceptance;
 
 fn registry() -> (DeviceRegistry, SigningKeyPair, [u8; 32]) {
     let key = SigningKeyPair::generate();
-    let device = DeviceInfo::derive(&[7; 32], 0, "Phone".into(), 0).to_registered(&[7; 32]);
+    let device = DeviceInfo::derive(&[7; 32], DeviceNumber::first_device(), "Phone".into(), 0)
+        .to_registered(&[7; 32]);
     let id = device.device_id;
     (DeviceRegistry::new(device, &key), key, id)
 }

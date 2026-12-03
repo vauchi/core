@@ -85,9 +85,9 @@ pub fn timestamp_strategy() -> impl Strategy<Value = u64> {
     1000000000u64..2000000000u64
 }
 
-/// Strategy for generating device indices.
-pub fn device_index_strategy() -> impl Strategy<Value = u32> {
-    0u32..100u32
+/// Strategy for generating device numbers.
+pub fn device_number_strategy() -> impl Strategy<Value = vauchi_core::identity::DeviceNumber> {
+    (0u32..100u32).prop_map(vauchi_core::identity::DeviceNumber::from_u32)
 }
 
 /// Strategy for generating version numbers.

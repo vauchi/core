@@ -11,6 +11,7 @@
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::{
     BackupError, BackupSections, FullBackupEnvelope, FullBackupIdentityData, IdentitySection,
     ImportSource, LabelSection, export_contact_backup, export_full_backup, extract_master_seed,
@@ -25,7 +26,7 @@ fn test_identity_data() -> FullBackupIdentityData {
     FullBackupIdentityData {
         display_name: "Alice Tester".to_string(),
         master_seed: [0xAA; 32],
-        device_index: 0,
+        device_number: DeviceNumber::first_device(),
         device_name: "Primary Device".to_string(),
     }
 }
@@ -54,7 +55,7 @@ fn test_crypto_hardening_full_backup_debug_redacts_secret_material() {
         identity: IdentitySection {
             display_name: "Alice".to_string(),
             master_seed_b64: master_seed.to_string(),
-            device_index: 0,
+            device_index: DeviceNumber::first_device(),
             device_name: "Primary".to_string(),
         },
         contacts: vec![serde_json::json!({
@@ -163,7 +164,10 @@ fn v3_roundtrip_identity_only() {
     let envelope = import_full_backup(&blob, PASSWORD).unwrap();
     assert_eq!(envelope.version, 3);
     assert_eq!(envelope.sections.identity.display_name, "Alice Tester");
-    assert_eq!(envelope.sections.identity.device_index, 0);
+    assert_eq!(
+        envelope.sections.identity.device_index,
+        DeviceNumber::first_device()
+    );
     assert_eq!(envelope.sections.identity.device_name, "Primary Device");
 
     let seed = extract_master_seed(&envelope.sections.identity).unwrap();

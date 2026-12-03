@@ -6,7 +6,7 @@
 use vauchi_core::contact::Contact;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::crypto::{SymmetricKey, X25519KeyPair};
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 use vauchi_core::notice::pairing::open_directions;
 use vauchi_core::storage::{NoticeStateKind, PendingUpdate, UpdateStatus};
 use vauchi_core::sync::registry_activation::ActivationTracker;
@@ -36,8 +36,14 @@ struct Exported {
 
 fn seed_states(vauchi: &Vauchi, owner: u8) -> String {
     let contact = Contact::from_exchange(
-        *Identity::from_device_link([owner; 32], "Bob".into(), 0, "Phone".into(), 0)
-            .signing_public_key(),
+        *Identity::from_device_link(
+            [owner; 32],
+            "Bob".into(),
+            DeviceNumber::first_device(),
+            "Phone".into(),
+            0,
+        )
+        .signing_public_key(),
         ContactCard::new("Bob"),
         SymmetricKey::from_bytes([7; 32]),
         0,

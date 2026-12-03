@@ -7,6 +7,7 @@
 
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::*;
 
 fn create_test_storage() -> Storage {
@@ -505,7 +506,12 @@ fn test_storage_save_load_device_info() {
 
     storage
         .device()
-        .save_device_info(&device_id, device_index, device_name, created_at)
+        .save_device_info(
+            &device_id,
+            DeviceNumber::from_u32(device_index),
+            device_name,
+            created_at,
+        )
         .unwrap();
 
     assert!(storage.device().has_device_info().unwrap());
@@ -514,7 +520,7 @@ fn test_storage_save_load_device_info() {
         storage.device().load_device_info().unwrap().unwrap();
 
     assert_eq!(loaded_id, device_id);
-    assert_eq!(loaded_index, device_index);
+    assert_eq!(loaded_index, DeviceNumber::from_u32(device_index));
     assert_eq!(loaded_name, device_name);
     assert_eq!(loaded_created, created_at);
 }
@@ -526,16 +532,16 @@ fn test_storage_device_info_update() {
 
     storage
         .device()
-        .save_device_info(&[1u8; 32], 0, "Old Name", 100)
+        .save_device_info(&[1u8; 32], DeviceNumber::first_device(), "Old Name", 100)
         .unwrap();
     storage
         .device()
-        .save_device_info(&[2u8; 32], 1, "New Name", 200)
+        .save_device_info(&[2u8; 32], DeviceNumber::from_u32(1), "New Name", 200)
         .unwrap();
 
     let (id, index, name, _) = storage.device().load_device_info().unwrap().unwrap();
     assert_eq!(id, [2u8; 32]);
-    assert_eq!(index, 1);
+    assert_eq!(index, DeviceNumber::from_u32(1));
     assert_eq!(name, "New Name");
 }
 
@@ -549,7 +555,12 @@ fn test_storage_save_load_device_registry() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device = DeviceInfo::derive(&master_seed, 0, "Primary".to_string(), 0);
+    let device = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Primary".to_string(),
+        0,
+    );
     let registry = DeviceRegistry::new(device.to_registered(&master_seed), &signing_key);
 
     assert!(!storage.device().has_device_registry().unwrap());
@@ -574,8 +585,18 @@ fn test_storage_device_registry_roundtrip() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Secondary".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Primary".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Secondary".to_string(),
+        0,
+    );
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
     registry
@@ -901,7 +922,12 @@ fn test_wipe_device_data() {
     let device_id = [0x42u8; 32];
     storage
         .device()
-        .save_device_info(&device_id, 0, "Test Device", 1000)
+        .save_device_info(
+            &device_id,
+            DeviceNumber::first_device(),
+            "Test Device",
+            1000,
+        )
         .unwrap();
     assert!(storage.device().has_device_info().unwrap());
 
@@ -991,7 +1017,12 @@ fn test_load_device_registry_json() {
 
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
-    let device = DeviceInfo::derive(&master_seed, 0, "Test".to_string(), 0);
+    let device = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Test".to_string(),
+        0,
+    );
     let registry = DeviceRegistry::new(device.to_registered(&master_seed), &signing_key);
     storage.device().save_device_registry(&registry).unwrap();
 

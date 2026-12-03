@@ -15,12 +15,12 @@ use vauchi_core::crypto::{
     HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id,
 };
 use vauchi_core::exchange::DeviceLinkResponse;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::{Identity, Storage, Vauchi};
 
 const SEED: [u8; 32] = [0x5e; 32];
 const SEED_B64: &str = "Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=";
-const NUMBER: u32 = 0x1234_5678;
+const NUMBER: DeviceNumber = DeviceNumber::from_u32(0x1234_5678);
 const NUMBER_LE: [u8; 4] = [0x78, 0x56, 0x34, 0x12];
 const PASSWORD: &str = "correct horse battery staple";
 const IDENTITY_SECTION_JSON: &str = r#"{"display_name":"Alice","master_seed_b64":"Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=","device_index":305419896,"device_name":"Phone"}"#;
@@ -46,7 +46,7 @@ fn backup_identity() -> FullBackupIdentityData {
     FullBackupIdentityData {
         display_name: "Alice".into(),
         master_seed: SEED,
-        device_index: NUMBER,
+        device_number: NUMBER,
         device_name: "Phone".into(),
     }
 }
@@ -57,7 +57,7 @@ fn the_stored_identity_carries_the_number_little_endian_after_the_seed() {
     assert_eq!(identity().to_storage_bytes().as_slice(), identity_bytes());
 
     let stored = Identity::from_storage_bytes(&identity_bytes(), 0).unwrap();
-    assert_eq!(stored.device_index(), NUMBER);
+    assert_eq!(stored.device_number(), NUMBER);
     assert_eq!(stored.device_id(), identity().device_id());
 }
 
@@ -77,7 +77,8 @@ fn an_identity_only_backup_seals_the_stored_identity_bytes() {
 #[test]
 fn a_link_response_carries_the_number_little_endian_after_the_name() {
     let registry = DeviceRegistry::new(
-        DeviceInfo::derive(&SEED, 0, "Phone".into(), 1_000).to_registered(&SEED),
+        DeviceInfo::derive(&SEED, DeviceNumber::first_device(), "Phone".into(), 1_000)
+            .to_registered(&SEED),
         &SigningKeyPair::from_seed(&SEED),
     );
     let registry_json = registry.to_json();
@@ -99,7 +100,7 @@ fn a_link_response_carries_the_number_little_endian_after_the_name() {
     assert_eq!(
         DeviceLinkResponse::from_bytes(&expected)
             .unwrap()
-            .device_index(),
+            .device_number(),
         NUMBER
     );
 }
@@ -179,7 +180,7 @@ fn a_full_backup_snapshot_carries_the_number_in_its_identity_section() {
     vauchi
         .import_full_backup(&hex::encode(legacy), PASSWORD)
         .unwrap();
-    let number = vauchi.identity().unwrap().device_index();
+    let number = vauchi.identity().unwrap().device_number().to_u32();
 
     let backup = hex::decode(vauchi.export_full_backup(PASSWORD).unwrap()).unwrap();
 

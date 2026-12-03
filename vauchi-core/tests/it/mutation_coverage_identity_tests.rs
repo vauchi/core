@@ -8,6 +8,7 @@
 //! Identity::drop's wipe is killed by tests/wipe_on_drop_tests.rs.
 
 use vauchi_core::Identity;
+use vauchi_core::identity::DeviceNumber;
 
 // ============================================================
 // try_set_display_name
@@ -52,7 +53,13 @@ fn try_set_display_name_whitespace_only_fails() {
 #[test]
 fn master_seed_returns_correct_value() {
     let seed = [0x42u8; 32];
-    let identity = Identity::from_device_link(seed, "Alice".to_string(), 0, "Dev".to_string(), 0);
+    let identity = Identity::from_device_link(
+        seed,
+        "Alice".to_string(),
+        DeviceNumber::first_device(),
+        "Dev".to_string(),
+        0,
+    );
     assert_eq!(
         identity.master_seed(),
         &seed,

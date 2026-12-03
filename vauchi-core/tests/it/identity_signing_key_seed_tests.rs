@@ -7,7 +7,7 @@
 //! every device of the identity (private#972, SC-64).
 
 use proptest::prelude::*;
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 
 fn ed25519_public_key_of(secret: &[u8; 32]) -> [u8; 32] {
     ed25519_dalek::SigningKey::from_bytes(secret)
@@ -47,7 +47,7 @@ proptest! {
         device_index in 0u32..64,
     ) {
         let identity =
-            Identity::from_device_link(seed, "Alice".into(), device_index, "Laptop".into(), 0);
+            Identity::from_device_link(seed, "Alice".into(), DeviceNumber::from_u32(device_index), "Laptop".into(), 0);
 
         prop_assert_eq!(identity.signing_public_key(), &ed25519_public_key_of(&seed));
     }

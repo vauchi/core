@@ -11,7 +11,9 @@ use std::collections::BTreeSet;
 
 use proptest::prelude::*;
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Reconciled, RegisteredDevice};
+use vauchi_core::identity::{
+    DeviceInfo, DeviceNumber, DeviceRegistry, Reconciled, RegisteredDevice,
+};
 
 const SEED: [u8; 32] = [5u8; 32];
 const SIBLINGS: usize = 3;
@@ -22,8 +24,13 @@ fn identity_key() -> SigningKeyPair {
 }
 
 fn device(index: u32) -> RegisteredDevice {
-    DeviceInfo::derive(&SEED, index, format!("device {index}"), u64::from(index))
-        .to_registered(&SEED)
+    DeviceInfo::derive(
+        &SEED,
+        DeviceNumber::from_u32(index),
+        format!("device {index}"),
+        u64::from(index),
+    )
+    .to_registered(&SEED)
 }
 
 fn device_id(index: u32) -> [u8; 32] {

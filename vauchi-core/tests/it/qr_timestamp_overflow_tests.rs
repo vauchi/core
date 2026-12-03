@@ -11,13 +11,19 @@ use vauchi_core::crypto::X25519KeyPair;
 use vauchi_core::exchange::{
     DeviceLinkQR, DeviceLinkResponder, ExchangeError, ExchangeQR, check_clock_drift,
 };
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 
 const NOW: u64 = 1_700_000_000;
 const FAR_FUTURE: u64 = u64::MAX - 10;
 
 fn alice() -> Identity {
-    Identity::from_device_link([0x11; 32], "Alice".into(), 0, "Primary Device".into(), 0)
+    Identity::from_device_link(
+        [0x11; 32],
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Primary Device".into(),
+        0,
+    )
 }
 
 fn scanned_link_qr(timestamp: u64) -> DeviceLinkQR {

@@ -18,7 +18,7 @@ use vauchi_core::exchange::device_link::{
     compute_confirmation_mac,
 };
 use vauchi_core::exchange::tcp_transport::TcpDirectTransport;
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
 fn loopback_pair() -> (TcpStream, TcpStream) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -32,7 +32,7 @@ fn create_test_identity() -> Identity {
     Identity::from_device_link(
         [0x42u8; 32],
         "Test User".into(),
-        0,
+        DeviceNumber::first_device(),
         "Primary Device".into(),
         0,
     )

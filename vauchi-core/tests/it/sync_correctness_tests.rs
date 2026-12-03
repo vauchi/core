@@ -13,11 +13,12 @@
 //!
 //! Cross-reference: Tracker #225, #34
 
+use crate::common::device_sync::two_devices;
 use vauchi_core::DeviceSyncOrchestrator;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::sync::*;
 
 // -- Helpers -----------------------------------------------------------
@@ -27,8 +28,8 @@ fn create_test_storage() -> vauchi_core::Storage {
     vauchi_core::Storage::in_memory(key).unwrap()
 }
 
-fn create_test_device(master_seed: &[u8; 32], index: u32, name: &str) -> DeviceInfo {
-    DeviceInfo::derive(master_seed, index, name.to_string(), 0)
+fn create_test_device(master_seed: &[u8; 32], number: DeviceNumber, name: &str) -> DeviceInfo {
+    DeviceInfo::derive(master_seed, number, name.to_string(), 0)
 }
 
 fn create_test_registry(master_seed: &[u8; 32], device: &DeviceInfo) -> DeviceRegistry {
@@ -245,7 +246,7 @@ fn test_process_incoming_rejects_equal_timestamp() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -286,15 +287,8 @@ fn test_process_incoming_rejects_equal_timestamp() {
 fn test_concurrent_same_field_newer_wins() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
+    let (device_a, _, registry) = two_devices(&master_seed);
 
     let mut orch_a = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -334,15 +328,8 @@ fn test_concurrent_same_field_newer_wins() {
 fn test_concurrent_different_fields_both_accepted() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
+    let (device_a, _, registry) = two_devices(&master_seed);
 
     let mut orch_a = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 

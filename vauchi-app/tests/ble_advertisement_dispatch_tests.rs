@@ -6,7 +6,7 @@
 use vauchi_app::ui::{AppEngine, AppScreen, WorkflowEngine};
 use vauchi_core::api::Vauchi;
 use vauchi_core::exchange::mode::ExchangeMode;
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 use vauchi_core::platform::{BleAdvertisementObservation, BleServiceUuid, Command, Event};
 
 fn engine() -> AppEngine {
@@ -15,7 +15,7 @@ fn engine() -> AppEngine {
         .set_identity(Identity::from_device_link(
             [0; 32],
             "Alice".into(),
-            0,
+            DeviceNumber::first_device(),
             "test".into(),
             1,
         ))
@@ -100,7 +100,7 @@ fn the_advertised_token_is_fresh_per_session_and_not_the_identity_key() {
         .set_identity(Identity::from_device_link(
             [0; 32],
             "Alice".into(),
-            0,
+            DeviceNumber::first_device(),
             "test".into(),
             1,
         ))

@@ -52,7 +52,7 @@ use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::ratchet::{DoubleRatchetState, RatchetMessage};
 use vauchi_core::exchange::X25519KeyPair;
 use vauchi_core::exchange::genesis::GenesisEnvelope;
-use vauchi_core::identity::{Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, Identity, RegistryBroadcast};
 use vauchi_core::storage::GENESIS_CONTACT_ATTEMPTS_PER_WINDOW;
 use vauchi_core::sync::DeviceLinkIntent;
 use vauchi_core::sync::delta::VersionedPayload;
@@ -161,7 +161,7 @@ fn real_owner_sync_leaves_secondary_device_without_ratchet_or_registry() {
         .save_ratchet_state(&bob_id, &a1_ratchet, true)
         .unwrap();
 
-    let a1_device = create_test_device(&master_seed, 0, "Device A");
+    let a1_device = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let a1_registry = create_test_registry(&master_seed, &a1_device);
     let payload = DeviceSyncOrchestrator::new(&a1, a1_device, a1_registry)
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)
@@ -173,7 +173,7 @@ fn real_owner_sync_leaves_secondary_device_without_ratchet_or_registry() {
 
     // A2: freshly linked — applies A1's full sync.
     let a2 = create_test_storage();
-    let a2_device = create_test_device(&master_seed, 1, "Device B");
+    let a2_device = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let a2_registry = create_test_registry(&master_seed, &a2_device);
     DeviceSyncOrchestrator::new(&a2, a2_device, a2_registry)
         .apply_full_sync(payload)
@@ -339,15 +339,26 @@ fn secondary_device_alert_should_be_surfaced_by_recipient() {
 #[test]
 fn active_responder_device_genesis_seals_emergency_alert() {
     let sender_seed = [0xa5u8; 32];
-    let sender_identity =
-        Identity::from_device_link(sender_seed, "Alice".into(), 0, "Alice phone".into(), 1);
+    let sender_identity = Identity::from_device_link(
+        sender_seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Alice phone".into(),
+        1,
+    );
     let sender_pk = *sender_identity.signing_public_key();
 
     let (_, recipient_identity) = (1u32..=100_000)
         .find_map(|value| {
             let mut seed = [0u8; 32];
             seed[..4].copy_from_slice(&value.to_le_bytes());
-            let identity = Identity::from_device_link(seed, "Bob".into(), 0, "Bob phone".into(), 1);
+            let identity = Identity::from_device_link(
+                seed,
+                "Bob".into(),
+                DeviceNumber::first_device(),
+                "Bob phone".into(),
+                1,
+            );
             (identity.signing_public_key() < &sender_pk).then_some((seed, identity))
         })
         .expect("a lexicographically smaller recipient identity");

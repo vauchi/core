@@ -10,6 +10,7 @@ use common::device_sync::{create_test_device, create_test_registry, create_test_
 use vauchi_core::api::{DeviceSyncOrchestrator, ImportWarning};
 use vauchi_core::contact::{ContactError, ImportSource};
 use vauchi_core::contact_card::FieldType;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::sync::DeviceLinkIntent;
 use vauchi_core::{Contact, ContactCard, Vauchi, VauchiError};
 
@@ -129,9 +130,9 @@ fn a_linked_device_receives_an_imported_contact_with_its_flags() {
     bob.set_blocked(true);
     bob.set_favorite(true);
     storage_a.contacts().save_contact(&bob).unwrap();
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry_a = create_test_registry(&master_seed, &device_a);
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry_b = create_test_registry(&master_seed, &device_b);
     let payload = DeviceSyncOrchestrator::new(&storage_a, device_a, registry_a)
         .create_full_sync_payload(DeviceLinkIntent::AddDevice)

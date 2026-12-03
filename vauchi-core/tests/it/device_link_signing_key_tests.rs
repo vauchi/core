@@ -12,7 +12,7 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkInitiatorRestored, DeviceLinkQR, DeviceLinkRequest,
     DeviceLinkResponder, DeviceLinkResponse, ExchangeError, ProximityProof,
 };
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 
 const SEED: [u8; 32] = [0x42; 32];
 
@@ -38,7 +38,13 @@ struct Host {
 }
 
 fn host() -> Host {
-    let identity = Identity::from_device_link(SEED, "Alice".into(), 0, "Host".into(), now());
+    let identity = Identity::from_device_link(
+        SEED,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Host".into(),
+        now(),
+    );
     let own_key = [0x07; 32];
     let own_key = *SigningKeyPair::from_seed(&own_key).public_key().as_bytes();
     let registry = DeviceRegistry::new(
@@ -81,7 +87,7 @@ fn request_naming(initiator: &DeviceLinkInitiator, key: [u8; 32]) -> Vec<u8> {
         .unwrap()
 }
 
-fn joined() -> (Vauchi, DeviceRegistry, u32, [u8; 32]) {
+fn joined() -> (Vauchi, DeviceRegistry, DeviceNumber, [u8; 32]) {
     let host = host();
     let mut responder = responder_for(&host.initiator);
     let request = responder.create_request(now()).unwrap();
@@ -95,7 +101,7 @@ fn joined() -> (Vauchi, DeviceRegistry, u32, [u8; 32]) {
     (
         joiner,
         registry,
-        response.device_index(),
+        response.device_number(),
         *new_device.device_id(),
     )
 }
@@ -103,9 +109,9 @@ fn joined() -> (Vauchi, DeviceRegistry, u32, [u8; 32]) {
 // @internal
 #[test]
 fn a_joined_device_stores_the_key_the_registry_names_for_it() {
-    let (joiner, registry, device_index, device_id) = joined();
+    let (joiner, registry, device_number, device_id) = joined();
 
-    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&device_index));
+    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&device_number.to_u32()));
     let entry = registry.find_device(&device_id).unwrap();
     assert_eq!(
         entry.signing_public_key,
@@ -228,7 +234,7 @@ fn a_host_accepts_a_usable_key_and_names_it() {
 }
 
 fn response_with_registry(host: &Host, registry: DeviceRegistry) -> Vec<u8> {
-    DeviceLinkResponse::new(SEED, "Alice".into(), 1, registry)
+    DeviceLinkResponse::new(SEED, "Alice".into(), DeviceNumber::from_u32(1), registry)
         .encrypt(host.initiator.qr().link_key())
         .unwrap()
 }
@@ -242,7 +248,7 @@ fn a_joiner_refuses_a_registry_that_names_another_key_for_it() {
     let other_key = *SigningKeyPair::from_seed(&[0x0a; 32])
         .public_key()
         .as_bytes();
-    let new_device = DeviceInfo::derive(&SEED, 1, "My Phone".into(), now());
+    let new_device = DeviceInfo::derive(&SEED, DeviceNumber::from_u32(1), "My Phone".into(), now());
     let mut registry = host.registry.clone();
     registry
         .add_device(
@@ -262,7 +268,7 @@ fn a_joiner_refuses_a_registry_with_no_key_for_it() {
     let host = host();
     let mut responder = responder_for(&host.initiator);
     responder.create_request(now()).unwrap();
-    let new_device = DeviceInfo::derive(&SEED, 1, "My Phone".into(), now());
+    let new_device = DeviceInfo::derive(&SEED, DeviceNumber::from_u32(1), "My Phone".into(), now());
     let mut keyless = host.registry.clone();
     keyless
         .add_device(
@@ -293,7 +299,12 @@ fn a_joiner_refuses_a_registry_with_no_entry_for_it() {
 #[test]
 fn adopting_a_response_with_no_device_key_leaves_no_identity() {
     let host = host();
-    let response = DeviceLinkResponse::new(SEED, "Alice".into(), 1, host.registry.clone());
+    let response = DeviceLinkResponse::new(
+        SEED,
+        "Alice".into(),
+        DeviceNumber::from_u32(1),
+        host.registry.clone(),
+    );
     let mut joiner = Vauchi::in_memory().unwrap();
 
     let result = joiner.adopt_device_link_response(&response, "My Phone".into());
@@ -569,7 +580,7 @@ fn a_joiner_refuses_a_registry_where_its_entry_is_revoked() {
     let host = host();
     let mut responder = responder_for(&host.initiator);
     let key = joiner_entry_key(&host, &mut responder);
-    let new_device = DeviceInfo::derive(&SEED, 1, "My Phone".into(), now());
+    let new_device = DeviceInfo::derive(&SEED, DeviceNumber::from_u32(1), "My Phone".into(), now());
     let signing = host.identity.signing_keypair();
     let mut registry = host.registry.clone();
     registry
@@ -593,7 +604,7 @@ fn a_joiner_refuses_a_registry_the_identity_did_not_sign() {
     let host = host();
     let mut responder = responder_for(&host.initiator);
     let key = joiner_entry_key(&host, &mut responder);
-    let new_device = DeviceInfo::derive(&SEED, 1, "My Phone".into(), now());
+    let new_device = DeviceInfo::derive(&SEED, DeviceNumber::from_u32(1), "My Phone".into(), now());
     let mut registry = host.registry.clone();
     registry
         .add_device_unsigned(new_device.to_registered(&SEED).with_signing_key(key))

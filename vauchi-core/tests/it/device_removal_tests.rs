@@ -10,7 +10,7 @@
 
 use vauchi_core::api::{DeviceRemoval, Vauchi, VauchiConfig};
 use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
@@ -49,7 +49,8 @@ fn phone_with_a_tablet(online: bool) -> Phone {
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(
-            DeviceInfo::derive(&seed, 1, "tablet".into(), 0).to_registered(&seed),
+            DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "tablet".into(), 0)
+                .to_registered(&seed),
             identity.signing_keypair(),
         )
         .unwrap();

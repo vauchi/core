@@ -8,7 +8,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 use crate::crypto::SigningKeyPair;
-use crate::identity::{DeviceInfo, DeviceRegistry, Identity, RegisteredDevice};
+use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegisteredDevice};
 
 use super::super::ExchangeError;
 use super::qr::DeviceLinkQR;
@@ -170,11 +170,11 @@ impl DeviceLinkInitiator {
         );
         validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
 
-        let device_index = linked_device_index(&self.registry, &self.master_seed);
+        let device_number = linked_device_number(&self.registry, &self.master_seed);
 
         let new_device_info = DeviceInfo::derive(
             &self.master_seed,
-            device_index,
+            device_number,
             request.device_name.clone(),
             now,
         );
@@ -192,14 +192,14 @@ impl DeviceLinkInitiator {
             Some(payload) => DeviceLinkResponse::with_sync_payload(
                 self.master_seed,
                 self.display_name.clone(),
-                device_index,
+                device_number,
                 updated_registry.clone(),
                 payload.to_string(),
             ),
             None => DeviceLinkResponse::new(
                 self.master_seed,
                 self.display_name.clone(),
-                device_index,
+                device_number,
                 updated_registry.clone(),
             ),
         };
@@ -207,7 +207,7 @@ impl DeviceLinkInitiator {
         let encrypted_response = response.encrypt(self.qr.link_key())?;
         let new_device = DeviceInfo::derive(
             &self.master_seed,
-            device_index,
+            device_number,
             request.device_name.clone(),
             now,
         );
@@ -343,11 +343,11 @@ impl DeviceLinkInitiatorRestored {
         );
         validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
 
-        let device_index = linked_device_index(&self.registry, &self.master_seed);
+        let device_number = linked_device_number(&self.registry, &self.master_seed);
 
         let new_device_info = DeviceInfo::derive(
             &self.master_seed,
-            device_index,
+            device_number,
             request.device_name.clone(),
             now,
         );
@@ -365,14 +365,14 @@ impl DeviceLinkInitiatorRestored {
             Some(payload) => DeviceLinkResponse::with_sync_payload(
                 self.master_seed,
                 self.display_name.clone(),
-                device_index,
+                device_number,
                 updated_registry.clone(),
                 payload.to_string(),
             ),
             None => DeviceLinkResponse::new(
                 self.master_seed,
                 self.display_name.clone(),
-                device_index,
+                device_number,
                 updated_registry.clone(),
             ),
         };
@@ -380,7 +380,7 @@ impl DeviceLinkInitiatorRestored {
         let encrypted_response = response.encrypt(self.qr.link_key())?;
         let new_device = DeviceInfo::derive(
             &self.master_seed,
-            device_index,
+            device_number,
             request.device_name.clone(),
             now,
         );
@@ -489,8 +489,8 @@ fn refuse_an_unusable_device_key(
 /// Drawn, not counted: a sibling's registry may not list a device this one
 /// linked, and a counted number would then repeat it, keys and all
 /// (vauchi/private#1492).
-fn linked_device_index(registry: &DeviceRegistry, master_seed: &[u8; 32]) -> u32 {
-    registry.draw_linked_device_index(master_seed, || {
+fn linked_device_number(registry: &DeviceRegistry, master_seed: &[u8; 32]) -> DeviceNumber {
+    registry.draw_linked_device_number(master_seed, || {
         u32::from_le_bytes(crate::crypto::random_bytes::<4>())
     })
 }

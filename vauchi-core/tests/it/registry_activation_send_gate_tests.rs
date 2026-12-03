@@ -13,7 +13,7 @@
 
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::exchange::{X3DH, X25519KeyPair};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, RegistryBroadcast};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, RegistryBroadcast};
 use vauchi_core::sync::registry_activation::ActivationTracker;
 use vauchi_core::{Contact, ContactField, FieldType, SigningKeyPair, Vauchi};
 
@@ -61,8 +61,18 @@ fn contact_with_registry_and_legacy_ratchet(wb: &Vauchi) -> SeededPeer {
         .unwrap();
 
     let device_seed = [44u8; 32];
-    let first = DeviceInfo::derive(&device_seed, 0, "Bob phone".into(), 1);
-    let second = DeviceInfo::derive(&device_seed, 1, "Bob laptop".into(), 1);
+    let first = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::first_device(),
+        "Bob phone".into(),
+        1,
+    );
+    let second = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::from_u32(1),
+        "Bob laptop".into(),
+        1,
+    );
     let first_key = SigningKeyPair::generate();
     let mut registry = DeviceRegistry::new(
         first

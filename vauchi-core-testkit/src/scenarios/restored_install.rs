@@ -43,11 +43,11 @@ fn deliver(from: &Vauchi, to: &Vauchi, to_id: &str, from_id: &str) {
         )
         .unwrap_or_else(|error| {
             panic!(
-                "{} (device index {}) to {} (device index {}): {error:?}",
+                "{} (device {}) to {} (device {}): {error:?}",
                 from.identity().unwrap().display_name(),
-                from.identity().unwrap().device_index(),
+                hex::encode(&from.identity().unwrap().device_id()[..4]),
                 to.identity().unwrap().display_name(),
-                to.identity().unwrap().device_index(),
+                hex::encode(&to.identity().unwrap().device_id()[..4]),
             )
         });
         match outcome {

@@ -7,7 +7,7 @@
 use crate::api::{AuthResult, VauchiError, VauchiResult};
 use crate::backup::snapshot::{self, BackupSnapshot, DuressSection, Payload};
 use crate::card::ContactCard;
-use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
+use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 
 use super::ProfileEngine;
 
@@ -169,7 +169,7 @@ impl ProfileEngine {
         let identity = Identity::from_device_link(
             *seed,
             snapshot.identity.display_name.clone(),
-            restored_device_index(&seed, backed_up_registry.as_ref()),
+            restored_device_number(&seed, backed_up_registry.as_ref()),
             snapshot.identity.device_name.clone(),
             now,
         );
@@ -228,7 +228,7 @@ impl ProfileEngine {
         let identity = Identity::from_device_link(
             *backed_up.master_seed(),
             backed_up.display_name().to_string(),
-            restored_device_index(backed_up.master_seed(), None),
+            restored_device_number(backed_up.master_seed(), None),
             backed_up.device_info().device_name().to_string(),
             now,
         );
@@ -291,11 +291,11 @@ impl ProfileEngine {
     }
 }
 
-/// A device index no device of this identity has used: random in the
+/// A device number no device of this identity has used: random in the
 /// restored half, clear of the first device's, the counted and the linked
 /// numbers and of any device a stale backup does not list.
-fn restored_device_index(seed: &[u8; 32], registry: Option<&DeviceRegistry>) -> u32 {
-    crate::identity::draw_restored_device_index(
+fn restored_device_number(seed: &[u8; 32], registry: Option<&DeviceRegistry>) -> DeviceNumber {
+    crate::identity::draw_restored_device_number(
         seed,
         |device_id| registry.is_some_and(|registry| registry.find_device(device_id).is_some()),
         || u32::from_le_bytes(crate::crypto::random_bytes::<4>()),
@@ -311,8 +311,8 @@ fn registry_signed_by(seed: &[u8; 32], registry: Option<DeviceRegistry>) -> Opti
     registry.filter(|registry| registry.verify(&owner))
 }
 
-fn device_id_at(seed: &[u8; 32], index: u32) -> [u8; 32] {
-    *DeviceInfo::derive(seed, index, String::new(), 0).device_id()
+fn device_id_at(seed: &[u8; 32], number: DeviceNumber) -> [u8; 32] {
+    *DeviceInfo::derive(seed, number, String::new(), 0).device_id()
 }
 
 /// Whether a hex-encoded backup file is an identity-only backup: its first

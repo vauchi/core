@@ -7,7 +7,7 @@
 
 use vauchi_core::Vauchi;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::sync::SyncItem;
 
 /// My phone (this device), a tablet and a laptop, all on my identity.
@@ -17,8 +17,8 @@ fn phone_with_tablet_and_laptop() -> (Vauchi, [u8; 32], [u8; 32]) {
     let identity = phone.identity().unwrap();
     let seed = *identity.master_seed();
     let mut registry = identity.initial_device_registry();
-    let tablet = DeviceInfo::derive(&seed, 1, "tablet".into(), 0);
-    let laptop = DeviceInfo::derive(&seed, 2, "laptop".into(), 0);
+    let tablet = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "tablet".into(), 0);
+    let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(2), "laptop".into(), 0);
     for device in [&tablet, &laptop] {
         registry
             .add_device(device.to_registered(&seed), identity.signing_keypair())
@@ -166,7 +166,7 @@ fn phone_over_another_identitys_registry() -> Vauchi {
     let identity = phone.identity().unwrap();
     let seed = *identity.master_seed();
     let mut registry = identity.initial_device_registry();
-    let laptop = DeviceInfo::derive(&seed, 1, "laptop".into(), 0);
+    let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "laptop".into(), 0);
     registry
         .add_device(laptop.to_registered(&seed), identity.signing_keypair())
         .unwrap();

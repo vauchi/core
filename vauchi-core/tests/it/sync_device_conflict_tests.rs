@@ -10,10 +10,11 @@
 
 use crate::common;
 use common::device_sync::{
-    create_test_contact, create_test_device, create_test_registry, create_test_storage,
+    create_test_contact, create_test_device, create_test_registry, create_test_storage, two_devices,
 };
 use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::crypto::SigningKeyPair;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::sync::*;
 use vauchi_core::*;
 
@@ -33,7 +34,7 @@ fn test_conflict_equal_timestamp_breaks_by_device_id() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -86,7 +87,7 @@ fn test_conflict_rapid_updates_only_latest_applied() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -140,7 +141,7 @@ fn test_conflict_contact_add_then_remove() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -193,7 +194,7 @@ fn test_conflict_contact_add_then_remove() {
 fn test_conflict_personal_note_tombstone_rejects_stale_write() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
 
@@ -232,7 +233,7 @@ fn test_conflict_deletion_cancellation_supersedes_earlier_schedule() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -267,16 +268,9 @@ fn test_conflict_deletion_cancellation_supersedes_earlier_schedule() {
 fn test_orchestrator_devices_with_pending() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let (device_a, device_b, registry) = two_devices(&master_seed);
     let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -303,7 +297,7 @@ fn test_orchestrator_pending_for_unknown_device() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
@@ -323,7 +317,7 @@ fn test_orchestrator_mark_synced_unknown_device() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
@@ -343,7 +337,7 @@ fn test_orchestrator_add_remove_device() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
@@ -380,16 +374,9 @@ fn test_orchestrator_add_remove_device() {
 fn test_orchestrator_add_device_idempotent() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let (device_a, device_b, registry) = two_devices(&master_seed);
     let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -419,7 +406,7 @@ fn test_orchestrator_accessors() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let device_a_id = *device_a.device_id();
     let registry = create_test_registry(&master_seed, &device_a);
 
@@ -435,16 +422,9 @@ fn test_orchestrator_accessors() {
 fn test_orchestrator_checkpoint_lifecycle() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let (device_a, device_b, registry) = two_devices(&master_seed);
     let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -485,7 +465,7 @@ fn test_orchestrator_load_checkpoint_none() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
@@ -503,9 +483,9 @@ fn test_orchestrator_create_sync_message_empty() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let device_a_id = *device_a.device_id();
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let device_b_id = *device_b.device_id();
 
     let mut registry = create_test_registry(&master_seed, &device_a);
@@ -528,7 +508,7 @@ fn test_conflict_visibility_changed() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -574,7 +554,7 @@ fn test_conflict_group_change_and_deletion() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -615,7 +595,7 @@ fn test_conflict_contact_trust_changed() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -652,7 +632,7 @@ fn test_conflict_contact_trust_changed() {
 fn test_conflict_same_label_different_entries_are_independent() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
     let newer = ContactField::new(FieldType::Phone, "Phone", "5552222", 6000);
@@ -708,7 +688,7 @@ fn test_card_field_removed_without_id_round_trips_in_the_old_format() {
 fn test_conflict_same_second_successor_in_a_later_batch_applies() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
     let field = ContactField::new(FieldType::Phone, "Phone", "5550404", 5000);

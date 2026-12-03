@@ -271,11 +271,11 @@ impl ProfileEngine {
         })?;
 
         let now = self.clock.unix_seconds();
-        let device_index = response.device_index();
+        let device_number = response.device_number();
         let identity = Identity::from_device_link(
             *response.master_seed(),
             response.display_name().to_string(),
-            device_index,
+            device_number,
             device_name.clone(),
             now,
         );
@@ -294,7 +294,7 @@ impl ProfileEngine {
             // same derivation `from_device_link` used above (deterministic).
             let current_device = crate::identity::DeviceInfo::derive(
                 response.master_seed(),
-                device_index,
+                device_number,
                 device_name,
                 now,
             );
@@ -801,7 +801,7 @@ impl ProfileEngine {
         let identity_data = crate::backup::FullBackupIdentityData {
             display_name: identity.display_name().to_string(),
             master_seed: *identity.master_seed(),
-            device_index: identity.device_index(),
+            device_number: identity.device_number(),
             device_name: identity.device_info().device_name().to_string(),
         };
 

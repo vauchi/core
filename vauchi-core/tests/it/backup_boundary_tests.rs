@@ -7,6 +7,7 @@
 //! (vauchi/private#522).
 
 use vauchi_core::backup::{BackupError, import_contact_backup, import_full_backup};
+use vauchi_core::identity::DeviceNumber;
 
 const THIRTY_TWO_MIB: usize = 32 * 1024 * 1024;
 const CONTACT_BACKUP_VERSION: u8 = 0x01;
@@ -76,7 +77,7 @@ fn backup_debug_output_carries_no_secrets_or_contact_data() {
             identity: IdentitySection {
                 display_name: "Alice".into(),
                 master_seed_b64: "seed-secret".into(),
-                device_index: 4,
+                device_index: DeviceNumber::from_u32(4),
                 device_name: "Phone".into(),
             },
             contacts: vec![serde_json::json!({"name": "contact-secret"})],
@@ -92,13 +93,19 @@ fn backup_debug_output_carries_no_secrets_or_contact_data() {
         "version: 3",
         "created_at: 1700000000",
         "Alice",
-        "device_index: 4",
+        "device_index: DeviceNumber([REDACTED])",
     ] {
         assert!(
             envelope_text.contains(expected),
             "{expected} in {envelope_text}"
         );
     }
+    // The number and the seed give the device's exchange key
+    // (vauchi/private#1500).
+    assert!(
+        !envelope_text.contains("device_index: 4"),
+        "{envelope_text}"
+    );
     assert!(label_text.contains("[REDACTED]"), "{label_text}");
     for text in [&envelope_text, &label_text] {
         assert!(!text.contains("secret"), "{text}");

@@ -10,10 +10,10 @@
 
 use crate::common;
 use common::device_sync::{
-    create_test_contact, create_test_device, create_test_registry, create_test_storage,
+    create_test_contact, create_test_device, create_test_registry, create_test_storage, two_devices,
 };
 use vauchi_core::crypto::{DoubleRatchetState, SigningKeyPair, SymmetricKey, X25519KeyPair};
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 use vauchi_core::sync::*;
 use vauchi_core::*;
 
@@ -31,7 +31,7 @@ fn test_conflict_resolution_last_write_wins() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -71,7 +71,7 @@ fn test_conflict_resolution_rejects_older() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -105,7 +105,7 @@ fn test_conflict_resolution_rejects_older() {
 fn card_field_removal_conflicts_with_updates_for_the_same_field() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
 
@@ -156,7 +156,7 @@ fn card_field_removal_conflicts_with_updates_for_the_same_field() {
 fn same_timestamp_remove_and_readd_both_apply_in_one_batch() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
 
@@ -230,7 +230,7 @@ fn test_concurrent_updates_different_fields_both_preserved() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
 
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
@@ -285,16 +285,16 @@ fn test_bidirectional_field_additions() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b_for_a = create_test_device(&master_seed, 1, "Device B");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
+    let device_b_for_a = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let device_b_id = *device_b_for_a.device_id();
     let mut registry_a = create_test_registry(&master_seed, &device_a);
     registry_a
         .add_device(device_b_for_a.to_registered(&master_seed), &signing_key)
         .unwrap();
 
-    let device_a_for_b = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_a_for_b = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let device_a_id = *device_a_for_b.device_id();
     let mut registry_b = create_test_registry(&master_seed, &device_b);
     registry_b
@@ -347,16 +347,16 @@ fn visibility_changes_for_distinct_fields_apply_under_reorder() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
 
-    let device_b_for_a = create_test_device(&master_seed, 1, "Device B");
+    let device_b_for_a = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let mut registry_a = create_test_registry(&master_seed, &device_a);
     registry_a
         .add_device(device_b_for_a.to_registered(&master_seed), &signing_key)
         .unwrap();
 
-    let device_a_for_b = create_test_device(&master_seed, 0, "Device A");
+    let device_a_for_b = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let mut registry_b = create_test_registry(&master_seed, &device_b);
     registry_b
         .add_device(device_a_for_b.to_registered(&master_seed), &signing_key)
@@ -407,7 +407,7 @@ fn visibility_changes_for_distinct_fields_apply_under_reorder() {
 fn reorder_visibility_override(newer: SyncItem, older: SyncItem) -> (Vec<SyncItem>, Vec<SyncItem>) {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
     let registry = create_test_registry(&master_seed, &device_b);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_b, registry);
 
@@ -475,16 +475,9 @@ fn visibility_override_set_supersedes_earlier_removal_under_reorder() {
 fn test_offline_changes_queue() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let (device_a, device_b, registry) = two_devices(&master_seed);
     let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -512,16 +505,9 @@ fn test_offline_changes_queue() {
 fn test_offline_changes_sync_on_reconnect() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device_a = create_test_device(&master_seed, 0, "Device A");
-    let device_b = create_test_device(&master_seed, 1, "Device B");
+    let (device_a, device_b, registry) = two_devices(&master_seed);
     let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
 
@@ -556,13 +542,13 @@ fn field_timestamps_persist_across_reload_for_lww() {
     // yields an equivalent device (DeviceInfo isn't Clone).
     let registry = create_test_registry(
         &master_seed,
-        &create_test_device(&master_seed, 0, "Device 0"),
+        &create_test_device(&master_seed, DeviceNumber::first_device(), "Device 0"),
     );
 
     {
         let mut orch = DeviceSyncOrchestrator::new(
             &storage,
-            create_test_device(&master_seed, 0, "Device 0"),
+            create_test_device(&master_seed, DeviceNumber::first_device(), "Device 0"),
             registry.clone(),
         );
         orch.record_local_change(SyncItem::CardUpdated {
@@ -576,7 +562,7 @@ fn field_timestamps_persist_across_reload_for_lww() {
     // Reload a fresh orchestrator — field_timestamps must be restored.
     let mut reloaded = DeviceSyncOrchestrator::load(
         &storage,
-        create_test_device(&master_seed, 0, "Device 0"),
+        create_test_device(&master_seed, DeviceNumber::first_device(), "Device 0"),
         registry.clone(),
     )
     .unwrap();
@@ -629,7 +615,7 @@ fn save_ratchet_for(storage: &Storage, contact_id: &str) {
 fn add_device_sync_payload_carries_contacts_without_ratchets() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let contact = create_test_contact("Bob");
@@ -652,7 +638,7 @@ fn add_device_sync_payload_carries_contacts_without_ratchets() {
 fn replacement_sync_payload_carries_contacts_without_ratchets() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device_a = create_test_device(&master_seed, 0, "Device A");
+    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
     let registry = create_test_registry(&master_seed, &device_a);
 
     let contact = create_test_contact("Bob");
@@ -673,11 +659,16 @@ fn expanded_registry_is_queued_for_devices_linked_earlier() {
     let storage = create_test_storage();
     let master_seed = [0x63u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
-    let identity =
-        Identity::from_device_link(master_seed, "Alice".into(), 0, "Alice phone".into(), 1);
+    let identity = Identity::from_device_link(
+        master_seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Alice phone".into(),
+        1,
+    );
     let device_a = identity.create_device_info(1);
-    let device_b = create_test_device(&master_seed, 1, "Alice tablet");
-    let device_c = create_test_device(&master_seed, 2, "Alice laptop");
+    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Alice tablet");
+    let device_c = create_test_device(&master_seed, DeviceNumber::from_u32(2), "Alice laptop");
 
     let mut previous = create_test_registry(&master_seed, &device_a);
     previous
@@ -711,7 +702,7 @@ fn device_registry_sync_accepts_newer_signed_state_and_rejects_forgery() {
     wb.create_identity("Alice").unwrap();
     let identity = wb.identity().unwrap();
     let seed = *identity.master_seed();
-    let second = DeviceInfo::derive(&seed, 1, "Alice tablet".into(), 2);
+    let second = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Alice tablet".into(), 2);
     let mut expanded = identity.initial_device_registry();
     expanded
         .add_device(second.to_registered(&seed), identity.signing_keypair())
@@ -727,7 +718,7 @@ fn device_registry_sync_accepts_newer_signed_state_and_rejects_forgery() {
     assert_eq!(wb.list_devices().unwrap().len(), 2);
 
     let attacker = SigningKeyPair::from_seed(&[0x99u8; 32]);
-    let third = DeviceInfo::derive(&seed, 2, "Forged laptop".into(), 3);
+    let third = DeviceInfo::derive(&seed, DeviceNumber::from_u32(2), "Forged laptop".into(), 3);
     let mut forged = expanded;
     forged
         .add_device(third.to_registered(&seed), &attacker)
@@ -748,7 +739,7 @@ fn device_registry_sync_accepts_newer_signed_state_and_rejects_forgery() {
 fn same_second_registry_expansions_order_by_signed_version() {
     let storage = create_test_storage();
     let seed = [0x73u8; 32];
-    let current = create_test_device(&seed, 1, "Alice tablet");
+    let current = create_test_device(&seed, DeviceNumber::from_u32(1), "Alice tablet");
     let registry = create_test_registry(&seed, &current);
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, current, registry);
     let sender = [0x11u8; 32];

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use vauchi_core::api::*;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey};
 use vauchi_core::exchange::X25519KeyPair;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::network::{MockTransport, RelayClientConfig, TransportConfig};
 use vauchi_core::storage::{PendingUpdate, UpdateStatus};
 use vauchi_core::sync::SyncItem;
@@ -131,7 +132,7 @@ fn controller_reporting_to(
     storage.contacts().save_contact(&contact).unwrap();
     storage
         .device()
-        .save_device_info(&[0x55; 32], 0, "Local", 0)
+        .save_device_info(&[0x55; 32], DeviceNumber::first_device(), "Local", 0)
         .unwrap();
     let peer_dh = X25519KeyPair::generate();
     let ratchet = DoubleRatchetState::initialize_initiator(&shared, *peer_dh.public_key()).unwrap();
@@ -185,8 +186,8 @@ fn sync_contact_counts_a_refused_send_as_failed() {
 #[test]
 fn a_pending_change_is_sealed_for_the_device_it_is_addressed_to() {
     let seed = [0x42u8; 32];
-    let phone = create_test_device(&seed, 0, "Phone");
-    let laptop = create_test_device(&seed, 1, "Laptop");
+    let phone = create_test_device(&seed, DeviceNumber::first_device(), "Phone");
+    let laptop = create_test_device(&seed, DeviceNumber::from_u32(1), "Laptop");
     let mut registry = create_test_registry(&seed, &phone);
     registry
         .add_device_unsigned(laptop.to_registered(&seed))
@@ -194,7 +195,7 @@ fn a_pending_change_is_sealed_for_the_device_it_is_addressed_to() {
     let phone_storage = create_test_storage();
     let mut phone_side = DeviceSyncOrchestrator::new(
         &phone_storage,
-        create_test_device(&seed, 0, "Phone"),
+        create_test_device(&seed, DeviceNumber::first_device(), "Phone"),
         registry.clone(),
     );
     phone_side
@@ -204,8 +205,13 @@ fn a_pending_change_is_sealed_for_the_device_it_is_addressed_to() {
             timestamp: 1000,
         })
         .unwrap();
-    let identity =
-        vauchi_core::Identity::from_device_link(seed, "Alice".into(), 0, "Phone".into(), 0);
+    let identity = vauchi_core::Identity::from_device_link(
+        seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Phone".into(),
+        0,
+    );
 
     let envelopes = phone_side.build_outbound_envelopes(&identity).unwrap();
 
@@ -253,11 +259,16 @@ fn sync_reports_progress_counting_up_to_the_total() {
 #[test]
 fn a_device_with_a_sibling_builds_envelopes_for_its_pending_changes() {
     let seed = [0x42u8; 32];
-    let phone = create_test_device(&seed, 0, "Phone");
+    let phone = create_test_device(&seed, DeviceNumber::first_device(), "Phone");
     let mut registry = create_test_registry(&seed, &phone);
     let storage = create_test_storage();
-    let identity =
-        vauchi_core::Identity::from_device_link(seed, "Alice".into(), 0, "Phone".into(), 0);
+    let identity = vauchi_core::Identity::from_device_link(
+        seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Phone".into(),
+        0,
+    );
     let lone = registry.clone();
     storage.device().save_device_registry(&lone).unwrap();
     assert!(
@@ -268,7 +279,7 @@ fn a_device_with_a_sibling_builds_envelopes_for_its_pending_changes() {
 
     registry
         .add_device(
-            create_test_device(&seed, 1, "Laptop").to_registered(&seed),
+            create_test_device(&seed, DeviceNumber::from_u32(1), "Laptop").to_registered(&seed),
             identity.signing_keypair(),
         )
         .unwrap();

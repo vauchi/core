@@ -8,7 +8,7 @@ use vauchi_core::api::{DeviceSyncOrchestrator, EventDispatcher, SendPhase, SyncC
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use vauchi_core::network::{
     MessagePayload, MockTransport, RelayClient, RelayClientConfig, TransportConfig,
 };
@@ -54,8 +54,18 @@ fn device_sync_send_chunking_reassembles_all_contact_card_updates() {
     receiver.create_identity("Receiver").unwrap();
 
     let signing_key = SigningKeyPair::from_seed(&MASTER_SEED);
-    let sender_device = DeviceInfo::derive(&MASTER_SEED, 0, "Sender".into(), 0);
-    let receiver_device = DeviceInfo::derive(&MASTER_SEED, 1, "Receiver".into(), 0);
+    let sender_device = DeviceInfo::derive(
+        &MASTER_SEED,
+        DeviceNumber::first_device(),
+        "Sender".into(),
+        0,
+    );
+    let receiver_device = DeviceInfo::derive(
+        &MASTER_SEED,
+        DeviceNumber::from_u32(1),
+        "Receiver".into(),
+        0,
+    );
     let sender_device_id = *sender_device.device_id();
     let sender_public_key = *sender_device.exchange_public_key();
     let receiver_public_key = *receiver_device.exchange_public_key();
@@ -130,7 +140,12 @@ fn device_sync_send_chunking_reassembles_all_contact_card_updates() {
         "a payload several times over the byte budget must use multiple blobs"
     );
 
-    let receiver_device = DeviceInfo::derive(&MASTER_SEED, 1, "Receiver".into(), 0);
+    let receiver_device = DeviceInfo::derive(
+        &MASTER_SEED,
+        DeviceNumber::from_u32(1),
+        "Receiver".into(),
+        0,
+    );
     let mut receiver_orchestrator =
         DeviceSyncOrchestrator::new(receiver.storage(), receiver_device, registry);
     let mut reassembled_items = Vec::new();

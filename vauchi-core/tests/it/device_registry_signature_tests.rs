@@ -6,14 +6,15 @@
 //! registry after signing breaks verification (vauchi/private#522).
 
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 
 const SEED: [u8; 32] = [9u8; 32];
 
 fn signed_registry() -> (DeviceRegistry, SigningKeyPair) {
     let signing = SigningKeyPair::from_seed(&SEED);
     let registry = DeviceRegistry::new(
-        DeviceInfo::derive(&SEED, 0, "phone".into(), 0).to_registered(&SEED),
+        DeviceInfo::derive(&SEED, DeviceNumber::first_device(), "phone".into(), 0)
+            .to_registered(&SEED),
         &signing,
     );
     (registry, signing)

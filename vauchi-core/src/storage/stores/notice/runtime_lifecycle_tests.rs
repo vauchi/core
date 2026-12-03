@@ -183,7 +183,7 @@ fn runtime_lifecycle_mask_import_rejects_carried_runtime_but_preserves_profile_i
     let restored = target.mask_seed().identity("Mask", 0).unwrap().unwrap();
     assert_eq!(restored.signing_public_key(), before.signing_public_key());
     assert_ne!(
-        restored.device_info().device_index(),
-        before.device_info().device_index()
+        restored.device_info().device_number(),
+        before.device_info().device_number()
     );
 }

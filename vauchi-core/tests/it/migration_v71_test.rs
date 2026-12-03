@@ -7,6 +7,7 @@
 
 use rusqlite::Connection;
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::storage::Storage;
 use vauchi_core::storage::migration::{MigrationRunner, all_migrations};
 
@@ -52,11 +53,16 @@ fn device_info_round_trips_after_v71() {
 
     storage
         .device()
-        .save_device_info(&[0x24; 32], 2, "Tablet", 777)
+        .save_device_info(&[0x24; 32], DeviceNumber::from_u32(2), "Tablet", 777)
         .unwrap();
 
     assert_eq!(
         storage.device().load_device_info().unwrap(),
-        Some(([0x24; 32], 2, "Tablet".to_string(), 777))
+        Some((
+            [0x24; 32],
+            DeviceNumber::from_u32(2),
+            "Tablet".to_string(),
+            777
+        ))
     );
 }

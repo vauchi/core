@@ -4,7 +4,7 @@
 use super::*;
 use crate::card::ContactCard;
 use crate::contact::Contact;
-use crate::identity::RegistryBroadcast;
+use crate::identity::{DeviceNumber, RegistryBroadcast};
 
 fn signed_peer_registry(pair: &Pair, retain_older: bool) -> (String, String, u64) {
     let peer = Identity::create("Peer", NOW);
@@ -39,7 +39,7 @@ fn signed_peer_registry(pair: &Pair, retain_older: bool) -> (String, String, u64
     let sibling = Identity::from_device_link(
         *peer.master_seed(),
         "Peer".into(),
-        1,
+        DeviceNumber::from_u32(1),
         "Peer tablet".into(),
         NOW,
     );

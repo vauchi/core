@@ -18,7 +18,7 @@ use vauchi_core::crypto::cek::ContentEncryptionKey;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::crypto::x25519::X25519KeyPair;
 use vauchi_core::exchange::genesis::GenesisEnvelope;
-use vauchi_core::identity::{Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, Identity, RegistryBroadcast};
 use vauchi_core::network::mailbox_token::current_day_epoch;
 use vauchi_core::storage::GENESIS_CONTACT_ATTEMPTS_PER_WINDOW;
 use vauchi_core::sync::delta::{CardDelta, CekWrappedPayload, VersionedPayload};
@@ -38,7 +38,7 @@ fn cold_start_world() -> ColdStartWorld {
     let alice_a2 = Identity::from_device_link(
         *alice_a1.master_seed(),
         "Alice".into(),
-        1,
+        DeviceNumber::from_u32(1),
         "Alice A2".into(),
         1,
     );

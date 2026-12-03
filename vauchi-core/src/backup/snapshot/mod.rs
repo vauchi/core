@@ -75,7 +75,7 @@ impl BackupSnapshot {
             identity: IdentitySection {
                 display_name: identity.display_name().into(),
                 master_seed_b64: BASE64.encode(identity.master_seed()),
-                device_index: identity.device_index(),
+                device_index: identity.device_number(),
                 device_name: identity.device_info().device_name().into(),
             },
             own_card,

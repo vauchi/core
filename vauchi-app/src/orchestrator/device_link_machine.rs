@@ -47,7 +47,7 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkJoinInvitation, DeviceLinkRefusalReason, DeviceLinkRequest,
     ExchangeError, ProximityProof,
 };
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 use vauchi_core::storage::Storage;
 
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
@@ -96,7 +96,7 @@ pub enum InitiatorEvent {
     /// Link completed; new device registered.
     Completed {
         device_name: String,
-        device_index: u32,
+        device_number: DeviceNumber,
     },
     /// Terminal failure (stable reason ids: `qr_expired`,
     /// `user_denied`, `user_confirm_timeout`, `device_name_taken`, or a
@@ -503,7 +503,7 @@ impl DeviceLinkInitiatorMachine {
             Ok(_) => {
                 let event = InitiatorEvent::Completed {
                     device_name: device_info.device_name().to_string(),
-                    device_index: device_info.device_index(),
+                    device_number: device_info.device_number(),
                 };
                 self.state = State::Completed;
                 event

@@ -6,6 +6,7 @@
 //!
 //! Tests for identity creation, multi-device linking, and device registry operations.
 
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
 /// Test: Full identity and contact card workflow
@@ -120,7 +121,12 @@ fn test_device_registry_integration() {
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
     // Create device 0 (primary)
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Phone".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Phone".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     assert_eq!(registry.active_count(), 1);
@@ -128,7 +134,12 @@ fn test_device_registry_integration() {
     assert!(registry.verify(&signing_key.public_key()));
 
     // Add device 1 (tablet)
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Tablet".to_string(), 0);
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Tablet".to_string(),
+        0,
+    );
     registry
         .add_device(device1.to_registered(&master_seed), &signing_key)
         .unwrap();
@@ -138,7 +149,12 @@ fn test_device_registry_integration() {
     assert!(registry.verify(&signing_key.public_key()));
 
     // Add device 2 (laptop)
-    let device2 = DeviceInfo::derive(&master_seed, 2, "Laptop".to_string(), 0);
+    let device2 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(2),
+        "Laptop".to_string(),
+        0,
+    );
     registry
         .add_device(device2.to_registered(&master_seed), &signing_key)
         .unwrap();
@@ -179,9 +195,24 @@ fn test_three_device_key_derivation() {
 
     let master_seed = [0x42u8; 32];
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Phone".to_string(), 0);
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Tablet".to_string(), 0);
-    let device2 = DeviceInfo::derive(&master_seed, 2, "Laptop".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Phone".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Tablet".to_string(),
+        0,
+    );
+    let device2 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(2),
+        "Laptop".to_string(),
+        0,
+    );
 
     assert_ne!(device0.device_id(), device1.device_id());
     assert_ne!(device0.device_id(), device2.device_id());
@@ -191,9 +222,9 @@ fn test_three_device_key_derivation() {
     assert_ne!(device0.exchange_public_key(), device2.exchange_public_key());
     assert_ne!(device1.exchange_public_key(), device2.exchange_public_key());
 
-    assert_eq!(device0.device_index(), 0);
-    assert_eq!(device1.device_index(), 1);
-    assert_eq!(device2.device_index(), 2);
+    assert_eq!(device0.device_number(), DeviceNumber::first_device());
+    assert_eq!(device1.device_number(), DeviceNumber::from_u32(1));
+    assert_eq!(device2.device_number(), DeviceNumber::from_u32(2));
 }
 
 /// Test: Registry broadcast for contacts
@@ -209,9 +240,24 @@ fn test_registry_broadcast_for_contacts() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Phone".to_string(), 0);
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Tablet".to_string(), 0);
-    let device2 = DeviceInfo::derive(&master_seed, 2, "Laptop".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Phone".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Tablet".to_string(),
+        0,
+    );
+    let device2 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(2),
+        "Laptop".to_string(),
+        0,
+    );
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
     registry
@@ -255,11 +301,21 @@ fn test_max_devices_limit_enforced() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     for i in 1..MAX_DEVICES {
-        let device = DeviceInfo::derive(&master_seed, i as u32, format!("Device {}", i), 0);
+        let device = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::from_u32(i as u32),
+            format!("Device {}", i),
+            0,
+        );
         registry
             .add_device(device.to_registered(&master_seed), &signing_key)
             .unwrap();
@@ -269,7 +325,7 @@ fn test_max_devices_limit_enforced() {
 
     let extra_device = DeviceInfo::derive(
         &master_seed,
-        MAX_DEVICES as u32,
+        DeviceNumber::from_u32(MAX_DEVICES as u32),
         "Extra Device".to_string(),
         0,
     );
@@ -290,7 +346,12 @@ fn test_cannot_revoke_last_device() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Only Device".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Only Device".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     assert_eq!(registry.active_count(), 1);

@@ -9,7 +9,7 @@
 
 use vauchi_core::Identity;
 use vauchi_core::crypto::{derive_key_argon2id, encrypt};
-use vauchi_core::identity::IdentityBackup;
+use vauchi_core::identity::{DeviceNumber, IdentityBackup};
 
 const PASSWORD: &str = "correct horse battery staple";
 const SEED: [u8; 32] = [0x5e; 32];
@@ -62,7 +62,10 @@ fn a_backup_restores_its_name_and_device() {
     let identity = restore(&with_device("Alice", 3, "Laptop")).expect("restores");
 
     assert_eq!(identity.display_name(), "Alice");
-    assert_eq!(identity.device_info().device_index(), 3);
+    assert_eq!(
+        identity.device_info().device_number(),
+        DeviceNumber::from_u32(3)
+    );
     assert_eq!(identity.device_info().device_name(), "Laptop");
 }
 

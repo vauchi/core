@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex};
 use std::thread;
 use vauchi_core::SigningKeyPair;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, MAX_DEVICES};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, MAX_DEVICES};
 
 // =============================================================================
 // =============================================================================
@@ -23,7 +23,12 @@ fn test_concurrent_device_linking_thread_safety() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let registry = Arc::new(Mutex::new(DeviceRegistry::new(
         device0.to_registered(&master_seed),
         &signing_key,
@@ -37,7 +42,12 @@ fn test_concurrent_device_linking_thread_safety() {
             let key = SigningKeyPair::from_seed(&seed);
 
             thread::spawn(move || {
-                let device = DeviceInfo::derive(&seed, i as u32, format!("Device {}", i), 0);
+                let device = DeviceInfo::derive(
+                    &seed,
+                    DeviceNumber::from_u32(i as u32),
+                    format!("Device {}", i),
+                    0,
+                );
                 let mut reg = registry.lock().unwrap();
                 reg.add_device(device.to_registered(&seed), &key)
             })
@@ -61,7 +71,12 @@ fn test_concurrent_same_device_index() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let registry = Arc::new(Mutex::new(DeviceRegistry::new(
         device0.to_registered(&master_seed),
         &signing_key,
@@ -75,7 +90,8 @@ fn test_concurrent_same_device_index() {
             let key = SigningKeyPair::from_seed(&seed);
 
             thread::spawn(move || {
-                let device = DeviceInfo::derive(&seed, 1, "Device 1".to_string(), 0);
+                let device =
+                    DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Device 1".to_string(), 0);
                 let mut reg = registry.lock().unwrap();
                 reg.add_device(device.to_registered(&seed), &key)
             })
@@ -98,8 +114,18 @@ fn test_concurrent_revoke_and_add() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Device 1".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Device 1".to_string(),
+        0,
+    );
     let device1_id: [u8; 32] = *device1.device_id();
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
@@ -121,7 +147,12 @@ fn test_concurrent_revoke_and_add() {
     let registry2 = Arc::clone(&registry);
     let key2 = SigningKeyPair::from_seed(&master_seed);
     let handle2 = thread::spawn(move || {
-        let device2 = DeviceInfo::derive(&master_seed, 2, "Device 2".to_string(), 0);
+        let device2 = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::from_u32(2),
+            "Device 2".to_string(),
+            0,
+        );
         let mut reg = registry2.lock().unwrap();
         reg.add_device(device2.to_registered(&master_seed), &key2)
     });
@@ -146,11 +177,21 @@ fn test_max_devices_enforced() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     for i in 1..MAX_DEVICES {
-        let device = DeviceInfo::derive(&master_seed, i as u32, format!("Device {}", i), 0);
+        let device = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::from_u32(i as u32),
+            format!("Device {}", i),
+            0,
+        );
         registry
             .add_device(device.to_registered(&master_seed), &signing_key)
             .unwrap();
@@ -158,7 +199,12 @@ fn test_max_devices_enforced() {
 
     assert_eq!(registry.active_count(), MAX_DEVICES);
 
-    let extra_device = DeviceInfo::derive(&master_seed, MAX_DEVICES as u32, "Extra".to_string(), 0);
+    let extra_device = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(MAX_DEVICES as u32),
+        "Extra".to_string(),
+        0,
+    );
     let result = registry.add_device(extra_device.to_registered(&master_seed), &signing_key);
 
     assert!(result.is_err(), "expected error");
@@ -172,12 +218,22 @@ fn test_add_after_revoke_at_max() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     let mut last_device_id: [u8; 32] = *device0.device_id();
     for i in 1..MAX_DEVICES {
-        let device = DeviceInfo::derive(&master_seed, i as u32, format!("Device {}", i), 0);
+        let device = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::from_u32(i as u32),
+            format!("Device {}", i),
+            0,
+        );
         last_device_id = *device.device_id();
         registry
             .add_device(device.to_registered(&master_seed), &signing_key)
@@ -194,7 +250,7 @@ fn test_add_after_revoke_at_max() {
 
     let new_device = DeviceInfo::derive(
         &master_seed,
-        MAX_DEVICES as u32,
+        DeviceNumber::from_u32(MAX_DEVICES as u32),
         "New Device".to_string(),
         0,
     );
@@ -214,7 +270,12 @@ fn test_link_already_linked_device_same_identity() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     let result = registry.add_device(device0.to_registered(&master_seed), &signing_key);
@@ -232,12 +293,22 @@ fn test_version_increments_on_changes() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     let initial_version = registry.version();
 
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Device 1".to_string(), 0);
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Device 1".to_string(),
+        0,
+    );
     registry
         .add_device(device1.to_registered(&master_seed), &signing_key)
         .unwrap();
@@ -264,7 +335,12 @@ fn test_cannot_unlink_last_device() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     let result = registry.revoke_device(device0.device_id(), &signing_key, 0);

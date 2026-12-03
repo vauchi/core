@@ -12,7 +12,7 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkQR, DeviceLinkRequest, DeviceLinkResponder, DeviceLinkResponse,
     ExchangeError, generate_numeric_code,
 };
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
 const T0: u64 = 1_700_000_000;
 
@@ -127,7 +127,12 @@ fn a_link_response_keeps_the_device_index_it_was_given() {
         identity.signing_keypair(),
     );
 
-    let response = DeviceLinkResponse::new([1u8; 32], "Alice".into(), 3, registry);
+    let response = DeviceLinkResponse::new(
+        [1u8; 32],
+        "Alice".into(),
+        DeviceNumber::from_u32(3),
+        registry,
+    );
 
-    assert_eq!(response.device_index(), 3);
+    assert_eq!(response.device_number(), DeviceNumber::from_u32(3));
 }

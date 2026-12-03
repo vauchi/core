@@ -13,7 +13,7 @@ use std::time::SystemTime;
 
 use vauchi_core::clock::FakeClock;
 use vauchi_core::contact_card::ContactCard;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, RegistryBroadcast};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, RegistryBroadcast};
 use vauchi_core::sync::registry_activation::ActivationTracker;
 use vauchi_core::{ContactField, FieldType, SigningKeyPair, Vauchi, VauchiError};
 
@@ -36,8 +36,18 @@ fn dave_active_with_the_old_identity() -> (World, Vec<u8>) {
     let old_id = world.dave.sharer_id().to_string();
     let signing = world.alice.identity().unwrap().signing_keypair();
     let device_seed = [44u8; 32];
-    let first = DeviceInfo::derive(&device_seed, 0, "Alice phone".into(), 1);
-    let second = DeviceInfo::derive(&device_seed, 1, "Alice laptop".into(), 1);
+    let first = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::first_device(),
+        "Alice phone".into(),
+        1,
+    );
+    let second = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::from_u32(1),
+        "Alice laptop".into(),
+        1,
+    );
     let first_key = SigningKeyPair::generate();
     let mut registry = DeviceRegistry::new(
         first

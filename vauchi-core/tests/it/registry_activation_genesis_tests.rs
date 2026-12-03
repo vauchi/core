@@ -20,7 +20,7 @@ use vauchi_core::api::{ReceiveOutcome, process_single_card_update};
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::exchange::genesis::GenesisEnvelope;
-use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::identity::{DeviceNumber, RegistryBroadcast};
 use vauchi_core::network::mailbox_token::current_day_epoch;
 use vauchi_core::sync::delta::{CekWrappedPayload, VersionedPayload};
 use vauchi_core::sync::registry_activation::ActivationState;
@@ -251,8 +251,18 @@ fn handshake_ack_stays_on_the_legacy_session_before_activation() {
     bob_wb.add_contact(contact).unwrap();
 
     let device_seed = [77u8; 32];
-    let first = DeviceInfo::derive(&device_seed, 0, "A phone".into(), 1);
-    let second = DeviceInfo::derive(&device_seed, 1, "A tablet".into(), 1);
+    let first = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::first_device(),
+        "A phone".into(),
+        1,
+    );
+    let second = DeviceInfo::derive(
+        &device_seed,
+        DeviceNumber::from_u32(1),
+        "A tablet".into(),
+        1,
+    );
     let first_key = SigningKeyPair::generate();
     let mut registry = DeviceRegistry::new(
         first

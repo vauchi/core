@@ -15,7 +15,7 @@ use crate::common::device_sync::{
 use crate::common::per_device::{Party, refused_with, tablet_entry, two_parties};
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::identity::{PinnedDeviceKeys, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, PinnedDeviceKeys, RegistryBroadcast};
 use vauchi_core::sync::{DeviceLinkIntent, SyncItem};
 
 /// The id `tablet_entry` gives Bob's departed tablet.
@@ -163,7 +163,7 @@ fn a_linked_device_inherits_a_pin_for_a_device_the_broadcast_no_longer_names() {
     .unwrap();
 
     let laptop = create_test_storage();
-    let laptop_device = create_test_device(&seed, 1, "laptop");
+    let laptop_device = create_test_device(&seed, DeviceNumber::from_u32(1), "laptop");
     let laptop_registry = alice.initial_device_registry();
     DeviceSyncOrchestrator::new(&laptop, laptop_device, laptop_registry)
         .apply_full_sync(payload)

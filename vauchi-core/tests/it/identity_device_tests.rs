@@ -5,6 +5,7 @@
 //! Tests for identity::device
 //! Extracted from device.rs
 
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::identity::*;
 use vauchi_core::*;
 
@@ -16,14 +17,28 @@ fn test_signing_keypair() -> SigningKeyPair {
     SigningKeyPair::from_seed(&test_master_seed())
 }
 
+fn primary(seed: &[u8; 32]) -> DeviceInfo {
+    DeviceInfo::derive(seed, DeviceNumber::first_device(), "Primary".to_string(), 0)
+}
+
 // @scenario: device_management :: Device-specific keys
 // @internal
 #[test]
 fn test_device_key_derivation_is_deterministic() {
     let seed = test_master_seed();
 
-    let device1 = DeviceInfo::derive(&seed, 0, "Device 1".to_string(), 0);
-    let device2 = DeviceInfo::derive(&seed, 0, "Device 1".to_string(), 0);
+    let device1 = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::first_device(),
+        "Device 1".to_string(),
+        0,
+    );
+    let device2 = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::first_device(),
+        "Device 1".to_string(),
+        0,
+    );
 
     assert_eq!(device1.device_id(), device2.device_id());
     assert_eq!(device1.exchange_public_key(), device2.exchange_public_key());
@@ -35,8 +50,13 @@ fn test_device_key_derivation_is_deterministic() {
 fn test_different_index_different_keys() {
     let seed = test_master_seed();
 
-    let device0 = DeviceInfo::derive(&seed, 0, "Device 0".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Device 1".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Device 1".to_string(), 0);
 
     assert_ne!(device0.device_id(), device1.device_id());
     assert_ne!(device0.exchange_public_key(), device1.exchange_public_key());
@@ -49,8 +69,18 @@ fn test_different_seed_different_keys() {
     let seed1 = [0x42u8; 32];
     let seed2 = [0x43u8; 32];
 
-    let device1 = DeviceInfo::derive(&seed1, 0, "Device".to_string(), 0);
-    let device2 = DeviceInfo::derive(&seed2, 0, "Device".to_string(), 0);
+    let device1 = DeviceInfo::derive(
+        &seed1,
+        DeviceNumber::first_device(),
+        "Device".to_string(),
+        0,
+    );
+    let device2 = DeviceInfo::derive(
+        &seed2,
+        DeviceNumber::first_device(),
+        "Device".to_string(),
+        0,
+    );
 
     assert_ne!(device1.device_id(), device2.device_id());
     assert_ne!(device1.exchange_public_key(), device2.exchange_public_key());
@@ -62,7 +92,7 @@ fn test_different_seed_different_keys() {
 fn test_device_registry_creation() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
 
@@ -78,8 +108,8 @@ fn test_device_registry_creation() {
 fn test_add_device_to_registry() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Secondary".to_string(), 0);
+    let device0 = primary(&seed);
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Secondary".to_string(), 0);
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
     registry
@@ -97,12 +127,22 @@ fn test_add_device_to_registry() {
 fn test_max_devices_limit() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
 
     for i in 1..MAX_DEVICES {
-        let device = DeviceInfo::derive(&seed, i as u32, format!("Device {}", i), 0);
+        let device = DeviceInfo::derive(
+            &seed,
+            DeviceNumber::from_u32(i as u32),
+            format!("Device {}", i),
+            0,
+        );
         registry
             .add_device(device.to_registered(&seed), &signing_key)
             .unwrap();
@@ -110,7 +150,12 @@ fn test_max_devices_limit() {
 
     assert_eq!(registry.active_count(), MAX_DEVICES);
 
-    let extra = DeviceInfo::derive(&seed, MAX_DEVICES as u32, "Extra".to_string(), 0);
+    let extra = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::from_u32(MAX_DEVICES as u32),
+        "Extra".to_string(),
+        0,
+    );
     let result = registry.add_device(extra.to_registered(&seed), &signing_key);
     assert!(matches!(result, Err(DeviceError::MaxDevicesReached)));
 }
@@ -122,8 +167,8 @@ fn test_max_devices_limit() {
 fn test_revoke_device() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Secondary".to_string(), 0);
+    let device0 = primary(&seed);
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Secondary".to_string(), 0);
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
     registry
@@ -147,7 +192,12 @@ fn test_revoke_device() {
 fn test_cannot_revoke_last_device() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Only Device".to_string(), 0);
+    let device = DeviceInfo::derive(
+        &seed,
+        DeviceNumber::first_device(),
+        "Only Device".to_string(),
+        0,
+    );
 
     let mut registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
 
@@ -161,7 +211,7 @@ fn test_cannot_revoke_last_device() {
 fn test_find_device() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
     let device_id = *device.device_id();
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
@@ -180,7 +230,7 @@ fn test_find_device() {
 fn test_duplicate_device_rejected() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let mut registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
 
@@ -193,7 +243,7 @@ fn test_duplicate_device_rejected() {
 fn test_registry_serialization() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
 
@@ -210,7 +260,8 @@ fn test_registry_serialization() {
 #[test]
 fn test_empty_device_name_rejected() {
     let seed = test_master_seed();
-    let mut device = DeviceInfo::derive(&seed, 0, "Valid".to_string(), 0);
+    let mut device =
+        DeviceInfo::derive(&seed, DeviceNumber::first_device(), "Valid".to_string(), 0);
 
     let result = device.set_device_name("".to_string());
     assert!(matches!(result, Err(DeviceError::EmptyDeviceName)));
@@ -228,7 +279,7 @@ fn test_empty_device_name_rejected() {
 fn test_registry_broadcast_message_creation() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
 
@@ -245,8 +296,8 @@ fn test_registry_broadcast_message_creation() {
 fn test_registry_broadcast_contains_active_devices() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Secondary".to_string(), 0);
+    let device0 = primary(&seed);
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Secondary".to_string(), 0);
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
     registry
@@ -268,8 +319,8 @@ fn test_registry_broadcast_contains_active_devices() {
 fn test_registry_broadcast_excludes_revoked() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Revoked".to_string(), 0);
+    let device0 = primary(&seed);
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Revoked".to_string(), 0);
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
     registry
@@ -292,7 +343,7 @@ fn test_registry_broadcast_excludes_revoked() {
 fn test_registry_broadcast_serialization() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
     let broadcast = RegistryBroadcast::new(&registry, &signing_key, 0);
@@ -317,7 +368,7 @@ fn test_registry_broadcast_serialization() {
 fn test_broadcast_rejects_old_version() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
     let broadcast = RegistryBroadcast::new(&registry, &signing_key, 0);
@@ -347,7 +398,7 @@ fn test_broadcast_rejects_old_version() {
 fn test_broadcast_accepts_fresh() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
     let now = 1_700_000_000_u64;
@@ -373,7 +424,7 @@ fn test_broadcast_accepts_fresh() {
 fn test_broadcast_rejects_stale_timestamp() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
     let broadcast = RegistryBroadcast::new(&registry, &signing_key, 0);
@@ -397,7 +448,7 @@ fn test_broadcast_rejects_stale_timestamp() {
 fn test_broadcast_rejects_future_timestamp() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device = primary(&seed);
 
     let registry = DeviceRegistry::new(device.to_registered(&seed), &signing_key);
     let now = 1_700_000_000_u64;
@@ -421,7 +472,7 @@ fn test_broadcast_rejects_future_timestamp() {
 fn test_find_device_by_prefix_matches_hex_start() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device0 = primary(&seed);
     let registered0 = device0.to_registered(&seed);
     let expected_hex = registered0.device_id_hex();
 
@@ -443,7 +494,7 @@ fn test_find_device_by_prefix_matches_hex_start() {
 fn test_find_device_by_prefix_returns_none_for_no_match() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device0 = primary(&seed);
 
     let registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
 
@@ -461,8 +512,8 @@ fn test_find_device_by_prefix_returns_none_for_no_match() {
 fn test_find_device_by_prefix_only_matches_active_devices() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
-    let device1 = DeviceInfo::derive(&seed, 1, "Secondary".to_string(), 0);
+    let device0 = primary(&seed);
+    let device1 = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Secondary".to_string(), 0);
     let device1_hex = device1.to_registered(&seed).device_id_hex();
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
@@ -494,7 +545,7 @@ fn test_find_device_by_prefix_only_matches_active_devices() {
 fn test_find_device_by_prefix_empty_prefix_returns_first_active() {
     let seed = test_master_seed();
     let signing_key = test_signing_keypair();
-    let device0 = DeviceInfo::derive(&seed, 0, "Primary".to_string(), 0);
+    let device0 = primary(&seed);
 
     let registry = DeviceRegistry::new(device0.to_registered(&seed), &signing_key);
 

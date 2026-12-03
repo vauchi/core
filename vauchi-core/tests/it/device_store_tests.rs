@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::DoubleRatchetState;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, RegistryBroadcast};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, RegistryBroadcast};
 use vauchi_core::{DeviceStore, SigningKeyPair, Storage, SymmetricKey, X25519KeyPair};
 
 fn test_storage() -> Storage {
@@ -22,11 +22,11 @@ fn test_storage() -> Storage {
 
 // A consumer scoped to the device domain receives only `&DeviceStore` — it is
 // statically unable to reach contacts, sync, or any other table.
-fn device_index_via_scoped_view(store: &DeviceStore<'_>) -> Option<u32> {
+fn device_number_via_scoped_view(store: &DeviceStore<'_>) -> Option<DeviceNumber> {
     store
         .load_device_info()
         .unwrap()
-        .map(|(_, index, _, _)| index)
+        .map(|(_, number, _, _)| number)
 }
 
 // @internal
@@ -35,20 +35,23 @@ fn test_device_store_info_roundtrip() {
     let storage = test_storage();
     let device_id = [7u8; 32];
 
-    assert_eq!(device_index_via_scoped_view(&storage.device()), None);
+    assert_eq!(device_number_via_scoped_view(&storage.device()), None);
     assert!(!storage.device().has_device_info().unwrap());
 
     storage
         .device()
-        .save_device_info(&device_id, 3, "Pixel", 1000)
+        .save_device_info(&device_id, DeviceNumber::from_u32(3), "Pixel", 1000)
         .unwrap();
 
-    assert_eq!(device_index_via_scoped_view(&storage.device()), Some(3));
+    assert_eq!(
+        device_number_via_scoped_view(&storage.device()),
+        Some(DeviceNumber::from_u32(3))
+    );
     assert!(storage.device().has_device_info().unwrap());
     // Visible through the legacy forwarding API — one connection.
     let (id, index, name, created) = storage.device().load_device_info().unwrap().unwrap();
     assert_eq!(id, device_id);
-    assert_eq!(index, 3);
+    assert_eq!(index, DeviceNumber::from_u32(3));
     assert_eq!(name, "Pixel");
     assert_eq!(created, 1000);
 }
@@ -59,7 +62,7 @@ fn test_device_store_clear_info_wipes_row() {
     let storage = test_storage();
     storage
         .device()
-        .save_device_info(&[1u8; 32], 0, "Phone", 1)
+        .save_device_info(&[1u8; 32], DeviceNumber::first_device(), "Phone", 1)
         .unwrap();
 
     storage.device().clear_device_info().unwrap();
@@ -81,7 +84,7 @@ fn test_contact_device_registry_accepts_only_newer_identity_signed_broadcasts() 
     storage.contacts().save_contact(&contact).unwrap();
 
     let seed = [11u8; 32];
-    let primary = DeviceInfo::derive(&seed, 0, "Phone".into(), 1);
+    let primary = DeviceInfo::derive(&seed, DeviceNumber::first_device(), "Phone".into(), 1);
     let primary_key = SigningKeyPair::generate();
     let mut registry = DeviceRegistry::new(
         primary
@@ -142,7 +145,7 @@ fn test_contact_device_registry_accepts_only_newer_identity_signed_broadcasts() 
         "replayed registry version must be rejected"
     );
 
-    let second = DeviceInfo::derive(&seed, 1, "Laptop".into(), 1);
+    let second = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Laptop".into(), 1);
     registry
         .add_device(
             second
@@ -216,7 +219,7 @@ fn test_contact_device_registry_version_above_sqlite_range_is_rejected() {
     storage.contacts().save_contact(&contact).unwrap();
 
     let seed = [23u8; 32];
-    let primary = DeviceInfo::derive(&seed, 0, "Phone".into(), 1);
+    let primary = DeviceInfo::derive(&seed, DeviceNumber::first_device(), "Phone".into(), 1);
     let registry = DeviceRegistry::new(primary.to_registered(&seed), &signing);
     let mut registry_json: serde_json::Value = serde_json::from_str(&registry.to_json()).unwrap();
     registry_json["version"] = serde_json::json!(u64::MAX);
@@ -263,8 +266,8 @@ fn test_contact_device_registry_prune_failure_rolls_back_registry() {
     storage.contacts().save_contact(&contact).unwrap();
 
     let seed = [37u8; 32];
-    let primary = DeviceInfo::derive(&seed, 0, "Phone".into(), 1);
-    let secondary = DeviceInfo::derive(&seed, 1, "Laptop".into(), 1);
+    let primary = DeviceInfo::derive(&seed, DeviceNumber::first_device(), "Phone".into(), 1);
+    let secondary = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Laptop".into(), 1);
     let secondary_id = *secondary.device_id();
     let primary_key = SigningKeyPair::generate();
     let mut registry = DeviceRegistry::new(

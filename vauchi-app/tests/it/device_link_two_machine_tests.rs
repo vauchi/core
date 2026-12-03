@@ -35,7 +35,7 @@ use vauchi_app::orchestrator::device_link_responder_machine::{
     DeviceLinkResponderMachine, ResponderEvent,
 };
 use vauchi_core::exchange::DeviceLinkInitiator;
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 use vauchi_core::network::NetworkError;
 
 // Completed links run every step at NOW: the tests are about both machines
@@ -126,7 +126,7 @@ fn initiator_for(display_name: &str, master_seed: [u8; 32]) -> (DeviceLinkInitia
     let identity = Identity::from_device_link(
         master_seed,
         display_name.into(),
-        0,
+        DeviceNumber::first_device(),
         "Primary Device".into(),
         NOW,
     );

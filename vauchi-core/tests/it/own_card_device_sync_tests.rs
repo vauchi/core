@@ -7,7 +7,7 @@
 //! (vauchi/private#522).
 
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
@@ -19,7 +19,7 @@ fn vauchi_with_devices(extra_device: bool) -> (Vauchi, Option<[u8; 32]>) {
     let mut registry = identity.initial_device_registry();
     let mut other = None;
     if extra_device {
-        let laptop = DeviceInfo::derive(&seed, 1, "Laptop".into(), 0);
+        let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Laptop".into(), 0);
         other = Some(*laptop.device_id());
         registry
             .add_device(laptop.to_registered(&seed), identity.signing_keypair())

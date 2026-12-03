@@ -366,14 +366,14 @@ fn test_device_info_preservation() {
     let identity = Identity::create("Device Info Test", 0);
     let password = "SecureP@ssw0rd!2024";
 
-    let original_device_index = identity.device_index();
+    let original_device_index = identity.device_number();
     let original_device_name = identity.device_info().device_name().to_string();
 
     let backup = identity.export_backup(password).unwrap();
     let restored = Identity::import_backup(&backup, password, 0).unwrap();
 
     assert_eq!(
-        restored.device_index(),
+        restored.device_number(),
         original_device_index,
         "Device index should be preserved"
     );

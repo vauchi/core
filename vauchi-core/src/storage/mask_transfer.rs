@@ -126,7 +126,7 @@ impl Storage {
             .identity("", now)?
             .ok_or_else(|| StorageError::InvalidData("the mask profile has no seed".into()))?;
         let saved = self.device().load_device_registry_if_own(&old)?;
-        let index = crate::identity::draw_restored_device_index(
+        let number = crate::identity::draw_restored_device_number(
             old.master_seed(),
             |device_id| {
                 device_id == old.device_id()
@@ -139,12 +139,12 @@ impl Storage {
         let identity = Identity::from_device_link(
             *old.master_seed(),
             old.display_name().to_owned(),
-            index,
+            number,
             old.device_info().device_name().to_owned(),
             now,
         );
         // Saving only storage bytes preserves the real identity shown by the
-        // mask's public_values (ADR-080), while retaining the new device index.
+        // mask's public_values (ADR-080), while retaining the new device number.
         self.identity()
             .save_identity(&identity.to_storage_bytes())?;
         let key = self.device().load_or_create_device_signing_key(&identity)?;

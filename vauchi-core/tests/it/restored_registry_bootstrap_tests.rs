@@ -17,7 +17,7 @@ use vauchi_core::api::{
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::crypto::ratchet::RatchetMessage;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, MAX_DEVICES};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, MAX_DEVICES};
 use vauchi_core::network::mailbox_token::{
     compute_device_mailbox_token, current_day_epoch, token_hex,
 };
@@ -337,7 +337,7 @@ fn maximum_fleet(owner: &Vauchi) {
     for index in 1..MAX_DEVICES {
         let device = DeviceInfo::derive(
             identity.master_seed(),
-            index.try_into().unwrap(),
+            DeviceNumber::from_u32(index.try_into().unwrap()),
             format!("Device {index}"),
             owner.clock().unix_seconds(),
         );

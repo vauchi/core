@@ -7,6 +7,7 @@
 
 use rusqlite::{Connection, params};
 use vauchi_core::crypto::{SymmetricKey, encrypt};
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::onboarding::{AhaMomentTracker, AhaMomentType, DemoContactState};
 use vauchi_core::storage::Storage;
 use vauchi_core::storage::migration::{MigrationRunner, all_migrations};
@@ -114,7 +115,12 @@ fn migration_v70_keeps_the_encrypted_rows_readable() {
 
     assert_eq!(
         storage.device().load_device_info().unwrap(),
-        Some(([0x42; 32], 3, "Old Phone".to_string(), 1234))
+        Some((
+            [0x42; 32],
+            DeviceNumber::from_u32(3),
+            "Old Phone".to_string(),
+            1234
+        ))
     );
     let loaded_vector = storage.sync().load_version_vector().unwrap().unwrap();
     assert_eq!(loaded_vector.get(&[0x07; 32]), 1);

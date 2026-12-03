@@ -21,7 +21,7 @@ use sha2::Digest as _;
 use super::ProfileEngine;
 use crate::api::error::{VauchiError, VauchiResult};
 use crate::crypto::SigningKeyPair;
-use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
+use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 use crate::recovery::RecoveryClaim;
 use crate::sync::guardian_piece::{
     GuardianBackupPiece, HandBackShare, PieceAssembly, split_backup_for_hand_back,
@@ -86,18 +86,18 @@ impl BackupProgress {
 }
 
 /// The signed registry of the restored identity: the lost device, derived
-/// from the backup's seed and device index and revoked, and this device
+/// from the backup's seed and device number and revoked, and this device
 /// naming its signing key.
 fn restored_registry(
     master_seed: &[u8; 32],
     identity: &Identity,
     device_public_key: [u8; 32],
-    lost_index: u32,
+    lost_number: DeviceNumber,
     lost_name: String,
     now: u64,
 ) -> VauchiResult<DeviceRegistry> {
     let signing = identity.signing_keypair();
-    let lost = DeviceInfo::derive(master_seed, lost_index, lost_name, 0);
+    let lost = DeviceInfo::derive(master_seed, lost_number, lost_name, 0);
     let mut registry = DeviceRegistry::new(lost.to_registered(master_seed), signing);
     let device_error = |e: crate::identity::DeviceError| VauchiError::InvalidState(e.to_string());
     registry
@@ -368,11 +368,11 @@ impl ProfileEngine {
         let master_seed = crate::backup::extract_master_seed(&envelope.sections.identity)
             .map_err(|_| refused())?;
         let now = self.clock.unix_seconds();
-        let lost_index = envelope.sections.identity.device_index;
+        let lost_number = envelope.sections.identity.device_index;
         let identity = Identity::from_device_link(
             *master_seed,
             envelope.sections.identity.display_name.clone(),
-            self.new_device_index(&master_seed, lost_index),
+            self.new_device_number(&master_seed, lost_number),
             RESTORED_DEVICE_NAME.into(),
             now,
         );
@@ -399,7 +399,7 @@ impl ProfileEngine {
                 &master_seed,
                 &identity,
                 *device_key.public_key().as_bytes(),
-                lost_index,
+                lost_number,
                 envelope.sections.identity.device_name.clone(),
                 now,
             )?;
@@ -437,14 +437,14 @@ impl ProfileEngine {
         Ok(SigningKeyPair::from_seed(&seed))
     }
 
-    /// A device index other than the lost device's, so the lost device can
+    /// A device number other than the lost device's, so the lost device can
     /// be revoked in the signed registry. Random, since no surviving device
     /// tells which indices are taken, and in the restored half, as a
     /// full-backup restore's, so it never repeats the first device's, a
     /// counted or a linked sibling's number and its keys (#1492).
-    fn new_device_index(&self, master_seed: &[u8; 32], lost_index: u32) -> u32 {
-        let lost = DeviceInfo::derive(master_seed, lost_index, String::new(), 0);
-        crate::identity::draw_restored_device_index(
+    fn new_device_number(&self, master_seed: &[u8; 32], lost_number: DeviceNumber) -> DeviceNumber {
+        let lost = DeviceInfo::derive(master_seed, lost_number, String::new(), 0);
+        crate::identity::draw_restored_device_number(
             master_seed,
             |id| id == lost.device_id(),
             || {

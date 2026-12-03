@@ -19,7 +19,7 @@ use crate::byte_reader::ByteReader;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::crypto::{SymmetricKey, decrypt, encrypt};
-use crate::identity::DeviceRegistry;
+use crate::identity::{DeviceNumber, DeviceRegistry};
 
 use super::super::ExchangeError;
 
@@ -31,7 +31,7 @@ use super::super::ExchangeError;
 /// QR link key. A compromised new device gains full key derivation capability
 /// for ALL device indices (past and future). The intended mitigation is to
 /// replace this with a device-specific derived subkey (HKDF from master_seed
-/// with device_index binding), limiting a compromised device to its own keys.
+/// with device number binding), limiting a compromised device to its own keys.
 /// Security: Clone intentionally omitted — cloning would create a second copy of
 /// `master_seed` that is independently zeroized, defeating the zeroization guarantee.
 pub struct DeviceLinkResponse {
@@ -39,8 +39,8 @@ pub struct DeviceLinkResponse {
     master_seed: [u8; 32],
     /// Identity display name
     display_name: String,
-    /// Assigned device index for the new device
-    device_index: u32,
+    /// The number the new device's keys are derived from
+    device_number: DeviceNumber,
     /// Current device registry
     registry: DeviceRegistry,
     /// Sync payload containing contacts, own card, owner-private tags/places,
@@ -54,18 +54,18 @@ pub struct DeviceLinkResponse {
 impl DeviceLinkResponse {
     /// Creates a new device link response.
     ///
-    /// The existing device creates this with its master seed and the next
-    /// available device index.
+    /// The existing device creates this with its master seed and the
+    /// device number it drew for the new device.
     pub fn new(
         master_seed: [u8; 32],
         display_name: String,
-        device_index: u32,
+        device_number: DeviceNumber,
         registry: DeviceRegistry,
     ) -> Self {
         DeviceLinkResponse {
             master_seed,
             display_name,
-            device_index,
+            device_number,
             registry,
             sync_payload_json: String::new(),
             device_signing_seed: None,
@@ -76,14 +76,14 @@ impl DeviceLinkResponse {
     pub fn with_sync_payload(
         master_seed: [u8; 32],
         display_name: String,
-        device_index: u32,
+        device_number: DeviceNumber,
         registry: DeviceRegistry,
         sync_payload_json: String,
     ) -> Self {
         DeviceLinkResponse {
             master_seed,
             display_name,
-            device_index,
+            device_number,
             registry,
             sync_payload_json,
             device_signing_seed: None,
@@ -110,9 +110,9 @@ impl DeviceLinkResponse {
         &self.display_name
     }
 
-    /// Returns the device index.
-    pub fn device_index(&self) -> u32 {
-        self.device_index
+    /// Returns the number the new device's keys are derived from.
+    pub fn device_number(&self) -> DeviceNumber {
+        self.device_number
     }
 
     /// Returns the device registry.
@@ -139,7 +139,7 @@ impl DeviceLinkResponse {
         data.extend_from_slice(&self.master_seed);
         data.extend_from_slice(&name_len);
         data.extend_from_slice(name_bytes);
-        data.extend_from_slice(&self.device_index.to_le_bytes());
+        data.extend_from_slice(&self.device_number.to_le_bytes());
         data.extend_from_slice(&registry_len);
         data.extend_from_slice(registry_bytes);
         data.extend_from_slice(&sync_len);
@@ -160,7 +160,7 @@ impl DeviceLinkResponse {
         let master_seed: [u8; 32] = reader.array().ok_or_else(invalid)?;
         let display_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
-        let device_index = reader.u32_le().ok_or_else(invalid)?;
+        let device_number = DeviceNumber::read_le(&mut reader).ok_or_else(invalid)?;
         let registry_json = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
         let registry = DeviceRegistry::from_json(&registry_json).map_err(|_| invalid())?;
@@ -173,7 +173,7 @@ impl DeviceLinkResponse {
         Ok(DeviceLinkResponse {
             master_seed,
             display_name,
-            device_index,
+            device_number,
             registry,
             sync_payload_json,
             device_signing_seed: None,

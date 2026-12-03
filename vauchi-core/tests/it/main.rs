@@ -189,6 +189,7 @@ mod device_link_signing_key_tests;
 mod device_link_stale_ohttp_key_tests;
 mod device_link_visibility_override_tests;
 mod device_number_format_pins_tests;
+mod device_number_tests;
 mod device_race_condition_tests;
 mod device_registry_signature_tests;
 mod device_removal_tests;

@@ -10,7 +10,9 @@
 
 use crate::common::device_sync::create_test_device;
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::identity::{DeviceError, DeviceRegistry, PinnedDeviceKeys, RegistryBroadcast};
+use vauchi_core::identity::{
+    DeviceError, DeviceNumber, DeviceRegistry, PinnedDeviceKeys, RegistryBroadcast,
+};
 
 const NOW: u64 = 1_000;
 
@@ -31,7 +33,7 @@ fn a_keyless_entry_cannot_be_rewritten_to_name_a_key() {
     let seed = [0x42u8; 32];
     let identity_key = SigningKeyPair::from_seed(&seed);
     let key_a = SigningKeyPair::generate();
-    let device_a = create_test_device(&seed, 0, "A");
+    let device_a = create_test_device(&seed, DeviceNumber::first_device(), "A");
     let id_a = *device_a.device_id();
     let mut registry = DeviceRegistry::new(
         device_a
@@ -41,7 +43,7 @@ fn a_keyless_entry_cannot_be_rewritten_to_name_a_key() {
     );
     registry
         .add_device(
-            create_test_device(&seed, 1, "B").to_registered(&seed),
+            create_test_device(&seed, DeviceNumber::from_u32(1), "B").to_registered(&seed),
             &identity_key,
         )
         .unwrap();
@@ -95,8 +97,8 @@ fn two_devices() -> Fixture {
     let identity_key = SigningKeyPair::from_seed(&seed);
     let key_a = SigningKeyPair::generate();
     let key_b = SigningKeyPair::generate();
-    let device_a = create_test_device(&seed, 0, "A");
-    let device_b = create_test_device(&seed, 1, "B");
+    let device_a = create_test_device(&seed, DeviceNumber::first_device(), "A");
+    let device_b = create_test_device(&seed, DeviceNumber::from_u32(1), "B");
     let id_a = *device_a.device_id();
     let id_b = *device_b.device_id();
     let mut registry = DeviceRegistry::new(
@@ -162,14 +164,14 @@ fn rewriting_another_devices_key_with_the_seed_is_refused_by_the_pin() {
     let held =
         RegistryBroadcast::signed_by_device(&f.registry, &f.identity_key, f.id_a, &f.key_a, NOW);
     let mut rewritten_registry = DeviceRegistry::new(
-        create_test_device(&f.seed, 0, "A")
+        create_test_device(&f.seed, DeviceNumber::first_device(), "A")
             .to_registered(&f.seed)
             .with_signing_key(public_bytes(&f.key_a)),
         &f.identity_key,
     );
     rewritten_registry
         .add_device(
-            create_test_device(&f.seed, 1, "B")
+            create_test_device(&f.seed, DeviceNumber::from_u32(1), "B")
                 .to_registered(&f.seed)
                 .with_signing_key(public_bytes(&f.key_a)),
             &f.identity_key,
@@ -203,7 +205,7 @@ fn removing_a_device_and_adding_it_back_cannot_change_its_pinned_key() {
     let first =
         RegistryBroadcast::signed_by_device(&f.registry, &f.identity_key, f.id_a, &f.key_a, NOW);
     let without_b = DeviceRegistry::new(
-        create_test_device(&f.seed, 0, "A")
+        create_test_device(&f.seed, DeviceNumber::first_device(), "A")
             .to_registered(&f.seed)
             .with_signing_key(public_bytes(&f.key_a)),
         &f.identity_key,
@@ -216,14 +218,14 @@ fn removing_a_device_and_adding_it_back_cannot_change_its_pinned_key() {
         Ok(())
     );
     let mut b_again = DeviceRegistry::new(
-        create_test_device(&f.seed, 0, "A")
+        create_test_device(&f.seed, DeviceNumber::first_device(), "A")
             .to_registered(&f.seed)
             .with_signing_key(public_bytes(&f.key_a)),
         &f.identity_key,
     );
     b_again
         .add_device(
-            create_test_device(&f.seed, 1, "B")
+            create_test_device(&f.seed, DeviceNumber::from_u32(1), "B")
                 .to_registered(&f.seed)
                 .with_signing_key(public_bytes(&f.key_a)),
             &f.identity_key,
@@ -303,7 +305,7 @@ fn a_seed_holder_can_still_mint_a_new_device_of_its_own() {
     let held =
         RegistryBroadcast::signed_by_device(&f.registry, &f.identity_key, f.id_a, &f.key_a, NOW);
     let attacker_key = SigningKeyPair::generate();
-    let attacker_device = create_test_device(&f.seed, 2, "attacker");
+    let attacker_device = create_test_device(&f.seed, DeviceNumber::from_u32(2), "attacker");
     let attacker_id = *attacker_device.device_id();
     f.registry
         .add_device(

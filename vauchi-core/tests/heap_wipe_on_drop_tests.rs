@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use vauchi_core::exchange::DeviceLinkResponse;
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
 const MARKER: &[u8] = b"vauchi-heap-marker-5a5a5a5a";
 
@@ -101,7 +101,7 @@ fn a_device_link_response_wipes_its_sync_payload() {
     let response = DeviceLinkResponse::with_sync_payload(
         [0x42; 32],
         "Alice".to_string(),
-        1,
+        DeviceNumber::from_u32(1),
         registry,
         payload(),
     );

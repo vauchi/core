@@ -8,7 +8,7 @@ use vauchi_core::api::Vauchi;
 use vauchi_core::api::sync::process_card_updates;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
-use vauchi_core::identity::{DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast};
 use vauchi_core::network::{compute_anonymous_id_for_device, current_epoch};
 use vauchi_core::{SigningKeyPair, SymmetricKey};
 
@@ -29,7 +29,7 @@ fn make_party(seed: [u8; 32], name: &str, email: &str) -> Party {
         let identity = Identity::from_device_link(
             seed,
             name.into(),
-            index,
+            DeviceNumber::from_u32(index),
             format!("{name} device {}", index + 1),
             1,
         );

@@ -11,7 +11,7 @@ use vauchi_core::api::Vauchi;
 use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkQR, DeviceLinkResponder, DeviceLinkResponse, ProximityProof,
 };
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
 fn now() -> u64 {
     vauchi_core::clock::SystemClock::shared().unix_seconds()
@@ -23,7 +23,7 @@ fn make_response(master_seed: [u8; 32], display_name: &str) -> DeviceLinkRespons
     let initiator_identity = Identity::from_device_link(
         master_seed,
         display_name.into(),
-        0,
+        DeviceNumber::first_device(),
         "Initiator".into(),
         now(),
     );
@@ -54,12 +54,19 @@ fn make_response(master_seed: [u8; 32], display_name: &str) -> DeviceLinkRespons
 fn adopt_device_link_response_creates_matching_identity() {
     let master_seed = [0x42u8; 32];
     // The identity every device of this seed resolves to.
-    let reference =
-        Identity::from_device_link(master_seed, "Alice".into(), 0, "Initiator".into(), now());
+    let reference = Identity::from_device_link(
+        master_seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Initiator".into(),
+        now(),
+    );
 
     let response = make_response(master_seed, "Alice");
     // The joining device takes a drawn number of the same identity.
-    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_index()));
+    assert!(
+        vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_number().to_u32())
+    );
     assert_eq!(response.display_name(), "Alice");
 
     let mut joiner = Vauchi::in_memory().unwrap();
@@ -86,8 +93,13 @@ fn make_response_with_sync(
     use vauchi_core::contact_card::ContactCard;
     use vauchi_core::sync::DeviceSyncPayload;
 
-    let initiator_identity =
-        Identity::from_device_link(master_seed, "Alice".into(), 0, "Initiator".into(), now());
+    let initiator_identity = Identity::from_device_link(
+        master_seed,
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Initiator".into(),
+        now(),
+    );
     let registry = DeviceRegistry::new(
         initiator_identity.device_info().to_registered(&master_seed),
         initiator_identity.signing_keypair(),

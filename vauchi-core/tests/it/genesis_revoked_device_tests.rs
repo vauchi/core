@@ -14,7 +14,7 @@ use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::crypto::cek::ContentEncryptionKey;
 use vauchi_core::exchange::genesis::GenesisEnvelope;
-use vauchi_core::identity::{DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast};
 use vauchi_core::network::mailbox_token::current_day_epoch;
 use vauchi_core::sync::delta::{CardDelta, CekWrappedPayload, VersionedPayload};
 
@@ -29,7 +29,7 @@ impl AliceDevice {
             identity: Identity::from_device_link(
                 *first.master_seed(),
                 "Alice".into(),
-                index,
+                DeviceNumber::from_u32(index),
                 name.into(),
                 index.into(),
             ),

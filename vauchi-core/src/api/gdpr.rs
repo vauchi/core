@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
 use crate::contact::Contact;
+use crate::identity::DeviceNumber;
 use crate::storage::{DeviceStore, Storage};
 
 /// Complete GDPR data export.
@@ -71,7 +72,7 @@ pub struct GdprSettings {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GdprDevice {
     pub device_name: String,
-    pub device_index: u32,
+    pub device_index: DeviceNumber,
     pub created_at: u64,
 }
 
@@ -280,8 +281,9 @@ fn export_devices(devices: &DeviceStore<'_>) -> Option<Vec<GdprDevice>> {
                             .and_then(|n| n.as_str())
                             .unwrap_or("Unknown")
                             .to_string(),
-                        device_index: d.get("device_index").and_then(|i| i.as_u64()).unwrap_or(0)
-                            as u32,
+                        device_index: DeviceNumber::from_u32(
+                            d.get("device_index").and_then(|i| i.as_u64()).unwrap_or(0) as u32,
+                        ),
                         created_at: d.get("created_at").and_then(|t| t.as_u64()).unwrap_or(0),
                     })
                     .collect();

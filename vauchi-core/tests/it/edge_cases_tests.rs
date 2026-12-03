@@ -7,6 +7,7 @@
 //! Tests for boundary conditions, limits, and unusual inputs.
 //! These tests verify the system handles edge cases correctly.
 
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::{
     Contact, ContactCard, ContactField, FieldType, SigningKeyPair, SymmetricKey, Vauchi,
     contact::FieldVisibility,
@@ -300,11 +301,21 @@ fn test_device_registry_at_max_devices() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
 
     for i in 1..MAX_DEVICES {
-        let device = DeviceInfo::derive(&master_seed, i as u32, format!("Device {}", i), 0);
+        let device = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::from_u32(i as u32),
+            format!("Device {}", i),
+            0,
+        );
         registry
             .add_device(device.to_registered(&master_seed), &signing_key)
             .unwrap();
@@ -320,8 +331,18 @@ fn test_device_revocation_when_at_two() {
     let master_seed = [0x42u8; 32];
     let signing_key = SigningKeyPair::from_seed(&master_seed);
 
-    let device0 = DeviceInfo::derive(&master_seed, 0, "Device 0".to_string(), 0);
-    let device1 = DeviceInfo::derive(&master_seed, 1, "Device 1".to_string(), 0);
+    let device0 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::first_device(),
+        "Device 0".to_string(),
+        0,
+    );
+    let device1 = DeviceInfo::derive(
+        &master_seed,
+        DeviceNumber::from_u32(1),
+        "Device 1".to_string(),
+        0,
+    );
 
     let mut registry = DeviceRegistry::new(device0.to_registered(&master_seed), &signing_key);
     registry

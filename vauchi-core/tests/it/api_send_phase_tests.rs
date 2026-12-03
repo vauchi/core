@@ -9,7 +9,7 @@ use std::sync::Arc;
 use vauchi_core::api::*;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey};
 use vauchi_core::exchange::X25519KeyPair;
-use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::identity::{DeviceNumber, RegistryBroadcast};
 use vauchi_core::network::anonymous::{
     compute_anonymous_id, compute_anonymous_id_for_device, current_epoch,
 };
@@ -382,8 +382,8 @@ use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::identity::device::{DeviceInfo, DeviceRegistry};
 use vauchi_core::sync::SyncItem;
 
-fn create_test_device(master_seed: &[u8; 32], index: u32, name: &str) -> DeviceInfo {
-    DeviceInfo::derive(master_seed, index, name.to_string(), 0)
+fn create_test_device(master_seed: &[u8; 32], number: DeviceNumber, name: &str) -> DeviceInfo {
+    DeviceInfo::derive(master_seed, number, name.to_string(), 0)
 }
 
 fn create_test_registry(master_seed: &[u8; 32], device: &DeviceInfo) -> DeviceRegistry {
@@ -405,7 +405,7 @@ fn test_send_phase_process_device_sync() {
     let controller = SendPhase::new(relay, &storage, config, events);
 
     let master_seed = [0x42u8; 32];
-    let device = create_test_device(&master_seed, 0, "Test Device");
+    let device = create_test_device(&master_seed, DeviceNumber::first_device(), "Test Device");
     let registry = create_test_registry(&master_seed, &device);
 
     let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device, registry);
@@ -534,7 +534,7 @@ fn test_sync_send_clears_pending_update_on_relay_accept() {
     storage.contacts().save_contact(&contact).unwrap();
     storage
         .device()
-        .save_device_info(&[0x55; 32], 0, "Local", 0)
+        .save_device_info(&[0x55; 32], DeviceNumber::first_device(), "Local", 0)
         .unwrap();
 
     // Role-correct ratchet + a queued update carrying a real ratchet message.
@@ -625,7 +625,12 @@ fn test_sync_send_does_not_downgrade_modern_peer_without_local_device_info() {
     storage.contacts().save_contact(&contact).unwrap();
 
     let peer_seed = [0x62; 32];
-    let peer_device = DeviceInfo::derive(&peer_seed, 0, "Peer phone".into(), 1);
+    let peer_device = DeviceInfo::derive(
+        &peer_seed,
+        DeviceNumber::first_device(),
+        "Peer phone".into(),
+        1,
+    );
     let peer_device_key = SigningKeyPair::generate();
     let peer_registry = DeviceRegistry::new(
         peer_device
@@ -722,7 +727,12 @@ fn storage_with_known_peer_device(
     storage.contacts().save_contact(&contact).unwrap();
 
     let peer_seed = [peer_seed_byte.wrapping_add(1); 32];
-    let peer_device = DeviceInfo::derive(&peer_seed, 0, "Peer phone".into(), 1);
+    let peer_device = DeviceInfo::derive(
+        &peer_seed,
+        DeviceNumber::first_device(),
+        "Peer phone".into(),
+        1,
+    );
     let peer_device_key = SigningKeyPair::generate();
     let peer_registry = DeviceRegistry::new(
         peer_device
@@ -749,7 +759,7 @@ fn storage_with_known_peer_device(
     if persist_local_device {
         storage
             .device()
-            .save_device_info(&our_device_id, 0, "Local", 0)
+            .save_device_info(&our_device_id, DeviceNumber::first_device(), "Local", 0)
             .unwrap();
     }
 
@@ -1016,7 +1026,7 @@ fn sync_contact_counts_every_update_the_relay_accepts() {
     storage.contacts().save_contact(&contact).unwrap();
     storage
         .device()
-        .save_device_info(&[0x55; 32], 0, "Local", 0)
+        .save_device_info(&[0x55; 32], DeviceNumber::first_device(), "Local", 0)
         .unwrap();
     let peer_dh = X25519KeyPair::generate();
     let ratchet = DoubleRatchetState::initialize_initiator(&shared, *peer_dh.public_key()).unwrap();
@@ -1046,7 +1056,7 @@ fn sync_contact_counts_every_update_the_relay_accepts() {
 fn an_orchestrator_with_nothing_pending_builds_no_envelopes() {
     let storage = create_test_storage();
     let master_seed = [0x42u8; 32];
-    let device = create_test_device(&master_seed, 0, "Test Device");
+    let device = create_test_device(&master_seed, DeviceNumber::first_device(), "Test Device");
     let registry = create_test_registry(&master_seed, &device);
     let orchestrator = DeviceSyncOrchestrator::new(&storage, device, registry);
     let identity = vauchi_core::Identity::create("Alice", 0);

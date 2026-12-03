@@ -6,6 +6,7 @@
 //! split out of `platform_app_engine.rs` (pure code motion).
 
 use vauchi_app::ui::{AppEngine, AppScreen};
+use vauchi_core::identity::DeviceNumber;
 
 use crate::domain_command::{DomainCommand, DomainCommandResult};
 use crate::error::MobileError;
@@ -26,7 +27,7 @@ impl PlatformAppEngine {
                         detail: "Identity not initialized".into(),
                     })?;
                 Ok(DomainCommandResult::Bool {
-                    value: identity.device_info().device_index() == 0,
+                    value: identity.device_info().device_number() == DeviceNumber::first_device(),
                 })
             }
             DomainCommand::GetDeviceCount => {
@@ -60,7 +61,7 @@ impl PlatformAppEngine {
                         let device_info = identity.device_info();
                         return Ok(DomainCommandResult::Devices {
                             devices: vec![crate::types::MobileDeviceInfo {
-                                device_index: device_info.device_index(),
+                                device_index: device_info.device_number().to_u32(),
                                 device_name: device_info.device_name().to_string(),
                                 is_current: true,
                                 is_active: true,

@@ -10,7 +10,7 @@
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::AuthMode;
 use vauchi_core::api::Vauchi;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 
 const APP_PIN: &str = "app-password-123";
 const DURESS_PIN: &str = "135790";
@@ -96,7 +96,8 @@ fn with_second_device(engine: &mut AppEngine) {
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(
-            DeviceInfo::derive(&OTHER_SEED, 1, "Laptop".into(), 0).to_registered(&OTHER_SEED),
+            DeviceInfo::derive(&OTHER_SEED, DeviceNumber::from_u32(1), "Laptop".into(), 0)
+                .to_registered(&OTHER_SEED),
             identity.signing_keypair(),
         )
         .unwrap();

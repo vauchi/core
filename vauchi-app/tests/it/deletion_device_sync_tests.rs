@@ -8,7 +8,7 @@
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::Vauchi;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 use vauchi_core::sync::SyncItem;
 
 fn privacy_with_a_tablet() -> (AppEngine, [u8; 32]) {
@@ -16,7 +16,7 @@ fn privacy_with_a_tablet() -> (AppEngine, [u8; 32]) {
     vauchi.create_identity("Ada").unwrap();
     let identity = vauchi.identity().unwrap();
     let seed = *identity.master_seed();
-    let tablet = DeviceInfo::derive(&seed, 1, "tablet".into(), 0);
+    let tablet = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "tablet".into(), 0);
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(tablet.to_registered(&seed), identity.signing_keypair())

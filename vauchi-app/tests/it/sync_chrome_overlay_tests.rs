@@ -16,7 +16,7 @@ use vauchi_core::ImportSource;
 use vauchi_core::api::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 
 fn test_engine() -> AppEngine {
     let vauchi = Vauchi::in_memory().unwrap();
@@ -111,7 +111,8 @@ fn a_linked_device_without_contacts_gets_the_sync_indicator() {
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(
-            DeviceInfo::derive(&seed, 1, "Laptop".into(), 0).to_registered(&seed),
+            DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Laptop".into(), 0)
+                .to_registered(&seed),
             identity.signing_keypair(),
         )
         .unwrap();

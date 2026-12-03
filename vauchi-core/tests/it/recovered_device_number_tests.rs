@@ -14,7 +14,8 @@ use proptest::prelude::*;
 use vauchi_core::Vauchi;
 use vauchi_core::clock::SystemClock;
 use vauchi_core::identity::{
-    DeviceInfo, LINKED_DEVICE_INDEXES, RESTORED_DEVICE_INDEXES, draw_restored_device_index,
+    DeviceInfo, DeviceNumber, LINKED_DEVICE_INDEXES, RESTORED_DEVICE_INDEXES,
+    draw_restored_device_number,
 };
 use vauchi_core::rng::{DeterministicRng, OsSecureRng, SecureRng};
 
@@ -43,8 +44,8 @@ impl SecureRng for PlannedNumberDraws {
     }
 }
 
-/// The number a phone recovering Alice's lost first device takes when its
-/// randomness gives `planned` first.
+/// The 32 bits of the number a phone recovering Alice's lost first device
+/// takes when its randomness gives `planned` first.
 fn recovered_number(planned: &[u32]) -> u32 {
     let lost = lost();
     let rng = Arc::new(PlannedNumberDraws {
@@ -56,7 +57,12 @@ fn recovered_number(planned: &[u32]) -> u32 {
         hand_over(guardian.vauchi(), &claim, &phone);
     }
     phone.restore_identity_from_hand_backs(None).unwrap();
-    phone.identity().unwrap().device_info().device_index()
+    phone
+        .identity()
+        .unwrap()
+        .device_info()
+        .device_number()
+        .to_u32()
 }
 
 // @internal
@@ -85,10 +91,14 @@ fn a_recovered_phone_never_takes_a_number_a_linked_sibling_may_hold() {
 fn a_draw_naming_the_lost_device_is_drawn_again() {
     let seed = [7u8; 32];
     let lost = RESTORED_HALF | 7;
-    let lost_id = *DeviceInfo::derive(&seed, lost, String::new(), 0).device_id();
+    let lost_id =
+        *DeviceInfo::derive(&seed, DeviceNumber::from_u32(lost), String::new(), 0).device_id();
     let mut draws = [7, RESTORED_HALF | 7, 8].into_iter();
-    let number = draw_restored_device_index(&seed, |id| *id == lost_id, || draws.next().unwrap());
-    assert_eq!((number, draws.next()), (RESTORED_HALF | 8, None));
+    let number = draw_restored_device_number(&seed, |id| *id == lost_id, || draws.next().unwrap());
+    assert_eq!(
+        (number, draws.next()),
+        (DeviceNumber::from_u32(RESTORED_HALF | 8), None)
+    );
 }
 
 proptest! {
@@ -102,14 +112,15 @@ proptest! {
     ) {
         let master_seed = [3u8; 32];
         let lost = lost_low | RESTORED_HALF;
+        let lost = DeviceNumber::from_u32(lost);
         let lost_id = *DeviceInfo::derive(&master_seed, lost, String::new(), 0).device_id();
         let rng = DeterministicRng::from_seed(seed);
-        let number = draw_restored_device_index(&master_seed, |id| *id == lost_id, || {
+        let number = draw_restored_device_number(&master_seed, |id| *id == lost_id, || {
             let mut bytes = [0u8; 4];
             rng.fill_bytes(&mut bytes);
             u32::from_le_bytes(bytes)
         });
-        prop_assert!(RESTORED_DEVICE_INDEXES.contains(&number));
+        prop_assert!(RESTORED_DEVICE_INDEXES.contains(&number.to_u32()));
         prop_assert_ne!(number, lost);
     }
 }

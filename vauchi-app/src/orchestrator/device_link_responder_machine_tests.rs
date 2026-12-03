@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use vauchi_core::exchange::{DeviceLinkInitiator, DeviceLinkJoinInvitation, ProximityProof};
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 use vauchi_core::network::NetworkError;
 
 use super::{
@@ -28,8 +28,13 @@ fn create_test_registry(identity: &Identity) -> DeviceRegistry {
 }
 
 fn build_initiator(name: &str, seed: u8) -> DeviceLinkInitiator {
-    let identity =
-        Identity::from_device_link([seed; 32], name.into(), 0, "Primary Device".into(), 0);
+    let identity = Identity::from_device_link(
+        [seed; 32],
+        name.into(),
+        DeviceNumber::first_device(),
+        "Primary Device".into(),
+        0,
+    );
     let registry = create_test_registry(&identity);
     DeviceLinkInitiator::new([seed; 32], &identity, registry, NOW)
 }
@@ -283,7 +288,9 @@ fn full_join_completes() {
         .take_response()
         .expect("response present after ResponseReady");
     assert_eq!(response.display_name(), "Alice");
-    assert!(vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_index()));
+    assert!(
+        vauchi_core::identity::LINKED_DEVICE_INDEXES.contains(&response.device_number().to_u32())
+    );
 }
 
 /// The host saves the new device before it sends the seed, so a seed
@@ -326,8 +333,13 @@ fn a_response_waiting_at_the_deadline_is_still_read() {
 // @internal
 #[test]
 fn a_qr_timestamped_at_the_top_of_u64_fails_the_join_instead_of_aborting() {
-    let identity =
-        Identity::from_device_link([0x11; 32], "Alice".into(), 0, "Primary Device".into(), 0);
+    let identity = Identity::from_device_link(
+        [0x11; 32],
+        "Alice".into(),
+        DeviceNumber::first_device(),
+        "Primary Device".into(),
+        0,
+    );
     let qr = vauchi_core::exchange::DeviceLinkQR::generate_with_timestamp(&identity, u64::MAX - 10);
     let invitation = DeviceLinkJoinInvitation {
         qr_data: qr.to_data_string(),

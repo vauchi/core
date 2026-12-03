@@ -8,7 +8,7 @@
 //! registry, and the device list would name the owner's other devices.
 
 use super::common::helpers::create_vauchi_with_identity;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 use vauchi_core::{AuthMode, Vauchi};
 
 const APP_PIN: &str = "app-pin-1234";
@@ -24,7 +24,13 @@ fn in_duress_mode() -> Vauchi {
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(
-            DeviceInfo::derive(&OTHER_SEED, 1, "RealLaptop".into(), 0).to_registered(&OTHER_SEED),
+            DeviceInfo::derive(
+                &OTHER_SEED,
+                DeviceNumber::from_u32(1),
+                "RealLaptop".into(),
+                0,
+            )
+            .to_registered(&OTHER_SEED),
             identity.signing_keypair(),
         )
         .unwrap();
@@ -117,7 +123,7 @@ fn tablet_in_duress_mode() -> Vauchi {
     wb.set_identity(vauchi_core::Identity::from_device_link(
         seed,
         "Alice".into(),
-        1,
+        DeviceNumber::from_u32(1),
         "Tablet".into(),
         0,
     ))
@@ -125,12 +131,14 @@ fn tablet_in_duress_mode() -> Vauchi {
     wb.setup_app_password(APP_PIN).unwrap();
     let signing = vauchi_core::crypto::SigningKeyPair::from_seed(&seed);
     let mut registry = vauchi_core::identity::DeviceRegistry::new(
-        DeviceInfo::derive(&seed, 0, "Phone".into(), 0).to_registered(&seed),
+        DeviceInfo::derive(&seed, DeviceNumber::first_device(), "Phone".into(), 0)
+            .to_registered(&seed),
         &signing,
     );
     registry
         .add_device(
-            DeviceInfo::derive(&seed, 1, "Tablet".into(), 0).to_registered(&seed),
+            DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Tablet".into(), 0)
+                .to_registered(&seed),
             &signing,
         )
         .unwrap();

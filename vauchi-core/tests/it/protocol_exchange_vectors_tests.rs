@@ -22,7 +22,7 @@ use vauchi_core::exchange::link_mode::{
     parse_link_url, serialize_link_card_payload,
 };
 use vauchi_core::exchange::{ExchangeEvent, ExchangeSession, ExchangeState, MockProximityVerifier};
-use vauchi_core::identity::Identity;
+use vauchi_core::identity::{DeviceNumber, Identity};
 
 use super::protocol_test_vectors_tests::{hex32, load, seed};
 
@@ -116,7 +116,7 @@ fn vector_identity(seed_byte: u8, name: &str) -> Identity {
     Identity::from_device_link(
         seed(seed_byte),
         name.to_string(),
-        0,
+        DeviceNumber::first_device(),
         "vector-device".to_string(),
         VECTOR_NOW,
     )

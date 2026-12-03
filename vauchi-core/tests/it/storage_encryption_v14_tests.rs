@@ -10,6 +10,7 @@
 //! store data encrypted and roundtrip correctly.
 
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::storage::{DeletionState, PendingUpdate, RetryEntry, Storage, UpdateStatus};
 use vauchi_core::sync::VersionVector;
 
@@ -107,7 +108,7 @@ fn test_device_info_encrypted_roundtrip() {
     let device_id = [0x42; 32];
     storage
         .device()
-        .save_device_info(&device_id, 1, "Test Phone", 1000)
+        .save_device_info(&device_id, DeviceNumber::from_u32(1), "Test Phone", 1000)
         .unwrap();
 
     let loaded = storage
@@ -116,7 +117,7 @@ fn test_device_info_encrypted_roundtrip() {
         .unwrap()
         .expect("Should exist");
     assert_eq!(loaded.0, device_id);
-    assert_eq!(loaded.1, 1);
+    assert_eq!(loaded.1, DeviceNumber::from_u32(1));
     assert_eq!(loaded.2, "Test Phone");
     assert_eq!(loaded.3, 1000);
 }
@@ -129,7 +130,7 @@ fn test_device_info_stored_as_encrypted_blob() {
 
     storage
         .device()
-        .save_device_info(&[0x42; 32], 1, "SecretDevice", 1000)
+        .save_device_info(&[0x42; 32], DeviceNumber::from_u32(1), "SecretDevice", 1000)
         .unwrap();
 
     let db_path = dir.path().join("vauchi.db");
@@ -612,7 +613,7 @@ fn test_rekey_preserves_device_info() {
 
     storage
         .device()
-        .save_device_info(&[0x42; 32], 1, "RekeyDevice", 1000)
+        .save_device_info(&[0x42; 32], DeviceNumber::from_u32(1), "RekeyDevice", 1000)
         .unwrap();
 
     let new_key = SymmetricKey::generate();

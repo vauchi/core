@@ -9,7 +9,7 @@
 
 use proptest::prelude::*;
 use vauchi_core::Identity;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, LINKED_DEVICE_INDEXES};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, LINKED_DEVICE_INDEXES};
 use vauchi_core::rng::{DeterministicRng, SecureRng};
 
 /// Draws for two links, one from each of two seeds.
@@ -20,23 +20,28 @@ const LINK_PAIRS: u64 = 1_000;
 fn phone_and_tablet() -> (Identity, DeviceRegistry) {
     let alice = Identity::create("Alice", 0);
     let mut registry = alice.initial_device_registry();
-    let tablet = DeviceInfo::derive(alice.master_seed(), 1, "Tablet".into(), 0);
+    let tablet = DeviceInfo::derive(
+        alice.master_seed(),
+        DeviceNumber::from_u32(1),
+        "Tablet".into(),
+        0,
+    );
     registry
         .add_device_unsigned(tablet.to_registered(alice.master_seed()))
         .unwrap();
     (alice, registry)
 }
 
-fn drawn(alice: &Identity, registry: &DeviceRegistry, rng: &dyn SecureRng) -> u32 {
-    registry.draw_linked_device_index(alice.master_seed(), || {
+fn drawn(alice: &Identity, registry: &DeviceRegistry, rng: &dyn SecureRng) -> DeviceNumber {
+    registry.draw_linked_device_number(alice.master_seed(), || {
         let mut bytes = [0u8; 4];
         rng.fill_bytes(&mut bytes);
         u32::from_le_bytes(bytes)
     })
 }
 
-fn keys(alice: &Identity, index: u32) -> ([u8; 32], [u8; 32]) {
-    let device = DeviceInfo::derive(alice.master_seed(), index, String::new(), 0);
+fn keys(alice: &Identity, number: DeviceNumber) -> ([u8; 32], [u8; 32]) {
+    let device = DeviceInfo::derive(alice.master_seed(), number, String::new(), 0);
     (*device.device_id(), *device.exchange_public_key())
 }
 
@@ -80,10 +85,13 @@ fn links_from_two_registries_that_do_not_know_each_other_get_different_numbers_a
 fn two_links_on_the_operating_systems_randomness_get_different_numbers() {
     let (alice, registry) = phone_and_tablet();
     let draw = || u32::from_le_bytes(vauchi_core::crypto::random_bytes::<4>());
-    let first = registry.draw_linked_device_index(alice.master_seed(), draw);
-    let second = registry.draw_linked_device_index(alice.master_seed(), draw);
+    let first = registry.draw_linked_device_number(alice.master_seed(), draw);
+    let second = registry.draw_linked_device_number(alice.master_seed(), draw);
     assert_ne!(first, second);
-    assert!(LINKED_DEVICE_INDEXES.contains(&first) && LINKED_DEVICE_INDEXES.contains(&second));
+    assert!(
+        LINKED_DEVICE_INDEXES.contains(&first.to_u32())
+            && LINKED_DEVICE_INDEXES.contains(&second.to_u32())
+    );
 }
 
 // @internal
@@ -91,7 +99,12 @@ fn two_links_on_the_operating_systems_randomness_get_different_numbers() {
 fn a_draw_naming_a_listed_device_or_falling_outside_the_range_is_drawn_again() {
     let (alice, mut registry) = phone_and_tablet();
     let listed = LINKED_DEVICE_INDEXES.start + 7;
-    let watch = DeviceInfo::derive(alice.master_seed(), listed, "Watch".into(), 0);
+    let watch = DeviceInfo::derive(
+        alice.master_seed(),
+        DeviceNumber::from_u32(listed),
+        "Watch".into(),
+        0,
+    );
     registry
         .add_device_unsigned(watch.to_registered(alice.master_seed()))
         .unwrap();
@@ -105,8 +118,8 @@ fn a_draw_naming_a_listed_device_or_falling_outside_the_range_is_drawn_again() {
         kept,
     ]
     .into_iter();
-    let index = registry.draw_linked_device_index(alice.master_seed(), || draws.next().unwrap());
-    assert_eq!((index, draws.next()), (kept, None));
+    let number = registry.draw_linked_device_number(alice.master_seed(), || draws.next().unwrap());
+    assert_eq!((number, draws.next()), (DeviceNumber::from_u32(kept), None));
 }
 
 proptest! {
@@ -116,8 +129,8 @@ proptest! {
     #[test]
     fn every_linked_number_is_in_range_and_names_no_listed_device(seed in any::<u64>()) {
         let (alice, registry) = phone_and_tablet();
-        let index = drawn(&alice, &registry, &DeterministicRng::from_seed(seed));
-        prop_assert!(LINKED_DEVICE_INDEXES.contains(&index));
-        prop_assert!(registry.find_device(&keys(&alice, index).0).is_none());
+        let number = drawn(&alice, &registry, &DeterministicRng::from_seed(seed));
+        prop_assert!(LINKED_DEVICE_INDEXES.contains(&number.to_u32()));
+        prop_assert!(registry.find_device(&keys(&alice, number).0).is_none());
     }
 }

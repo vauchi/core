@@ -31,9 +31,10 @@ pub mod password_config;
 
 pub use backup::IdentityBackup;
 pub use device::{
-    BroadcastDevice, DeviceError, DeviceInfo, DeviceRegistry, DeviceType, LINKED_DEVICE_INDEXES,
-    MAX_DEVICES, PinnedDeviceKeys, RESTORED_DEVICE_INDEXES, Reconciled, RegisteredDevice,
-    RegistryBroadcast, check_identity_collision, classify_device_type, draw_restored_device_index,
+    BroadcastDevice, DeviceError, DeviceInfo, DeviceNumber, DeviceRegistry, DeviceType,
+    LINKED_DEVICE_INDEXES, MAX_DEVICES, PinnedDeviceKeys, RESTORED_DEVICE_INDEXES, Reconciled,
+    RegisteredDevice, RegistryBroadcast, check_identity_collision, classify_device_type,
+    draw_restored_device_number,
 };
 
 use crate::crypto::X25519KeyPair;
@@ -100,12 +101,12 @@ impl Identity {
         Self::from_seed(*seed, normalize_text(display_name), now)
     }
 
-    /// Creates an identity from an existing seed with default device index 0.
+    /// Creates an identity from an existing seed as its first device.
     fn from_seed(master_seed: [u8; 32], display_name: String, now: u64) -> Self {
         Self::from_seed_with_device(
             master_seed,
             display_name,
-            0,
+            DeviceNumber::first_device(),
             "Primary Device".to_string(),
             now,
         )
@@ -114,19 +115,19 @@ impl Identity {
     /// Creates an identity from a device link response.
     ///
     /// Used when joining an existing identity from another device.
-    /// The master seed and device index come from the device link response,
+    /// The master seed and device number come from the device link response,
     /// while the device name is chosen by the user for this device.
     pub fn from_device_link(
         master_seed: [u8; 32],
         display_name: String,
-        device_index: u32,
+        device_number: DeviceNumber,
         device_name: String,
         now: u64,
     ) -> Self {
         Self::from_seed_with_device(
             master_seed,
             normalize_text(&display_name),
-            device_index,
+            device_number,
             device_name,
             now,
         )
@@ -136,7 +137,7 @@ impl Identity {
     fn from_seed_with_device(
         master_seed: [u8; 32],
         display_name: String,
-        device_index: u32,
+        device_number: DeviceNumber,
         device_name: String,
         now: u64,
     ) -> Self {
@@ -150,7 +151,7 @@ impl Identity {
         let x3dh = X25519KeyPair::from_bytes(*exchange_seed);
         let exchange_public_key = *x3dh.public_key();
 
-        let device_info = DeviceInfo::derive(&master_seed, device_index, device_name, now);
+        let device_info = DeviceInfo::derive(&master_seed, device_number, device_name, now);
 
         Identity {
             master_seed,
@@ -236,9 +237,9 @@ impl Identity {
         &self.device_info
     }
 
-    /// Returns the device index for this device.
-    pub fn device_index(&self) -> u32 {
-        self.device_info.device_index()
+    /// Returns the number this device's keys are derived from.
+    pub fn device_number(&self) -> DeviceNumber {
+        self.device_info.device_number()
     }
 
     /// Returns the device ID for this device.
@@ -254,7 +255,7 @@ impl Identity {
     pub fn create_device_info(&self, now: u64) -> DeviceInfo {
         DeviceInfo::derive(
             &self.master_seed,
-            self.device_info.device_index(),
+            self.device_info.device_number(),
             self.device_info.device_name().to_string(),
             now,
         )
@@ -292,13 +293,13 @@ impl Identity {
     /// The caller (Storage) is responsible for encrypting with the storage key.
     ///
     /// Format: same as backup plaintext — `name_len (4) || name || master_seed (32)
-    /// || device_index (4) || device_name_len (4) || device_name`
+    /// || device_number (4) || device_name_len (4) || device_name`
     pub fn to_storage_bytes(&self) -> Zeroizing<Vec<u8>> {
         let name_bytes = self.display_name.as_bytes();
         let name_len = (name_bytes.len() as u32).to_le_bytes();
         let device_name_bytes = self.device_info.device_name().as_bytes();
         let device_name_len = (device_name_bytes.len() as u32).to_le_bytes();
-        let device_index = self.device_info.device_index().to_le_bytes();
+        let device_number = self.device_info.device_number().to_le_bytes();
 
         // Sized exactly up front: a growing Vec would reallocate and leave
         // an unwiped copy of the master seed behind (vauchi/private#1216).
@@ -313,7 +314,7 @@ impl Identity {
         buf.extend_from_slice(&name_len);
         buf.extend_from_slice(name_bytes);
         buf.extend_from_slice(&self.master_seed);
-        buf.extend_from_slice(&device_index);
+        buf.extend_from_slice(&device_number);
         buf.extend_from_slice(&device_name_len);
         buf.extend_from_slice(device_name_bytes);
         buf
@@ -353,12 +354,12 @@ impl Identity {
 
         // Prepare backup data:
         // display_name_len (4 bytes) || display_name || master_seed (32 bytes)
-        // || device_index (4 bytes) || device_name_len (4 bytes) || device_name
+        // || device_number (4 bytes) || device_name_len (4 bytes) || device_name
         let name_bytes = self.display_name.as_bytes();
         let name_len = (name_bytes.len() as u32).to_le_bytes();
         let device_name_bytes = self.device_info.device_name().as_bytes();
         let device_name_len = (device_name_bytes.len() as u32).to_le_bytes();
-        let device_index = self.device_info.device_index().to_le_bytes();
+        let device_number = self.device_info.device_number().to_le_bytes();
 
         // Wrap in Zeroizing to ensure master_seed bytes are zeroized after encryption
         let mut plaintext = Zeroizing::new(Vec::with_capacity(crate::capacity::capacity(&[
@@ -372,7 +373,7 @@ impl Identity {
         plaintext.extend_from_slice(&name_len);
         plaintext.extend_from_slice(name_bytes);
         plaintext.extend_from_slice(&self.master_seed);
-        plaintext.extend_from_slice(&device_index);
+        plaintext.extend_from_slice(&device_number);
         plaintext.extend_from_slice(&device_name_len);
         plaintext.extend_from_slice(device_name_bytes);
 
@@ -397,7 +398,7 @@ impl Identity {
     /// signing key pair as the original. Two devices importing the same backup
     /// are cryptographically indistinguishable — there is no protocol-level
     /// mechanism to detect or prevent "identity clones" operating independently.
-    /// The restored device also starts with the backup's `device_index`, not a
+    /// The restored device also starts with the backup's device number, not a
     /// fresh one, so it can impersonate the original device.
     pub fn import_backup(
         backup: &IdentityBackup,
@@ -445,7 +446,7 @@ impl Identity {
         let display_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
         let master_seed: [u8; 32] = reader.array().ok_or_else(failed)?;
-        let device_index = reader.u32_le().ok_or_else(failed)?;
+        let device_number = DeviceNumber::read_le(&mut reader).ok_or_else(failed)?;
         let device_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
         if !reader.is_at_end() {
@@ -455,7 +456,7 @@ impl Identity {
         Ok(Self::from_seed_with_device(
             master_seed,
             display_name,
-            device_index,
+            device_number,
             device_name,
             now,
         ))

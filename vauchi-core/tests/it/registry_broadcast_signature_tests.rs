@@ -8,7 +8,7 @@
 //! (vauchi/private#522).
 
 use vauchi_core::Identity;
-use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::identity::{DeviceNumber, RegistryBroadcast};
 
 fn tampered(broadcast: &RegistryBroadcast, field: &str, value: u64) -> RegistryBroadcast {
     let mut json = serde_json::to_value(broadcast).unwrap();
@@ -64,8 +64,13 @@ fn registry_of_three() -> (
     let mut ids = vec![registry.all_devices()[0].device_id];
     for index in 1..3 {
         let seed = [index as u8; 32];
-        let device =
-            DeviceInfo::derive(&seed, index, format!("Device {index}"), 0).to_registered(&seed);
+        let device = DeviceInfo::derive(
+            &seed,
+            DeviceNumber::from_u32(index),
+            format!("Device {index}"),
+            0,
+        )
+        .to_registered(&seed);
         ids.push(device.device_id);
         registry.add_device_unsigned(device).unwrap();
     }
@@ -125,7 +130,12 @@ fn identical_public_keys_are_an_identity_collision() {
 // @internal
 #[test]
 fn a_device_keeps_the_time_it_was_created() {
-    let device = vauchi_core::identity::DeviceInfo::derive(&[3u8; 32], 1, "Laptop".into(), 4_242);
+    let device = vauchi_core::identity::DeviceInfo::derive(
+        &[3u8; 32],
+        DeviceNumber::from_u32(1),
+        "Laptop".into(),
+        4_242,
+    );
 
     assert_eq!(device.created_at(), 4_242);
 }

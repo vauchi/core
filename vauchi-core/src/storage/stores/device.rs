@@ -18,10 +18,10 @@ use zeroize::Zeroizing;
 use super::super::{Storage, StorageError};
 use crate::clock::Clock;
 use crate::crypto::{PublicKey, SigningKeyPair, SymmetricKey};
-use crate::identity::Identity;
 use crate::identity::device::{
     BroadcastDevice, DeviceRegistry, MAX_DEVICES, PinnedDeviceKeys, RegistryBroadcast,
 };
+use crate::identity::{DeviceNumber, Identity};
 
 // INLINE_TEST_REQUIRED: inject a stored version that belongs to a different registry snapshot.
 #[cfg(all(test, feature = "notice-core"))]
@@ -71,13 +71,13 @@ impl DeviceStore<'_> {
     pub fn save_device_info(
         &self,
         device_id: &[u8; 32],
-        device_index: u32,
+        device_number: DeviceNumber,
         device_name: &str,
         created_at: u64,
     ) -> Result<(), StorageError> {
         let json = serde_json::json!({
             "device_id": device_id.as_slice(),
-            "device_index": device_index,
+            "device_index": device_number,
             "device_name": device_name,
             "created_at": created_at,
         });
@@ -94,9 +94,11 @@ impl DeviceStore<'_> {
     }
 
     /// Loads current device info (decrypted).
-    /// Returns (device_id, device_index, device_name, created_at) if found.
+    /// Returns (device_id, device_number, device_name, created_at) if found.
     #[allow(clippy::type_complexity)]
-    pub fn load_device_info(&self) -> Result<Option<([u8; 32], u32, String, u64)>, StorageError> {
+    pub fn load_device_info(
+        &self,
+    ) -> Result<Option<([u8; 32], DeviceNumber, String, u64)>, StorageError> {
         let result = self.conn.query_row(
             "SELECT device_info_encrypted FROM device_info WHERE id = 1",
             [],
@@ -114,10 +116,11 @@ impl DeviceStore<'_> {
                 let device_id: [u8; 32] = device_id_vec
                     .try_into()
                     .map_err(|_| StorageError::Encryption("Invalid device ID length".into()))?;
-                let device_index = json["device_index"].as_u64().unwrap_or(0) as u32;
+                let device_number =
+                    DeviceNumber::from_u32(json["device_index"].as_u64().unwrap_or(0) as u32);
                 let device_name = json["device_name"].as_str().unwrap_or("").to_string();
                 let created_at = json["created_at"].as_u64().unwrap_or(0);
-                Ok(Some((device_id, device_index, device_name, created_at)))
+                Ok(Some((device_id, device_number, device_name, created_at)))
             }
             Ok(_) => Ok(None),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),

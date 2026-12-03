@@ -35,7 +35,7 @@ impl LegacyFullBackup {
         let data = FullBackupIdentityData {
             display_name: identity.display_name().to_string(),
             master_seed: *identity.master_seed(),
-            device_index: identity.device_index(),
+            device_number: identity.device_number(),
             device_name: identity.device_info().device_name().to_string(),
         };
         let contacts = vauchi.list_contacts().unwrap();
@@ -255,7 +255,7 @@ pub fn legacy_backup() -> Vec<u8> {
     let data = FullBackupIdentityData {
         display_name: identity.display_name().into(),
         master_seed: *identity.master_seed(),
-        device_index: identity.device_index(),
+        device_number: identity.device_number(),
         device_name: identity.device_info().device_name().into(),
     };
     let bob = Contact::from_exchange(

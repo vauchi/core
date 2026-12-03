@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use vauchi_core::api::RekeyAnswerTaken;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
 use vauchi_core::clock::FakeClock;
-use vauchi_core::identity::DeviceRegistry;
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry};
 use vauchi_core::sync::device_sync::{
     DeviceLinkIntent, RecoveryRekeySyncData, RekeySettledSyncData, RekeyWaitingSyncData, SyncItem,
 };
@@ -194,9 +194,14 @@ fn a_link_whose_rekey_state_carries_a_short_exchange_key_fails_and_keeps_nothing
         .unwrap();
     offered.exchange_secret = Some(vec![7u8; 31]);
     let tablet = Vauchi::in_memory().unwrap();
-    let tablet_device =
-        Identity::from_device_link(seed, "Alice".into(), 1, "Alice tablet".into(), now)
-            .create_device_info(now);
+    let tablet_device = Identity::from_device_link(
+        seed,
+        "Alice".into(),
+        DeviceNumber::from_u32(1),
+        "Alice tablet".into(),
+        now,
+    )
+    .create_device_info(now);
 
     let linked = DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
         .apply_full_sync(payload);

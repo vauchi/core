@@ -118,7 +118,7 @@ impl DeviceLinkResponder {
         let device_key = SigningKeyPair::from_seed(&self.device_signing_seed);
         let this_device = DeviceInfo::derive(
             response.master_seed(),
-            response.device_index(),
+            response.device_number(),
             self.device_name.clone(),
             0,
         );

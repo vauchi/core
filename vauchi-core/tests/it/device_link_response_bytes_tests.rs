@@ -8,16 +8,23 @@
 
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::exchange::DeviceLinkResponse;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 
 const SEED: [u8; 32] = [9u8; 32];
 
 fn response(sync_payload: &str) -> DeviceLinkResponse {
     let registry = DeviceRegistry::new(
-        DeviceInfo::derive(&SEED, 0, "phone".into(), 0).to_registered(&SEED),
+        DeviceInfo::derive(&SEED, DeviceNumber::first_device(), "phone".into(), 0)
+            .to_registered(&SEED),
         &SigningKeyPair::from_seed(&SEED),
     );
-    DeviceLinkResponse::with_sync_payload(SEED, "Alice".into(), 1, registry, sync_payload.into())
+    DeviceLinkResponse::with_sync_payload(
+        SEED,
+        "Alice".into(),
+        DeviceNumber::from_u32(1),
+        registry,
+        sync_payload.into(),
+    )
 }
 
 // @internal

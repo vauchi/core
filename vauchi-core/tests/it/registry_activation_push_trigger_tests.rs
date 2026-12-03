@@ -19,7 +19,7 @@ use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::exchange::X25519KeyPair;
-use vauchi_core::identity::{DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast};
 use vauchi_core::storage::{PendingUpdate, UpdateStatus};
 use vauchi_core::sync::registry_activation::{ActivationState, ActivationTracker};
 use vauchi_core::{SigningKeyPair, SymmetricKey};
@@ -34,7 +34,7 @@ fn three_device_peer(now: u64) -> (RegistryBroadcast, [u8; 32], Vec<[u8; 32]>) {
             Identity::from_device_link(
                 seed,
                 "Alice".into(),
-                index,
+                DeviceNumber::from_u32(index),
                 format!("Alice device {}", index + 1),
                 1,
             )

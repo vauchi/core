@@ -145,7 +145,10 @@ fn restoring_a_legacy_mask_transfer_also_discards_its_notice_keys() {
     target.restore_mask_from_backup(&legacy).unwrap();
     assert_no_chain(target.mask_profile(), &contact);
     let identity = target.mask_seed().identity("Mask", 0).unwrap().unwrap();
-    assert_ne!(identity.device_info().device_index(), 0);
+    assert_ne!(
+        identity.device_info().device_number(),
+        crate::identity::DeviceNumber::first_device()
+    );
     assert_eq!(
         target.mask_seed().load().unwrap(),
         source.mask_seed().load().unwrap()

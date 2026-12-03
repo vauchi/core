@@ -9,7 +9,7 @@
 
 use vauchi_core::Vauchi;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::identity::{DeviceInfo, DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 use vauchi_core::sync::SyncItem;
 
 /// Above any version Alice's own registry reaches in these tests, so a
@@ -20,7 +20,7 @@ const MALLORYS_VERSION: u64 = 1_000_000;
 fn alices_two_devices(alice: &Identity) -> DeviceRegistry {
     let seed = *alice.master_seed();
     let mut registry = alice.initial_device_registry();
-    let laptop = DeviceInfo::derive(&seed, 1, "laptop".into(), 0);
+    let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "laptop".into(), 0);
     registry
         .add_device(laptop.to_registered(&seed), alice.signing_keypair())
         .unwrap();
@@ -44,7 +44,7 @@ fn phone_over_mallorys_registry() -> Vauchi {
 
 fn laptop_prefix(phone: &Vauchi) -> String {
     let seed = *phone.identity().unwrap().master_seed();
-    let laptop = DeviceInfo::derive(&seed, 1, "laptop".into(), 0);
+    let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "laptop".into(), 0);
     hex::encode(&laptop.device_id()[..8])
 }
 

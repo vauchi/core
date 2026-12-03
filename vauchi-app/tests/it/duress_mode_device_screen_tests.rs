@@ -9,7 +9,7 @@
 
 use vauchi_app::ui::{AppEngine, AppScreen};
 use vauchi_core::api::Vauchi;
-use vauchi_core::identity::DeviceInfo;
+use vauchi_core::identity::{DeviceInfo, DeviceNumber};
 
 const DURESS_PIN: &str = "135790";
 
@@ -21,7 +21,8 @@ fn engine_in_duress_mode() -> AppEngine {
     let mut registry = identity.initial_device_registry();
     registry
         .add_device(
-            DeviceInfo::derive(&seed, 1, "RealLaptop".into(), 0).to_registered(&seed),
+            DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "RealLaptop".into(), 0)
+                .to_registered(&seed),
             identity.signing_keypair(),
         )
         .unwrap();

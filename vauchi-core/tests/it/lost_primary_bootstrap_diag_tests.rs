@@ -13,7 +13,7 @@ use vauchi_core::api::Vauchi;
 use vauchi_core::api::vauchi::process_received_blobs;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
-use vauchi_core::identity::{DeviceRegistry, Identity, RegistryBroadcast};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast};
 use vauchi_core::network::mailbox_token::{
     compute_device_mailbox_token, compute_mailbox_token, current_day_epoch, token_hex,
 };
@@ -33,8 +33,13 @@ fn make_party(seed: [u8; 32], name: &str, email: &str, n: u32) -> Party {
     let mut devices = Vec::new();
     for index in 0..n {
         let mut device = Vauchi::in_memory().unwrap();
-        let identity =
-            Identity::from_device_link(seed, name.into(), index, format!("{name} {index}"), 1);
+        let identity = Identity::from_device_link(
+            seed,
+            name.into(),
+            DeviceNumber::from_u32(index),
+            format!("{name} {index}"),
+            1,
+        );
         device.storage().identity().save(&identity).unwrap();
         device.set_identity(identity).unwrap();
         device.add_own_field(field.clone()).unwrap();

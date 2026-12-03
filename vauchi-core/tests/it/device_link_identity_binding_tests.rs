@@ -10,14 +10,20 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkQR, DeviceLinkResponder, DeviceLinkResponse, ExchangeError,
     ProximityProof,
 };
-use vauchi_core::identity::{DeviceRegistry, Identity};
+use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
 fn now() -> u64 {
     vauchi_core::clock::SystemClock::shared().unix_seconds()
 }
 
 fn identity_and_registry(master_seed: [u8; 32], name: &str) -> (Identity, DeviceRegistry) {
-    let identity = Identity::from_device_link(master_seed, name.into(), 0, "Laptop".into(), now());
+    let identity = Identity::from_device_link(
+        master_seed,
+        name.into(),
+        DeviceNumber::first_device(),
+        "Laptop".into(),
+        now(),
+    );
     let registry = DeviceRegistry::new(
         identity.device_info().to_registered(&master_seed),
         identity.signing_keypair(),
@@ -40,9 +46,14 @@ fn a_seed_of_another_identity_under_the_link_key_is_refused() {
 
     let attacker_seed = [0x66; 32];
     let (_, attacker_registry) = identity_and_registry(attacker_seed, "Alice");
-    let forged = DeviceLinkResponse::new(attacker_seed, "Alice".into(), 1, attacker_registry)
-        .encrypt(initiator.qr().link_key())
-        .unwrap();
+    let forged = DeviceLinkResponse::new(
+        attacker_seed,
+        "Alice".into(),
+        DeviceNumber::from_u32(1),
+        attacker_registry,
+    )
+    .encrypt(initiator.qr().link_key())
+    .unwrap();
 
     assert!(matches!(
         responder.process_response(&forged),

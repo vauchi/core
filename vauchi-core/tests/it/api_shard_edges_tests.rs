@@ -8,6 +8,7 @@
 
 use super::common::device_sync::create_test_contact;
 use super::common::helpers::create_vauchi_with_identity;
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::storage::{PendingUpdate, UpdateStatus};
 
 fn pending(id: &str, contact_id: &str) -> PendingUpdate {
@@ -57,7 +58,8 @@ fn a_revocation_is_stamped_with_the_app_clock() {
     wb.create_identity("Alice").unwrap();
     let identity = wb.identity().unwrap();
     let mut registry = identity.initial_device_registry();
-    let laptop = DeviceInfo::derive(&seed, 1, "Laptop".into(), 0).to_registered(&seed);
+    let laptop = DeviceInfo::derive(&seed, DeviceNumber::from_u32(1), "Laptop".into(), 0)
+        .to_registered(&seed);
     let laptop_id = laptop.device_id;
     registry
         .add_device(laptop, identity.signing_keypair())

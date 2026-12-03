@@ -38,9 +38,19 @@ mod tests {
 
     use super::types::{DEVICE_LINK_MAGIC, DEVICE_LINK_VERSION};
     use crate::crypto::SymmetricKey;
-    use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
+    use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 
     use super::super::ExchangeError;
+
+    fn alice_first_device(master_seed: [u8; 32]) -> Identity {
+        Identity::from_device_link(
+            master_seed,
+            "Alice".into(),
+            DeviceNumber::first_device(),
+            "Primary Device".into(),
+            0,
+        )
+    }
 
     fn create_test_identity() -> Identity {
         Identity::create("Test User", 0)
@@ -132,29 +142,36 @@ mod tests {
     #[test]
     fn test_device_link_response_roundtrip() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
-        let response =
-            DeviceLinkResponse::new(master_seed, "Alice".to_string(), 1, registry.clone());
+        let response = DeviceLinkResponse::new(
+            master_seed,
+            "Alice".to_string(),
+            DeviceNumber::from_u32(1),
+            registry.clone(),
+        );
 
         let bytes = response.to_bytes();
         let restored = DeviceLinkResponse::from_bytes(&bytes).unwrap();
 
         assert_eq!(restored.master_seed(), &master_seed);
         assert_eq!(restored.display_name(), "Alice");
-        assert_eq!(restored.device_index(), 1);
+        assert_eq!(restored.device_number(), DeviceNumber::from_u32(1));
     }
 
     #[test]
     fn test_device_link_response_encryption() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
-        let response = DeviceLinkResponse::new(master_seed, "Alice".to_string(), 1, registry);
+        let response = DeviceLinkResponse::new(
+            master_seed,
+            "Alice".to_string(),
+            DeviceNumber::from_u32(1),
+            registry,
+        );
 
         let link_key = [0x55u8; 32];
         let encrypted = response.encrypt(&link_key).unwrap();
@@ -162,19 +179,13 @@ mod tests {
 
         assert_eq!(decrypted.master_seed(), &master_seed);
         assert_eq!(decrypted.display_name(), "Alice");
-        assert_eq!(decrypted.device_index(), 1);
+        assert_eq!(decrypted.device_number(), DeviceNumber::from_u32(1));
     }
 
     #[test]
     fn test_device_link_full_flow() {
         let master_seed_a = [0x42u8; 32];
-        let identity_a = Identity::from_device_link(
-            master_seed_a,
-            "Alice".into(),
-            0,
-            "Primary Device".into(),
-            0,
-        );
+        let identity_a = alice_first_device(master_seed_a);
         let registry_a = create_test_registry(&identity_a);
 
         let initiator = DeviceLinkInitiator::new(master_seed_a, &identity_a, registry_a, 0u64);
@@ -200,8 +211,10 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed_a);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), new_device.device_index());
-        assert!(crate::identity::LINKED_DEVICE_INDEXES.contains(&new_device.device_index()));
+        assert_eq!(response.device_number(), new_device.device_number());
+        assert!(
+            crate::identity::LINKED_DEVICE_INDEXES.contains(&new_device.device_number().to_u32())
+        );
 
         assert_eq!(new_device.device_name(), "My Phone");
         assert!(
@@ -221,8 +234,7 @@ mod tests {
     /// request it sent, and the registry and device the confirmation made.
     fn my_phone_linked() -> (DeviceLinkRequest, DeviceRegistry, DeviceInfo) {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
         let scanned = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
@@ -338,15 +350,14 @@ mod tests {
     #[test]
     fn test_device_link_response_with_sync_payload() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let sync_payload = r#"{"contacts":[],"own_card_json":"{}","version":1}"#;
         let response = DeviceLinkResponse::with_sync_payload(
             master_seed,
             "Alice".to_string(),
-            1,
+            DeviceNumber::from_u32(1),
             registry.clone(),
             sync_payload.to_string(),
         );
@@ -361,15 +372,14 @@ mod tests {
     #[test]
     fn test_device_link_response_encryption_with_sync_payload() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let sync_payload = r#"{"contacts":[{"id":"test"}]}"#;
         let response = DeviceLinkResponse::with_sync_payload(
             master_seed,
             "Alice".to_string(),
-            1,
+            DeviceNumber::from_u32(1),
             registry,
             sync_payload.to_string(),
         );
@@ -444,8 +454,7 @@ mod tests {
     #[test]
     fn test_device_link_prepare_confirmation_empty_device_name() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
 
@@ -476,11 +485,15 @@ mod tests {
     #[test]
     fn test_device_link_response_wrong_key() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
-        let response = DeviceLinkResponse::new(master_seed, "Alice".to_string(), 1, registry);
+        let response = DeviceLinkResponse::new(
+            master_seed,
+            "Alice".to_string(),
+            DeviceNumber::from_u32(1),
+            registry,
+        );
 
         let correct_key = [0x42u8; 32];
         let wrong_key = [0x99u8; 32];
@@ -517,8 +530,7 @@ mod tests {
     #[test]
     fn test_device_link_initiator_qr_accessor() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
 
@@ -537,6 +549,25 @@ mod tests {
         Storage::in_memory(SymmetricKey::generate()).unwrap()
     }
 
+    /// The full-sync payload the first device sends a device it links.
+    fn full_sync_json(
+        storage: &Storage,
+        master_seed: [u8; 32],
+        registry: &DeviceRegistry,
+    ) -> String {
+        let device_a = DeviceInfo::derive(
+            &master_seed,
+            DeviceNumber::first_device(),
+            "Device A".to_string(),
+            0,
+        );
+        let orchestrator = DeviceSyncOrchestrator::new(storage, device_a, registry.clone());
+        let sync_payload = orchestrator
+            .create_full_sync_payload(crate::sync::DeviceLinkIntent::AddDevice)
+            .unwrap();
+        serde_json::to_string(&sync_payload).unwrap()
+    }
+
     fn create_test_contact(name: &str) -> Contact {
         let public_key = [0x42u8; 32];
         let card = ContactCard::new(name);
@@ -547,8 +578,7 @@ mod tests {
     #[test]
     fn test_device_link_with_full_sync_payload() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
         let storage = create_test_storage();
 
@@ -566,12 +596,7 @@ mod tests {
         ));
         storage.contacts().save_own_card(&own_card).unwrap();
 
-        let device_a = DeviceInfo::derive(&master_seed, 0, "Device A".to_string(), 0);
-        let orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry.clone());
-        let sync_payload = orchestrator
-            .create_full_sync_payload(crate::sync::DeviceLinkIntent::AddDevice)
-            .unwrap();
-        let sync_json = serde_json::to_string(&sync_payload).unwrap();
+        let sync_json = full_sync_json(&storage, master_seed, &registry);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry.clone(), 0u64);
 
@@ -618,8 +643,7 @@ mod tests {
     #[test]
     fn test_device_link_initiator_restored_flow() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry.clone(), 0u64);
@@ -650,7 +674,7 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), new_device.device_index());
+        assert_eq!(response.device_number(), new_device.device_number());
         assert_eq!(new_device.device_name(), "My Phone");
         assert_eq!(updated_registry.device_count(), 2);
     }
@@ -677,8 +701,7 @@ mod tests {
     #[test]
     fn test_confirmation_code_matches_both_sides() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
@@ -704,8 +727,7 @@ mod tests {
     #[test]
     fn test_prepare_and_confirm_flow() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
@@ -732,7 +754,7 @@ mod tests {
 
         assert_eq!(response.master_seed(), &master_seed);
         assert_eq!(response.display_name(), "Alice");
-        assert_eq!(response.device_index(), new_device.device_index());
+        assert_eq!(response.device_number(), new_device.device_number());
         assert_eq!(new_device.device_name(), "My Phone");
         assert_eq!(updated_registry.device_count(), 2);
     }
@@ -740,20 +762,14 @@ mod tests {
     #[test]
     fn test_prepare_and_confirm_with_sync_flow() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
         let storage = create_test_storage();
 
         let contact = create_test_contact("Bob");
         storage.contacts().save_contact(&contact).unwrap();
 
-        let device_a = DeviceInfo::derive(&master_seed, 0, "Device A".to_string(), 0);
-        let orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry.clone());
-        let sync_payload = orchestrator
-            .create_full_sync_payload(crate::sync::DeviceLinkIntent::AddDevice)
-            .unwrap();
-        let sync_json = serde_json::to_string(&sync_payload).unwrap();
+        let sync_json = full_sync_json(&storage, master_seed, &registry);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
 
@@ -819,8 +835,7 @@ mod tests {
     #[test]
     fn test_identity_fingerprint_matches_both_sides() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
@@ -842,8 +857,7 @@ mod tests {
     #[test]
     fn test_deprecated_process_request_still_works() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry, 0u64);
@@ -874,8 +888,7 @@ mod tests {
     #[test]
     fn test_restored_initiator_confirmation_flow() {
         let master_seed = [0x42u8; 32];
-        let identity =
-            Identity::from_device_link(master_seed, "Alice".into(), 0, "Primary Device".into(), 0);
+        let identity = alice_first_device(master_seed);
         let registry = create_test_registry(&identity);
 
         let initiator = DeviceLinkInitiator::new(master_seed, &identity, registry.clone(), 0u64);

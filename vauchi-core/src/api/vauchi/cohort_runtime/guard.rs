@@ -34,12 +34,7 @@ impl ProfileEngine {
             return Ok(None);
         };
         let stored = stored(secure)?;
-        let held = match checkpoint {
-            Some(state) => Held::State(state),
-            None if self.storage.notices().holds_direction_state()? => Held::Sealed,
-            None => Held::Nothing,
-        };
-        let anchor = match (decide(held, stored), checkpoint, stored) {
+        let anchor = match (decide(self.held(checkpoint)?, stored), checkpoint, stored) {
             (Decision::Refuse, ..) => return Err(untrusted().into()),
             (Decision::GoOn, _, Some(anchor)) => anchor,
             (Decision::WriteGenesis, ..) => {
@@ -49,6 +44,44 @@ impl ProfileEngine {
             _ => return Err(untrusted().into()),
         };
         Ok(Some(Guard { secure, anchor }))
+    }
+
+    fn held(&self, checkpoint: Option<Lineage>) -> VauchiResult<Held> {
+        Ok(match checkpoint {
+            Some(state) => Held::State(state),
+            None if self.storage.notices().holds_direction_state()? => Held::Sealed,
+            None => Held::Nothing,
+        })
+    }
+
+    /// The guard's check without its writes, when the real password or
+    /// biometric opens the profile, or at open for one without an app
+    /// password: a refusal shows the reset before anything of the profile
+    /// (maintainer, 2026-12-03). A new profile or a gap needs nothing here,
+    /// as the round writes the genesis id or closes the gap. Another failure
+    /// does not block the unlock: the round meets it again.
+    pub(in crate::api) fn check_notice_state_at_unlock(&mut self) -> VauchiResult<()> {
+        let (Some(secure), Some(identity)) =
+            (self.secure_storage.as_deref(), self.identity.as_ref())
+        else {
+            return Ok(());
+        };
+        let refused = (|| -> VauchiResult<bool> {
+            let observed = self
+                .storage
+                .notices()
+                .runtime_snapshot(identity.device_id())?;
+            let saved = Checkpoint::decode(observed.state())?;
+            Ok(decide(self.held(saved.lineage)?, stored(secure)?) == Decision::Refuse)
+        })();
+        match refused {
+            Ok(true)
+            | Err(crate::api::VauchiError::Storage(StorageError::NoticeStateUntrusted)) => {
+                self.notice_state_untrusted = true;
+                Err(untrusted().into())
+            }
+            Ok(false) | Err(_) => Ok(()),
+        }
     }
 }
 

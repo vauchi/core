@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use vauchi_core::api::{AuthMode, VauchiSyncOutcome};
+use vauchi_core::api::{AuthMode, VauchiError, VauchiSyncOutcome};
+use vauchi_core::storage::StorageError;
 
-use super::state_loss_world::{ALICE, REFUSED, World};
+use super::state_loss_world::{ALICE, APP_PASSWORD, REFUSED, World};
 
 const ANCHOR: &str = "notice_anchor";
-const APP_PASSWORD: &str = "correct-horse-battery-staple-app";
 const DURESS_PASSWORD: &str = "plum-violin-orbit-meadow-duress";
 const ROUNDS: usize = 4;
 
@@ -31,7 +31,6 @@ enum Mask {
 fn alice_with(mask: Mask) -> World {
     let mut world = World::met();
     let alice = &mut world.clients[ALICE];
-    alice.setup_app_password(APP_PASSWORD).unwrap();
     if mask != Mask::None {
         alice
             .setup_duress_password_with_app_password(APP_PASSWORD, DURESS_PASSWORD)
@@ -50,6 +49,16 @@ fn alice_with(mask: Mask) -> World {
 /// profile healthy or with its anchor taken out of the keychain, her app
 /// opens again and she unlocks with the duress password.
 fn duress_session(untrusted: bool) -> World {
+    let mut world = before_the_unlock(untrusted);
+    assert_eq!(
+        world.clients[ALICE].authenticate(DURESS_PASSWORD).unwrap(),
+        AuthMode::Duress
+    );
+    world
+}
+
+/// [`duress_session`] up to the unlock: the app open at its password.
+fn before_the_unlock(untrusted: bool) -> World {
     let mut world = alice_with(Mask::SetUp);
     for _ in 0..ROUNDS {
         let [alice, bob] = world.round();
@@ -60,11 +69,51 @@ fn duress_session(untrusted: bool) -> World {
         world.keychain(ALICE).forget(ANCHOR);
     }
     world.with_closed(ALICE, |_| {});
-    assert_eq!(
-        world.clients[ALICE].authenticate(DURESS_PASSWORD).unwrap(),
-        AuthMode::Duress
-    );
     world
+}
+
+/// What the holder of the phone reads of a duress unlock: its answer, the
+/// mark that would bring the reset, the events the foreground dispatched,
+/// and the mask's contacts and name.
+fn observed_at_duress_unlock(
+    untrusted: bool,
+) -> (Result<AuthMode, String>, bool, usize, usize, String) {
+    let mut world = before_the_unlock(untrusted);
+    let alice = &mut world.clients[ALICE];
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    let count = dispatched.clone();
+    alice.add_event_handler(Arc::new(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let mode = alice
+        .authenticate(DURESS_PASSWORD)
+        .map_err(|error| error.to_string());
+    (
+        mode,
+        alice.notice_state_untrusted(),
+        dispatched.load(Ordering::SeqCst),
+        alice.list_contacts().unwrap().len(),
+        alice
+            .own_card()
+            .unwrap()
+            .map(|card| card.display_name().to_owned())
+            .unwrap_or_default(),
+    )
+}
+
+/// Point 7 of slice 3 (vauchi/private#1492, ADR-080): the duress password
+/// over a real profile that cannot be trusted opens the mask exactly as
+/// over a healthy one, with no reset to show.
+// @internal
+#[test]
+fn a_duress_unlock_over_a_refused_real_profile_looks_like_one_over_a_healthy_one() {
+    let healthy = observed_at_duress_unlock(false);
+    assert_eq!(
+        healthy.0,
+        Ok(AuthMode::Duress),
+        "the duress unlock must open the mask"
+    );
+    assert_eq!(observed_at_duress_unlock(true), healthy);
 }
 
 /// What secure storage shows after `ROUNDS` rounds: its entries, the
@@ -146,17 +195,19 @@ fn under_duress_a_refused_real_profile_leaves_the_mask_s_sync_quiet() {
         }) if errors.is_empty()
     );
     world.with_closed(ALICE, |_| {});
-    assert_eq!(
-        world.clients[ALICE].authenticate(APP_PASSWORD).unwrap(),
-        AuthMode::Normal
-    );
-    let (unlocked, _) = world.sync_in_place(ALICE);
+    let unlocked = world.clients[ALICE]
+        .authenticate(APP_PASSWORD)
+        .map(|_| ())
+        .map_err(|error| match error {
+            VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
+            other => other.to_string(),
+        });
     assert_eq!(
         (
             quiet,
             format!("{under_duress:?}").contains("untrusted"),
             wrote,
-            unlocked.map(|_| ())
+            unlocked
         ),
         (true, false, 0, Err(REFUSED.to_owned()))
     );

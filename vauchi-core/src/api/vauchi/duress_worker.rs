@@ -216,6 +216,7 @@ impl ProfileEngine {
             last_sync_unix_seconds: self.last_sync_unix_seconds,
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
+            notice_state_untrusted: false,
         }))
     }
 

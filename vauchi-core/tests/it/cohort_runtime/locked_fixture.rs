@@ -59,17 +59,21 @@ impl Cold {
     }
 
     pub(super) fn open(&self) -> Vauchi {
+        self.try_open().unwrap()
+    }
+
+    /// Bob's app opened, or the refusal it opened with.
+    pub(super) fn try_open(&self) -> vauchi_core::api::VauchiResult<Vauchi> {
         let mut bob = Vauchi::new_with(
             self.config.clone(),
             self.clock.clone(),
             OsSecureRng::shared(),
             Some(self.keys.clone()),
-        )
-        .unwrap()
+        )?
         .with_monotonic(self.monotonic.clone())
         .with_sleeper(Arc::new(FakeSleeper::new()));
         bob.set_ohttp_key_for_testing(OhttpClient::new(self.gateway.ohttp_key_config()).unwrap());
-        bob
+        Ok(bob)
     }
 
     pub(super) fn locked(&self) -> LockedReceiveStorage {

@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Where a profile whose notice state cannot be trusted is refused
+//! (maintainer, 2026-12-03, vauchi/private#1492): when the real app
+//! password opens it, or when it opens for one without an app password,
+//! and in any sync round it reaches while open. The check at an unlock
+//! writes nothing.
+
+use vauchi_core::api::storage_reset::delete_unreadable_profile;
+use vauchi_core::api::{VauchiError, VauchiResult};
+use vauchi_core::storage::StorageError;
+
+use super::rollback_guard::{ANCHOR, ROUNDS, starts_over};
+use super::state_loss::{warm, warmed};
+use super::state_loss_world::{
+    ALICE, APP_PASSWORD, BOB, Loss, REFUSED, World, copy_files, put_back,
+};
+use crate::common::relay_installs::Install;
+
+/// What an unlock answered, refusals named as a sync's are.
+fn named<T>(result: VauchiResult<T>) -> Result<(), String> {
+    result.map(|_| ()).map_err(|error| match error {
+        VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
+        other => other.to_string(),
+    })
+}
+
+/// Alice's files put back to a copy taken one round earlier.
+fn put_back_one_round(world: &mut World) {
+    let saved = tempfile::tempdir().unwrap();
+    world.with_closed(ALICE, |dir| copy_files(dir, saved.path()));
+    let [alice, bob] = world.round();
+    alice.unwrap();
+    bob.unwrap();
+    world.with_closed(ALICE, |dir| put_back(saved.path(), dir));
+}
+
+// @internal
+#[test]
+fn a_put_back_profile_with_an_app_password_opens_and_is_refused_at_the_real_unlock() {
+    let mut world = warmed();
+    put_back_one_round(&mut world);
+    let anchor_writes = world.keychain(ALICE).writes(ANCHOR);
+    let before = world.clients[ALICE].notice_state_untrusted();
+    let unlocked = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+    assert_eq!(
+        (
+            before,
+            unlocked,
+            world.clients[ALICE].notice_state_untrusted(),
+            world.keychain(ALICE).writes(ANCHOR) - anchor_writes,
+            world.clients[BOB].notice_state_untrusted()
+        ),
+        (false, Err(REFUSED.to_owned()), true, 0, false),
+        "the app opens to its password; the real password meets the refusal, which writes nothing"
+    );
+}
+
+// @internal
+#[test]
+fn an_earlier_format_or_a_missing_anchor_is_refused_at_the_real_unlock() {
+    for case in ["earlier format", "anchor gone"] {
+        let mut world = warmed();
+        match case {
+            "earlier format" => world.lose(ALICE, Loss::CheckpointVersion(5)),
+            _ => {
+                world.keychain(ALICE).forget(ANCHOR);
+                world.with_closed(ALICE, |_| {});
+            }
+        }
+        assert_eq!(
+            named(world.clients[ALICE].authenticate(APP_PASSWORD)),
+            Err(REFUSED.to_owned()),
+            "{case}"
+        );
+    }
+}
+
+/// A profile without an app password has no unlock to wait for: it is
+/// refused when it opens. Starting over leaves no database, key or anchor,
+/// and a new identity on the install syncs.
+// @internal
+#[test]
+fn a_put_back_profile_without_an_app_password_is_refused_at_open_and_starts_over() {
+    let mut world = warm(World::met_on([Install::new(), Install::new()]));
+    let saved = tempfile::tempdir().unwrap();
+    world.with_closed(ALICE, |dir| copy_files(dir, saved.path()));
+    let [alice, bob] = world.round();
+    alice.unwrap();
+    bob.unwrap();
+    let at_open = world.try_with_closed(ALICE, |dir| put_back(saved.path(), dir));
+    let keychain = world.keychain(ALICE);
+    let mut left = (Vec::new(), Vec::new());
+    let started_over = world.try_with_closed(ALICE, |dir| {
+        delete_unreadable_profile(&dir.join("vauchi.db"), dir, keychain.as_ref()).unwrap();
+        left = (
+            keychain.names(),
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.starts_with("vauchi.db"))
+                .collect(),
+        );
+    });
+    assert_eq!(
+        (at_open, left, started_over),
+        (Err(REFUSED.to_owned()), (Vec::new(), Vec::new()), Ok(()))
+    );
+    assert_eq!(starts_over(&mut world), vec![Ok(()); ROUNDS]);
+}
+
+/// A profile that turns untrusted while open is marked at the refused
+/// sync, for the host to show the reset; the other side is not.
+// @internal
+#[test]
+fn a_profile_refused_in_a_sync_round_is_marked_for_the_reset() {
+    let mut world = warmed();
+    world.keychain(ALICE).forget(ANCHOR);
+    let [alice, bob] = world.round();
+    assert_eq!(
+        (
+            alice.map(|_| ()),
+            bob.map(|_| ()),
+            world.clients[ALICE].notice_state_untrusted(),
+            world.clients[BOB].notice_state_untrusted()
+        ),
+        (Err(REFUSED.to_owned()), Ok(()), true, false)
+    );
+}

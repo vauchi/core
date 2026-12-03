@@ -135,11 +135,19 @@ fn put_back_after_a_locked_receive(
     }
     drop(bob);
     put_back(saved.path(), &directory(&cold));
-    let mut bob = unlocked(&cold);
     let before = cold.writes();
-    let result = bob.sync().map(|_| ()).map_err(|error| match error {
+    let refused = |error| match error {
         VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
         other => other.to_string(),
+    };
+    // Bob has no app password, so a profile the guard refuses is refused
+    // when it opens.
+    let result = cold.try_open().map_err(refused).and_then(|mut bob| {
+        assert_eq!(
+            bob.biometric_unlock_check().unwrap(),
+            BiometricUnlockOutcome::Unlocked
+        );
+        bob.sync().map(|_| ()).map_err(refused)
     });
     let wrote = cold.writes() - before;
     (result, wrote, bob_reused(&cold, &device))

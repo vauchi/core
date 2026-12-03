@@ -28,6 +28,8 @@ use crate::common::signed_gateway::NOW;
 
 pub(super) const ALICE: usize = 0;
 pub(super) const BOB: usize = 1;
+/// The app password every side of [`World::met`] has.
+pub(super) const APP_PASSWORD: &str = "correct-horse-battery-staple-app";
 /// What a sync refused for untrusted notice state reports here: the
 /// variant is matched, not its text (vauchi/private#1492).
 pub(super) const REFUSED: &str = "refused: notice state untrusted";
@@ -51,8 +53,15 @@ pub(super) struct World {
 }
 
 impl World {
+    /// Alice and Bob met, each with the app password: their files can be
+    /// put back and opened again, and the sync round meets the refusal,
+    /// where a profile without one is refused at open (vauchi/private#1492).
     pub(super) fn met() -> Self {
-        Self::met_on([Install::new(), Install::new()])
+        let mut world = Self::met_on([Install::new(), Install::new()]);
+        for client in &mut world.clients {
+            client.setup_app_password(APP_PASSWORD).unwrap();
+        }
+        world
     }
 
     /// Alice and Bob met on the installs given, Alice's first.
@@ -111,6 +120,27 @@ impl World {
         self.clients.insert(side, reopened);
         let client = twin.open(&self.relays);
         (twin, client)
+    }
+
+    /// As [`Self::with_closed`], for a change after which the profile may be
+    /// refused when it opens: then a fresh in-memory engine stands in for
+    /// the side until it opens again (vauchi/private#1492).
+    pub(super) fn try_with_closed(
+        &mut self,
+        side: usize,
+        change: impl FnOnce(&std::path::Path),
+    ) -> Result<(), String> {
+        let stand_in = Vauchi::in_memory().unwrap();
+        drop(std::mem::replace(&mut self.clients[side], stand_in));
+        change(self.installs[side].dir.path());
+        let opened = self.installs[side]
+            .try_open(&self.relays)
+            .map_err(|error| match error {
+                VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
+                other => other.to_string(),
+            })?;
+        self.clients[side] = opened;
+        Ok(())
     }
 
     /// A fresh install on this world's relays, not yet holding an identity.

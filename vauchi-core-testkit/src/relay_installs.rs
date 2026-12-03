@@ -124,6 +124,12 @@ impl Install {
     }
 
     pub fn open(&self, relays: &Relays) -> Vauchi {
+        self.try_open(relays).unwrap()
+    }
+
+    /// The install opened, or the error it opened with, such as a profile
+    /// the notice rollback guard refuses (vauchi/private#1492).
+    pub fn try_open(&self, relays: &Relays) -> vauchi_core::api::VauchiResult<Vauchi> {
         let mut config = VauchiConfig::with_profile_directory(self.dir.path())
             .with_relay_url(relays.application.url())
             .with_ohttp_relay_url(relays.outer.url());
@@ -139,12 +145,11 @@ impl Install {
             relays.clock.clone(),
             OsSecureRng::shared(),
             keychain,
-        )
-        .unwrap()
+        )?
         .with_sleeper(Arc::new(FakeSleeper::new()));
         client
             .set_ohttp_key_for_testing(OhttpClient::new(relays.outer.ohttp_key_config()).unwrap());
-        client
+        Ok(client)
     }
 }
 

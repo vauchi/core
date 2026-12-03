@@ -464,6 +464,9 @@ pub struct ProfileEngine {
     /// `BROADCAST_COOLDOWN_SECS` without adding a new storage column for a
     /// pre-release guard.
     last_emergency_broadcast_unix_seconds: Option<u64>,
+    /// The rollback guard refused this profile's notice state, at an unlock
+    /// or in a sync round: only a reset goes on (vauchi/private#1492).
+    notice_state_untrusted: bool,
 }
 
 #[cfg(feature = "network-http")]
@@ -640,9 +643,16 @@ impl ProfileEngine {
             last_sync_unix_seconds: None,
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
+            notice_state_untrusted: false,
         };
         if wb.identity.is_some() && wb.secure_storage.is_some() {
             wb.migrate_to_smk()?;
+        }
+        // A profile with an app password is checked once the real password
+        // or biometric opens it, so a duress unlock never meets the reset.
+        #[cfg(feature = "notice-core")]
+        if !wb.is_password_enabled().unwrap_or(true) {
+            wb.check_notice_state_at_unlock()?;
         }
         Ok(wb)
     }
@@ -658,6 +668,12 @@ impl ProfileEngine {
     /// update channel, without exposing the whole `VauchiConfig`.
     pub fn relay_server_url(&self) -> &str {
         &self.config.relay.server_url
+    }
+
+    /// Whether the rollback guard refused this profile, at an unlock or in a
+    /// sync round: the reset is the one way on (vauchi/private#1492).
+    pub fn notice_state_untrusted(&self) -> bool {
+        self.notice_state_untrusted
     }
 
     /// Wall-clock unix seconds of the last successful sync. `None` until
@@ -865,6 +881,7 @@ impl ProfileEngine {
             last_sync_unix_seconds: None,
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
+            notice_state_untrusted: false,
         })
     }
 }

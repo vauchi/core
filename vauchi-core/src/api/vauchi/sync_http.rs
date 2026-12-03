@@ -129,7 +129,16 @@ impl ProfileEngine {
     pub(super) fn sync_inner(&mut self) -> VauchiResult<VauchiSyncOutcome> {
         #[cfg(feature = "notice-core")]
         {
-            let mut outcome = self.sync_cohort()?;
+            let round = self.sync_cohort();
+            if matches!(
+                round,
+                Err(VauchiError::Storage(
+                    crate::storage::StorageError::NoticeStateUntrusted
+                ))
+            ) {
+                self.notice_state_untrusted = true;
+            }
+            let mut outcome = round?;
             if let VauchiSyncOutcome::Ok {
                 received,
                 sent,

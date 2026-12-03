@@ -15,11 +15,10 @@ use vauchi_core::storage::{MemoryKeyStorage, NoticeStateKind};
 
 use super::state_loss::{warm, warmed};
 use super::state_loss_reuse::{exchange_key, reused_addresses};
-use super::state_loss_world::{ALICE, BOB, REFUSED, World};
+use super::state_loss_world::{ALICE, APP_PASSWORD, BOB, REFUSED, World};
 use crate::common::relay_installs::Install;
 
 const BACKUP_PASSWORD: &str = "orbit-plum-violin-meadow-backup-7";
-const APP_PASSWORD: &str = "correct-horse-battery-staple-app";
 const DURESS_PASSWORD: &str = "plum-violin-orbit-meadow-duress";
 /// Rounds after the path, one tick each: 12 minutes, two edits each.
 const ROUNDS_AFTER: usize = 6;
@@ -187,7 +186,6 @@ fn moving_the_storage_key_into_the_keychain_reseals_notice_state_unchanged() {
 fn exporting_a_full_backup_with_a_duress_mask_leaves_the_real_directions_unchanged() {
     let mut world = warmed();
     let alice = &mut world.clients[ALICE];
-    alice.setup_app_password(APP_PASSWORD).unwrap();
     alice
         .setup_duress_password_with_app_password(APP_PASSWORD, DURESS_PASSWORD)
         .unwrap();

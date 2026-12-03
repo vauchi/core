@@ -381,3 +381,6 @@ mod catch_up_guard;
 
 #[path = "cohort_runtime/resend.rs"]
 mod resend;
+
+#[path = "cohort_runtime/rollback_unlock.rs"]
+mod rollback_unlock;

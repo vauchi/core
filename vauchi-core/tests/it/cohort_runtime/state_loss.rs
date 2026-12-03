@@ -28,7 +28,7 @@ const NEXT_FORMAT: u8 = 6;
 
 /// Alice and Bob after 24 minutes of turns: each holds the other's third
 /// edit, and each sender opened epoch 1 from the other's refresh.
-fn warmed() -> World {
+pub(super) fn warmed() -> World {
     let mut world = World::met();
     let mut latest = [String::new(), String::new()];
     for round in 0..ROUNDS_BEFORE {

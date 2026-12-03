@@ -324,3 +324,9 @@ mod state_loss_reuse;
 
 #[path = "cohort_runtime/state_loss.rs"]
 mod state_loss;
+
+#[path = "cohort_runtime/state_loss_paths.rs"]
+mod state_loss_paths;
+
+#[path = "cohort_runtime/state_loss_devices.rs"]
+mod state_loss_devices;

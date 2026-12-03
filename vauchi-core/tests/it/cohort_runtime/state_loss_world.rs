@@ -27,13 +27,10 @@ use crate::common::signed_gateway::NOW;
 pub(super) const ALICE: usize = 0;
 pub(super) const BOB: usize = 1;
 
-/// One record a device wrote: when, and its 16 clear bytes (a notice's tag,
-/// a content record's id).
+/// One record a device wrote, and its 16 clear bytes (a notice's tag, a
+/// content record's id).
 #[derive(Clone)]
 pub(super) struct Clear {
-    pub(super) minute: u64,
-    pub(super) class: String,
-    pub(super) slot: u64,
     pub(super) bytes: [u8; 16],
     pub(super) record: Vec<u8>,
 }
@@ -72,6 +69,28 @@ impl World {
         }
     }
 
+    /// Closes `side`'s install, runs `change` on its profile directory
+    /// while nothing holds it open, then opens it again.
+    pub(super) fn with_closed(&mut self, side: usize, change: impl FnOnce(&std::path::Path)) {
+        drop(self.clients.remove(side));
+        change(self.installs[side].dir.path());
+        let reopened = self.installs[side].open(&self.relays);
+        self.clients.insert(side, reopened);
+    }
+
+    /// A fresh install on this world's relays, not yet holding an identity.
+    pub(super) fn fresh_install(&self) -> (Install, Vauchi) {
+        let install = Install::new();
+        let client = install.open(&self.relays);
+        (install, client)
+    }
+
+    /// `side` goes on as `client` on `install`; its old install is gone.
+    pub(super) fn move_to(&mut self, side: usize, (install, client): (Install, Vauchi)) {
+        self.clients[side] = client;
+        self.installs[side] = install;
+    }
+
     /// The id under which `side` holds the other.
     pub(super) fn other_at(&self, side: usize) -> &str {
         if side == ALICE {
@@ -79,10 +98,6 @@ impl World {
         } else {
             &self.met.a_at_b
         }
-    }
-
-    pub(super) fn minute(&self) -> u64 {
-        self.relays.clock.unix_seconds() / 60
     }
 
     /// `side` changes the one field the other sees, and returns its value.
@@ -115,11 +130,26 @@ impl World {
     /// served as this minute's batch; the clock then moves one minute on.
     pub(super) fn tick(&mut self, side: usize) -> Result<VauchiSyncOutcome, String> {
         let mark = self.relays.mark();
+        let (outcome, wrote) = self.sync_in_place(side);
+        if wrote == 0 {
+            self.relays.clock.advance(Duration::from_secs(60));
+        } else {
+            self.relays.deliver_since(mark);
+        }
+        outcome
+    }
+
+    /// `side` syncs once and its writes are kept, but nothing is served and
+    /// the minute stays: returns the outcome and how many records it wrote.
+    pub(super) fn sync_in_place(
+        &mut self,
+        side: usize,
+    ) -> (Result<VauchiSyncOutcome, String>, usize) {
+        let mark = self.relays.mark();
         let client = &mut self.clients[side];
         client.set_next_sync_allowed(Instant::now());
         let outcome = client.sync().map_err(|error| error.to_string());
         let device = STANDARD.encode(client.identity().unwrap().device_id());
-        let minute = self.minute();
         let wrote: Vec<Clear> = self.relays.outer.ohttp_inner_requests()[mark..]
             .iter()
             .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
@@ -129,24 +159,17 @@ impl World {
                     .decode(request["record"].as_str().unwrap())
                     .unwrap();
                 Clear {
-                    minute,
-                    class: request["class"].as_str().unwrap().to_owned(),
-                    slot: request["slot"].as_u64().unwrap(),
                     bytes: record[..16].try_into().unwrap(),
                     record,
                 }
             })
             .collect();
-        if wrote.is_empty() {
-            self.relays.clock.advance(Duration::from_secs(60));
-        } else {
-            self.relays.deliver_since(mark);
-        }
+        let count = wrote.len();
         self.written[side].extend(wrote);
         if let Ok(VauchiSyncOutcome::Ok { errors, .. }) = &outcome {
             assert!(errors.is_empty(), "{errors:?}");
         }
-        outcome
+        (outcome, count)
     }
 
     /// Alice and Bob each sync once, Alice first.

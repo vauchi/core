@@ -406,7 +406,7 @@ impl ProfileEngine {
     /// is also computed and the MAX of C1 and C2 is used. Also captures the
     /// wall-clock unix timestamp for `last_sync_time()` so MyInfoEngine can
     /// render a "Last synced X ago" caption (humble-UI follow-up to ios!472).
-    fn update_timing_after_outcome(&mut self, outcome: &VauchiSyncOutcome) {
+    pub(super) fn update_timing_after_outcome(&mut self, outcome: &VauchiSyncOutcome) {
         #[cfg(feature = "notice-core")]
         {
             let now = self.clock.unix_seconds();

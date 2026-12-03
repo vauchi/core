@@ -10,9 +10,12 @@
 use std::sync::{Arc, Mutex};
 
 use super::{AuthMode, ProfileEngine, Vauchi, VauchiSyncOutcome};
-use crate::api::{ActivityLogWriter, BackgroundBudget, EventDispatcher, VauchiEvent, VauchiResult};
+use crate::api::{
+    ActivityLogWriter, BackgroundBudget, EventDispatcher, VauchiError, VauchiEvent, VauchiResult,
+};
 use crate::identity::Identity;
 use crate::storage::Storage;
+use crate::storage::StorageError;
 
 impl Vauchi {
     /// Syncs the foreground profile, or under duress the real profile's
@@ -41,7 +44,33 @@ impl Vauchi {
         if self.held.is_none() {
             return run(&mut self.foreground);
         }
-        the_mask_s_own(self.sync_the_real_profile_as_worker(run))
+        match self.sync_the_real_profile_as_worker(run) {
+            // The mask has no notice state of its own, so this refusal can
+            // only be the real profile's: what the person holding the phone
+            // sees must be what a mask over a healthy profile shows, a sync
+            // that ran, with its time and its next deadline (ADR-080,
+            // vauchi/private#1492). The next unlock with the app password
+            // reports it.
+            Err(VauchiError::Storage(StorageError::NoticeStateUntrusted)) => {
+                let outcome = the_mask_s_own(Ok(VauchiSyncOutcome::Ok {
+                    received: 0,
+                    fetched: 0,
+                    rejected: 0,
+                    unresolved: 0,
+                    reject_reasons: String::new(),
+                    sent: 0,
+                    acknowledged: 0,
+                    errors: Vec::new(),
+                    version_policy: None,
+                    aha_moments: Vec::new(),
+                }));
+                if let Ok(synced) = &outcome {
+                    self.foreground.update_timing_after_outcome(synced);
+                }
+                outcome
+            }
+            other => the_mask_s_own(other),
+        }
     }
 
     fn sync_the_real_profile_as_worker(

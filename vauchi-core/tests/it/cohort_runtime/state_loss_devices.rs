@@ -99,7 +99,6 @@ fn opened(relays: &Relays, name: &str) -> (Install, Vauchi) {
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1492: SECURITY, single-use keys used twice on main: the phone links a watch and the tablet, which never learns of it, links a laptop; both get device index 2, the same device key, and both seal different records at the same seed-epoch addresses toward Bob: left [\"seed epoch chain position 0 (a different record)\", \"seed epoch refresh week 2909 attempt 0 (a different record)\"], right [] (3 of 3 runs)"]
 fn two_devices_linked_from_different_devices_of_one_identity_seal_at_no_address_twice() {
     let relays = Relays::start();
     let (_phone_install, phone) = opened(&relays, "Alice");

@@ -25,8 +25,10 @@ use vauchi_core::clock::{Clock as _, FakeClock};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::monotonic::FakeMonotonicClock;
 use vauchi_core::network::OhttpClient;
+use vauchi_core::notice::direction::{Receiver, Sender};
 use vauchi_core::rng::DeterministicRng;
 use vauchi_core::sleeper::FakeSleeper;
+use vauchi_core::storage::NoticeStateKind;
 use vauchi_core_testkit::cohort_store::{
     CHUNK_BYTES, CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records, testers_open,
 };
@@ -348,6 +350,12 @@ impl Cohort {
     /// R syncs from `from` as the app would until it has read the newest
     /// fast period, at most `syncs` times.
     pub(super) fn catch_up(&mut self, from: u64, syncs: usize) -> CatchUp {
+        self.settle(true, from, syncs)
+    }
+
+    /// R (`reader`) or W syncs from `from` as the app would until it has
+    /// read the newest fast period, at most `syncs` times.
+    pub(super) fn settle(&mut self, reader: bool, from: u64, syncs: usize) -> CatchUp {
         let mut at = from;
         let mut done = CatchUp {
             syncs: 0,
@@ -359,7 +367,7 @@ impl Cohort {
         };
         while done.syncs < syncs {
             self.advance_to(at);
-            let cost = self.sync(true);
+            let cost = self.sync(reader);
             done.syncs += 1;
             done.read = plus(done.read, cost.read);
             done.chunks.extend(cost.chunks.iter().cloned());
@@ -376,7 +384,8 @@ impl Cohort {
                 Ok(VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }) => {}
                 other => done.wrong.push(format!("sync {}: {other:?}", done.syncs)),
             }
-            let due = self.reader.time_until_sync_due().unwrap_or_default();
+            let client = if reader { &self.reader } else { &self.writer };
+            let due = client.time_until_sync_due().unwrap_or_default();
             at += due.as_secs().max(1);
         }
         done.wrong
@@ -492,6 +501,64 @@ impl Cohort {
 
     pub(super) fn reader_holds_the_edit(&self) -> bool {
         self.reader_values().iter().any(|value| value == EDIT)
+    }
+
+    /// W changes the value of the field it shows R holding `from` to `to`.
+    pub(super) fn change(&mut self, from: &str, to: &str) {
+        let shown = self
+            .shown
+            .iter_mut()
+            .find(|(shown, _)| shown == from)
+            .unwrap();
+        let mut card = self.writer.own_card().unwrap().unwrap();
+        card.update_field_value(&shown.1, to, self.clock.unix_seconds())
+            .unwrap();
+        shown.0 = to.to_owned();
+        self.writer.update_own_card(&card).unwrap();
+    }
+
+    /// R's receiver of W's notices, as R would load it now.
+    pub(super) fn reader_receiver(&self) -> Receiver {
+        let device = *self.writer.identity().unwrap().device_id();
+        let saved = self
+            .reader
+            .storage()
+            .notices()
+            .snapshot(&self.met.a_at_b, NoticeStateKind::Receiver, &device)
+            .unwrap();
+        Receiver::load(saved.state().unwrap(), self.now()).unwrap()
+    }
+
+    /// W's sender of notices to R, as W would load it now.
+    pub(super) fn writer_sender(&self) -> Sender {
+        let device = *self.reader.identity().unwrap().device_id();
+        let saved = self
+            .writer
+            .storage()
+            .notices()
+            .snapshot(&self.met.b_at_a, NoticeStateKind::Sender, &device)
+            .unwrap();
+        Sender::load(saved.state().unwrap(), self.now()).unwrap()
+    }
+
+    /// Every record each device wrote, in order: its device key and the
+    /// record's bytes.
+    pub(super) fn written(&self) -> Vec<(String, Vec<u8>)> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        self.outer
+            .ohttp_inner_requests()
+            .iter()
+            .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
+            .filter(|request| request["action"] == "cohort_write")
+            .map(|request| {
+                (
+                    request["device"].as_str().unwrap().to_owned(),
+                    STANDARD
+                        .decode(request["record"].as_str().unwrap())
+                        .unwrap(),
+                )
+            })
+            .collect()
     }
 }
 

@@ -372,3 +372,6 @@ mod rollback_reset;
 
 #[path = "cohort_runtime/rollback_twins.rs"]
 mod rollback_twins;
+
+#[path = "cohort_runtime/long_absence_heal.rs"]
+mod long_absence_heal;

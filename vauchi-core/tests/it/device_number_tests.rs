@@ -9,7 +9,9 @@
 use vauchi_core::Identity;
 use vauchi_core::identity::DeviceNumber;
 
-/// Decimal 2596069105: no digit of either spelling is in the other.
+/// Decimal 2596069105. The number's own Debug must print no digit at all;
+/// a holder's Debug must hold neither the decimal spelling nor a four-digit
+/// run of the hexadecimal one.
 const DISTINCTIVE: u32 = 0x9abc_def1;
 
 // @internal

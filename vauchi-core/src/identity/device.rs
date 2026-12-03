@@ -26,9 +26,11 @@ use thiserror::Error;
 mod capability;
 mod linked_index;
 mod reconcile;
+mod restored_index;
 use capability::append_device_capabilities;
 pub use linked_index::LINKED_DEVICE_INDEXES;
 pub use reconcile::Reconciled;
+pub use restored_index::{RESTORED_DEVICE_INDEXES, draw_restored_device_index};
 
 /// Device type classification based on device name.
 ///

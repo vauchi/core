@@ -372,7 +372,7 @@ impl ProfileEngine {
         let identity = Identity::from_device_link(
             *master_seed,
             envelope.sections.identity.display_name.clone(),
-            self.new_device_index(lost_index),
+            self.new_device_index(&master_seed, lost_index),
             RESTORED_DEVICE_NAME.into(),
             now,
         );
@@ -439,16 +439,20 @@ impl ProfileEngine {
 
     /// A device index other than the lost device's, so the lost device can
     /// be revoked in the signed registry. Random, since no surviving device
-    /// tells which indices are taken.
-    fn new_device_index(&self, lost_index: u32) -> u32 {
-        let mut bytes = [0u8; 4];
-        loop {
-            self.rng.fill_bytes(&mut bytes);
-            let index = u32::from_le_bytes(bytes) >> 1;
-            if index != lost_index {
-                return index;
-            }
-        }
+    /// tells which indices are taken, and in the restored half, as a
+    /// full-backup restore's, so it never repeats the first device's, a
+    /// counted or a linked sibling's number and its keys (#1492).
+    fn new_device_index(&self, master_seed: &[u8; 32], lost_index: u32) -> u32 {
+        let lost = DeviceInfo::derive(master_seed, lost_index, String::new(), 0);
+        crate::identity::draw_restored_device_index(
+            master_seed,
+            |id| id == lost.device_id(),
+            || {
+                let mut bytes = [0u8; 4];
+                self.rng.fill_bytes(&mut bytes);
+                u32::from_le_bytes(bytes)
+            },
+        )
     }
 
     /// The recovery key's seed while a recovery is under way on this phone.

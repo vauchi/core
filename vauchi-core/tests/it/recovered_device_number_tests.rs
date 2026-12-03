@@ -10,10 +10,13 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use proptest::prelude::*;
 use vauchi_core::Vauchi;
 use vauchi_core::clock::SystemClock;
-use vauchi_core::identity::LINKED_DEVICE_INDEXES;
-use vauchi_core::rng::{OsSecureRng, SecureRng};
+use vauchi_core::identity::{
+    DeviceInfo, LINKED_DEVICE_INDEXES, RESTORED_DEVICE_INDEXES, draw_restored_device_index,
+};
+use vauchi_core::rng::{DeterministicRng, OsSecureRng, SecureRng};
 
 use crate::common::lost_phone::{alice_pk_hex, hand_over, lost};
 
@@ -75,4 +78,38 @@ fn a_recovered_phone_never_takes_a_number_a_linked_sibling_may_hold() {
         (false, true),
         "{number:#x}"
     );
+}
+
+// @internal
+#[test]
+fn a_draw_naming_the_lost_device_is_drawn_again() {
+    let seed = [7u8; 32];
+    let lost = RESTORED_HALF | 7;
+    let lost_id = *DeviceInfo::derive(&seed, lost, String::new(), 0).device_id();
+    let mut draws = [7, RESTORED_HALF | 7, 8].into_iter();
+    let number = draw_restored_device_index(&seed, |id| *id == lost_id, || draws.next().unwrap());
+    assert_eq!((number, draws.next()), (RESTORED_HALF | 8, None));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    // @internal
+    #[test]
+    fn every_restored_number_is_in_the_upper_half_and_never_the_lost_one(
+        seed in any::<u64>(),
+        lost_low in any::<u32>(),
+    ) {
+        let master_seed = [3u8; 32];
+        let lost = lost_low | RESTORED_HALF;
+        let lost_id = *DeviceInfo::derive(&master_seed, lost, String::new(), 0).device_id();
+        let rng = DeterministicRng::from_seed(seed);
+        let number = draw_restored_device_index(&master_seed, |id| *id == lost_id, || {
+            let mut bytes = [0u8; 4];
+            rng.fill_bytes(&mut bytes);
+            u32::from_le_bytes(bytes)
+        });
+        prop_assert!(RESTORED_DEVICE_INDEXES.contains(&number));
+        prop_assert_ne!(number, lost);
+    }
 }

@@ -12,7 +12,8 @@
 //! (the files and the anchor) is the design's stated limit (#1496); every
 //! other sequence must keep both properties.
 
-use vauchi_core::notice::rollback_guard::{Anchor, Decision, Held, Lineage, StateId, decide};
+use crate::notice_rollback_guard_model_support::{Files, Found, Plan, state_id, walk};
+use vauchi_core::notice::rollback_guard::{Anchor, Decision, Lineage, StateId, decide};
 
 /// Operations in each sequence of the full walk; see `WALKED`.
 const DEPTH: usize = 7;
@@ -75,33 +76,6 @@ const OPS: [Op; 15] = [
     Op::RestoreAnchor(1),
 ];
 
-#[derive(Clone, PartialEq, Eq)]
-struct Files {
-    lineage: Option<Lineage>,
-    /// Direction rows exist: written by the first plan commit.
-    rows: bool,
-    pending: Option<usize>,
-    /// The writer position: how many plans this lineage committed.
-    position: u32,
-    received: u32,
-}
-
-impl Files {
-    fn held(&self) -> Held {
-        match (self.lineage, self.rows) {
-            (Some(state), _) => Held::State(state),
-            (None, true) => Held::Sealed,
-            (None, false) => Held::Nothing,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Plan {
-    parent: StateId,
-    position: u32,
-}
-
 #[derive(Clone)]
 struct Machine {
     files: Files,
@@ -132,13 +106,7 @@ enum Broken {
 impl Machine {
     fn new() -> Self {
         Machine {
-            files: Files {
-                lineage: None,
-                rows: false,
-                pending: None,
-                position: 0,
-                received: 0,
-            },
+            files: Files::new(),
             anchor: None,
             earlier_anchors: Vec::new(),
             copies: Vec::new(),
@@ -155,9 +123,7 @@ impl Machine {
 
     fn fresh(&mut self) -> StateId {
         self.next_id += 1;
-        let mut id = [0x5A; 16];
-        id[..2].copy_from_slice(&self.next_id.to_be_bytes());
-        id
+        state_id(self.next_id)
     }
 
     fn name(&mut self, anchor: Anchor) {
@@ -254,10 +220,10 @@ impl Machine {
                 if self.copies.len() == MAX_COPIES {
                     return false;
                 }
-                self.copies.push(self.files.clone());
+                self.copies.push(self.files);
             }
             Op::PutBack(index) => {
-                let Some(copy) = self.copies.get(index).cloned() else {
+                let Some(copy) = self.copies.get(index).copied() else {
                     return false;
                 };
                 if copy == self.files {
@@ -344,53 +310,26 @@ impl Machine {
     }
 }
 
-#[derive(Default)]
-struct Walk {
-    sequences: u64,
-    first_broken: Option<Broken>,
-    /// Sequences that reused a key after both stores were changed: the
-    /// stated limit, and the shortest of them.
-    reuse_with_both_stores_changed: u64,
-    shortest_limit: Option<Vec<Op>>,
-}
+/// What the walk found; the stated limit is a key used twice after both
+/// stores were changed.
+type Walk = Found<Broken, Op>;
 
-fn walk(machine: &Machine, ops: &mut Vec<Op>, depth: usize, found: &mut Walk) {
-    if found.first_broken.is_some() {
-        return;
-    }
-    found.sequences += 1;
-    if let Some(broken) = machine.broken(ops) {
-        found.first_broken = Some(broken);
-        return;
-    }
+/// Judges each state the walk reaches; false stops the walk below it.
+fn visit(found: &mut Walk, machine: &Machine, ops: &[Op]) -> bool {
     let (same_parent, same_position) = machine.reuse();
-    if same_parent || same_position {
-        found.reuse_with_both_stores_changed += 1;
-        if found
-            .shortest_limit
-            .as_ref()
-            .is_none_or(|shortest| shortest.len() > ops.len())
-        {
-            found.shortest_limit = Some(ops.clone());
-        }
-        return;
-    }
-    if depth == 0 {
-        return;
-    }
-    for op in OPS {
-        let mut next = machine.clone();
-        if next.apply(op) {
-            ops.push(op);
-            walk(&next, ops, depth - 1, found);
-            ops.pop();
-        }
-    }
+    found.judge(ops, machine.broken(ops), same_parent || same_position)
 }
 
 fn walked(depth: usize) -> Walk {
-    let mut found = Walk::default();
-    walk(&Machine::new(), &mut Vec::new(), depth, &mut found);
+    let mut found = Walk::new();
+    walk(
+        &Machine::new(),
+        &mut Vec::new(),
+        depth,
+        &OPS,
+        Machine::apply,
+        &mut |machine, ops| visit(&mut found, machine, ops),
+    );
     found
 }
 
@@ -422,11 +361,7 @@ fn every_walked_sequence_keeps_one_plan_per_parent_and_refuses_only_after_tamper
 fn a_key_is_used_twice_only_when_both_stores_were_changed() {
     let found = walked(LIMIT_DEPTH);
     assert_eq!(
-        (
-            found.first_broken,
-            found.reuse_with_both_stores_changed > 0,
-            found.shortest_limit,
-        ),
+        (found.first_broken, found.at_limit > 0, found.shortest_limit,),
         (
             None,
             true,

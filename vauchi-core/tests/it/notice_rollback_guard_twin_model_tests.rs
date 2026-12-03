@@ -12,7 +12,8 @@
 //! that runs entirely between the re-read and the write is not caught: that
 //! window is the stated limit, and only it may reuse a key.
 
-use vauchi_core::notice::rollback_guard::{Anchor, Decision, Held, Lineage, StateId, decide};
+use crate::notice_rollback_guard_model_support::{Files, Found, Plan, state_id, walk};
+use vauchi_core::notice::rollback_guard::{Anchor, Decision, Lineage, StateId, decide};
 
 /// Operations in each walked sequence, by iterative deepening, so the first
 /// finding is a shortest one.
@@ -68,30 +69,6 @@ const OPS: [Op; 15] = [
     Op::Race(1, Window::Send),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Files {
-    lineage: Option<Lineage>,
-    rows: bool,
-    pending: Option<usize>,
-    position: u32,
-}
-
-impl Files {
-    fn held(&self) -> Held {
-        match (self.lineage, self.rows) {
-            (Some(state), _) => Held::State(state),
-            (None, true) => Held::Sealed,
-            (None, false) => Held::Nothing,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Plan {
-    parent: StateId,
-    position: u32,
-}
-
 #[derive(Clone)]
 struct Machine {
     copies: [Option<Files>; 2],
@@ -112,15 +89,7 @@ enum Broken {
 impl Machine {
     fn new() -> Self {
         Machine {
-            copies: [
-                Some(Files {
-                    lineage: None,
-                    rows: false,
-                    pending: None,
-                    position: 0,
-                }),
-                None,
-            ],
+            copies: [Some(Files::new()), None],
             anchor: None,
             plans: Vec::new(),
             sent: Vec::new(),
@@ -132,9 +101,7 @@ impl Machine {
 
     fn fresh(&mut self) -> StateId {
         self.next_id += 1;
-        let mut id = [0x5A; 16];
-        id[..2].copy_from_slice(&self.next_id.to_be_bytes());
-        id
+        state_id(self.next_id)
     }
 
     fn refuse(&mut self) {
@@ -267,46 +234,22 @@ impl Machine {
     }
 }
 
-#[derive(Default)]
-struct Walk {
-    sequences: u64,
-    first_broken: Option<Broken>,
-    shortest_limit: Option<Vec<Op>>,
-}
-
-fn walk(machine: &Machine, ops: &mut Vec<Op>, depth: usize, found: &mut Walk) {
-    if found.first_broken.is_some() {
-        return;
-    }
-    found.sequences += 1;
-    if let Some(broken) = machine.broken(ops) {
-        found.first_broken = Some(broken);
-        return;
-    }
-    if machine.key_used_twice() {
-        if found.shortest_limit.is_none() {
-            found.shortest_limit = Some(ops.clone());
-        }
-        return;
-    }
-    if depth == 0 {
-        return;
-    }
-    for op in OPS {
-        let mut next = machine.clone();
-        if next.apply(op) {
-            ops.push(op);
-            walk(&next, ops, depth - 1, found);
-            ops.pop();
-        }
-    }
-}
+/// What the walk found; the stated limit is a key used twice when one copy
+/// ran inside the other's anchor write.
+type Walk = Found<Broken, Op>;
 
 /// Every depth up to `DEPTH` in turn, stopping at the first breakage.
 fn walked() -> Walk {
-    let mut found = Walk::default();
+    let mut found = Walk::new();
     for depth in 0..=DEPTH {
-        walk(&Machine::new(), &mut Vec::new(), depth, &mut found);
+        walk(
+            &Machine::new(),
+            &mut Vec::new(),
+            depth,
+            &OPS,
+            Machine::apply,
+            &mut |machine, ops| found.judge(ops, machine.broken(ops), machine.key_used_twice()),
+        );
         if found.first_broken.is_some() {
             break;
         }

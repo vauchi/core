@@ -336,3 +336,6 @@ mod skew_first_tick;
 
 #[path = "cohort_runtime/skew_not_yet.rs"]
 mod skew_not_yet;
+
+#[path = "cohort_runtime/long_absence.rs"]
+mod long_absence;

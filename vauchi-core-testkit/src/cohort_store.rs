@@ -80,8 +80,8 @@ pub struct ReadMeter {
     pub chunk_bytes: usize,
 }
 
-/// Tier name, class name and period.
-type PeriodKey = (String, String, u64);
+/// Cohort, tier name, class name and period.
+type PeriodKey = (u64, String, String, u64);
 /// A period's slots by device and slot: the record, and whether it was
 /// replaced once.
 type Slots = BTreeMap<(String, u64), (Vec<u8>, bool)>;
@@ -156,16 +156,17 @@ impl CohortStore {
         Ok(())
     }
 
-    /// A period's records in the order of their bytes, as relay `chunk`
-    /// reads them.
-    fn records(&mut self, tier: &str, class: &str, period: u64) -> Vec<Vec<u8>> {
-        let key = (tier.to_owned(), class.to_owned(), period);
+    /// A cohort's period's records in the order of their bytes, as relay
+    /// `chunk` reads them. The filler stands for the other devices of
+    /// cohort 1, the one cohort Core uses (ADR-081).
+    fn records(&mut self, cohort: u64, tier: &str, class: &str, period: u64) -> Vec<Vec<u8>> {
+        let key = (cohort, tier.to_owned(), class.to_owned(), period);
         let mut records: Vec<Vec<u8>> = self
             .written
             .get(&key)
             .map(|slots| slots.values().map(|(record, _)| record.clone()).collect())
             .unwrap_or_default();
-        if let Some(filler) = &self.filler {
+        if let Some(filler) = self.filler.as_ref().filter(|_| cohort == 1) {
             if self.filled.as_ref().is_none_or(|(at, _)| *at != key) {
                 self.filled = Some((key.clone(), filler(tier, class, period)));
             }
@@ -206,7 +207,8 @@ impl CohortStore {
     }
 
     fn write(&mut self, request: &serde_json::Value) -> serde_json::Value {
-        let (Some(tier), Some(class), Some(device), Some(slot), Some(record)) = (
+        let (Some(cohort), Some(tier), Some(class), Some(device), Some(slot), Some(record)) = (
+            request["cohort"].as_u64(),
             request["tier"].as_str(),
             request["class"].as_str(),
             request["device"].as_str(),
@@ -230,7 +232,7 @@ impl CohortStore {
         let period = self.relay_now() / length;
         let filed = self
             .written
-            .entry((tier.to_owned(), class.to_owned(), period))
+            .entry((cohort, tier.to_owned(), class.to_owned(), period))
             .or_default();
         let written = match filed.get(&(device.to_owned(), slot)) {
             None => "stored",
@@ -245,7 +247,8 @@ impl CohortStore {
     }
 
     fn batch(&mut self, request: &serde_json::Value) -> serde_json::Value {
-        let (Some(tier), Some(class), Some(at)) = (
+        let (Some(cohort), Some(tier), Some(class), Some(at)) = (
+            request["cohort"].as_u64(),
             request["tier"].as_str(),
             request["class"].as_str(),
             request["at"].as_u64(),
@@ -259,7 +262,7 @@ impl CohortStore {
         if let Err(refused) = self.published(period, length) {
             return error(refused);
         }
-        let records = self.records(tier, class, period).len();
+        let records = self.records(cohort, tier, class, period).len();
         serde_json::json!({
             "status": "ok", "period": period, "records": records,
             "chunks": (records * size).div_ceil(CHUNK_BYTES),
@@ -267,7 +270,8 @@ impl CohortStore {
     }
 
     fn chunk(&mut self, request: &serde_json::Value) -> serde_json::Value {
-        let (Some(tier), Some(class), Some(period), Some(index)) = (
+        let (Some(cohort), Some(tier), Some(class), Some(period), Some(index)) = (
+            request["cohort"].as_u64(),
             request["tier"].as_str(),
             request["class"].as_str(),
             request["period"].as_u64(),
@@ -281,7 +285,7 @@ impl CohortStore {
         if let Err(refused) = self.published(period, length) {
             return error(refused);
         }
-        let records = self.records(tier, class, period);
+        let records = self.records(cohort, tier, class, period);
         let chunks = (records.len() * size).div_ceil(CHUNK_BYTES);
         let Ok(index) = usize::try_from(index) else {
             return error(NO_SUCH_CHUNK);

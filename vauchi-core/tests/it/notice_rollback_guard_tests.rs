@@ -5,7 +5,7 @@
 //! (vauchi/private#1492), and the anchor's bytes in secure storage.
 
 use vauchi_core::notice::rollback_guard::{
-    ANCHOR_BYTES, Anchor, Decision, Lineage, StateId, decide,
+    ANCHOR_BYTES, Anchor, Decision, Held, Lineage, StateId, decide,
 };
 
 const A: StateId = [0xA1; 16];
@@ -13,20 +13,23 @@ const B: StateId = [0xB2; 16];
 const C: StateId = [0xC3; 16];
 const G: StateId = [0x6E; 16];
 
-fn state(id: StateId, parent: StateId) -> Option<Lineage> {
-    Some(Lineage { id, parent })
+fn state(id: StateId, parent: StateId) -> Held {
+    Held::State(Lineage { id, parent })
 }
 
 // @internal
 #[test]
 fn row_new_profile_writes_a_genesis_id() {
-    assert_eq!(decide(None, None), Decision::WriteGenesis);
+    assert_eq!(decide(Held::Nothing, None), Decision::WriteGenesis);
 }
 
 // @internal
 #[test]
 fn row_new_profile_that_crashed_before_its_first_commit_goes_on() {
-    assert_eq!(decide(None, Some(Anchor::Genesis(G))), Decision::GoOn);
+    assert_eq!(
+        decide(Held::Nothing, Some(Anchor::Genesis(G))),
+        Decision::GoOn
+    );
 }
 
 // @internal
@@ -69,7 +72,23 @@ fn row_checkpoint_present_and_k_gone_is_refused() {
 // @internal
 #[test]
 fn row_checkpoint_gone_under_a_used_profile_is_refused() {
-    assert_eq!(decide(None, Some(Anchor::State(A))), Decision::Refuse);
+    assert_eq!(
+        decide(Held::Nothing, Some(Anchor::State(A))),
+        Decision::Refuse
+    );
+}
+
+/// Consult F5: a used profile that lost its checkpoint and its anchor is
+/// not a new profile while its direction state remains.
+// @internal
+#[test]
+fn row_direction_state_without_a_state_id_is_refused_whatever_k_holds() {
+    let refused = [
+        decide(Held::Sealed, None),
+        decide(Held::Sealed, Some(Anchor::Genesis(G))),
+        decide(Held::Sealed, Some(Anchor::State(A))),
+    ];
+    assert_eq!(refused, [Decision::Refuse; 3]);
 }
 
 // @internal

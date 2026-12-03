@@ -20,6 +20,18 @@ pub struct Lineage {
     pub parent: StateId,
 }
 
+/// What the profile file holds that the guard reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// No state id and no direction state: a profile that never sealed.
+    Nothing,
+    /// Direction state that sealed records, with no state id beside it: a
+    /// used profile whose checkpoint is gone or predates the guard.
+    Sealed,
+    /// The state id and parent of the last plan commit.
+    State(Lineage),
+}
+
 /// What secure storage holds: the state last allowed to send, or the
 /// genesis id a new profile's first plan descends from.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,14 +96,17 @@ pub enum Decision {
 }
 
 /// The check of the design's table (`_private` design note of 2026-12-03,
-/// "The check"). `checkpoint` is `None` when no plan was ever committed.
-pub fn decide(checkpoint: Option<Lineage>, anchor: Option<Anchor>) -> Decision {
-    match (checkpoint, anchor) {
-        (None, None) => Decision::WriteGenesis,
-        (None, Some(Anchor::Genesis(_))) => Decision::GoOn,
-        (None, Some(Anchor::State(_))) | (Some(_), None) => Decision::Refuse,
-        (Some(state), Some(Anchor::State(last))) if state.id == last => Decision::GoOn,
-        (Some(state), Some(anchor)) if state.parent == anchor.id() => Decision::CloseGap,
-        (Some(_), Some(_)) => Decision::Refuse,
+/// "The check"), with a new profile told apart from a used one that lost
+/// its checkpoint by the direction state it still holds.
+pub fn decide(held: Held, anchor: Option<Anchor>) -> Decision {
+    match (held, anchor) {
+        (Held::Nothing, None) => Decision::WriteGenesis,
+        (Held::Nothing, Some(Anchor::Genesis(_))) => Decision::GoOn,
+        (Held::Nothing, Some(Anchor::State(_))) | (Held::Sealed, _) | (Held::State(_), None) => {
+            Decision::Refuse
+        }
+        (Held::State(state), Some(Anchor::State(last))) if state.id == last => Decision::GoOn,
+        (Held::State(state), Some(anchor)) if state.parent == anchor.id() => Decision::CloseGap,
+        (Held::State(_), Some(_)) => Decision::Refuse,
     }
 }

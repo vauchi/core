@@ -8,15 +8,17 @@
 //!
 //! A plan's sealed positions follow from the state it was committed from,
 //! so two different plans sent from one parent, or at one writer position,
-//! seal two records under one single-use key.
+//! seal two records under one single-use key. Changing both stores together
+//! (the files and the anchor) is the design's stated limit (#1496); every
+//! other sequence must keep both properties.
 
-use vauchi_core::notice::rollback_guard::{Anchor, Decision, Lineage, StateId, decide};
+use vauchi_core::notice::rollback_guard::{Anchor, Decision, Held, Lineage, StateId, decide};
 
-/// Operations in each sequence of the full walk: 41,294,545 sequences,
-/// about 17 seconds in an unoptimised build. 7 already holds the sequence
-/// that broke the count form.
-const DEPTH: usize = 8;
-const WALKED: u64 = 41_294_545;
+/// Operations in each sequence of the full walk; see `WALKED`.
+const DEPTH: usize = 7;
+/// Sequences of the full walk, about 14 seconds in an unoptimised build.
+/// Depth 7 holds the 7-step sequence that broke the count form.
+const WALKED: u64 = 13_182_182;
 /// The shorter walk that finds the shortest sequence of the stated limit.
 const LIMIT_DEPTH: usize = 6;
 const MAX_COPIES: usize = 2;
@@ -35,19 +37,27 @@ enum Stop {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
+    /// A round that prepares a new plan, on top of a committed one if there
+    /// is one: what `prepare::draft` does in a minute after the plan's.
     Round(Stop),
     /// A round in the plan's own minute: after the check it sends the
-    /// committed plan again instead of committing a new one.
+    /// committed plan again instead of preparing a new one.
     Resend,
     /// A receive, receipt or inbox merge: the files change, the id stays.
     Receive,
     Copy,
     PutBack(usize),
+    /// The checkpoint is lost and the direction rows stay.
     DeleteCheckpoint,
+    /// The checkpoint and the direction rows are lost: the next plan
+    /// reopens from the seed epoch, position 0.
+    DeleteCheckpointAndRows,
     DeleteAnchor,
+    /// Secure storage gives back an anchor it held before, the files stay.
+    RestoreAnchor(usize),
 }
 
-const OPS: [Op; 12] = [
+const OPS: [Op; 15] = [
     Op::Round(Stop::AfterCheck),
     Op::Round(Stop::AfterCommit),
     Op::Round(Stop::AfterAnchorWrite),
@@ -59,17 +69,31 @@ const OPS: [Op; 12] = [
     Op::PutBack(0),
     Op::PutBack(1),
     Op::DeleteCheckpoint,
+    Op::DeleteCheckpointAndRows,
     Op::DeleteAnchor,
+    Op::RestoreAnchor(0),
+    Op::RestoreAnchor(1),
 ];
 
 #[derive(Clone, PartialEq, Eq)]
 struct Files {
     lineage: Option<Lineage>,
+    /// Direction rows exist: written by the first plan commit.
+    rows: bool,
     pending: Option<usize>,
-    /// The writer position: how many plans this lineage committed. A lost
-    /// checkpoint reopens from the seed epoch, position 0.
+    /// The writer position: how many plans this lineage committed.
     position: u32,
     received: u32,
+}
+
+impl Files {
+    fn held(&self) -> Held {
+        match (self.lineage, self.rows) {
+            (Some(state), _) => Held::State(state),
+            (None, true) => Held::Sealed,
+            (None, false) => Held::Nothing,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -82,12 +106,14 @@ struct Plan {
 struct Machine {
     files: Files,
     anchor: Option<Anchor>,
+    /// Anchors secure storage held before the current one, newest first.
+    earlier_anchors: Vec<Anchor>,
     copies: Vec<Files>,
     plans: Vec<Plan>,
     sent: Vec<usize>,
     next_id: u16,
     files_changed: bool,
-    anchor_deleted: bool,
+    anchor_changed: bool,
     /// A refusal since the files or the anchor were last changed.
     refused: bool,
     refused_without_tampering: bool,
@@ -108,17 +134,19 @@ impl Machine {
         Machine {
             files: Files {
                 lineage: None,
+                rows: false,
                 pending: None,
                 position: 0,
                 received: 0,
             },
             anchor: None,
+            earlier_anchors: Vec::new(),
             copies: Vec::new(),
             plans: Vec::new(),
             sent: Vec::new(),
             next_id: 0,
             files_changed: false,
-            anchor_deleted: false,
+            anchor_changed: false,
             refused: false,
             refused_without_tampering: false,
             sent_while_refused: false,
@@ -132,23 +160,30 @@ impl Machine {
         id
     }
 
+    fn name(&mut self, anchor: Anchor) {
+        if let Some(previous) = self.anchor.replace(anchor) {
+            self.earlier_anchors.insert(0, previous);
+        }
+    }
+
     /// Steps 1 and 2 of a round; false when the round stops there.
     fn check(&mut self) -> bool {
-        match decide(self.files.lineage, self.anchor) {
+        match decide(self.files.held(), self.anchor) {
             Decision::Refuse => {
                 self.refused = true;
-                if !self.files_changed && !self.anchor_deleted {
+                if !self.files_changed && !self.anchor_changed {
                     self.refused_without_tampering = true;
                 }
                 false
             }
             Decision::WriteGenesis => {
-                self.anchor = Some(Anchor::Genesis(self.fresh()));
+                let genesis = Anchor::Genesis(self.fresh());
+                self.name(genesis);
                 true
             }
             Decision::CloseGap => {
                 let lineage = self.files.lineage.expect("a gap has a checkpoint");
-                self.anchor = Some(Anchor::State(lineage.id));
+                self.name(Anchor::State(lineage.id));
                 true
             }
             Decision::GoOn => true,
@@ -174,12 +209,13 @@ impl Machine {
             position: self.files.position + 1,
         });
         self.files.lineage = Some(Lineage { id, parent });
+        self.files.rows = true;
         self.files.pending = Some(plan);
         self.files.position += 1;
         if stop == Stop::AfterCommit {
             return;
         }
-        self.anchor = Some(Anchor::State(id));
+        self.name(Anchor::State(id));
         if stop == Stop::AfterAnchorWrite {
             return;
         }
@@ -190,11 +226,17 @@ impl Machine {
         self.files.pending = None;
     }
 
-    fn tampered(&mut self) {
+    fn files_tampered(&mut self) {
+        self.files_changed = true;
         self.refused = false;
     }
 
-    /// Applies `op`; false when it does not apply here.
+    fn anchor_tampered(&mut self) {
+        self.anchor_changed = true;
+        self.refused = false;
+    }
+
+    /// Applies `op`; false when it does not apply here or changes nothing.
     fn apply(&mut self, op: Op) -> bool {
         match op {
             Op::Round(stop) => self.round(stop),
@@ -222,33 +264,48 @@ impl Machine {
                     return false;
                 }
                 self.files = copy;
-                self.files_changed = true;
-                self.tampered();
+                self.files_tampered();
             }
             Op::DeleteCheckpoint => {
-                if self.files.lineage.is_none() && self.files.position == 0 {
+                if self.files.lineage.is_none() && self.files.pending.is_none() {
                     return false;
                 }
                 self.files.lineage = None;
                 self.files.pending = None;
-                self.files.position = 0;
-                self.files_changed = true;
-                self.tampered();
+                self.files_tampered();
             }
-            Op::DeleteAnchor => {
-                if self.anchor.is_none() {
+            Op::DeleteCheckpointAndRows => {
+                if self.files.lineage.is_none() && !self.files.rows {
                     return false;
                 }
-                self.anchor = None;
-                self.anchor_deleted = true;
-                self.tampered();
+                self.files.lineage = None;
+                self.files.rows = false;
+                self.files.pending = None;
+                self.files.position = 0;
+                self.files_tampered();
+            }
+            Op::DeleteAnchor => {
+                let Some(previous) = self.anchor.take() else {
+                    return false;
+                };
+                self.earlier_anchors.insert(0, previous);
+                self.anchor_tampered();
+            }
+            Op::RestoreAnchor(index) => {
+                let Some(earlier) = self.earlier_anchors.get(index).copied() else {
+                    return false;
+                };
+                if Some(earlier) == self.anchor {
+                    return false;
+                }
+                self.anchor = Some(earlier);
+                self.anchor_tampered();
             }
         }
         true
     }
 
-    /// Two different plans sent with one parent, or (with the anchor never
-    /// deleted) at one writer position.
+    /// Two different plans sent with one parent, or at one writer position.
     fn reuse(&self) -> (bool, bool) {
         let mut sent = self.sent.clone();
         sent.sort_unstable();
@@ -265,12 +322,17 @@ impl Machine {
         (same_parent, same_position)
     }
 
+    fn both_stores_changed(&self) -> bool {
+        self.files_changed && self.anchor_changed
+    }
+
     fn broken(&self, ops: &[Op]) -> Option<Broken> {
         let (same_parent, same_position) = self.reuse();
         let ops = ops.to_vec();
-        if same_parent {
+        let limit = self.both_stores_changed();
+        if same_parent && !limit {
             Some(Broken::TwoPlansFromOneParent(ops))
-        } else if same_position && !self.anchor_deleted {
+        } else if same_position && !limit {
             Some(Broken::TwoPlansAtOnePosition(ops))
         } else if self.refused_without_tampering {
             Some(Broken::RefusedWithoutTampering(ops))
@@ -286,11 +348,10 @@ impl Machine {
 struct Walk {
     sequences: u64,
     first_broken: Option<Broken>,
-    /// Sequences that reused a position after the anchor was deleted, and
-    /// whether each also changed the files: both stores changed together.
-    position_reuse_with_anchor_deleted: u64,
-    position_reuse_with_anchor_deleted_alone: u64,
-    shortest_with_anchor_deleted: Option<Vec<Op>>,
+    /// Sequences that reused a key after both stores were changed: the
+    /// stated limit, and the shortest of them.
+    reuse_with_both_stores_changed: u64,
+    shortest_limit: Option<Vec<Op>>,
 }
 
 fn walk(machine: &Machine, ops: &mut Vec<Op>, depth: usize, found: &mut Walk) {
@@ -302,17 +363,15 @@ fn walk(machine: &Machine, ops: &mut Vec<Op>, depth: usize, found: &mut Walk) {
         found.first_broken = Some(broken);
         return;
     }
-    if machine.anchor_deleted && machine.reuse().1 {
-        found.position_reuse_with_anchor_deleted += 1;
-        if !machine.files_changed {
-            found.position_reuse_with_anchor_deleted_alone += 1;
-        }
+    let (same_parent, same_position) = machine.reuse();
+    if same_parent || same_position {
+        found.reuse_with_both_stores_changed += 1;
         if found
-            .shortest_with_anchor_deleted
+            .shortest_limit
             .as_ref()
             .is_none_or(|shortest| shortest.len() > ops.len())
         {
-            found.shortest_with_anchor_deleted = Some(ops.clone());
+            found.shortest_limit = Some(ops.clone());
         }
         return;
     }
@@ -355,26 +414,25 @@ fn every_walked_sequence_keeps_one_plan_per_parent_and_refuses_only_after_tamper
     );
 }
 
-/// Deleting the anchor and putting back files from before the first plan,
-/// or deleting the checkpoint too, restores both stores to a new profile's:
-/// the design's stated limit (#1496). Deleting the anchor alone never lets
-/// a position be sealed twice.
+/// Deleting the anchor and the files' notice state together returns both
+/// stores to a new profile's: the stated limit (#1496). No sequence that
+/// changes only one store reuses a key (the full walk checks that).
 // @internal
 #[test]
-fn a_position_is_sealed_twice_only_when_both_stores_were_changed() {
+fn a_key_is_used_twice_only_when_both_stores_were_changed() {
     let found = walked(LIMIT_DEPTH);
     assert_eq!(
         (
-            found.position_reuse_with_anchor_deleted > 0,
-            found.position_reuse_with_anchor_deleted_alone,
-            found.shortest_with_anchor_deleted,
+            found.first_broken,
+            found.reuse_with_both_stores_changed > 0,
+            found.shortest_limit,
         ),
         (
+            None,
             true,
-            0,
             Some(vec![
                 Op::Round(Stop::AfterSend),
-                Op::DeleteCheckpoint,
+                Op::DeleteCheckpointAndRows,
                 Op::DeleteAnchor,
                 Op::Round(Stop::AfterSend),
             ])
@@ -443,6 +501,22 @@ fn a_crash_between_the_first_commit_and_its_anchor_write_closes_the_gap_from_gen
     );
 }
 
+/// After a gap is closed in a later minute, a new plan is prepared on top
+/// and the committed one is never sent: it is superseded, not sent twice.
+// @internal
+#[test]
+fn a_gap_closed_in_a_later_minute_supersedes_the_committed_plan() {
+    let machine = run(&[
+        Op::Round(Stop::Whole),
+        Op::Round(Stop::AfterCommit),
+        Op::Round(Stop::Whole),
+    ]);
+    assert_eq!(
+        (machine.refused, machine.sent.clone(), machine.broken(&[])),
+        (false, vec![0, 2], None)
+    );
+}
+
 // @internal
 #[test]
 fn the_anchor_deleted_and_the_first_state_put_back_is_refused() {
@@ -455,4 +529,36 @@ fn the_anchor_deleted_and_the_first_state_put_back_is_refused() {
         Op::Round(Stop::Whole),
     ]);
     assert_eq!((machine.refused, machine.sent.len()), (true, 2));
+}
+
+/// Consult F5: a used profile that lost its checkpoint and its anchor while
+/// its direction rows stay is refused, not started as new.
+// @internal
+#[test]
+fn a_used_profile_without_checkpoint_and_anchor_is_refused_while_its_rows_stay() {
+    let machine = run(&[
+        Op::Round(Stop::Whole),
+        Op::DeleteCheckpoint,
+        Op::DeleteAnchor,
+        Op::Round(Stop::Whole),
+    ]);
+    assert_eq!((machine.refused, machine.sent.len()), (true, 1));
+}
+
+/// Consult F6 point 5: secure storage giving back the parent of the
+/// current state, the files kept, is a gap the check closes again; it
+/// sends nothing twice.
+// @internal
+#[test]
+fn an_anchor_put_back_one_state_while_the_files_stay_goes_on_without_reuse() {
+    let machine = run(&[
+        Op::Round(Stop::Whole),
+        Op::Round(Stop::Whole),
+        Op::RestoreAnchor(0),
+        Op::Round(Stop::Whole),
+    ]);
+    assert_eq!(
+        (machine.refused, machine.sent.len(), machine.reuse()),
+        (false, 3, (false, false))
+    );
 }

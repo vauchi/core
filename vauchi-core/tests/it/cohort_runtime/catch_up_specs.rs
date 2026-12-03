@@ -23,21 +23,7 @@ const SYNCS: u64 = 100;
 
 /// R and W read at `NOW`; W edits and syncs at `NOW + 60`.
 fn shared_then_away() -> Cohort {
-    let mut cohort = Cohort::new(2, 1);
-    cohort.advance_to(NOW);
-    for reader in [false, true] {
-        assert!(matches!(
-            cohort.sync(reader).outcome,
-            Ok(VauchiSyncOutcome::Ok { .. })
-        ));
-    }
-    cohort.advance_to(NOW + 60);
-    cohort.edit();
-    assert!(matches!(
-        cohort.sync(false).outcome,
-        Ok(VauchiSyncOutcome::Ok { .. })
-    ));
-    cohort
+    Cohort::read_then_edited()
 }
 
 /// R syncs once a minute from `from` until `done` or [`SYNCS`] syncs;

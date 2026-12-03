@@ -88,6 +88,36 @@ fn plus(left: ReadMeter, right: ReadMeter) -> ReadMeter {
 impl Cohort {
     /// `open` devices write each fast tick; R has `contacts` contacts.
     pub(super) fn new(open: usize, contacts: usize) -> Self {
+        Self::met_at(open, contacts, NOW)
+    }
+
+    /// Both read at `NOW`; W edits a minute later and syncs.
+    pub(super) fn read_then_edited() -> Self {
+        let mut cohort = Self::new(2, 1);
+        cohort.advance_to(NOW);
+        for reader in [false, true] {
+            assert!(matches!(
+                cohort.sync(reader).outcome,
+                Ok(VauchiSyncOutcome::Ok { .. })
+            ));
+        }
+        cohort.advance_to(NOW + 60);
+        cohort.edit();
+        assert!(matches!(
+            cohort.sync(false).outcome,
+            Ok(VauchiSyncOutcome::Ok { .. })
+        ));
+        cohort
+    }
+
+    /// W as R holds it.
+    pub(super) fn writer_at_reader(&self) -> &str {
+        &self.met.a_at_b
+    }
+
+    /// [`Self::new`], R and W meeting with `exchanged_at` recorded as the
+    /// exchange time.
+    pub(super) fn met_at(open: usize, contacts: usize, exchanged_at: u64) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x89), window_of(NOW));
         let application = MockRelay::start();
@@ -127,7 +157,7 @@ impl Cohort {
         };
         let reader = make(0x1489_0001, "R", sleeper.clone());
         let writer = make(0x1489_0002, "W", Arc::new(FakeSleeper::new()));
-        let met = cohort_meet(&writer, &reader, NOW);
+        let met = cohort_meet(&writer, &reader, exchanged_at);
         let peers: Vec<Vauchi> = (1..contacts)
             .map(|index| {
                 let peer = make(

@@ -127,20 +127,7 @@ fn a_device_created_long_before_its_first_exchange_syncs_and_holds_the_edit() {
 // @internal
 #[test]
 fn a_contact_met_later_does_not_move_the_cursor_of_a_device_that_has_read() {
-    let mut cohort = Cohort::new(2, 1);
-    cohort.advance_to(NOW);
-    for reader in [false, true] {
-        assert!(matches!(
-            cohort.sync(reader).outcome,
-            Ok(VauchiSyncOutcome::Ok { .. })
-        ));
-    }
-    cohort.advance_to(NOW + 60);
-    cohort.edit();
-    assert!(matches!(
-        cohort.sync(false).outcome,
-        Ok(VauchiSyncOutcome::Ok { .. })
-    ));
+    let mut cohort = Cohort::read_then_edited();
     cohort.advance_to(NOW + 30 * MINUTE);
     cohort.meet_new_contact();
     let outcome = cohort.sync(true).outcome;

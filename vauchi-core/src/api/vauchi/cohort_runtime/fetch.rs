@@ -34,6 +34,11 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
+    /// Every tier has read before: where a device starts no longer matters.
+    pub(super) fn all_set(&self) -> bool {
+        self.fast.is_some() && self.background.is_some()
+    }
+
     pub(super) fn validate(&self) -> VauchiResult<()> {
         if self.fast.is_some_and(|period| period > u64::MAX / 60)
             || self
@@ -50,7 +55,8 @@ pub(super) struct BatchWindow {
     pub(super) notices: Vec<[u8; 96]>,
     pub(super) contents: Vec<[u8; 576]>,
     pub(super) cursors: Cursors,
-    pub(super) created_at: Option<u64>,
+    /// Where a tier without a cursor started reading.
+    pub(super) read_from: Option<u64>,
     downloaded: usize,
     read: bool,
     not_yet: Option<u64>,
@@ -62,7 +68,7 @@ impl BatchWindow {
             notices: Vec::new(),
             contents: Vec::new(),
             cursors,
-            created_at: None,
+            read_from: None,
             downloaded: 0,
             read: false,
             not_yet: None,
@@ -76,35 +82,35 @@ impl BatchWindow {
         self.not_yet
     }
 
+    /// `read_from`: the time a tier without a cursor starts reading at.
     /// `wait_for_newest`: a `not_published` refusal of the newest period
     /// of a tier, before any period was read, stops that tier there, its
     /// cursor on the refused period.
     pub(super) fn download(
         transport: &HttpTransport,
         cursors: &Cursors,
-        created_at: u64,
+        read_from: u64,
         now: u64,
         wait_for_newest: bool,
     ) -> VauchiResult<Self> {
         let mut window = Self::empty(cursors.clone());
-        window.created_at = Some(created_at);
-        // WHY: a new device reads the minute before its creation
-        // (maintainer, 2026-12-03, vauchi/private#1478): a relay behind
-        // files a write made early in this minute under its previous one.
-        // Only fast slots are written, so the background tier starts at its
-        // own period.
+        window.read_from = Some(read_from);
+        // WHY: the fast tier starts one period early (maintainer,
+        // 2026-12-03, vauchi/private#1478): a relay behind files a write
+        // made early in a minute under its previous one. Only fast slots
+        // are written, so the background tier starts at its own period.
         for (tier, seconds, cursor, start) in [
             (
                 CohortTier::Fast,
                 FAST_PERIOD,
                 cursors.fast,
-                (created_at / FAST_PERIOD).saturating_sub(1),
+                (read_from / FAST_PERIOD).saturating_sub(1),
             ),
             (
                 CohortTier::Background,
                 BACKGROUND_PERIOD,
                 cursors.background,
-                created_at / BACKGROUND_PERIOD,
+                read_from / BACKGROUND_PERIOD,
             ),
         ] {
             let first = cursor.unwrap_or(start);

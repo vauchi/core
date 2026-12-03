@@ -63,8 +63,13 @@ fn a_relay_that_publishes_late_in_the_minute_delivers_without_a_failure() {
 // @internal
 #[test]
 fn a_sync_that_read_earlier_periods_fails_on_not_published_as_before() {
-    let mut world = World::with_older(Some(5), Some((Who::Reader, 600)));
-    world.advance_to(NOW);
+    let mut world = World::new(Some(5));
+    world.advance_to(NOW + 5);
+    assert_eq!(
+        world.attempt(Who::Reader, Shape::Foreground),
+        Attempt::Ok { read: false }
+    );
+    world.advance_to(NOW + 300);
     assert_eq!(
         world.attempt(Who::Reader, Shape::Foreground),
         Attempt::NotPublished

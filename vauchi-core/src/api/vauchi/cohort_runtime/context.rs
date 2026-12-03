@@ -40,6 +40,19 @@ pub(super) struct Context {
 }
 
 impl Context {
+    /// Where a device with no cursor starts reading: its first cohort
+    /// exchange, never before the device existed, so a restored or linked
+    /// device starts at its own creation; with no cohort contact, `now`,
+    /// since nothing can be addressed to it yet (maintainer, 2026-12-03,
+    /// vauchi/private#1489).
+    pub(super) fn read_from(&self, now: u64) -> u64 {
+        self.views
+            .iter()
+            .filter_map(|view| view.contact.exchange_timestamp())
+            .min()
+            .map_or(now, |first| first.max(self.created_at))
+    }
+
     pub(super) fn read(engine: &ProfileEngine) -> VauchiResult<Option<Self>> {
         let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         let devices = engine.storage.device();

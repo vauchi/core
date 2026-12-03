@@ -52,7 +52,12 @@ pub(super) fn draft(
         }
         return finish_draft(state, pairs, &context, false, ReadResult::default());
     }
-    if window.created_at != Some(context.created_at) {
+    let read_from = if state.cursors.all_set() {
+        context.created_at
+    } else {
+        context.read_from(now)
+    };
+    if window.read_from != Some(read_from) {
         return Err(crate::storage::StorageError::NoticeMoved.into());
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;

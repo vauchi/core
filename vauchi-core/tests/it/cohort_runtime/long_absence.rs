@@ -63,19 +63,6 @@ fn created_before_first_exchange(age: u64, older: Who) -> Run {
     sync_edit_and_sync(World::with_older(Some(0), Some((older, age))), NOW)
 }
 
-/// Both read at `NOW`, then neither syncs for `absence`.
-fn offline_after_reading(absence: u64) -> Run {
-    let mut world = World::new(Some(0));
-    world.advance_to(NOW);
-    for who in [Who::Writer, Who::Reader] {
-        assert_eq!(
-            world.attempt(who, Shape::Foreground),
-            Attempt::Ok { read: false }
-        );
-    }
-    sync_edit_and_sync(world, NOW + absence)
-}
-
 fn failed(rows: &[(String, Run)]) -> Vec<String> {
     rows.iter()
         .filter(|(_, run)| !run.passed())
@@ -138,19 +125,25 @@ fn a_contact_met_later_does_not_move_the_cursor_of_a_device_that_has_read() {
     assert!(cohort.reader_holds_the_edit());
 }
 
-/// Offline long after reading needs a catch-up rule, not a start rule.
+/// Both back after days: W edits and syncs at once, writing its tick while
+/// its own reads are behind; R reads everything since its cursor in
+/// bounded steps (maintainer, 2026-12-03) and holds W's edit.
 // @internal
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; a read window over 2048 fast periods fails every sync with \"cohort session state unavailable\""]
 fn a_device_offline_long_after_reading_completes_its_sync_and_holds_the_edit() {
-    let rows: Vec<_> = [(3 * DAY, "3 days"), (121 * DAY, "121 days")]
-        .into_iter()
-        .map(|(absence, label)| {
-            (
-                format!("both offline {label} after reading"),
-                offline_after_reading(absence),
-            )
-        })
-        .collect();
-    assert_eq!(failed(&rows), Vec::<String>::new());
+    for (absence, label) in [(9 * HOUR, "9 h"), (3 * DAY, "3 days")] {
+        let mut cohort = Cohort::new(2, 1);
+        cohort.advance_to(NOW);
+        for reader in [false, true] {
+            assert!(cohort.sync(reader).ok(), "{label}");
+        }
+        let from = NOW + absence;
+        cohort.advance_to(from);
+        cohort.edit();
+        let written = cohort.sync(false);
+        assert!(written.ok(), "{label}: {:?}", written.outcome);
+        let done = cohort.catch_up(from + 60, 10_000);
+        assert_eq!(done.wrong, Vec::<String>::new(), "{label}");
+        assert!(cohort.reader_holds_the_edit(), "{label}");
+    }
 }

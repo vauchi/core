@@ -4,177 +4,181 @@
 //! The bounded long-absence replay gate on the cohort path
 //! (vauchi/private#1489): the six mailbox catch-up requirements of
 //! `offline_catch_up_sync_tests.rs`, which the cohort retirement map says
-//! the cohort design must meet or drop, ported to cohort reads. Each is
-//! ignored with today's failure until a catch-up rule exists. The kit's
-//! store serves reads as the relay does, `expired` past 120 days included.
+//! the cohort design must meet or drop, ported to cohort reads under the
+//! maintainer's decision of 2026-12-03: a returning device reads
+//! everything since its cursor in bounded steps, oldest first, and skips
+//! only what the relay has expired. The kit's store serves reads as the
+//! relay does, `expired` past 120 days included.
 
 use std::time::Duration;
 
-use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::network::request_pacer::{OHTTP_BURST, OHTTP_REQUESTS_PER_SECOND};
 
-use super::read_cost::Cohort;
+use super::read_cost::{Cohort, EDIT, STEP_CHUNKS, Served, read_twice};
 use crate::common::signed_gateway::NOW;
 
 const HOUR: u64 = 3_600;
 const DAY: u64 = 24 * HOUR;
-/// Syncs a catch-up may take before the spec calls it unbounded.
-const SYNCS: u64 = 100;
+const NEXT: &str = "w-1@example.invalid";
+/// Fast slots one tick writes: 40 notices and 2 contents.
+const TICK_WRITES: usize = 42;
 
-/// R and W read at `NOW`; W edits and syncs at `NOW + 60`.
+/// R and W read at `NOW`; W shares [`EDIT`] at `NOW + 60`, after R left.
 fn shared_then_away() -> Cohort {
     Cohort::read_then_edited()
 }
 
-/// R syncs once a minute from `from` until `done` or [`SYNCS`] syncs;
-/// every sync must succeed. The number of syncs taken.
-fn catch_up(cohort: &mut Cohort, from: u64, done: impl Fn(&Cohort) -> bool) -> u64 {
-    for sync in 0..SYNCS {
-        cohort.advance_to(from + sync * 60);
-        let outcome = cohort.sync(true).outcome;
+/// W shows `value` at `at` and syncs.
+fn writer_shows(cohort: &mut Cohort, at: u64, value: &str) {
+    cohort.advance_to(at);
+    cohort.show(value);
+    let sync = cohort.sync(false);
+    assert!(sync.ok(), "W at {at}: {:?}", sync.outcome);
+}
+
+/// Steps a catch-up over `periods` fast periods takes in this two-device
+/// cohort, where every period costs one chunk of a step's budget.
+fn steps_for(periods: u64) -> usize {
+    usize::try_from(periods).unwrap().div_ceil(STEP_CHUNKS)
+}
+
+/// Kept from the old requirement: a device offline catches up in bounded
+/// steps, oldest first, and every update of the absence arrives. Each step
+/// reads at most `STEP_CHUNKS` chunks; here, where most periods are empty,
+/// that is 65 periods a sync. 100 days is the same at length: 144,000
+/// periods, about 2,216 syncs (`a_device_offline_100_days_...`, ignored
+/// for its length); the range-read format is being built to cut that.
+// @scenario: message_delivery :: Receive pending updates when coming online
+#[test]
+fn a_device_offline_catches_up_in_bounded_steps() {
+    for (away, label) in [(HOUR, "1 h"), (9 * HOUR, "9 h"), (DAY, "1 day")] {
+        let mut cohort = shared_then_away();
+        let done = cohort.catch_up(NOW + away, 10_000);
+        assert_eq!(done.wrong, Vec::<String>::new(), "{label}");
+        assert!(cohort.reader_holds_the_edit(), "{label}");
         assert!(
-            matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-            "catch-up sync {sync}: {outcome:?}"
+            done.syncs <= steps_for(away / 60) + 2,
+            "{label}: {} syncs",
+            done.syncs
         );
-        if done(cohort) {
-            return sync + 1;
-        }
+        assert_eq!(read_twice(&done.chunks), Vec::<Served>::new(), "{label}");
     }
-    panic!("not caught up after {SYNCS} syncs");
 }
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
+#[ignore = "vauchi/private#1489: about 2,216 syncs; run with --run-ignored only"]
 fn a_device_offline_100_days_catches_up_in_bounded_steps() {
     let mut cohort = shared_then_away();
-    let from = NOW + 100 * DAY;
-    let syncs = catch_up(&mut cohort, from, Cohort::reader_holds_the_edit);
-    assert!(cohort.reader_holds_the_edit(), "after {syncs} syncs");
+    let done = cohort.catch_up(NOW + 100 * DAY, 10_000);
+    eprintln!(
+        "100 days: {} syncs, {:?}, {:.1?} in the test",
+        done.syncs, done.read, done.took
+    );
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_holds_the_edit());
 }
 
-/// W shares a field, then revokes it hours later, both while R is away
-/// longer than one sync may read; R's catch-up holds the share before the
-/// revocation, keeps its place across a restart and ends with the field
-/// gone.
+/// Kept: W shares a field, then revokes it hours later, both while R is
+/// away; R's catch-up holds the share before the revocation, keeps its
+/// place across a restart, and ends with the field gone.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
 fn a_revocation_sent_while_offline_lands_after_the_share_and_survives_a_restart() {
     let mut cohort = shared_then_away();
     cohort.advance_to(NOW + 3 * HOUR);
-    cohort.revoke();
-    assert!(matches!(
-        cohort.sync(false).outcome,
-        Ok(VauchiSyncOutcome::Ok { .. })
-    ));
-    let from = NOW + 3 * DAY;
+    cohort.hide(EDIT);
+    assert!(cohort.sync(false).ok());
+    let mut at = NOW + DAY;
     let mut saw_the_share = false;
-    for sync in 0..SYNCS {
-        cohort.advance_to(from + sync * 60);
+    for sync in 0..100 {
+        cohort.advance_to(at);
         if sync == 1 {
             cohort.reopen_reader();
         }
-        let outcome = cohort.sync(true).outcome;
-        assert!(
-            matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-            "catch-up sync {sync}: {outcome:?}"
-        );
+        let step = cohort.sync(true);
+        assert!(step.ok(), "sync {sync}: {:?}", step.outcome);
         saw_the_share |= cohort.reader_holds_the_edit();
         if saw_the_share && !cohort.reader_holds_the_edit() {
             return;
         }
+        let due = cohort.reader.time_until_sync_due().unwrap_or_default();
+        at += due.as_secs().max(1);
     }
     panic!("share seen: {saw_the_share}; the revocation did not land after it");
 }
 
-/// A catch-up the relay cuts short with a rate limit loses nothing: once
-/// the limit lifts, R catches up and holds the edit.
+/// Kept: a pass the relay cuts short with a rate limit has not moved the
+/// cursor; once the limit lifts, the catch-up loses nothing.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
-fn a_rate_limited_pass_does_not_lose_its_place() {
+fn a_rate_limited_pass_does_not_move_the_cursor() {
     let mut cohort = shared_then_away();
-    let from = NOW + 3 * DAY;
-    cohort.relay().limit_cohort_reads(5);
+    let from = NOW + DAY;
     cohort.advance_to(from);
-    let limited = cohort.sync(true).outcome;
-    assert!(limited.is_err(), "{limited:?}");
+    cohort.relay().limit_cohort_reads(5);
+    let limited = cohort.sync(true);
+    assert!(!limited.ok(), "{:?}", limited.outcome);
     cohort.relay().lift_cohort_read_limit();
-    catch_up(&mut cohort, from + 60, Cohort::reader_holds_the_edit);
+    let done = cohort.catch_up(from + 60, 10_000);
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_holds_the_edit());
 }
 
-/// R is away longer than the relay keeps periods: W's edit is gone. W's
-/// next edit after R returns brings W's whole visible card again, so R's
-/// copy converges.
+/// Kept: R away longer than the relay keeps periods misses W's edit, which
+/// expired; the catch-up skips the expired periods without an error, and
+/// W's next edit, which brings W's whole visible card, converges R's copy.
+/// (W's weekly resend would bring it too, `notice/publish.rs`; asserting
+/// it needs a simulated week of both devices syncing.)
 // @scenario: message_delivery :: Message expires after TTL
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
+#[ignore = "vauchi/private#1489: about 2,660 syncs over the 120 retained days; run with --run-ignored only"]
 fn after_an_expiry_gap_the_senders_next_edit_converges_the_card() {
     let mut cohort = shared_then_away();
     let from = NOW + 125 * DAY;
-    cohort.advance_to(from);
-    catch_up(&mut cohort, from, |_| true);
-    cohort.edit();
-    let outcome = cohort.sync(false).outcome;
-    assert!(
-        matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-        "W's sync after the gap: {outcome:?}"
+    writer_shows(&mut cohort, from, NEXT);
+    let done = cohort.catch_up(from + 60, 10_000);
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(done.read.expired_answers > 0);
+    assert_eq!(
+        cohort.reader_values(),
+        vec![EDIT.to_owned(), NEXT.to_owned()]
     );
-    catch_up(&mut cohort, from + 60, Cohort::reader_holds_the_edit);
 }
 
-/// W never edits again after the share R missed past retention; once R's
-/// catch-up completes, R asks W to send its card again, W does on its next
-/// sync, and R holds it.
+/// Was: a catch-up that started behind retention ends with a resync
+/// request W answers. Now (maintainer, 2026-12-03; healing deferred past
+/// the alpha): it ends without an error, R keeps what it held, and W's
+/// card is current after W's next edit or W's weekly resend.
 // @scenario: message_delivery :: A client away longer than retention asks its contacts for their cards
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
-fn a_catch_up_that_started_behind_retention_ends_with_a_resync_request() {
+#[ignore = "vauchi/private#1489: about 2,660 syncs over the 120 retained days; run with --run-ignored only"]
+fn a_catch_up_behind_retention_ends_without_error_and_keeps_what_it_held() {
     let mut cohort = shared_then_away();
+    cohort.advance_to(NOW + 120);
+    assert!(cohort.sync(true).ok());
+    assert!(cohort.reader_holds_the_edit());
     let from = NOW + 125 * DAY;
-    catch_up(&mut cohort, from, |_| true);
-    let mut minute = from + 60;
-    for _ in 0..SYNCS {
-        cohort.advance_to(minute);
-        let outcome = cohort.sync(false).outcome;
-        assert!(
-            matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-            "W: {outcome:?}"
-        );
-        let outcome = cohort.sync(true).outcome;
-        assert!(
-            matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-            "R: {outcome:?}"
-        );
-        if cohort.reader_holds_the_edit() {
-            return;
-        }
-        minute += 60;
-    }
-    panic!("R never asked W for its card again, or W never sent it");
+    writer_shows(&mut cohort, from, NEXT);
+    let done = cohort.catch_up(from + 60, 10_000);
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_values().contains(&NEXT.to_owned()));
 }
 
-/// A catch-up longer than the burst is paced on the client's own sleeper:
-/// every request past the burst waits its turn at the rate, so a device
-/// days behind stays under the OHTTP relay's per-address limit.
+/// Kept: a catch-up longer than the burst is paced on the client's own
+/// sleeper, every request past the burst waiting its turn at the rate.
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-#[ignore = "vauchi/private#1489: catch-up rule; today: \"catch-up sync 0: Err(InvalidState(\\\"cohort session state unavailable\\\"))\""]
 fn a_long_catch_up_is_paced_after_the_burst() {
     let mut cohort = shared_then_away();
-    let from = NOW + 3 * DAY;
-    cohort.advance_to(from);
+    cohort.advance_to(NOW + 3 * DAY);
     let before = cohort.sleeper.calls().len();
-    let outcome = cohort.sync(true).outcome;
-    assert!(
-        matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
-        "catch-up sync 0: {outcome:?}"
-    );
+    let step = cohort.sync(true);
+    assert!(step.ok(), "{:?}", step.outcome);
     let waits = cohort.sleeper.calls()[before..].to_vec();
     assert!(
         !waits.is_empty(),
-        "a catch-up of days outgrows the burst of {OHTTP_BURST}"
+        "a step of a catch-up of days outgrows the burst of {OHTTP_BURST}"
     );
     let turns: Vec<Duration> = (1..=u32::try_from(waits.len()).unwrap())
         .map(|turn| Duration::from_secs_f64(f64::from(turn) / f64::from(OHTTP_REQUESTS_PER_SECOND)))
@@ -182,19 +186,81 @@ fn a_long_catch_up_is_paced_after_the_burst() {
     assert_eq!(waits, turns);
 }
 
+/// Periods past the relay's 120 days answer `expired`: they are skipped,
+/// the cursor moves past them and the sync succeeds.
 // @internal
 #[test]
-fn the_specs_fail_today_on_the_read_window_not_on_their_arrangement() {
+fn periods_past_retention_are_skipped_not_an_error() {
+    let mut cohort = shared_then_away();
+    cohort.advance_to(NOW + 121 * DAY);
+    let step = cohort.sync(true);
+    assert!(step.ok(), "{:?}", step.outcome);
+    assert!(step.read.expired_answers > 0);
+    assert_eq!(step.over_the_bound(), None);
+}
+
+/// A relay answering `expired` for a period the client's clock says it
+/// still keeps is not believed: the sync fails, and is retried.
+// @internal
+#[test]
+fn expired_within_retention_by_the_clients_clock_fails_the_sync() {
+    let mut cohort = Cohort::met_at(2, 1, NOW, -(121 * DAY as i64));
+    cohort.advance_to(NOW + 60);
+    let step = cohort.sync(true);
+    assert!(!step.ok(), "{:?}", step.outcome);
+    assert!(step.read.expired_answers > 0);
+}
+
+/// A device killed after reading a step and before saving its cursor reads
+/// that step again: applying it twice leaves R where applying it once did.
+// @internal
+#[test]
+fn a_step_applied_twice_after_a_crash_ends_where_once_does() {
+    let mut cohort = shared_then_away();
+    cohort.advance_to(NOW + 3 * HOUR);
+    cohort.hide(EDIT);
+    writer_shows(&mut cohort, NOW + 3 * HOUR, NEXT);
+    let from = NOW + DAY;
+    cohort.advance_to(from);
+    let point = cohort.crash_point();
+    assert!(cohort.sync(true).ok());
+    let once = cohort.reader_values();
+    cohort.crash_back_to(&point);
+    let again = cohort.sync(true);
+    assert!(again.ok(), "{:?}", again.outcome);
+    assert_eq!(cohort.reader_values(), once);
+    let done = cohort.catch_up(from + 60, 10_000);
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert_eq!(cohort.reader_values(), vec![NEXT.to_owned()]);
+}
+
+/// While catching up R still writes its own tick, at most one a fast
+/// period: steps after the first in a minute read without writing.
+// @internal
+#[test]
+fn a_catch_up_writes_at_most_one_tick_a_minute() {
+    let mut cohort = shared_then_away();
+    let from = NOW + DAY;
+    let done = cohort.catch_up(from, 10_000);
+    assert_eq!(done.wrong, Vec::<String>::new());
+    let minutes = usize::try_from(done.seconds / 60).unwrap() + 1;
+    assert!(
+        done.read.write_requests <= minutes * TICK_WRITES,
+        "{} writes over {minutes} minutes",
+        done.read.write_requests
+    );
+    assert!(
+        done.syncs > minutes,
+        "{} syncs in {minutes} minutes",
+        done.syncs
+    );
+}
+
+// @internal
+#[test]
+fn the_specs_arrangement_delivers_inside_an_hour() {
     let mut cohort = shared_then_away();
     cohort.advance_to(NOW + HOUR);
-    assert!(matches!(
-        cohort.sync(true).outcome,
-        Ok(VauchiSyncOutcome::Ok { .. })
-    ));
+    assert!(cohort.sync(true).ok());
     assert!(cohort.reader_holds_the_edit());
-    cohort.advance_to(NOW + 3 * DAY);
-    assert!(matches!(
-        cohort.sync(true).outcome,
-        Err(VauchiError::InvalidState(message)) if message == "cohort session state unavailable"
-    ));
 }

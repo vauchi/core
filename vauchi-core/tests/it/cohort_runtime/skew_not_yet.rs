@@ -106,6 +106,50 @@ fn a_sync_that_read_earlier_periods_applies_them_when_the_newest_is_not_yet() {
     assert_eq!(twice, [refused]);
 }
 
+/// Two devices that have read: a write applied early in a minute is filed
+/// by a relay behind under its previous minute. An old reader cannot have
+/// passed that minute: the relay publishes it only after the write, so
+/// the reader holds the edit, whichever syncs first.
+// @internal
+#[test]
+fn a_write_filed_one_minute_back_reaches_a_reader_that_has_read() {
+    for skew in [1, 5, 30] {
+        for writer_first in [true, false] {
+            let mut world = World::new(Some(skew));
+            world.advance_to(NOW + skew.unsigned_abs());
+            for who in [Who::Writer, Who::Reader] {
+                assert!(matches!(
+                    world.attempt(who, Shape::Foreground),
+                    Attempt::Ok { .. }
+                ));
+            }
+            world.advance_to(NOW + 180);
+            world.edit("w-1@example.invalid");
+            let order = if writer_first {
+                [Who::Writer, Who::Reader]
+            } else {
+                [Who::Reader, Who::Writer]
+            };
+            let mut next = [NOW + 180; 2];
+            while next.iter().min().is_some_and(|at| *at < NOW + 480) {
+                let at = *next.iter().min().unwrap();
+                world.advance_to(at);
+                for (slot, who) in order.into_iter().enumerate() {
+                    if next[slot] == at {
+                        world.attempt(who, Shape::Foreground);
+                        next[slot] = world.next_wake(who, Shape::Foreground);
+                    }
+                }
+            }
+            assert_eq!(
+                world.reader_view(),
+                ["w-1@example.invalid"],
+                "skew {skew}, writer first {writer_first}"
+            );
+        }
+    }
+}
+
 /// R is new: its first sync already asks for the minute before its
 /// creation, so it waits from the start.
 // @internal

@@ -5,17 +5,17 @@
 //! chunk-size spike), measured through Core's own sync against the kit's
 //! store, which serves batches and chunks as relay `src/cohort.rs` does.
 //!
-//! A cohort has `open` devices writing every fast tick: the reader R, one
-//! real writer W (its edit checks delivery) and `open - 2` devices whose
-//! fast slots the store fills with records nobody can open
-//! (`opaque_records`), 40 notices and 2 contents each a tick, as the
-//! alpha's slot limits fix them. Nothing writes the background tier
-//! (Core writes only fast slots), so its batches are empty. R holds
-//! `contacts` cohort contacts: W and peers met at the start that never
-//! sync. Byte counts are what the transport receives: the encapsulated
+//! The reader R and one real writer W (its edits check delivery) are two
+//! of the cohort's devices; the store fills each fast period with the
+//! slots of the other devices open in it, 40 notices and 2 contents each,
+//! records nobody can open (`opaque_records`). Nothing writes the
+//! background tier (Core writes only fast slots), so its batches are
+//! empty. Byte counts are what the transport receives: the encapsulated
 //! OHTTP response bodies (padding and base64 inside; no TLS, no HTTP
 //! headers), then the inner JSON, then the decoded chunk bytes.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -28,7 +28,7 @@ use vauchi_core::network::OhttpClient;
 use vauchi_core::rng::DeterministicRng;
 use vauchi_core::sleeper::FakeSleeper;
 use vauchi_core_testkit::cohort_store::{
-    CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records,
+    CHUNK_BYTES, CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records, testers_open,
 };
 use vauchi_protocol::ohttp_key::window_of;
 
@@ -41,25 +41,44 @@ const DAY: u64 = 24 * HOUR;
 pub(super) const EDIT: &str = "w-0@example.invalid";
 /// Fast ticks R reads in the steady-state measurement.
 const TICKS: u64 = 10;
+/// The most chunks one sync downloads: 4 MiB (maintainer, 2026-12-03,
+/// vauchi/private#1489: read everything since the cursor in bounded
+/// steps). Every period looked at costs at least one.
+pub(super) const STEP_CHUNKS: usize = 65;
+/// Batch requests one step may cost: two classes a period, every period
+/// costing at least one chunk of the budget, plus the newest period
+/// refused "not yet" and a background period.
+pub(super) const STEP_BATCH_REQUESTS: usize = 2 * (STEP_CHUNKS + 2);
+/// The alpha's testers (vauchi/private#1489).
+const TESTERS: usize = 48;
+
+/// A chunk served: tier, class, period and index.
+pub(super) type Served = (String, String, u64, u64);
+/// How many devices other than R and W write in a fast period.
+type Occupancy = Box<dyn Fn(u64) -> usize + Send>;
 
 pub(super) struct Cohort {
     outer: MockRelay,
-    _application: MockRelay,
+    application: MockRelay,
     clock: Arc<FakeClock>,
     monotonic: Arc<FakeMonotonicClock>,
     pub(super) reader: Vauchi,
     pub(super) writer: Vauchi,
     pub(super) sleeper: Arc<FakeSleeper>,
     met: Met,
-    _peers: Vec<Vauchi>,
+    peers: Vec<Vauchi>,
     reader_config: VauchiConfig,
-    _dirs: Vec<tempfile::TempDir>,
+    reader_dir: PathBuf,
+    shown: Vec<(String, String)>,
+    dirs: Vec<tempfile::TempDir>,
 }
 
 /// What one sync of one client cost.
 pub(super) struct Cost {
     pub(super) outcome: VauchiResult<VauchiSyncOutcome>,
     pub(super) read: ReadMeter,
+    pub(super) chunks: Vec<Served>,
+    pub(super) batches: Vec<(String, String, u64)>,
     pub(super) took: Duration,
 }
 
@@ -67,6 +86,32 @@ impl Cost {
     pub(super) fn ok(&self) -> bool {
         matches!(self.outcome, Ok(VauchiSyncOutcome::Ok { .. }))
     }
+
+    /// Where this sync broke the step bound, if it did.
+    pub(super) fn over_the_bound(&self) -> Option<String> {
+        (self.read.chunk_requests > STEP_CHUNKS
+            || self.read.chunk_bytes > STEP_CHUNKS * CHUNK_BYTES
+            || self.read.batch_requests > STEP_BATCH_REQUESTS)
+            .then(|| format!("{:?}", self.read))
+    }
+
+    /// The sync asked for the fast period that ended last at `at`.
+    fn reached(&self, at: u64) -> bool {
+        self.batches
+            .iter()
+            .any(|(tier, _, period)| tier == "fast" && *period + 1 == at / 60)
+    }
+}
+
+/// A catch-up: R syncing as the app does, at Core's deadline and at least
+/// a second apart, until a sync reads the newest fast period.
+pub(super) struct CatchUp {
+    pub(super) syncs: usize,
+    pub(super) read: ReadMeter,
+    pub(super) chunks: Vec<Served>,
+    pub(super) wrong: Vec<String>,
+    pub(super) took: Duration,
+    pub(super) seconds: u64,
 }
 
 fn minus(after: ReadMeter, before: ReadMeter) -> ReadMeter {
@@ -77,6 +122,7 @@ fn minus(after: ReadMeter, before: ReadMeter) -> ReadMeter {
         body_bytes: after.body_bytes - before.body_bytes,
         json_bytes: after.json_bytes - before.json_bytes,
         chunk_bytes: after.chunk_bytes - before.chunk_bytes,
+        expired_answers: after.expired_answers - before.expired_answers,
     }
 }
 
@@ -88,6 +134,59 @@ fn plus(left: ReadMeter, right: ReadMeter) -> ReadMeter {
         body_bytes: left.body_bytes + right.body_bytes,
         json_bytes: left.json_bytes + right.json_bytes,
         chunk_bytes: left.chunk_bytes + right.chunk_bytes,
+        expired_answers: left.expired_answers + right.expired_answers,
+    }
+}
+
+/// The chunks in `chunks` served more than once.
+pub(super) fn read_twice(chunks: &[Served]) -> Vec<Served> {
+    let mut seen = BTreeSet::new();
+    chunks
+        .iter()
+        .filter(|chunk| !seen.insert((*chunk).clone()))
+        .cloned()
+        .collect()
+}
+
+/// A client on its own database, with an identity unless `name` is empty:
+/// the outer and the application relay, the wall and the monotonic clock,
+/// where its directory is kept, and its seed and name.
+fn client(
+    (outer, application): (&MockRelay, &MockRelay),
+    (clock, monotonic): (&Arc<FakeClock>, &Arc<FakeMonotonicClock>),
+    dirs: &mut Vec<tempfile::TempDir>,
+    (seed, name): (u64, &str),
+    sleeper: Arc<FakeSleeper>,
+) -> (Vauchi, VauchiConfig) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_storage_key(SymmetricKey::generate())
+        .with_relay_url(application.url())
+        .with_ohttp_relay_url(outer.url());
+    let mut client = Vauchi::new_with(
+        config.clone(),
+        clock.clone(),
+        DeterministicRng::shared(seed),
+        None,
+    )
+    .unwrap()
+    .with_monotonic(monotonic.clone())
+    .with_sleeper(sleeper);
+    client.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).unwrap());
+    if !name.is_empty() {
+        client.create_identity(name).unwrap();
+    }
+    dirs.push(dir);
+    (client, config)
+}
+
+fn copy_files(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(to).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
     }
 }
 
@@ -101,18 +200,11 @@ impl Cohort {
     pub(super) fn read_then_edited() -> Self {
         let mut cohort = Self::new(2, 1);
         cohort.advance_to(NOW);
-        for reader in [false, true] {
-            assert!(matches!(
-                cohort.sync(reader).outcome,
-                Ok(VauchiSyncOutcome::Ok { .. })
-            ));
-        }
+        assert!(cohort.sync(false).ok());
+        assert!(cohort.sync(true).ok());
         cohort.advance_to(NOW + 60);
         cohort.edit();
-        assert!(matches!(
-            cohort.sync(false).outcome,
-            Ok(VauchiSyncOutcome::Ok { .. })
-        ));
+        assert!(cohort.sync(false).ok());
         cohort
     }
 
@@ -122,9 +214,35 @@ impl Cohort {
     }
 
     /// [`Self::new`], R and W meeting with `exchanged_at` recorded as the
-    /// exchange time, on a relay whose clock runs `behind_secs` behind.
+    /// exchange time, on a relay whose clock runs `behind_secs` behind the
+    /// clients' (negative: ahead).
     pub(super) fn met_at(
         open: usize,
+        contacts: usize,
+        exchanged_at: u64,
+        behind_secs: i64,
+    ) -> Self {
+        let others = open.saturating_sub(2);
+        Self::with_occupancy(
+            Box::new(move |_| others),
+            contacts,
+            exchanged_at,
+            behind_secs,
+        )
+    }
+
+    /// The tester profile: [`TESTERS`] devices, R and W among them.
+    pub(super) fn testers(contacts: usize) -> Self {
+        Self::with_occupancy(
+            Box::new(|period| testers_open(TESTERS - 2, period)),
+            contacts,
+            NOW,
+            0,
+        )
+    }
+
+    fn with_occupancy(
+        occupancy: Occupancy,
         contacts: usize,
         exchanged_at: u64,
         behind_secs: i64,
@@ -134,7 +252,6 @@ impl Cohort {
         let application = MockRelay::start();
         let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
         outer.serve_cohort_reads_as_the_relay(clock.clone(), behind_secs);
-        let others = open.saturating_sub(2);
         outer.fill_cohort_periods(Box::new(move |tier, class, period| {
             let (size, slots) = match class {
                 "notice" => (NOTICE_BYTES, FAST_SLOTS[0]),
@@ -143,37 +260,37 @@ impl Cohort {
             if tier != "fast" {
                 return Vec::new();
             }
-            opaque_records(class, period, size, others * usize::from(slots))
+            opaque_records(class, period, size, occupancy(period) * usize::from(slots))
         }));
         let monotonic = Arc::new(FakeMonotonicClock::new());
         let sleeper = Arc::new(FakeSleeper::new());
         let mut dirs = Vec::new();
-        let mut configs = Vec::new();
-        let mut make = |seed: u64, name: &str, sleeper: Arc<FakeSleeper>| {
-            let dir = tempfile::tempdir().unwrap();
-            let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-                .with_storage_key(SymmetricKey::generate())
-                .with_relay_url(application.url())
-                .with_ohttp_relay_url(outer.url());
-            configs.push(config.clone());
-            let mut client =
-                Vauchi::new_with(config, clock.clone(), DeterministicRng::shared(seed), None)
-                    .unwrap()
-                    .with_monotonic(monotonic.clone())
-                    .with_sleeper(sleeper);
-            client.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).unwrap());
-            client.create_identity(name).unwrap();
-            dirs.push(dir);
-            client
-        };
-        let reader = make(0x1489_0001, "R", sleeper.clone());
-        let writer = make(0x1489_0002, "W", Arc::new(FakeSleeper::new()));
+        let relays = (&outer, &application);
+        let clocks = (&clock, &monotonic);
+        let (reader, reader_config) = client(
+            relays,
+            clocks,
+            &mut dirs,
+            (0x1489_0001, "R"),
+            sleeper.clone(),
+        );
+        let reader_dir = dirs[0].path().to_path_buf();
+        let (writer, _) = client(
+            relays,
+            clocks,
+            &mut dirs,
+            (0x1489_0002, "W"),
+            Arc::new(FakeSleeper::new()),
+        );
         let met = cohort_meet(&writer, &reader, exchanged_at);
-        let peers: Vec<Vauchi> = (1..contacts)
+        let peers = (1..contacts)
             .map(|index| {
-                let peer = make(
-                    0x1489_1000 + index as u64,
-                    &format!("P{index}"),
+                let name = format!("P{index}");
+                let (peer, _) = client(
+                    relays,
+                    clocks,
+                    &mut dirs,
+                    (0x1489_1000 + index as u64, &name),
                     Arc::new(FakeSleeper::new()),
                 );
                 cohort_meet(&peer, &reader, NOW);
@@ -182,17 +299,89 @@ impl Cohort {
             .collect();
         Cohort {
             outer,
-            _application: application,
+            application,
             clock,
             monotonic,
             reader,
             writer,
             sleeper,
             met,
-            _peers: peers,
-            reader_config: configs.swap_remove(0),
-            _dirs: dirs,
+            peers,
+            reader_config,
+            reader_dir,
+            shown: Vec::new(),
+            dirs,
         }
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        self.clock.unix_seconds()
+    }
+
+    pub(super) fn advance_to(&self, at: u64) {
+        let step = Duration::from_secs(at - self.clock.unix_seconds());
+        self.clock.advance(step);
+        self.monotonic.advance(step);
+    }
+
+    pub(super) fn sync(&mut self, reader: bool) -> Cost {
+        let before = self.outer.cohort_read_meter();
+        let served = self.outer.cohort_chunks_served().len();
+        let asked = self.outer.cohort_batches_asked().len();
+        let started = Instant::now();
+        let client = if reader {
+            &mut self.reader
+        } else {
+            &mut self.writer
+        };
+        let outcome = client.periodic_sync_tick();
+        let took = started.elapsed();
+        Cost {
+            outcome,
+            read: minus(self.outer.cohort_read_meter(), before),
+            chunks: self.outer.cohort_chunks_served()[served..].to_vec(),
+            batches: self.outer.cohort_batches_asked()[asked..].to_vec(),
+            took,
+        }
+    }
+
+    /// R syncs from `from` as the app would until it has read the newest
+    /// fast period, at most `syncs` times.
+    pub(super) fn catch_up(&mut self, from: u64, syncs: usize) -> CatchUp {
+        let mut at = from;
+        let mut done = CatchUp {
+            syncs: 0,
+            read: ReadMeter::default(),
+            chunks: Vec::new(),
+            wrong: Vec::new(),
+            took: Duration::ZERO,
+            seconds: 0,
+        };
+        while done.syncs < syncs {
+            self.advance_to(at);
+            let cost = self.sync(true);
+            done.syncs += 1;
+            done.read = plus(done.read, cost.read);
+            done.chunks.extend(cost.chunks.iter().cloned());
+            done.took += cost.took;
+            if let Some(over) = cost.over_the_bound() {
+                done.wrong
+                    .push(format!("sync {}: over the step bound: {over}", done.syncs));
+            }
+            match &cost.outcome {
+                Ok(VauchiSyncOutcome::Ok { .. }) if cost.reached(at) => {
+                    done.seconds = at - from;
+                    return done;
+                }
+                Ok(VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }) => {}
+                other => done.wrong.push(format!("sync {}: {other:?}", done.syncs)),
+            }
+            let due = self.reader.time_until_sync_due().unwrap_or_default();
+            at += due.as_secs().max(1);
+        }
+        done.wrong
+            .push(format!("not caught up after {syncs} syncs"));
+        done
     }
 
     /// R's app restarts: a new instance on the same database.
@@ -210,77 +399,82 @@ impl Cohort {
         self.reader = reader;
     }
 
+    /// R's database as it is now, with R closed while it is copied.
+    pub(super) fn crash_point(&mut self) -> tempfile::TempDir {
+        let saved = tempfile::tempdir().unwrap();
+        self.close_reader();
+        copy_files(&self.reader_dir.clone(), saved.path());
+        self.reopen_reader();
+        saved
+    }
+
+    /// R killed and its database back at `point`: whatever R saved since
+    /// is lost.
+    pub(super) fn crash_back_to(&mut self, point: &tempfile::TempDir) {
+        self.close_reader();
+        copy_files(point.path(), &self.reader_dir.clone());
+        self.reopen_reader();
+    }
+
+    fn close_reader(&mut self) {
+        let (placeholder, _) = client(
+            (&self.outer, &self.application),
+            (&self.clock, &self.monotonic),
+            &mut self.dirs,
+            (0x1489_0004, ""),
+            Arc::new(FakeSleeper::new()),
+        );
+        drop(std::mem::replace(&mut self.reader, placeholder));
+    }
+
     pub(super) fn relay(&self) -> &MockRelay {
         &self.outer
     }
 
     /// R meets a new contact now, one that never syncs.
     pub(super) fn meet_new_contact(&mut self) {
-        let dir = tempfile::tempdir().unwrap();
-        let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-            .with_storage_key(SymmetricKey::generate())
-            .with_relay_url(self._application.url())
-            .with_ohttp_relay_url(self.outer.url());
-        let seed = 0x1489_2000 + self._peers.len() as u64;
-        let mut peer = Vauchi::new_with(
-            config,
-            self.clock.clone(),
-            DeterministicRng::shared(seed),
-            None,
-        )
-        .unwrap()
-        .with_monotonic(self.monotonic.clone())
-        .with_sleeper(Arc::new(FakeSleeper::new()));
-        peer.set_ohttp_key_for_testing(OhttpClient::new(self.outer.ohttp_key_config()).unwrap());
-        peer.create_identity("X").unwrap();
-        cohort_meet(&peer, &self.reader, self.clock.unix_seconds());
-        self._peers.push(peer);
-        self._dirs.push(dir);
+        let seed = 0x1489_2000 + self.peers.len() as u64;
+        let (peer, _) = client(
+            (&self.outer, &self.application),
+            (&self.clock, &self.monotonic),
+            &mut self.dirs,
+            (seed, "X"),
+            Arc::new(FakeSleeper::new()),
+        );
+        cohort_meet(&peer, &self.reader, self.now());
+        self.peers.push(peer);
     }
 
-    /// W stops showing R the field it added.
-    pub(super) fn revoke(&mut self) {
-        let card = self.writer.own_card().unwrap().unwrap();
-        let id = card.fields()[0].id().to_owned();
-        self.writer
-            .set_contact_visibility_override(&self.met.b_at_a, &id, false)
-            .unwrap();
-        self.writer.update_own_card(&card).unwrap();
-    }
-
-    pub(super) fn advance_to(&self, at: u64) {
-        let step = Duration::from_secs(at - self.clock.unix_seconds());
-        self.clock.advance(step);
-        self.monotonic.advance(step);
-    }
-
-    pub(super) fn sync(&mut self, reader: bool) -> Cost {
-        let before = self.outer.cohort_read_meter();
-        let started = Instant::now();
-        let client = if reader {
-            &mut self.reader
-        } else {
-            &mut self.writer
-        };
-        let outcome = client.periodic_sync_tick();
-        let took = started.elapsed();
-        Cost {
-            outcome,
-            read: minus(self.outer.cohort_read_meter(), before),
-            took,
-        }
-    }
-
-    /// W shows R a new email field.
-    pub(super) fn edit(&mut self) {
+    /// W shows R a new email field holding `value`.
+    pub(super) fn show(&mut self, value: &str) {
         let mut card = self.writer.own_card().unwrap().unwrap();
-        let field = ContactField::new(FieldType::Email, "Email", EDIT, self.clock.unix_seconds());
+        let field = ContactField::new(FieldType::Email, "Email", value, self.now());
         let id = field.id().to_owned();
         card.add_field(field).unwrap();
         self.writer
             .set_contact_visibility_override(&self.met.b_at_a, &id, true)
             .unwrap();
         self.writer.update_own_card(&card).unwrap();
+        self.shown.push((value.to_owned(), id));
+    }
+
+    /// W stops showing R the field holding `value`.
+    pub(super) fn hide(&mut self, value: &str) {
+        let (_, id) = self
+            .shown
+            .iter()
+            .find(|(shown, _)| shown == value)
+            .unwrap()
+            .clone();
+        self.writer
+            .set_contact_visibility_override(&self.met.b_at_a, &id, false)
+            .unwrap();
+        let card = self.writer.own_card().unwrap().unwrap();
+        self.writer.update_own_card(&card).unwrap();
+    }
+
+    pub(super) fn edit(&mut self) {
+        self.show(EDIT);
     }
 
     /// The values of W's card as R holds it.
@@ -297,14 +491,7 @@ impl Cohort {
     }
 
     pub(super) fn reader_holds_the_edit(&self) -> bool {
-        self.reader
-            .get_contact(&self.met.a_at_b)
-            .unwrap()
-            .unwrap()
-            .card()
-            .fields()
-            .iter()
-            .any(|field| field.value() == EDIT)
+        self.reader_values().iter().any(|value| value == EDIT)
     }
 }
 
@@ -326,13 +513,14 @@ fn outcome(cost: &Cost) -> String {
 }
 
 /// Both sync at `NOW`; W edits before the first measured tick; both sync
-/// at each of the next [`TICKS`] wall minutes. R's costs, summed, and
-/// whether R holds W's edit at the end.
-fn steady(open: usize, contacts: usize) -> (String, bool) {
+/// at each of the next [`TICKS`] wall minutes. The row, and what went
+/// wrong: R missing the edit, a fast period R did not read, a chunk R read
+/// twice.
+fn steady(open: usize, contacts: usize) -> (String, Vec<String>) {
     let mut cohort = Cohort::new(open, contacts);
     cohort.advance_to(NOW);
     cohort.sync(false);
-    cohort.sync(true);
+    let mut chunks = cohort.sync(true).chunks;
     let mut read = ReadMeter::default();
     let mut times = Vec::new();
     for tick in 1..=TICKS {
@@ -340,14 +528,29 @@ fn steady(open: usize, contacts: usize) -> (String, bool) {
         if tick == 1 {
             cohort.edit();
         }
-        assert!(matches!(
-            cohort.sync(false).outcome,
-            Ok(VauchiSyncOutcome::Ok { .. })
-        ));
+        assert!(cohort.sync(false).ok());
         let cost = cohort.sync(true);
         assert_eq!(outcome(&cost), "ok", "open {open}, contacts {contacts}");
         read = plus(read, cost.read);
+        chunks.extend(cost.chunks.iter().cloned());
         times.push(cost.took);
+    }
+    let mut wrong = Vec::new();
+    if !cohort.reader_holds_the_edit() {
+        wrong.push("R misses W's edit".to_owned());
+    }
+    let notice_periods: BTreeSet<u64> = chunks
+        .iter()
+        .filter(|(tier, class, _, _)| tier == "fast" && class == "notice")
+        .map(|(_, _, period, _)| *period)
+        .collect();
+    for period in NOW / 60 - 1..NOW / 60 + TICKS {
+        if !notice_periods.contains(&period) {
+            wrong.push(format!("fast period {period} not read"));
+        }
+    }
+    for chunk in read_twice(&chunks) {
+        wrong.push(format!("{chunk:?} read twice"));
     }
     let ticks = TICKS as f64;
     let per_day = |value: usize| value as f64 / ticks * 1_440.0;
@@ -364,45 +567,43 @@ fn steady(open: usize, contacts: usize) -> (String, bool) {
         mib(per_day(read.chunk_bytes)),
         times.iter().max().unwrap(),
     );
-    (row, cohort.reader_holds_the_edit())
+    (row, wrong)
 }
 
-/// Both sync at `NOW`; W edits and syncs at `NOW + 60` and stops; R syncs
-/// again only `away` after `NOW`, then once more a minute later. The row,
-/// and the outcome: whether each sync answered ok, and whether R holds
-/// the edit.
-fn returning(open: usize, away: u64, label: &str) -> (String, (bool, bool, bool)) {
-    let mut cohort = Cohort::new(open, 10);
+/// R and W read at `NOW`; W edits and syncs a minute later and stops; R
+/// comes back `away` after `NOW` and catches up. The row, and what went
+/// wrong: a sync that failed or broke the step bound, a chunk read twice,
+/// the edit missing at the end.
+fn returning(mut cohort: Cohort, profile: &str, away: u64, label: &str) -> (String, Vec<String>) {
     cohort.advance_to(NOW);
     cohort.sync(false);
     cohort.sync(true);
     cohort.advance_to(NOW + 60);
     cohort.edit();
-    assert!(matches!(
-        cohort.sync(false).outcome,
-        Ok(VauchiSyncOutcome::Ok { .. })
-    ));
-    cohort.advance_to(NOW + away);
-    let first = cohort.sync(true);
-    cohort.advance_to(NOW + away + 60);
-    let second = cohort.sync(true);
-    let holds = cohort.reader_holds_the_edit();
-    let answered = (outcome(&first) == "ok", outcome(&second) == "ok", holds);
+    assert!(cohort.sync(false).ok());
+    let done = cohort.catch_up(NOW + away, 100_000);
+    let mut wrong = done.wrong.clone();
+    for chunk in read_twice(&done.chunks) {
+        wrong.push(format!("{label}: {chunk:?} read twice"));
+    }
+    if !cohort.reader_holds_the_edit() {
+        wrong.push(format!("{label}: R misses the edit"));
+    }
     let row = format!(
-        "{open} | {label} | {} | {} | {} | {} | {} | {:.1?} | {} | {holds}\n",
-        outcome(&first),
-        first.read.batch_requests + first.read.chunk_requests,
-        mib(first.read.body_bytes as f64),
-        mib(first.read.chunk_bytes as f64),
-        first.read.chunk_requests,
-        first.took,
-        outcome(&second),
+        "{profile} | {label} | {} | {} | {} | {} | {} | {} | {} | {:.1?}\n",
+        done.syncs,
+        done.seconds,
+        done.read.batch_requests,
+        done.read.chunk_requests,
+        mib(done.read.body_bytes as f64),
+        mib(done.read.chunk_bytes as f64),
+        done.read.expired_answers,
+        done.took,
     );
-    (row, answered)
+    (row, wrong)
 }
 
-/// Prints the rows; whether R held W's edit in each.
-fn measure_steady(open: usize) -> Vec<bool> {
+fn measure_steady(open: usize) -> Vec<String> {
     eprintln!(
         "steady state, R syncing each fast tick, fast tier only, measured over 10 ticks, per day = x144: \
          open devices | R's contacts | body KiB/tick | JSON KiB/tick | chunk KiB/tick | \
@@ -411,90 +612,108 @@ fn measure_steady(open: usize) -> Vec<bool> {
     );
     [10, 100]
         .into_iter()
-        .map(|contacts| {
-            let (row, held) = steady(open, contacts);
+        .flat_map(|contacts| {
+            let (row, wrong) = steady(open, contacts);
             eprint!("{row}");
-            held
+            wrong
         })
         .collect()
 }
 
-/// Today's outcome after each absence, from 1 hour to 14 days: the first
-/// sync answers ok, the second does, R holds the edit.
-type Returned = [(&'static str, (bool, bool, bool)); 5];
-
-/// Ok, ok, edit held after an hour; failed, failed, lost after longer.
-const READ_AN_HOUR: Returned = [
-    ("1 h", (true, true, true)),
-    ("9 h", (false, false, false)),
-    ("1 day", (false, false, false)),
-    ("3 days", (false, false, false)),
-    ("14 days", (false, false, false)),
+const ABSENCES: [(u64, &str); 5] = [
+    (HOUR, "1 h"),
+    (9 * HOUR, "9 h"),
+    (DAY, "1 day"),
+    (3 * DAY, "3 days"),
+    (14 * DAY, "14 days"),
 ];
 
-/// Prints the rows; returns the outcome of each.
-fn measure_returning(open: usize) -> Vec<(&'static str, (bool, bool, bool))> {
+fn measure_returning(profile: &str, cohort: impl Fn() -> Cohort) -> Vec<String> {
     eprintln!(
-        "returning, R with 10 contacts away from its last read, one sync and one a minute later: \
-         open devices | away | first sync | read requests | body MiB | chunk MiB | chunk requests | \
-         time | second sync | R holds the edit W wrote a minute after R left"
+        "catch-up, R with 1 contact back after `away`, syncing at Core's deadline (at least 1 s apart) \
+         until it reads the newest fast period; step bound {STEP_CHUNKS} chunks: \
+         profile | away | syncs | seconds of syncing | batch requests | chunk requests | body MiB | \
+         chunk MiB | expired answers | wall time in the test (debug build)"
     );
-    [
-        (HOUR, "1 h"),
-        (9 * HOUR, "9 h"),
-        (DAY, "1 day"),
-        (3 * DAY, "3 days"),
-        (14 * DAY, "14 days"),
-    ]
-    .into_iter()
-    .map(|(away, label)| {
-        let (row, answered) = returning(open, away, label);
-        eprint!("{row}");
-        (label, answered)
-    })
-    .collect()
+    ABSENCES
+        .into_iter()
+        .flat_map(|(away, label)| {
+            let (row, wrong) = returning(cohort(), profile, away, label);
+            eprint!("{row}");
+            wrong
+        })
+        .collect()
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_4_devices_open() {
-    assert_eq!(measure_steady(4), [true, true]);
+    assert_eq!(measure_steady(4), Vec::<String>::new());
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_30_devices_open() {
-    assert_eq!(measure_steady(30), [true, true]);
+    assert_eq!(measure_steady(30), Vec::<String>::new());
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_330_devices_open() {
-    assert_eq!(measure_steady(330), [true, true]);
+    assert_eq!(measure_steady(330), Vec::<String>::new());
 }
 
 // @internal
 #[test]
-#[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
-fn returning_is_measured_with_4_devices_open() {
-    assert_eq!(measure_returning(4), READ_AN_HOUR);
+#[ignore = "measurement (vauchi/private#1489), long: run with `cargo test -- --ignored --nocapture`"]
+fn catching_up_is_measured_with_4_devices_open() {
+    assert_eq!(
+        measure_returning("4 open", || Cohort::new(4, 1)),
+        Vec::<String>::new()
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
-fn returning_is_measured_with_30_devices_open() {
-    assert_eq!(measure_returning(30), READ_AN_HOUR);
+#[ignore = "measurement (vauchi/private#1489), long: run with `cargo test -- --ignored --nocapture`"]
+fn catching_up_is_measured_with_30_devices_open() {
+    assert_eq!(
+        measure_returning("30 open", || Cohort::new(30, 1)),
+        Vec::<String>::new()
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
-fn returning_is_measured_with_330_devices_open() {
-    let mut failed = READ_AN_HOUR;
-    failed[0].1 = (false, false, false);
-    assert_eq!(measure_returning(330), failed);
+#[ignore = "measurement (vauchi/private#1489), long: run with `cargo test -- --ignored --nocapture`"]
+fn catching_up_is_measured_for_the_tester_profile() {
+    assert_eq!(
+        measure_returning("48 testers", || Cohort::testers(1)),
+        Vec::<String>::new()
+    );
+}
+
+/// What a tester's device reads in a day: every fast period of the day,
+/// once, whether it syncs every minute or catches up (each period is read
+/// once either way).
+// @internal
+#[test]
+#[ignore = "measurement (vauchi/private#1489), long: run with `cargo test -- --ignored --nocapture`"]
+fn a_testers_day_of_reading_is_measured() {
+    let (row, wrong) = returning(Cohort::testers(1), "48 testers, one day", DAY, "24 h");
+    eprintln!("per day, the tester profile: {row}");
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// In the regular suite: a device back after 9 hours with 4 devices open
+/// catches up in bounded steps, every step within the bound, nothing
+/// read twice, W's edit held.
+// @internal
+#[test]
+fn a_device_back_after_9_hours_catches_up_in_bounded_steps() {
+    let (row, wrong) = returning(Cohort::new(4, 1), "4 open", 9 * HOUR, "9 h");
+    assert_eq!(wrong, Vec::<String>::new(), "{row}");
 }

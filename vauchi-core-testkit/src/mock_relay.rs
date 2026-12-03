@@ -322,6 +322,29 @@ impl MockRelay {
         })
     }
 
+    /// Every chunk the store has served, in order: tier, class, period and
+    /// index.
+    pub fn cohort_chunks_served(&self) -> Vec<(String, String, u64, u64)> {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_ref()
+                .map(|store| store.served.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Every batch asked of the store, in order: tier, class and period.
+    pub fn cohort_batches_asked(&self) -> Vec<(String, String, u64)> {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_ref()
+                .map(|store| store.asked.clone())
+                .unwrap_or_default()
+        })
+    }
+
     /// Serves `allowed` more cohort batch and chunk requests, then answers
     /// `429` until [`Self::lift_cohort_read_limit`].
     pub fn limit_cohort_reads(&self, allowed: usize) {

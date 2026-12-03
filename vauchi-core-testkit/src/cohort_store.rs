@@ -78,6 +78,36 @@ pub struct ReadMeter {
     pub json_bytes: usize,
     /// Decoded chunk bytes served, `CHUNK_BYTES` a chunk.
     pub chunk_bytes: usize,
+    /// Batch and chunk requests answered `expired`.
+    pub expired_answers: usize,
+}
+
+/// The alpha's tester profile (vauchi/private#1489): each of `devices`
+/// opens the app 4 times a day for 4 minutes, starting at minutes drawn
+/// evenly within 16 waking hours, 07:00 to 23:00 UTC, the same for the
+/// same device and day. How many are open in fast `period`.
+pub fn testers_open(devices: usize, period: u64) -> usize {
+    let (day, minute) = (period / 1_440, period % 1_440);
+    let waking = 7 * 60..23 * 60;
+    if !waking.contains(&minute) {
+        return 0;
+    }
+    (0..devices as u64)
+        .filter(|device| {
+            (0..4u64).any(|session| {
+                let digest = Sha256::new()
+                    .chain_update(b"tester")
+                    .chain_update(device.to_le_bytes())
+                    .chain_update(day.to_le_bytes())
+                    .chain_update(session.to_le_bytes())
+                    .finalize();
+                let mut draw = [0u8; 8];
+                draw.copy_from_slice(&digest[..8]);
+                let start = waking.start + u64::from_le_bytes(draw) % (16 * 60 - 4);
+                (start..start + 4).contains(&minute)
+            })
+        })
+        .count()
 }
 
 /// Cohort, tier name, class name and period.
@@ -94,6 +124,10 @@ pub struct CohortStore {
     /// The filler's records of the period served last.
     filled: Option<(PeriodKey, Vec<Vec<u8>>)>,
     pub meter: ReadMeter,
+    /// Every chunk served, in order: tier, class, period, index.
+    pub served: Vec<(String, String, u64, u64)>,
+    /// Every batch asked for, in order: tier, class, period.
+    pub asked: Vec<(String, String, u64)>,
 }
 
 fn error(name: &str) -> serde_json::Value {
@@ -131,6 +165,8 @@ impl CohortStore {
             filler: None,
             filled: None,
             meter: ReadMeter::default(),
+            served: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -202,6 +238,9 @@ impl CohortStore {
         };
         if matches!(action, "cohort_batch" | "cohort_chunk") {
             self.meter.json_bytes += serde_json::to_vec(&reply).map_or(0, |bytes| bytes.len());
+            if reply["error"] == EXPIRED {
+                self.meter.expired_answers += 1;
+            }
         }
         Some(reply)
     }
@@ -259,6 +298,7 @@ impl CohortStore {
             return error(BAD_REQUEST);
         };
         let period = at / length;
+        self.asked.push((tier.to_owned(), class.to_owned(), period));
         if let Err(refused) = self.published(period, length) {
             return error(refused);
         }
@@ -303,6 +343,8 @@ impl CohortStore {
             .collect();
         bytes.resize(CHUNK_BYTES, 0);
         self.meter.chunk_bytes += bytes.len();
+        self.served
+            .push((tier.to_owned(), class.to_owned(), period, index as u64));
         serde_json::json!({ "status": "ok", "chunk": STANDARD.encode(bytes) })
     }
 }

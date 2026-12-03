@@ -158,6 +158,11 @@ impl StorageError {
                 "Your device storage is full. Free up space in Settings and try again."
             }
             Self::QueueFull(_) => "Too many pending updates. Connect to the internet to sync.",
+            // A retry would only be refused again: the reset is the one way
+            // on (vauchi/private#1492).
+            Self::NoticeStateUntrusted => {
+                "This profile can't be used safely. Starting over removes it from this device."
+            }
             _ => "A storage error occurred. Please try again.",
         }
     }

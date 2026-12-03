@@ -128,7 +128,8 @@ impl VauchiError {
             StorageError::Encryption(_)
             | StorageError::InvalidData(_)
             | StorageError::WrongKey
-            | StorageError::SecureStorageKeyInvalidated => true,
+            | StorageError::SecureStorageKeyInvalidated
+            | StorageError::NoticeStateUntrusted => true,
             StorageError::Database(rusqlite::Error::SqliteFailure(ffi_err, _)) => {
                 ffi_err.code == rusqlite::ErrorCode::NotADatabase
             }

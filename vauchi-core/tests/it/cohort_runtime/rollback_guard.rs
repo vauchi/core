@@ -9,8 +9,8 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use vauchi_core::api::VauchiSyncOutcome;
 use vauchi_core::api::storage_reset::delete_unreadable_profile;
+use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::rollback_guard::Anchor;
 use vauchi_core::notice::session::FAST;
@@ -273,6 +273,27 @@ fn the_refusal_names_no_state_id_path_or_key() {
         (
             "Notice state cannot be trusted; the profile needs a reset".to_owned(),
             "NoticeStateUntrusted".to_owned()
+        )
+    );
+}
+
+/// Hosts offer their start-over hint for unreadable storage and never a
+/// retry, which would only be refused again (vauchi/private#1492).
+// @internal
+#[test]
+fn the_refusal_is_unreadable_storage_and_its_message_offers_no_retry() {
+    let refusal = StorageError::NoticeStateUntrusted;
+    let message = refusal.user_message().to_owned();
+    assert_eq!(
+        (
+            VauchiError::Storage(refusal).is_unreadable_storage(),
+            message.as_str(),
+            message.to_lowercase().contains("try again")
+        ),
+        (
+            true,
+            "This profile can't be used safely. Starting over removes it from this device.",
+            false
         )
     );
 }

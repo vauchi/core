@@ -183,11 +183,7 @@ impl DeviceLinkInitiator {
         let signing_key = SigningKeyPair::from_seed(&self.master_seed);
         updated_registry
             .add_device(
-                enrolled_at_link(
-                    new_device_info
-                        .to_registered(&self.master_seed)
-                        .with_signing_key(request.device_signing_public_key),
-                ),
+                linked_device_entry(&new_device_info, &self.master_seed, request),
                 &signing_key,
             )
             .map_err(|_| ExchangeError::CryptoError)?;
@@ -360,11 +356,7 @@ impl DeviceLinkInitiatorRestored {
         let signing_key = SigningKeyPair::from_seed(&self.master_seed);
         updated_registry
             .add_device(
-                enrolled_at_link(
-                    new_device_info
-                        .to_registered(&self.master_seed)
-                        .with_signing_key(request.device_signing_public_key),
-                ),
+                linked_device_entry(&new_device_info, &self.master_seed, request),
                 &signing_key,
             )
             .map_err(|_| ExchangeError::CryptoError)?;
@@ -403,11 +395,25 @@ impl Drop for DeviceLinkInitiatorRestored {
     }
 }
 
+/// The new device's registry entry: its derived keys, the signing key its
+/// request names and its cohort. Shared by both initiators so the entry
+/// cannot drift between them.
+fn linked_device_entry(
+    new_device_info: &DeviceInfo,
+    master_seed: &[u8; 32],
+    request: &DeviceLinkRequest,
+) -> RegisteredDevice {
+    enrolled_at_link(
+        new_device_info
+            .to_registered(master_seed)
+            .with_signing_key(request.device_signing_public_key),
+    )
+}
+
 /// The new device's entry with the cohort the root assigns at link, before
 /// the registry is signed, so a linked device is enrolled as
 /// `create_identity` enrols a first device (maintainer, 2026-12-01). ADR-081:
-/// alpha and beta have one cohort. Shared by both initiators so the
-/// enrolment cannot drift between them.
+/// alpha and beta have one cohort.
 #[cfg(feature = "notice-core")]
 fn enrolled_at_link(entry: RegisteredDevice) -> RegisteredDevice {
     RegisteredDevice {

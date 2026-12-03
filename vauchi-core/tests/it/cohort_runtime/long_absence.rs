@@ -38,7 +38,7 @@ impl Run {
 
 /// Both sync at `from`, W edits, then both sync at each of the next three
 /// wall minutes, on a relay that publishes a minute once it has ended.
-fn sync_edit_and_sync(mut world: World, from: u64) -> Run {
+fn sync_edit_and_sync(world: &mut World, from: u64) -> Run {
     let mut run = Run {
         writer: Vec::new(),
         reader: Vec::new(),
@@ -60,7 +60,21 @@ fn sync_edit_and_sync(mut world: World, from: u64) -> Run {
 
 /// `older` was created `age` before the exchange at `NOW`, the other at it.
 fn created_before_first_exchange(age: u64, older: Who) -> Run {
-    sync_edit_and_sync(World::with_older(Some(0), Some((older, age))), NOW)
+    sync_edit_and_sync(&mut World::with_older(Some(0), Some((older, age))), NOW)
+}
+
+/// In `world`, both read at `NOW`, then neither syncs for `absence`; the
+/// run, and the world after it.
+fn back_after(mut world: World, absence: u64) -> (Run, World) {
+    world.advance_to(NOW);
+    for who in [Who::Writer, Who::Reader] {
+        assert_eq!(
+            world.attempt(who, Shape::Foreground),
+            Attempt::Ok { read: false }
+        );
+    }
+    let run = sync_edit_and_sync(&mut world, NOW + absence);
+    (run, world)
 }
 
 fn failed(rows: &[(String, Run)]) -> Vec<String> {
@@ -146,4 +160,23 @@ fn a_device_offline_long_after_reading_completes_its_sync_and_holds_the_edit() {
         assert_eq!(done.wrong, Vec::<String>::new(), "{label}");
         assert!(cohort.reader_holds_the_edit(), "{label}");
     }
+}
+
+/// The catch-up on devices with a keychain, so the notice rollback guard
+/// runs on every round (vauchi/private#1492): a device back a day after
+/// reading catches up and holds the edit, and each device's keychain named
+/// a genesis id and then each plan it committed and sent, once.
+// @internal
+#[test]
+fn a_device_back_a_day_after_reading_completes_its_catch_up_guarded() {
+    let (run, world) = back_after(World::guarded(Some(0)), DAY);
+    let named = [Who::Writer, Who::Reader].map(|who| {
+        let plans = world.plans_sent(who);
+        (plans > 0, world.anchor_writes(who) == plans + 1)
+    });
+    assert_eq!(
+        (run.passed(), named),
+        (true, [(true, true), (true, true)]),
+        "{run:?}"
+    );
 }

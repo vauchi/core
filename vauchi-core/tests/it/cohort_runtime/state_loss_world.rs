@@ -18,7 +18,7 @@ use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::hkdf::HKDF;
 use vauchi_core::crypto::{SymmetricKey, decrypt, encrypt};
-use vauchi_core::notice::direction::{Alarm, Receiver, Sender};
+use vauchi_core::notice::direction::Sender;
 use vauchi_core::storage::{NoticeStateKind, StorageError};
 
 use crate::common::cohort_relay::{Met, cohort_meet};
@@ -233,28 +233,6 @@ impl World {
         saved
             .state()
             .map(|bytes| Sender::load(bytes, NOW).unwrap().kept_numbers())
-    }
-
-    /// The alarms `side`'s receiver and sender toward the other hold.
-    pub(super) fn alarms(&self, side: usize) -> (Vec<Alarm>, Vec<Alarm>) {
-        let peer = *self.clients[1 - side].identity().unwrap().device_id();
-        let notices = self.clients[side].storage().notices();
-        let state = |kind| {
-            notices
-                .snapshot(self.other_at(side), kind, &peer)
-                .unwrap()
-                .state()
-                .map(<[u8]>::to_vec)
-        };
-        let now = self.relays.clock.unix_seconds();
-        (
-            state(NoticeStateKind::Receiver).map_or_else(Vec::new, |bytes| {
-                Receiver::load(&bytes, now).unwrap().alarms().to_vec()
-            }),
-            state(NoticeStateKind::Sender).map_or_else(Vec::new, |bytes| {
-                Sender::load(&bytes, now).unwrap().alarms().to_vec()
-            }),
-        )
     }
 
     /// Closes `side`'s install, applies `loss` to its database, opens it

@@ -25,6 +25,8 @@ const ROUNDS_AFTER: usize = 6;
 const DAY_STEP_MINUTES: u64 = 1_800;
 /// Ten days: past the weekly refresh every receiver writes.
 const DAY_STEPS: usize = 8;
+/// Each side's sync results, Alice's first.
+type SyncResults = [Vec<Result<(), String>>; 2];
 /// A runtime checkpoint saved under the format after today's.
 const NEXT_FORMAT: u8 = 7;
 /// A runtime checkpoint saved under the format before today's.
@@ -71,7 +73,7 @@ fn day_step(world: &mut World) -> [Result<(), String>; 2] {
 /// Each side edits once, then the pair runs `ROUNDS_AFTER` rounds and
 /// `DAY_STEPS` day steps. Per side: when it first held the other's edit,
 /// and the result of each of its syncs.
-fn deliveries_after_loss(world: &mut World) -> ([Option<String>; 2], [Vec<Result<(), String>>; 2]) {
+fn deliveries_after_loss(world: &mut World) -> ([Option<String>; 2], SyncResults) {
     let edits = [world.edit(ALICE), world.edit(BOB)];
     let mut first = [None, None];
     let mut results = [Vec::new(), Vec::new()];
@@ -143,14 +145,14 @@ fn refused_after(sides: &[usize], loss: Loss) -> [Vec<String>; 2] {
 
 /// After `loss` on `sides`: whether each side came to hold the other's
 /// edit, and the result of each sync of each side.
-fn delivery_after(sides: &[usize], loss: Loss) -> ([bool; 2], [Vec<Result<(), String>>; 2]) {
+fn delivery_after(sides: &[usize], loss: Loss) -> ([bool; 2], SyncResults) {
     let (mut world, _) = lost(sides, loss);
     let (first, results) = deliveries_after_loss(&mut world);
     ([first[ALICE].is_some(), first[BOB].is_some()], results)
 }
 
 /// Every sync of a side in `sides` refused, every sync of the other Ok.
-fn refused_on(sides: &[usize]) -> [Vec<Result<(), String>>; 2] {
+fn refused_on(sides: &[usize]) -> SyncResults {
     [ALICE, BOB].map(|side| {
         let result = if sides.contains(&side) {
             Err(REFUSED.to_owned())

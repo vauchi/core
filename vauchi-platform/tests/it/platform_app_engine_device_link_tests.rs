@@ -167,6 +167,47 @@ fn device_count_is_one_initially() {
     assert_eq!(count, 1, "fresh identity has one device");
 }
 
+/// `device_index` is a position in the list. With no registry stored the
+/// list holds this device alone, at position 0, whatever number its keys
+/// are derived from (vauchi/private#1500).
+// @internal
+#[test]
+fn without_a_registry_the_current_device_is_listed_at_position_zero() {
+    use vauchi_core::identity::{DeviceNumber, Identity};
+    use vauchi_platform::{DomainCommand, DomainCommandResult};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let key = vauchi_core::crypto::SymmetricKey::generate();
+    let linked = Identity::from_device_link(
+        [7; 32],
+        "Alice".into(),
+        DeviceNumber::from_u32(0x0001_0005),
+        "Tablet".into(),
+        0,
+    );
+    vauchi_core::Storage::open(dir.path().join("vauchi.db"), key.clone())
+        .expect("storage")
+        .identity()
+        .save_identity(&linked.to_storage_bytes())
+        .expect("save identity");
+    let engine = PlatformAppEngine::open_under_shell_key(
+        dir.path().to_string_lossy().to_string(),
+        "https://relay.test".into(),
+        key.as_bytes().to_vec(),
+    )
+    .expect("open engine");
+
+    let result = engine
+        .dispatch_domain_command(DomainCommand::GetDevices)
+        .expect("dispatch GetDevices");
+
+    let DomainCommandResult::Devices { devices } = result else {
+        panic!("GetDevices: unexpected result variant {result:?}");
+    };
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].is_current);
+    assert_eq!(devices[0].device_index, 0);
+}
+
 // @internal
 #[test]
 fn is_primary_device_is_true_for_first_device() {

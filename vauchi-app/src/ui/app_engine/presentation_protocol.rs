@@ -137,27 +137,8 @@ impl AppEngine {
         self.refresh_content_snapshot();
         let screen = self.current_screen();
         let mut commands = self.surface_commands(&screen)?;
-        commands.extend(self.reopened_overlay(&commands));
         commands.extend(self.drain_pending_commands());
         Ok(self.route_to_shells(commands))
-    }
-
-    /// The overlay Core still records as open, re-presented on top of a
-    /// rebuilt surface. A rebuild re-applies the surface, and the shell drops
-    /// any overlay with it; without this, an invalidation closed open menus
-    /// while Core kept believing them open (vauchi/private#9).
-    fn reopened_overlay(&self, commands: &[Command]) -> Option<Command> {
-        let (open_id, overlay) = self.open_overlay.as_ref()?;
-        commands.iter().find_map(|command| match command {
-            Command::ReplaceSurface { surface } if surface.surface_id == *open_id => {
-                Some(Command::PresentOverlay {
-                    surface_id: open_id.clone(),
-                    revision: surface.revision,
-                    overlay: overlay.clone(),
-                })
-            }
-            _ => None,
-        })
     }
 
     /// Presentation for an event the boundary decoder refused: a prepared
@@ -247,7 +228,6 @@ impl AppEngine {
             if link_changed_screen || self.pending_commands.contains(&Command::ReloadTheme) {
                 let screen = self.current_screen();
                 commands.extend(self.surface_commands(&screen)?);
-                commands.extend(self.reopened_overlay(&commands));
             }
             commands.extend(self.drain_pending_commands());
             return Ok(commands);
@@ -610,6 +590,7 @@ impl AppEngine {
         for (surface_id, _, contextual) in &visible {
             self.rebase_contextual_actions(surface_id.clone(), contextual.context_bar().clone())?;
         }
+        let reopened = self.reopen_overlay_on(&visible);
         let mut commands = Vec::new();
         for (_, prepared, _) in &visible {
             commands.push(prepared.command());
@@ -629,7 +610,32 @@ impl AppEngine {
         }
         commands.extend(self.application_menu_command()?);
         commands.extend(self.status_item_command()?);
+        commands.extend(reopened);
         Ok(commands)
+    }
+
+    /// The overlay Core records as open, presented again over its replaced
+    /// surface. Every replacement drops the surface's overlay in the shell,
+    /// so a re-present without it closed open menus while Core kept them
+    /// open (vauchi/private#9 for invalidations, #1488 for wake-ups). It is
+    /// built from the new surface, as its launcher would open it now: the
+    /// stored one names interactions of the revision just replaced.
+    fn reopen_overlay_on(
+        &mut self,
+        visible: &[(SurfaceId, PreparedSurface, ContextualSurface)],
+    ) -> Option<Command> {
+        let (open_id, open) = self.open_overlay.as_ref()?;
+        let (surface_id, prepared, contextual) = visible.iter().find(|(id, ..)| id == open_id)?;
+        let Some(overlay) = contextual.overlay(open.kind).cloned() else {
+            self.open_overlay = None;
+            return None;
+        };
+        self.open_overlay = Some((surface_id.clone(), overlay.clone()));
+        Some(Command::PresentOverlay {
+            surface_id: surface_id.clone(),
+            revision: prepared.revision(),
+            overlay,
+        })
     }
 
     fn reduce_user_action(

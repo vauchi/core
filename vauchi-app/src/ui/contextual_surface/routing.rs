@@ -11,6 +11,29 @@ impl ContextualSurface {
         &self.bar
     }
 
+    /// The overlay of `kind` this surface's bar opens, as its launcher
+    /// would present it now; `None` when the bar no longer offers it.
+    ///
+    /// Gated with the sole caller in `ui::app_engine`, which the
+    /// no-default-features build compiles out.
+    #[cfg(feature = "network-rustls")]
+    pub(crate) fn overlay(
+        &self,
+        kind: vauchi_core::OverlayKind,
+    ) -> Option<&vauchi_core::OverlaySpec> {
+        match kind {
+            vauchi_core::OverlayKind::Navigation => self
+                .bar
+                .navigation
+                .as_ref()
+                .map(|_| &self.navigation_overlay),
+            vauchi_core::OverlayKind::ActionMenu => {
+                self.bar.secondary.as_ref().map(|_| &self.secondary_overlay)
+            }
+            vauchi_core::OverlayKind::Information => self.information_overlay.as_ref(),
+        }
+    }
+
     /// The persistent navigation command for this surface — a shell that
     /// renders a bottom bar or sidebar needs it whenever the context bar is
     /// (re)installed, not only when `initial_commands` runs the whole

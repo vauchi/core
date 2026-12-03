@@ -99,6 +99,10 @@ impl PreparedSurface {
         }
     }
 
+    pub fn revision(&self) -> u64 {
+        self.surface.revision
+    }
+
     /// Whether both projections give every opaque id the same meaning.
     ///
     /// Ids are minted from a positional counter, so an id set alone cannot

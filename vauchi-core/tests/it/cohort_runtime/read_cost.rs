@@ -28,10 +28,11 @@ use vauchi_core::network::OhttpClient;
 use vauchi_core::notice::direction::{Receiver, Sender};
 use vauchi_core::rng::DeterministicRng;
 use vauchi_core::sleeper::FakeSleeper;
-use vauchi_core::storage::NoticeStateKind;
+use vauchi_core::storage::{NoticeStateKind, SecureStorage};
 use vauchi_core_testkit::cohort_store::{
     CHUNK_BYTES, CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records, testers_open,
 };
+use vauchi_core_testkit::keychain::Keychain;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{Met, cohort_meet};
@@ -73,6 +74,8 @@ pub(super) struct Cohort {
     reader_dir: PathBuf,
     shown: Vec<(String, String)>,
     dirs: Vec<tempfile::TempDir>,
+    /// R's and W's secure storage when guarded, kept apart from the files.
+    keychains: Option<[Arc<Keychain>; 2]>,
 }
 
 /// What one sync of one client cost.
@@ -98,7 +101,7 @@ impl Cost {
     }
 
     /// The sync asked for the fast period that ended last at `at`.
-    fn reached(&self, at: u64) -> bool {
+    pub(super) fn reached(&self, at: u64) -> bool {
         self.batches
             .iter()
             .any(|(tier, _, period)| tier == "fast" && *period + 1 == at / 60)
@@ -158,7 +161,7 @@ fn client(
     (clock, monotonic): (&Arc<FakeClock>, &Arc<FakeMonotonicClock>),
     dirs: &mut Vec<tempfile::TempDir>,
     (seed, name): (u64, &str),
-    sleeper: Arc<FakeSleeper>,
+    (sleeper, keychain): (Arc<FakeSleeper>, Option<&Arc<Keychain>>),
 ) -> (Vauchi, VauchiConfig) {
     let dir = tempfile::tempdir().unwrap();
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
@@ -169,7 +172,7 @@ fn client(
         config.clone(),
         clock.clone(),
         DeterministicRng::shared(seed),
-        None,
+        keychain.map(|keychain| keychain.clone() as Arc<dyn SecureStorage>),
     )
     .unwrap()
     .with_monotonic(monotonic.clone())
@@ -196,6 +199,28 @@ impl Cohort {
     /// `open` devices write each fast tick; R has `contacts` contacts.
     pub(super) fn new(open: usize, contacts: usize) -> Self {
         Self::met_at(open, contacts, NOW, 0)
+    }
+
+    /// [`Self::new`] with R and W each guarded by a keychain, as an install
+    /// with secure storage is (vauchi/private#1492).
+    pub(super) fn guarded(open: usize, contacts: usize) -> Self {
+        let others = open.saturating_sub(2);
+        Self::with_occupancy(
+            Box::new(move |_| others),
+            contacts,
+            NOW,
+            (
+                0,
+                Some([Arc::new(Keychain::new()), Arc::new(Keychain::new())]),
+            ),
+        )
+    }
+
+    /// R's (`reader`) or W's keychain, when guarded.
+    pub(super) fn keychain(&self, reader: bool) -> Option<&Arc<Keychain>> {
+        self.keychains
+            .as_ref()
+            .map(|[r, w]| if reader { r } else { w })
     }
 
     /// Both read at `NOW`; W edits a minute later and syncs.
@@ -229,7 +254,7 @@ impl Cohort {
             Box::new(move |_| others),
             contacts,
             exchanged_at,
-            behind_secs,
+            (behind_secs, None),
         )
     }
 
@@ -239,7 +264,7 @@ impl Cohort {
             Box::new(|period| testers_open(TESTERS - 2, period)),
             contacts,
             NOW,
-            0,
+            (0, None),
         )
     }
 
@@ -247,7 +272,7 @@ impl Cohort {
         occupancy: Occupancy,
         contacts: usize,
         exchanged_at: u64,
-        behind_secs: i64,
+        (behind_secs, keychains): (i64, Option<[Arc<Keychain>; 2]>),
     ) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x89), window_of(NOW));
@@ -274,7 +299,10 @@ impl Cohort {
             clocks,
             &mut dirs,
             (0x1489_0001, "R"),
-            sleeper.clone(),
+            (
+                sleeper.clone(),
+                keychains.as_ref().map(|[reader, _]| reader),
+            ),
         );
         let reader_dir = dirs[0].path().to_path_buf();
         let (writer, _) = client(
@@ -282,7 +310,10 @@ impl Cohort {
             clocks,
             &mut dirs,
             (0x1489_0002, "W"),
-            Arc::new(FakeSleeper::new()),
+            (
+                Arc::new(FakeSleeper::new()),
+                keychains.as_ref().map(|[_, writer]| writer),
+            ),
         );
         let met = cohort_meet(&writer, &reader, exchanged_at);
         let peers = (1..contacts)
@@ -293,7 +324,7 @@ impl Cohort {
                     clocks,
                     &mut dirs,
                     (0x1489_1000 + index as u64, &name),
-                    Arc::new(FakeSleeper::new()),
+                    (Arc::new(FakeSleeper::new()), None),
                 );
                 cohort_meet(&peer, &reader, NOW);
                 peer
@@ -313,6 +344,7 @@ impl Cohort {
             reader_dir,
             shown: Vec::new(),
             dirs,
+            keychains,
         }
     }
 
@@ -399,7 +431,8 @@ impl Cohort {
             self.reader_config.clone(),
             self.clock.clone(),
             DeterministicRng::shared(0x1489_0003),
-            None,
+            self.keychain(true)
+                .map(|keychain| keychain.clone() as Arc<dyn SecureStorage>),
         )
         .unwrap()
         .with_monotonic(self.monotonic.clone())
@@ -418,7 +451,7 @@ impl Cohort {
     }
 
     /// R killed and its database back at `point`: whatever R saved since
-    /// is lost.
+    /// is lost. A guarded R keeps its keychain as it is now.
     pub(super) fn crash_back_to(&mut self, point: &tempfile::TempDir) {
         self.close_reader();
         copy_files(point.path(), &self.reader_dir.clone());
@@ -431,7 +464,7 @@ impl Cohort {
             (&self.clock, &self.monotonic),
             &mut self.dirs,
             (0x1489_0004, ""),
-            Arc::new(FakeSleeper::new()),
+            (Arc::new(FakeSleeper::new()), None),
         );
         drop(std::mem::replace(&mut self.reader, placeholder));
     }
@@ -448,7 +481,7 @@ impl Cohort {
             (&self.clock, &self.monotonic),
             &mut self.dirs,
             (seed, "X"),
-            Arc::new(FakeSleeper::new()),
+            (Arc::new(FakeSleeper::new()), None),
         );
         cohort_meet(&peer, &self.reader, self.now());
         self.peers.push(peer);

@@ -139,10 +139,21 @@ fn f1_a_contact_filtered_out_after_the_first_sync_loses_nothing() {
 /// F1, blocked: what reaches a device after an unblock is a product rule.
 // @internal
 #[test]
-fn f1_a_contact_blocked_at_the_first_sync_is_measured() {
-    let held = sync_while_filtered(Filter::Blocked, false);
-    eprintln!("F1 blocked then unblocked: R holds {held:?}");
-    assert!(held.is_empty() || held == [EDIT]);
+fn f1_a_contact_blocked_then_unblocked_receives_nothing_written_meanwhile() {
+    // A measurement of an undecided rule (vauchi/private#1489): ADR-056
+    // point 3 and spec update-and-sync C4 say a blocked contact receives
+    // nothing, and are silent on what arrives after an unblock. Today W's
+    // edit written during the block never arrives, whether the block
+    // covered R's first sync or a later one; a change of behaviour turns
+    // this red and asks for the decision.
+    assert_eq!(
+        sync_while_filtered(Filter::Blocked, false),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sync_while_filtered(Filter::Blocked, true),
+        Vec::<String>::new()
+    );
 }
 
 /// F2: an exchange recorded an hour ahead (a clock set forward, then

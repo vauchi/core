@@ -369,8 +369,9 @@ fn steady(open: usize, contacts: usize) -> (String, bool) {
 
 /// Both sync at `NOW`; W edits and syncs at `NOW + 60` and stops; R syncs
 /// again only `away` after `NOW`, then once more a minute later. The row,
-/// and whether a sync answered ok while R does not hold the edit.
-fn returning(open: usize, away: u64, label: &str) -> (String, bool) {
+/// and the outcome: whether each sync answered ok, and whether R holds
+/// the edit.
+fn returning(open: usize, away: u64, label: &str) -> (String, (bool, bool, bool)) {
     let mut cohort = Cohort::new(open, 10);
     cohort.advance_to(NOW);
     cohort.sync(false);
@@ -386,7 +387,7 @@ fn returning(open: usize, away: u64, label: &str) -> (String, bool) {
     cohort.advance_to(NOW + away + 60);
     let second = cohort.sync(true);
     let holds = cohort.reader_holds_the_edit();
-    let answered_ok = [&first, &second].iter().any(|cost| outcome(cost) == "ok");
+    let answered = (outcome(&first) == "ok", outcome(&second) == "ok", holds);
     let row = format!(
         "{open} | {label} | {} | {} | {} | {} | {} | {:.1?} | {} | {holds}\n",
         outcome(&first),
@@ -397,7 +398,7 @@ fn returning(open: usize, away: u64, label: &str) -> (String, bool) {
         first.took,
         outcome(&second),
     );
-    (row, answered_ok && !holds)
+    (row, answered)
 }
 
 /// Prints the rows; whether R held W's edit in each.
@@ -418,8 +419,21 @@ fn measure_steady(open: usize) -> Vec<bool> {
         .collect()
 }
 
-/// Prints the rows; those where a sync answered ok and lost the edit.
-fn measure_returning(open: usize) -> Vec<String> {
+/// Today's outcome after each absence, from 1 hour to 14 days: the first
+/// sync answers ok, the second does, R holds the edit.
+type Returned = [(&'static str, (bool, bool, bool)); 5];
+
+/// Ok, ok, edit held after an hour; failed, failed, lost after longer.
+const READ_AN_HOUR: Returned = [
+    ("1 h", (true, true, true)),
+    ("9 h", (false, false, false)),
+    ("1 day", (false, false, false)),
+    ("3 days", (false, false, false)),
+    ("14 days", (false, false, false)),
+];
+
+/// Prints the rows; returns the outcome of each.
+fn measure_returning(open: usize) -> Vec<(&'static str, (bool, bool, bool))> {
     eprintln!(
         "returning, R with 10 contacts away from its last read, one sync and one a minute later: \
          open devices | away | first sync | read requests | body MiB | chunk MiB | chunk requests | \
@@ -433,10 +447,10 @@ fn measure_returning(open: usize) -> Vec<String> {
         (14 * DAY, "14 days"),
     ]
     .into_iter()
-    .filter_map(|(away, label)| {
-        let (row, silent_loss) = returning(open, away, label);
+    .map(|(away, label)| {
+        let (row, answered) = returning(open, away, label);
         eprint!("{row}");
-        silent_loss.then_some(row)
+        (label, answered)
     })
     .collect()
 }
@@ -466,19 +480,21 @@ fn steady_reading_is_measured_with_330_devices_open() {
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_4_devices_open() {
-    assert_eq!(measure_returning(4), Vec::<String>::new());
+    assert_eq!(measure_returning(4), READ_AN_HOUR);
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_30_devices_open() {
-    assert_eq!(measure_returning(30), Vec::<String>::new());
+    assert_eq!(measure_returning(30), READ_AN_HOUR);
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_330_devices_open() {
-    assert_eq!(measure_returning(330), Vec::<String>::new());
+    let mut failed = READ_AN_HOUR;
+    failed[0].1 = (false, false, false);
+    assert_eq!(measure_returning(330), failed);
 }

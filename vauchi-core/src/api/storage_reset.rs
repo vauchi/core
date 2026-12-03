@@ -11,10 +11,8 @@ use crate::api::legacy_pre_signed_file;
 use crate::api::shred::{BRK_KEY_NAME, NOTICE_ANCHOR_NAME};
 use crate::storage::{KeyAccess, SecureStorage, StorageError};
 
-/// Every secure-storage name that holds a key opening the database, and
-/// the notice rollback anchor, which would refuse the next profile made
-/// here (vauchi/private#1492).
-const STORAGE_KEY_NAMES: [&str; 3] = ["smk", "storage_bootstrap", NOTICE_ANCHOR_NAME];
+/// Every secure-storage name that holds a key opening the database.
+const STORAGE_KEY_NAMES: [&str; 2] = ["smk", "storage_bootstrap"];
 
 fn remove_error(error: std::io::Error) -> StorageError {
     StorageError::InvalidData(format!("could not remove a storage file: {}", error.kind()))
@@ -56,6 +54,7 @@ pub fn delete_unreadable_data(
     secure: &dyn SecureStorage,
 ) -> Result<(), StorageError> {
     crate::storage::migration_backup::ensure_no_ambiguous_backups(storage_path)?;
+    delete_notice_anchor(secure)?;
     for path in companion_files(storage_path) {
         remove_file_if_present(&path)?;
     }
@@ -83,6 +82,7 @@ pub fn delete_unreadable_profile(
             ));
         }
     }
+    delete_notice_anchor(secure)?;
     for path in companion_files(storage_path) {
         remove_file_if_present(&path)?;
     }
@@ -100,6 +100,15 @@ pub fn delete_unreadable_profile(
         }
     }
     delete_storage_keys(secure)
+}
+
+/// Deleted before any file: a reset stopped after it leaves a database the
+/// rollback guard refuses until a second reset completes, and one stopped
+/// before it leaves the profile as it was. Deleted last, a reset stopped
+/// after the database went would leave an anchor that refuses the next
+/// identity made here (review F3, vauchi/private#1492).
+fn delete_notice_anchor(secure: &dyn SecureStorage) -> Result<(), StorageError> {
+    secure.secure_delete_key(NOTICE_ANCHOR_NAME)
 }
 
 fn delete_storage_keys(secure: &dyn SecureStorage) -> Result<(), StorageError> {

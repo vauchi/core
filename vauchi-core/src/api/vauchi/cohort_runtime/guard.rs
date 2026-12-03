@@ -33,13 +33,7 @@ impl ProfileEngine {
         let Some(secure) = self.secure_storage.as_deref() else {
             return Ok(None);
         };
-        let stored = match secure
-            .load_key(NOTICE_ANCHOR_NAME)
-            .map_err(keychain_error)?
-        {
-            Some(bytes) => Some(Anchor::from_bytes(&bytes).ok_or_else(untrusted)?),
-            None => None,
-        };
+        let stored = stored(secure)?;
         let held = match checkpoint {
             Some(state) => Held::State(state),
             None if self.storage.notices().holds_direction_state()? => Held::Sealed,
@@ -64,10 +58,18 @@ impl Guard<'_> {
     }
 
     /// Names the state the round committed, before anything of it is sent.
-    /// A round that committed no new plan writes nothing.
+    /// A round that committed no new plan writes nothing. The anchor is read
+    /// again first: a second live copy of the profile on another path, with
+    /// the same keychain, may have named a child of the same parent since
+    /// the check (red-team F1), and then this plan must never leave. The
+    /// secure store has no compare-and-swap, so a copy that names its plan
+    /// between this read and the write is not caught.
     pub(super) fn confirm(&self, committed: Option<Lineage>) -> VauchiResult<()> {
         match committed {
             Some(state) if state.id != self.anchor.id() => {
+                if stored(self.secure)? != Some(self.anchor) {
+                    return Err(untrusted().into());
+                }
                 write(self.secure, Anchor::State(state.id)).map(|_| ())
             }
             _ => Ok(()),
@@ -83,6 +85,17 @@ pub(super) fn stamp(state: &mut Checkpoint, parent: Option<StateId>) {
             id: crate::crypto::random_bytes(),
             parent,
         });
+    }
+}
+
+/// What secure storage names now; bytes the guard did not write are refused.
+fn stored(secure: &dyn SecureStorage) -> VauchiResult<Option<Anchor>> {
+    match secure
+        .load_key(NOTICE_ANCHOR_NAME)
+        .map_err(keychain_error)?
+    {
+        Some(bytes) => Ok(Some(Anchor::from_bytes(&bytes).ok_or_else(untrusted)?)),
+        None => Ok(None),
     }
 }
 

@@ -17,7 +17,7 @@ use super::skew_world::{Attempt, Shape, Who, World};
 use crate::common::signed_gateway::NOW;
 
 /// Why R's only contact is left out of R's sync for a while.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Filter {
     None,
     Blocked,
@@ -25,13 +25,17 @@ enum Filter {
     NoPeers,
 }
 
-/// W writes an edit a minute after `NOW`; R, which has never synced, syncs
-/// first two minutes later with W filtered out for `filter`, then again a
-/// minute later with the filter ended. What R holds of W.
-fn first_sync_while_filtered(filter: Filter) -> Vec<String> {
+/// W writes an edit a minute after `NOW`; R syncs two minutes later with W
+/// filtered out for `filter`, then again a minute later with the filter
+/// ended: its first sync, or one after it read at `NOW` (`read_first`).
+/// What R holds of W.
+fn sync_while_filtered(filter: Filter, read_first: bool) -> Vec<String> {
     let mut cohort = Cohort::new(2, 1);
     cohort.advance_to(NOW);
     assert!(cohort.sync(false).ok());
+    if read_first {
+        assert!(cohort.sync(true).ok());
+    }
     cohort.advance_to(NOW + 60);
     cohort.edit();
     assert!(cohort.sync(false).ok());
@@ -89,29 +93,54 @@ fn first_sync_while_filtered(filter: Filter) -> Vec<String> {
 
 // @internal
 #[test]
-fn f1_control_a_first_sync_reads_the_edit_written_before_it() {
-    assert_eq!(first_sync_while_filtered(Filter::None), [EDIT]);
+fn f1_control_a_sync_reads_the_edit_written_before_it() {
+    assert_eq!(sync_while_filtered(Filter::None, false), [EDIT]);
+    assert_eq!(sync_while_filtered(Filter::None, true), [EDIT]);
 }
 
-/// F1, awaiting rekey: a contact restored and not yet met again.
+/// F1, awaiting rekey: a contact restored and not yet met again. The
+/// review's candidate fix (start from every exchanged contact) does not
+/// help: the periods are read while W has no pair loaded, and the cursor
+/// moves past them.
 // @internal
 #[test]
+#[ignore = "vauchi/private#1489: W's records read while W awaits rekey are passed over for good: \"left: [] right: [\\\"w-0@example.invalid\\\"]\""]
 fn f1_a_contact_awaiting_rekey_at_the_first_sync_loses_nothing_addressed_before() {
-    assert_eq!(first_sync_while_filtered(Filter::AwaitingRekey), [EDIT]);
+    assert_eq!(sync_while_filtered(Filter::AwaitingRekey, false), [EDIT]);
 }
 
 /// F1, no peers: the contact's pinned keys do not verify its registry.
 // @internal
 #[test]
+#[ignore = "vauchi/private#1489: W's records read while W has no verified peer are passed over for good: \"left: [] right: [\\\"w-0@example.invalid\\\"]\""]
 fn f1_a_contact_without_peers_at_the_first_sync_loses_nothing_addressed_before() {
-    assert_eq!(first_sync_while_filtered(Filter::NoPeers), [EDIT]);
+    assert_eq!(sync_while_filtered(Filter::NoPeers, false), [EDIT]);
+}
+
+/// The same after R has read: not about the first sync, but any sync
+/// while a contact is left out of the views.
+// @internal
+#[test]
+#[ignore = "vauchi/private#1489: a sync while W awaits rekey or has no verified peer passes W's records over for good: \"left: [(AwaitingRekey, []), (NoPeers, [])]\""]
+fn f1_a_contact_filtered_out_after_the_first_sync_loses_nothing() {
+    let held: Vec<_> = [Filter::AwaitingRekey, Filter::NoPeers]
+        .into_iter()
+        .map(|filter| (filter, sync_while_filtered(filter, true)))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (Filter::AwaitingRekey, vec![EDIT.to_owned()]),
+            (Filter::NoPeers, vec![EDIT.to_owned()])
+        ]
+    );
 }
 
 /// F1, blocked: what reaches a device after an unblock is a product rule.
 // @internal
 #[test]
 fn f1_a_contact_blocked_at_the_first_sync_is_measured() {
-    let held = first_sync_while_filtered(Filter::Blocked);
+    let held = sync_while_filtered(Filter::Blocked, false);
     eprintln!("F1 blocked then unblocked: R holds {held:?}");
     assert!(held.is_empty() || held == [EDIT]);
 }

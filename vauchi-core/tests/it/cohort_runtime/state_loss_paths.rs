@@ -101,10 +101,13 @@ fn assert_alice_synced_and_wrote(world: &World, mark: usize, results: &[Result<(
     );
 }
 
+/// A device id and the seed epoch ids of its two directions with Bob.
+type DeviceKeys = ([u8; 32], [[u8; 16]; 2]);
+
 /// Alice's install replaced by a restore of a full backup made after the
 /// warm-up; returns the world, where Alice's records stood, and her device
 /// id and seed epoch ids before.
-fn restored_from_a_full_backup() -> (World, usize, ([u8; 32], [[u8; 16]; 2])) {
+fn restored_from_a_full_backup() -> (World, usize, DeviceKeys) {
     let mut world = warmed();
     let from = world.written[ALICE].len();
     let backed_up = (

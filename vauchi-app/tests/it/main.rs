@@ -337,6 +337,7 @@ mod onboarding_name_submit_tests;
 mod onboarding_step_choices_tests;
 mod onboarding_survives_rebuild_tests;
 mod onboarding_welcome_entry_points_tests;
+mod overlay_across_heartbeat_tests;
 mod own_field_cancel_tests;
 mod own_field_note_tests;
 mod readable_text_tests;

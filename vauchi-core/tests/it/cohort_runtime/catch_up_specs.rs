@@ -63,7 +63,8 @@ fn catch_up(cohort: &mut Cohort, from: u64, done: impl Fn(&Cohort) -> bool) -> u
 fn a_device_offline_100_days_catches_up_in_bounded_steps() {
     let mut cohort = shared_then_away();
     let from = NOW + 100 * DAY;
-    catch_up(&mut cohort, from, Cohort::reader_holds_the_edit);
+    let syncs = catch_up(&mut cohort, from, Cohort::reader_holds_the_edit);
+    assert!(cohort.reader_holds_the_edit(), "after {syncs} syncs");
 }
 
 /// W shares a field, then revokes it hours later, both while R is away

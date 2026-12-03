@@ -272,8 +272,9 @@ fn outcome(cost: &Cost) -> String {
 }
 
 /// Both sync at `NOW`; W edits before the first measured tick; both sync
-/// at each of the next [`TICKS`] wall minutes. R's costs, summed.
-fn steady(open: usize, contacts: usize) -> String {
+/// at each of the next [`TICKS`] wall minutes. R's costs, summed, and
+/// whether R holds W's edit at the end.
+fn steady(open: usize, contacts: usize) -> (String, bool) {
     let mut cohort = Cohort::new(open, contacts);
     cohort.advance_to(NOW);
     cohort.sync(false);
@@ -294,14 +295,10 @@ fn steady(open: usize, contacts: usize) -> String {
         read = plus(read, cost.read);
         times.push(cost.took);
     }
-    assert!(
-        cohort.reader_holds_the_edit(),
-        "open {open}, contacts {contacts}"
-    );
     let ticks = TICKS as f64;
     let per_day = |value: usize| value as f64 / ticks * 1_440.0;
     let mean = times.iter().sum::<Duration>() / u32::try_from(times.len()).unwrap();
-    format!(
+    let row = format!(
         "{open} | {contacts} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}\n",
         kib(read.body_bytes / TICKS as usize),
         kib(read.json_bytes / TICKS as usize),
@@ -312,12 +309,14 @@ fn steady(open: usize, contacts: usize) -> String {
         mib(per_day(read.json_bytes)),
         mib(per_day(read.chunk_bytes)),
         times.iter().max().unwrap(),
-    )
+    );
+    (row, cohort.reader_holds_the_edit())
 }
 
 /// Both sync at `NOW`; W edits and syncs at `NOW + 60` and stops; R syncs
-/// again only `away` after `NOW`, then once more a minute later.
-fn returning(open: usize, away: u64, label: &str) -> String {
+/// again only `away` after `NOW`, then once more a minute later. The row,
+/// and whether a sync answered ok while R does not hold the edit.
+fn returning(open: usize, away: u64, label: &str) -> (String, bool) {
     let mut cohort = Cohort::new(open, 10);
     cohort.advance_to(NOW);
     cohort.sync(false);
@@ -332,8 +331,10 @@ fn returning(open: usize, away: u64, label: &str) -> String {
     let first = cohort.sync(true);
     cohort.advance_to(NOW + away + 60);
     let second = cohort.sync(true);
-    format!(
-        "{open} | {label} | {} | {} | {} | {} | {} | {:.1?} | {} | {}\n",
+    let holds = cohort.reader_holds_the_edit();
+    let answered_ok = [&first, &second].iter().any(|cost| outcome(cost) == "ok");
+    let row = format!(
+        "{open} | {label} | {} | {} | {} | {} | {} | {:.1?} | {} | {holds}\n",
         outcome(&first),
         first.read.batch_requests + first.read.chunk_requests,
         mib(first.read.body_bytes as f64),
@@ -341,77 +342,89 @@ fn returning(open: usize, away: u64, label: &str) -> String {
         first.read.chunk_requests,
         first.took,
         outcome(&second),
-        cohort.reader_holds_the_edit(),
-    )
+    );
+    (row, answered_ok && !holds)
 }
 
-fn measure_steady(open: usize) {
+/// Prints the rows; whether R held W's edit in each.
+fn measure_steady(open: usize) -> Vec<bool> {
     eprintln!(
         "steady state, R syncing each fast tick, fast tier only, measured over 10 ticks, per day = x144: \
          open devices | R's contacts | body KiB/tick | JSON KiB/tick | chunk KiB/tick | \
          read requests/tick | read requests/day | body MiB/day | JSON MiB/day | chunk MiB/day | \
          R sync time mean | max"
     );
-    for contacts in [10, 100] {
-        eprint!("{}", steady(open, contacts));
-    }
+    [10, 100]
+        .into_iter()
+        .map(|contacts| {
+            let (row, held) = steady(open, contacts);
+            eprint!("{row}");
+            held
+        })
+        .collect()
 }
 
-fn measure_returning(open: usize) {
+/// Prints the rows; those where a sync answered ok and lost the edit.
+fn measure_returning(open: usize) -> Vec<String> {
     eprintln!(
         "returning, R with 10 contacts away from its last read, one sync and one a minute later: \
          open devices | away | first sync | read requests | body MiB | chunk MiB | chunk requests | \
          time | second sync | R holds the edit W wrote a minute after R left"
     );
-    for (away, label) in [
+    [
         (HOUR, "1 h"),
         (9 * HOUR, "9 h"),
         (DAY, "1 day"),
         (3 * DAY, "3 days"),
         (14 * DAY, "14 days"),
-    ] {
-        eprint!("{}", returning(open, away, label));
-    }
+    ]
+    .into_iter()
+    .filter_map(|(away, label)| {
+        let (row, silent_loss) = returning(open, away, label);
+        eprint!("{row}");
+        silent_loss.then_some(row)
+    })
+    .collect()
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_4_devices_open() {
-    measure_steady(4);
+    assert_eq!(measure_steady(4), [true, true]);
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_30_devices_open() {
-    measure_steady(30);
+    assert_eq!(measure_steady(30), [true, true]);
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn steady_reading_is_measured_with_330_devices_open() {
-    measure_steady(330);
+    assert_eq!(measure_steady(330), [true, true]);
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_4_devices_open() {
-    measure_returning(4);
+    assert_eq!(measure_returning(4), Vec::<String>::new());
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_30_devices_open() {
-    measure_returning(30);
+    assert_eq!(measure_returning(30), Vec::<String>::new());
 }
 
 // @internal
 #[test]
 #[ignore = "measurement (vauchi/private#1489): run with --run-ignored only --no-capture"]
 fn returning_is_measured_with_330_devices_open() {
-    measure_returning(330);
+    assert_eq!(measure_returning(330), Vec::<String>::new());
 }

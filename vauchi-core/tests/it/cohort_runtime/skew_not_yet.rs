@@ -71,6 +71,8 @@ fn a_sync_that_read_earlier_periods_fails_on_not_published_as_before() {
     );
 }
 
+/// R is new: its first sync already asks for the minute before its
+/// creation, so it waits from the start.
 // @internal
 #[test]
 fn a_relay_that_never_publishes_fails_at_the_bound_and_not_before() {
@@ -90,14 +92,13 @@ fn a_relay_that_never_publishes_fails_at_the_bound_and_not_before() {
     assert_eq!(
         seen,
         vec![
-            (0, Attempt::Ok { read: false }),
-            (60, Attempt::NotYet),
-            (62, Attempt::NotYet),
-            (66, Attempt::NotYet),
-            (74, Attempt::NotYet),
-            (90, Attempt::NotYet),
-            (119, Attempt::NotYet),
-            (120, Attempt::NotPublished),
+            (0, Attempt::NotYet),
+            (2, Attempt::NotYet),
+            (6, Attempt::NotYet),
+            (14, Attempt::NotYet),
+            (30, Attempt::NotYet),
+            (59, Attempt::NotYet),
+            (60, Attempt::NotPublished),
         ]
     );
 }

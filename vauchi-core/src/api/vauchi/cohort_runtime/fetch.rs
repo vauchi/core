@@ -88,15 +88,26 @@ impl BatchWindow {
     ) -> VauchiResult<Self> {
         let mut window = Self::empty(cursors.clone());
         window.created_at = Some(created_at);
-        for (tier, seconds, cursor) in [
-            (CohortTier::Fast, FAST_PERIOD, cursors.fast),
+        // WHY: a new device reads the minute before its creation
+        // (maintainer, 2026-12-03, vauchi/private#1478): a relay behind
+        // files a write made early in this minute under its previous one.
+        // Only fast slots are written, so the background tier starts at its
+        // own period.
+        for (tier, seconds, cursor, start) in [
+            (
+                CohortTier::Fast,
+                FAST_PERIOD,
+                cursors.fast,
+                (created_at / FAST_PERIOD).saturating_sub(1),
+            ),
             (
                 CohortTier::Background,
                 BACKGROUND_PERIOD,
                 cursors.background,
+                created_at / BACKGROUND_PERIOD,
             ),
         ] {
-            let first = cursor.unwrap_or(created_at / seconds);
+            let first = cursor.unwrap_or(start);
             let end = now / seconds;
             if end.saturating_sub(first) > MAX_WINDOW_PERIODS {
                 return Err(unavailable());

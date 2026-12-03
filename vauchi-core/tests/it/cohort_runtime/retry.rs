@@ -70,12 +70,19 @@ fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
     assert_eq!(slots.len(), FAST.notices + FAST.contents);
     alice.sync().unwrap();
     assert_eq!(writes(&meeting.gateway), all);
-    assert!(
-        meeting
-            .gateway
-            .ohttp_actions()
+    let actions = meeting.gateway.ohttp_actions();
+    assert!(actions.iter().all(|action| matches!(
+        action.as_str(),
+        "cohort_register" | "cohort_write" | "cohort_batch"
+    )));
+    // The first sync of a new device reads the minute before its creation,
+    // one batch a class (vauchi/private#1478); the retries read nothing.
+    assert_eq!(
+        actions
             .iter()
-            .all(|action| matches!(action.as_str(), "cohort_register" | "cohort_write"))
+            .filter(|action| *action == "cohort_batch")
+            .count(),
+        2
     );
     assert_eq!(meeting.application.received().len(), 0);
 }

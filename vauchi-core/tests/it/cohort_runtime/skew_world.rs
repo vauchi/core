@@ -38,7 +38,7 @@ pub(super) enum Shape {
     Background,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Who {
     Writer,
     Reader,
@@ -97,19 +97,40 @@ fn client(
 impl World {
     /// `None` leaves the test relay's default: every period served at once.
     pub(super) fn new(publication_skew: Option<i64>) -> Self {
+        Self::with_older(publication_skew, None)
+    }
+
+    /// `older`: that device was created the given seconds before the
+    /// other, which is created at `NOW` and meets it at once.
+    pub(super) fn with_older(publication_skew: Option<i64>, older: Option<(Who, u64)>) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x78), window_of(NOW));
         accept_cohort_writes(&outer);
         let application = MockRelay::start();
-        let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
+        let age = older.map_or(0, |(_, age)| age);
+        let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW - age)));
         if let Some(skew) = publication_skew {
             outer.publish_cohort_periods_by(clock.clone(), skew);
         }
         let skew = publication_skew.unwrap_or(0);
         let monotonic = Arc::new(FakeMonotonicClock::new());
         let clocks = (&clock, &monotonic);
-        let (writer, writer_dir) = client(&outer, &application, clocks, 0x1478_0001, "W");
-        let (reader, reader_dir) = client(&outer, &application, clocks, 0x1478_0002, "R");
+        let make = |who: Who| match who {
+            Who::Writer => client(&outer, &application, clocks, 0x1478_0001, "W"),
+            Who::Reader => client(&outer, &application, clocks, 0x1478_0002, "R"),
+        };
+        let first = older.map_or(Who::Writer, |(who, _)| who);
+        let made_first = make(first);
+        clock.advance(Duration::from_secs(age));
+        monotonic.advance(Duration::from_secs(age));
+        let made_second = make(match first {
+            Who::Writer => Who::Reader,
+            Who::Reader => Who::Writer,
+        });
+        let ((writer, writer_dir), (reader, reader_dir)) = match first {
+            Who::Writer => (made_first, made_second),
+            Who::Reader => (made_second, made_first),
+        };
         let met = cohort_meet(&writer, &reader, NOW);
         World {
             outer,

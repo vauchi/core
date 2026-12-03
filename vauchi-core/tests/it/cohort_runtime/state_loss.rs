@@ -6,12 +6,14 @@
 //! decode, every saved state discarded while the contact and its shared key
 //! stay, or the checkpoint alone discarded. Each test runs one pair, Alice
 //! and Bob, who wrote 24 minutes before the loss and opened epoch 1 toward
-//! each other.
+//! each other. A side that lost its notice state, or holds it in an earlier
+//! format, is refused and writes nothing until a full reset; its peer goes
+//! on (owner, 2026-12-03, vauchi/private#1492).
 
 use std::time::Duration;
 
 use super::state_loss_reuse::reused_addresses;
-use super::state_loss_world::{ALICE, BOB, Loss, World};
+use super::state_loss_world::{ALICE, BOB, Loss, REFUSED, World};
 
 /// The facade error of every cohort sync whose saved session is unusable.
 const UNAVAILABLE: &str = "invalid state: cohort session state unavailable";
@@ -24,7 +26,9 @@ const DAY_STEP_MINUTES: u64 = 1_800;
 /// Ten days: past the weekly refresh every receiver writes.
 const DAY_STEPS: usize = 8;
 /// A runtime checkpoint saved under the format after today's.
-const NEXT_FORMAT: u8 = 6;
+const NEXT_FORMAT: u8 = 7;
+/// A runtime checkpoint saved under the format before today's.
+const EARLIER_FORMAT: u8 = 5;
 
 /// Alice and Bob after 24 minutes of turns: each holds the other's third
 /// edit, and each sender opened epoch 1 from the other's refresh.
@@ -65,10 +69,12 @@ fn day_step(world: &mut World) -> [Result<(), String>; 2] {
 }
 
 /// Each side edits once, then the pair runs `ROUNDS_AFTER` rounds and
-/// `DAY_STEPS` day steps. Per side: when it first held the other's edit.
-fn deliveries_after_loss(world: &mut World) -> [Option<String>; 2] {
+/// `DAY_STEPS` day steps. Per side: when it first held the other's edit,
+/// and the result of each of its syncs.
+fn deliveries_after_loss(world: &mut World) -> ([Option<String>; 2], [Vec<Result<(), String>>; 2]) {
     let edits = [world.edit(ALICE), world.edit(BOB)];
     let mut first = [None, None];
+    let mut results = [Vec::new(), Vec::new()];
     let mut note = |world: &World, when: String| {
         for side in [ALICE, BOB] {
             if first[side].is_none() && world.sees(side) == vec![edits[1 - side].clone()] {
@@ -76,19 +82,19 @@ fn deliveries_after_loss(world: &mut World) -> [Option<String>; 2] {
             }
         }
     };
-    for round in 0..ROUNDS_AFTER {
-        let [alice, bob] = world.round();
-        alice.unwrap();
-        bob.unwrap();
+    for round in 0..ROUNDS_AFTER + DAY_STEPS {
+        if round >= ROUNDS_AFTER {
+            world
+                .relays
+                .clock
+                .advance(Duration::from_secs(DAY_STEP_MINUTES * 60));
+        }
+        for (side, result) in world.round().into_iter().enumerate() {
+            results[side].push(result.map(|_| ()));
+        }
         note(world, format!("round {round}"));
     }
-    for step in 0..DAY_STEPS {
-        let [alice, bob] = day_step(world);
-        alice.unwrap();
-        bob.unwrap();
-        note(world, format!("day step {step}"));
-    }
-    first
+    (first, results)
 }
 
 fn lost(sides: &[usize], loss: Loss) -> (World, [usize; 2]) {
@@ -100,42 +106,59 @@ fn lost(sides: &[usize], loss: Loss) -> (World, [usize; 2]) {
     (world, before)
 }
 
-fn reuse_after(sides: &[usize], loss: Loss) -> [Vec<String>; 2] {
+/// After `loss` on `sides`, both edit and the pair runs `ROUNDS_AFTER`
+/// rounds. Fails unless each side that lost its state was refused every
+/// time and wrote nothing, and the other side synced and wrote. Returns each
+/// side's reused addresses over everything it wrote before and after.
+fn refused_after(sides: &[usize], loss: Loss) -> [Vec<String>; 2] {
     let (mut world, before) = lost(sides, loss);
+    let mut results = [Vec::new(), Vec::new()];
     for round in 0..ROUNDS_AFTER {
         if round % 4 == 0 {
             world.edit(ALICE);
             world.edit(BOB);
         }
-        let [alice, bob] = world.round();
-        alice.unwrap();
-        bob.unwrap();
+        for (side, result) in world.round().into_iter().enumerate() {
+            results[side].push(result.map(|_| ()));
+        }
     }
-    let wrote = [ALICE, BOB].map(|side| world.wrote_since(side, before[side]));
-    assert!(
-        wrote.iter().all(|count| *count > 0),
-        "both sides must write after the loss, or the scan proves nothing: records written by Alice {}, by Bob {}",
-        wrote[ALICE],
-        wrote[BOB]
-    );
+    for side in [ALICE, BOB] {
+        let wrote = world.wrote_since(side, before[side]);
+        if sides.contains(&side) {
+            assert_eq!(
+                (&results[side], wrote),
+                (&vec![Err(REFUSED.to_owned()); ROUNDS_AFTER], 0),
+                "side {side} lost its state: it must be refused and write nothing"
+            );
+        } else {
+            assert!(
+                results[side].iter().all(Result::is_ok) && wrote > 0,
+                "side {side} must go on syncing and writing, or its scan proves nothing: {wrote} records; syncs {:?}",
+                results[side]
+            );
+        }
+    }
     [ALICE, BOB].map(|side| reused_addresses(&world, side, before[side]))
 }
 
-/// Whether each side came to hold the other's edit after `loss`, and what
-/// was seen: when each first held it, and the alarms each side raised.
-fn delivery_after(sides: &[usize], loss: Loss) -> ([bool; 2], String) {
+/// After `loss` on `sides`: whether each side came to hold the other's
+/// edit, and the result of each sync of each side.
+fn delivery_after(sides: &[usize], loss: Loss) -> ([bool; 2], [Vec<Result<(), String>>; 2]) {
     let (mut world, _) = lost(sides, loss);
-    let first = deliveries_after_loss(&mut world);
-    (
-        [first[ALICE].is_some(), first[BOB].is_some()],
-        format!(
-            "first held the other's edit: Alice {:?}, Bob {:?}; alarms (receiver, sender) Alice {:?}, Bob {:?}",
-            first[ALICE],
-            first[BOB],
-            world.alarms(ALICE),
-            world.alarms(BOB)
-        ),
-    )
+    let (first, results) = deliveries_after_loss(&mut world);
+    ([first[ALICE].is_some(), first[BOB].is_some()], results)
+}
+
+/// Every sync of a side in `sides` refused, every sync of the other Ok.
+fn refused_on(sides: &[usize]) -> [Vec<Result<(), String>>; 2] {
+    [ALICE, BOB].map(|side| {
+        let result = if sides.contains(&side) {
+            Err(REFUSED.to_owned())
+        } else {
+            Ok(())
+        };
+        vec![result; ROUNDS_AFTER + DAY_STEPS]
+    })
 }
 
 /// The number of Bob's edit `values` holds, 0 for none.
@@ -180,8 +203,7 @@ fn an_undecodable_checkpoint_fails_every_later_sync_and_its_peer_reads_nothing_n
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: a device that loses, two 1,800-minute day steps after the meeting, its checkpoint (alone or with its rows) fails its next sync: left [Err(\"invalid state: cohort session state unavailable\"), Err(\"invalid state: cohort session state unavailable\")], right [Ok(()), Ok(())]"]
-fn a_device_older_than_one_read_window_syncs_after_losing_its_checkpoint() {
+fn a_device_older_than_one_read_window_is_refused_after_losing_its_checkpoint() {
     let first_sync = [Loss::Checkpoint, Loss::Everything].map(|loss| {
         let mut world = warmed();
         for _ in 0..2 {
@@ -192,25 +214,26 @@ fn a_device_older_than_one_read_window_syncs_after_losing_its_checkpoint() {
         world.lose(ALICE, loss);
         world.tick(ALICE).map(|_| ())
     });
-    assert_eq!(first_sync, [Ok(()), Ok(())]);
+    assert_eq!(
+        first_sync,
+        [Err(REFUSED.to_owned()), Err(REFUSED.to_owned())]
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: SECURITY, single-use keys used twice: Alice, restarted from the seed epoch, seals different records at the seed epoch's first chain positions (0 and 1 in the recorded run), opening 1 attempts 0 to 3 and refresh week 2909 attempt 0, addresses she sealed at before the loss; Bob, who did not restart, repeats none"]
 fn a_side_that_discards_its_notice_state_seals_at_no_address_twice() {
     assert_eq!(
-        reuse_after(&[ALICE], Loss::Everything),
+        refused_after(&[ALICE], Loss::Everything),
         [Vec::<String>::new(), Vec::new()]
     );
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: SECURITY, single-use keys used twice: both sides, restarted from the seed epoch, seal different records at the seed epoch's first chain positions (0 to 2 in the recorded run), opening 1 attempts 0 to 3 and refresh week 2909 attempt 0, addresses each sealed at before the loss"]
 fn two_sides_that_discard_their_notice_state_seal_at_no_address_twice() {
     assert_eq!(
-        reuse_after(&[ALICE, BOB], Loss::Everything),
+        refused_after(&[ALICE, BOB], Loss::Everything),
         [Vec::<String>::new(), Vec::new()]
     );
 }
@@ -219,7 +242,16 @@ fn two_sides_that_discard_their_notice_state_seal_at_no_address_twice() {
 #[test]
 fn a_side_that_loses_only_its_checkpoint_seals_at_no_address_twice() {
     assert_eq!(
-        reuse_after(&[ALICE], Loss::Checkpoint),
+        refused_after(&[ALICE], Loss::Checkpoint),
+        [Vec::<String>::new(), Vec::new()]
+    );
+}
+
+// @internal
+#[test]
+fn a_side_whose_checkpoint_is_in_an_earlier_format_is_refused_and_seals_at_no_address_twice() {
+    assert_eq!(
+        refused_after(&[ALICE], Loss::CheckpointVersion(EARLIER_FORMAT)),
         [Vec::<String>::new(), Vec::new()]
     );
 }
@@ -228,41 +260,49 @@ fn a_side_that_loses_only_its_checkpoint_seals_at_no_address_twice() {
 #[test]
 fn a_side_that_discards_its_notice_state_never_goes_back_to_an_older_card() {
     let (mut world, _) = lost(&[ALICE], Loss::Everything);
-    let mut held = vec![edit_number(&world.sees(ALICE))];
-    let mut last = 0;
+    let before = edit_number(&world.sees(ALICE));
+    let mut held = Vec::new();
+    let mut alice = Vec::new();
     for round in 0..ROUNDS_AFTER {
         if round % 2 == 0 {
-            last = edit_number(&[world.edit(BOB)]);
+            world.edit(BOB);
         }
-        for side in [ALICE, BOB] {
-            world.tick(side).unwrap();
-            held.push(edit_number(&world.sees(ALICE)));
-        }
+        alice.push(world.tick(ALICE).map(|_| ()));
+        world.tick(BOB).unwrap();
+        held.push(edit_number(&world.sees(ALICE)));
     }
-    assert!(held.is_sorted(), "{held:?}");
-    assert_eq!(held.last(), Some(&last));
+    assert_eq!(
+        (alice, held),
+        (
+            vec![Err(REFUSED.to_owned()); ROUNDS_AFTER],
+            vec![before; ROUNDS_AFTER]
+        )
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: after Alice discards her notice state, Bob does not read her edit in 10 simulated days: first held the other's edit: Alice Some(\"round 1\"), Bob None; Bob's receiver alarms TwoRecordsAtOneAddress and TwoOpeningsOnOneNumber, his sender TwoRecordsAtOneAddress and RefreshConflict"]
-fn after_one_side_discards_its_notice_state_both_directions_deliver_again() {
-    let (delivered, seen) = delivery_after(&[ALICE], Loss::Everything);
-    assert_eq!(delivered, [true, true], "{seen}");
+fn after_one_side_discards_its_notice_state_neither_direction_delivers_until_a_reset() {
+    assert_eq!(
+        delivery_after(&[ALICE], Loss::Everything),
+        ([false, false], refused_on(&[ALICE]))
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: after both discard their notice state, neither reads the other's edit in 10 simulated days: first held the other's edit: Alice None, Bob None; both senders alarm TwoRecordsAtOneAddress and RefreshConflict"]
-fn after_both_sides_discard_their_notice_state_both_directions_deliver_again() {
-    let (delivered, seen) = delivery_after(&[ALICE, BOB], Loss::Everything);
-    assert_eq!(delivered, [true, true], "{seen}");
+fn after_both_sides_discard_their_notice_state_neither_direction_delivers_until_a_reset() {
+    assert_eq!(
+        delivery_after(&[ALICE, BOB], Loss::Everything),
+        ([false, false], refused_on(&[ALICE, BOB]))
+    );
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1486: after Alice loses only her checkpoint, neither reads the other's edit in 10 simulated days and nothing alarms: first held the other's edit: Alice None, Bob None"]
-fn after_one_side_loses_only_its_checkpoint_both_directions_deliver_again() {
-    let (delivered, seen) = delivery_after(&[ALICE], Loss::Checkpoint);
-    assert_eq!(delivered, [true, true], "{seen}");
+fn after_one_side_loses_only_its_checkpoint_neither_direction_delivers_until_a_reset() {
+    assert_eq!(
+        delivery_after(&[ALICE], Loss::Checkpoint),
+        ([false, false], refused_on(&[ALICE]))
+    );
 }

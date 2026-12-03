@@ -8,24 +8,29 @@
 //! way an upgrade could, and the world records what each side writes and
 //! reads afterwards.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_core::Vauchi;
-use vauchi_core::api::VauchiSyncOutcome;
+use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::hkdf::HKDF;
 use vauchi_core::crypto::{SymmetricKey, decrypt, encrypt};
 use vauchi_core::notice::direction::{Alarm, Receiver, Sender};
-use vauchi_core::storage::NoticeStateKind;
+use vauchi_core::storage::{NoticeStateKind, StorageError};
 
 use crate::common::cohort_relay::{Met, cohort_meet};
+use crate::common::keychain::Keychain;
 use crate::common::relay_installs::{Install, Relays};
 use crate::common::signed_gateway::NOW;
 
 pub(super) const ALICE: usize = 0;
 pub(super) const BOB: usize = 1;
+/// What a sync refused for untrusted notice state reports here: the
+/// variant is matched, not its text (vauchi/private#1492).
+pub(super) const REFUSED: &str = "refused: notice state untrusted";
 
 /// One record a device wrote, and its 16 clear bytes (a notice's tag, a
 /// content record's id).
@@ -80,6 +85,20 @@ impl World {
         change(self.installs[side].dir.path());
         let reopened = self.installs[side].open(&self.relays);
         self.clients.insert(side, reopened);
+    }
+
+    /// `side`'s keychain test double.
+    pub(super) fn keychain(&self, side: usize) -> Arc<Keychain> {
+        self.installs[side]
+            .keychain()
+            .expect("the world's installs hold a keychain")
+            .clone()
+    }
+
+    /// A second engine on `side`'s install, beside the one the world holds,
+    /// as a second process of the app would open it.
+    pub(super) fn second_engine(&self, side: usize) -> Vauchi {
+        self.installs[side].open(&self.relays)
     }
 
     /// A fresh install on this world's relays, not yet holding an identity.
@@ -152,7 +171,10 @@ impl World {
         let mark = self.relays.mark();
         let client = &mut self.clients[side];
         client.set_next_sync_allowed(Instant::now());
-        let outcome = client.sync().map_err(|error| error.to_string());
+        let outcome = client.sync().map_err(|error| match error {
+            VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
+            other => other.to_string(),
+        });
         let device = STANDARD.encode(client.identity().unwrap().device_id());
         let wrote: Vec<Clear> = self.relays.outer.ohttp_inner_requests()[mark..]
             .iter()
@@ -293,4 +315,25 @@ pub(super) enum Loss {
     Checkpoint,
     /// The checkpoint kept, under another format version byte.
     CheckpointVersion(u8),
+}
+
+/// Copies the files of the profile directory `from` into `to`.
+pub(super) fn copy_files(from: &std::path::Path, to: &std::path::Path) {
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+}
+
+/// Replaces the files of the profile directory `dir` with those in `saved`.
+pub(super) fn put_back(saved: &std::path::Path, dir: &std::path::Path) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    copy_files(saved, dir);
 }

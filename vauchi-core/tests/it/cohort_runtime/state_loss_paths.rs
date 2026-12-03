@@ -15,7 +15,7 @@ use vauchi_core::storage::{MemoryKeyStorage, NoticeStateKind};
 
 use super::state_loss::{warm, warmed};
 use super::state_loss_reuse::{exchange_key, reused_addresses};
-use super::state_loss_world::{ALICE, BOB, World};
+use super::state_loss_world::{ALICE, BOB, REFUSED, World};
 use crate::common::relay_installs::Install;
 
 const BACKUP_PASSWORD: &str = "orbit-plum-violin-meadow-backup-7";
@@ -163,6 +163,10 @@ fn an_identity_only_restore_brings_back_no_contact_to_write_toward() {
     assert_eq!(client.list_contacts().unwrap().len(), 0);
 }
 
+/// The directions are resealed unchanged. The profile sealed before it had
+/// a keychain, so it holds direction state and no state id: the rollback
+/// guard cannot tell it from a used profile that lost its checkpoint, and
+/// refuses it (consult F5, vauchi/private#1492).
 // @internal
 #[test]
 fn moving_the_storage_key_into_the_keychain_reseals_notice_state_unchanged() {
@@ -170,7 +174,12 @@ fn moving_the_storage_key_into_the_keychain_reseals_notice_state_unchanged() {
     let before = alice_directions(&world);
     world.clients[ALICE].set_secure_storage(Arc::new(MemoryKeyStorage::new()));
     world.clients[ALICE].migrate_to_smk().unwrap();
-    assert_pair_goes_on(&mut world, before);
+    let resealed = alice_directions(&world);
+    let (next, wrote) = world.sync_in_place(ALICE);
+    assert_eq!(
+        (resealed == before, next.map(|_| ()), wrote),
+        (true, Err(REFUSED.to_owned()), 0)
+    );
 }
 
 // @internal
@@ -215,7 +224,7 @@ fn a_contact_met_again_after_removal_has_new_seed_epochs_and_repeats_no_address(
 
 /// Alice's sync fails after the relay took every write of its tick, when
 /// its receipt is saved: what a crash at that point leaves.
-fn crash_after_the_writes(world: &mut World) {
+pub(super) fn crash_after_the_writes(world: &mut World) {
     let path = world.clients[ALICE].storage().db_path().unwrap().to_owned();
     world
         .relays

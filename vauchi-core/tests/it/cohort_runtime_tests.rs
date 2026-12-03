@@ -351,3 +351,15 @@ mod catch_up_specs;
 
 #[path = "cohort_runtime/review_claims.rs"]
 mod review_claims;
+
+#[path = "cohort_runtime/rollback_guard.rs"]
+mod rollback_guard;
+
+#[path = "cohort_runtime/rollback_kinds.rs"]
+mod rollback_kinds;
+
+#[path = "cohort_runtime/rollback_mask.rs"]
+mod rollback_mask;
+
+#[path = "cohort_runtime/rollback_property.rs"]
+mod rollback_property;

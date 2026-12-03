@@ -17,6 +17,7 @@ fn install(dir: &Path) -> MemoryKeyStorage {
         "vauchi.db",
         "vauchi.db-wal",
         "vauchi.db-shm",
+        "vauchi.db.notice-writer",
         "identity.json",
     ] {
         std::fs::write(dir.join(name), b"old").unwrap();

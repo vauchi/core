@@ -32,8 +32,10 @@ fn remove_file_if_present(path: &Path) -> Result<(), StorageError> {
 }
 
 /// The database's WAL and shared-memory files.
+/// The files beside the database that belong to it: SQLite's, and the
+/// notice-writer lock file, which a reset removes too (vauchi/private#1492).
 fn companion_files(storage_path: &Path) -> Vec<PathBuf> {
-    ["-wal", "-shm", "-journal"]
+    ["-wal", "-shm", "-journal", ".notice-writer"]
         .into_iter()
         .map(|suffix| {
             let mut path = storage_path.as_os_str().to_os_string();

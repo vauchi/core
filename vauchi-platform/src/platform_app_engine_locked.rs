@@ -73,6 +73,9 @@ impl OpenParams {
             Err(VauchiError::Storage(StorageError::SecureStorageUnavailable)) => {
                 Ok(Opened::Locked(StorageLockReason::Unavailable))
             }
+            Err(VauchiError::Storage(StorageError::NoticeStateUntrusted)) => {
+                Ok(Opened::Locked(StorageLockReason::Untrusted))
+            }
             Err(other) => Err(other.into()),
         }
     }

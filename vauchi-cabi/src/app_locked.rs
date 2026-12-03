@@ -84,6 +84,9 @@ impl KeyringOpen {
             Err(VauchiError::Storage(StorageError::SecureStorageUnavailable)) => {
                 Opened::Locked(StorageLockReason::Unavailable)
             }
+            Err(VauchiError::Storage(StorageError::NoticeStateUntrusted)) => {
+                Opened::Locked(StorageLockReason::Untrusted)
+            }
             Err(_) => match open_with_file_key(&self.data_path, self.config.clone()) {
                 Ok(vauchi) => Opened::Engine(Box::new(vauchi)),
                 Err(VauchiError::Storage(StorageError::WrongKey)) => {
@@ -196,20 +199,60 @@ impl VauchiApp {
                 // (vauchi/private#1218).
                 wire_engine_events(self);
             }
-            Opened::Locked(reason) => {
-                let mut presentation =
-                    lock_keeping_pick(reason, render_context.resolved_locale(), &params.data_path);
-                presentation.set_render_context(render_context.clone());
-                let start = LockedStart {
-                    presentation,
-                    params,
-                    pending_render_context: Some(render_context),
-                };
-                if let Ok(mut locked) = self.locked.lock() {
-                    *locked = Some(start);
-                }
-            }
+            Opened::Locked(reason) => self.lock_with(reason, params, render_context),
         }
+    }
+
+    /// Puts Core's storage-lock screen for `reason` in front.
+    fn lock_with(
+        &self,
+        reason: StorageLockReason,
+        params: KeyringOpen,
+        render_context: RenderContext,
+    ) {
+        let mut presentation =
+            lock_keeping_pick(reason, render_context.resolved_locale(), &params.data_path);
+        presentation.set_render_context(render_context.clone());
+        let start = LockedStart {
+            presentation,
+            params,
+            pending_render_context: Some(render_context),
+        };
+        if let Ok(mut locked) = self.locked.lock() {
+            *locked = Some(start);
+        }
+    }
+
+    /// A running engine whose profile the notice rollback guard refused, at
+    /// the real unlock or in a sync round, gives way to the reset
+    /// (vauchi/private#1492); true when it did. Under duress the foreground
+    /// is the mask, which the guard never refuses.
+    pub(crate) fn lock_an_untrusted_profile(&self) -> bool {
+        let Some(params) = self.reopen.clone() else {
+            return false;
+        };
+        let previous = {
+            let Ok(mut slot) = self.engine.lock() else {
+                return false;
+            };
+            if !slot
+                .as_ref()
+                .is_some_and(|engine| engine.vauchi().notice_state_untrusted())
+            {
+                return false;
+            }
+            slot.take()
+        };
+        let Some(previous) = previous else {
+            return false;
+        };
+        let render_context = previous.render_context().clone();
+        drop(previous);
+        if let Ok(mut handler_id) = self.event_handler_id.lock() {
+            *handler_id = None;
+        }
+        self.lock_with(StorageLockReason::Untrusted, params, render_context);
+        true
     }
 
     /// Whether storage is still closed behind Core's lock screens.

@@ -392,6 +392,7 @@ impl PlatformAppEngine {
     /// Return Core's complete initial presentation command batch.
     pub fn initial_commands_json(&self) -> Result<String, MobileError> {
         crate::json_helpers::log_entry("initial_commands", None);
+        self.lock_an_untrusted_profile()?;
         if let Some(commands) = self.locked_initial_commands()? {
             return crate::json_helpers::batch_to_json(
                 &commands,
@@ -435,6 +436,7 @@ impl PlatformAppEngine {
                 return commands_envelope_to_json(&engine.reject_event_json(&error));
             }
         };
+        self.lock_an_untrusted_profile()?;
         if let Some(commands) = self.locked_dispatch(event.clone())? {
             return crate::json_helpers::batch_to_json(
                 &commands,
@@ -455,6 +457,15 @@ impl PlatformAppEngine {
                 engine.take_wanted_locales_changed(),
             )
         };
+        // An unlock or a sync the guard refused shows the reset, never what
+        // the engine answered (vauchi/private#1492).
+        if self.lock_an_untrusted_profile()? {
+            let commands = self.locked_initial_commands()?.unwrap_or_default();
+            return crate::json_helpers::batch_to_json(
+                &commands,
+                &self.drain_hardware_after_locked()?,
+            );
+        }
         if fire_invalidation {
             self.fire_presentation_invalidated();
         }

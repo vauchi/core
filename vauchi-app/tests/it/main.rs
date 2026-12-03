@@ -386,6 +386,7 @@ mod surface_colors_tests;
 mod sync_chrome_overlay_tests;
 mod system_locale_tests;
 mod ui_types_tests;
+mod untrusted_unlock_tests;
 mod update_overlay_tests;
 mod update_required_from_relay_tests;
 mod validation_error_resolution_tests;

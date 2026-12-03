@@ -19,6 +19,8 @@ secure-storage = ["vauchi-core/secure-storage-linux"]
 # desktop binary installs no subscriber, so vauchi-app `tracing::` events
 # are dropped. The C host enables this only in its debug build config.
 dev-logging = ["dep:tracing-subscriber", "vauchi-app/dev-build"]
+# The notice core, dev-only (vauchi/private#1375), as vauchi-platform's.
+notice-core = ["vauchi-app/notice-core"]
 
 [dependencies]
 vauchi-contract.workspace = true

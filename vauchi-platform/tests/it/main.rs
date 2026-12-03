@@ -35,6 +35,7 @@ mod platform_app_engine_recovery_tests;
 mod platform_app_engine_shred_reopen_tests;
 mod platform_app_engine_shred_tests;
 mod platform_app_engine_tests;
+mod platform_app_engine_untrusted_tests;
 mod policies_tests;
 mod render_context_json_tests;
 mod support;

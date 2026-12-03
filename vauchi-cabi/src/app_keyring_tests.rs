@@ -404,3 +404,43 @@ fn a_hardware_report_made_while_locked_reaches_the_opened_app() {
     );
     destroy(app);
 }
+
+/// A profile whose saved notice state cannot be trusted opens to Core's
+/// reset, and confirming it leaves no anchor (vauchi/private#1492).
+#[cfg(feature = "notice-core")]
+// @internal
+#[test]
+fn a_profile_the_rollback_guard_refuses_opens_to_the_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = SwitchableKeyring::new();
+    let mut profile = vauchi_core::api::Vauchi::with_secure_storage(
+        VauchiConfig::with_profile_directory(dir.path()),
+        keyring.clone(),
+    )
+    .unwrap();
+    profile.create_identity("Alice").unwrap();
+    drop(profile);
+    let later_state = vauchi_core::notice::rollback_guard::Anchor::State([9; 16]);
+    keyring
+        .save_key("notice_anchor", &later_state.to_bytes())
+        .unwrap();
+
+    let app = open(&dir, keyring.clone());
+    let reset = initial(app);
+    let confirm = press_primary(app, &reset);
+    let _started_over = press_primary(app, &confirm);
+
+    assert_eq!(
+        (
+            surface(&reset),
+            surface(&confirm),
+            keyring.load_key("notice_anchor").unwrap().is_none()
+        ),
+        (
+            "storage_lock.untrusted".to_owned(),
+            "storage_lock.confirm_start_over".to_owned(),
+            true
+        )
+    );
+    destroy(app);
+}

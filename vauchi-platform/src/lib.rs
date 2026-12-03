@@ -40,6 +40,7 @@ mod platform_app_engine_internals;
 mod platform_app_engine_locked;
 mod platform_app_engine_reopen;
 mod platform_app_engine_test_helpers;
+mod platform_app_engine_untrusted;
 mod policies;
 mod sync_presentation;
 mod types;

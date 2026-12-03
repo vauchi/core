@@ -177,6 +177,13 @@ impl AppEngine {
                 let screen = self.navigate_to_internal(target);
                 ActionResult::NavigateTo(screen)
             }
+            // The right password, refused by the rollback guard: not a
+            // failed attempt, and nothing of the profile is shown; the host
+            // swaps this engine for the storage lock's reset
+            // (vauchi/private#1492).
+            Err(vauchi_core::VauchiError::Storage(
+                vauchi_core::StorageError::NoticeStateUntrusted,
+            )) => ActionResult::UpdateScreen(self.engine.current_screen()),
             Err(_) => {
                 // Notify lock engine of failed auth so it tracks attempts
                 // and clears the entered PIN.

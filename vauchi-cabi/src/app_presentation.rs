@@ -44,6 +44,7 @@ pub unsafe extern "C" fn vauchi_app_initial_commands(handle: *mut VauchiApp) -> 
                 return std::ptr::null_mut();
             }
             let app = &*handle;
+            app.lock_an_untrusted_profile();
             if let Some(commands) = app.locked_initial_commands() {
                 return to_c_string(&batch_json(
                     serde_json::json!({ "commands": commands }),
@@ -92,6 +93,7 @@ pub unsafe extern "C" fn vauchi_app_dispatch(
                 return to_c_string(r#"{"error":"null event JSON"}"#);
             }
             let app = &*handle;
+            app.lock_an_untrusted_profile();
             let locked_event = CStr::from_ptr(event_json)
                 .to_str()
                 .map_err(|_| vauchi_core::EventJsonError::Malformed)
@@ -125,6 +127,14 @@ pub unsafe extern "C" fn vauchi_app_dispatch(
             let hardware = engine.drain_hardware_commands();
             let wanted_changed = engine.take_wanted_locales_changed();
             drop(engine_slot);
+            // An unlock or a sync the guard refused shows the reset, never
+            // what the engine answered (vauchi/private#1492).
+            if app.lock_an_untrusted_profile() {
+                return to_c_string(&batch_json(
+                    serde_json::json!({ "commands": app.locked_initial_commands().unwrap_or_default() }),
+                    app.drain_hardware_after_locked(),
+                ));
+            }
             if wanted_changed {
                 app.request_content_cycle();
             }

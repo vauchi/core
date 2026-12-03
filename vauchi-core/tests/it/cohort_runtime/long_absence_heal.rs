@@ -40,14 +40,14 @@ struct Row {
     unsafe_: Vec<String>,
 }
 
-fn settle(cohort: &mut Cohort, reader: bool) {
+pub(super) fn settle(cohort: &mut Cohort, reader: bool) {
     let done = cohort.settle(reader, cohort.now(), 10_000);
     assert_eq!(done.wrong, Vec::<String>::new(), "reader {reader}");
 }
 
 /// R's receiver of W, and W's sender to R: the epoch numbers each keeps,
 /// R's refresh due, and their alarms.
-fn state(cohort: &Cohort) -> (String, Vec<String>) {
+pub(super) fn state(cohort: &Cohort) -> (String, Vec<String>) {
     let receiver = cohort.reader_receiver();
     let sender = cohort.writer_sender();
     let alarms = receiver
@@ -71,7 +71,7 @@ fn state(cohort: &Cohort) -> (String, Vec<String>) {
 /// carried with other contents: an address written twice. Copied in
 /// short from `state_loss_reuse.rs` `repeats` (origin/issue/1492),
 /// without its naming of seed-epoch addresses.
-fn addresses_written_twice(cohort: &Cohort) -> Vec<String> {
+pub(super) fn addresses_written_twice(cohort: &Cohort) -> Vec<String> {
     let mut seen: BTreeMap<(String, [u8; 16]), Vec<u8>> = BTreeMap::new();
     let mut twice = Vec::new();
     for (device, record) in cohort.written() {

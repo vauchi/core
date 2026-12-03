@@ -18,7 +18,7 @@ use crate::common::signed_gateway::NOW;
 
 /// Why R's only contact is left out of R's sync for a while.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Filter {
+pub(super) enum Filter {
     None,
     Blocked,
     AwaitingRekey,
@@ -39,6 +39,19 @@ fn sync_while_filtered(filter: Filter, read_first: bool) -> Vec<String> {
     cohort.advance_to(NOW + 60);
     cohort.edit();
     assert!(cohort.sync(false).ok());
+    let pins = leave_out(&cohort, filter);
+    cohort.advance_to(NOW + 180);
+    let first = cohort.sync(true);
+    assert!(first.ok(), "{filter:?}: {:?}", first.outcome);
+    take_back(&cohort, filter, &pins);
+    cohort.advance_to(NOW + 240);
+    let second = cohort.sync(true);
+    assert!(second.ok(), "{filter:?}: {:?}", second.outcome);
+    cohort.reader_values()
+}
+
+/// R leaves W out of its syncs for `filter`; W's pinned keys as they were.
+pub(super) fn leave_out(cohort: &Cohort, filter: Filter) -> PinnedDeviceKeys {
     let id = cohort.writer_at_reader().to_owned();
     let pins = cohort
         .reader
@@ -66,9 +79,12 @@ fn sync_while_filtered(filter: Filter, read_first: bool) -> Vec<String> {
             )
             .unwrap(),
     }
-    cohort.advance_to(NOW + 180);
-    let first = cohort.sync(true);
-    assert!(first.ok(), "{filter:?}: {:?}", first.outcome);
+    pins
+}
+
+/// R takes W back into its syncs; `pins` from [`leave_out`].
+pub(super) fn take_back(cohort: &Cohort, filter: Filter, pins: &PinnedDeviceKeys) {
+    let id = cohort.writer_at_reader().to_owned();
     match filter {
         Filter::None => {}
         Filter::Blocked => cohort.reader.unblock_contact(&id).unwrap(),
@@ -82,13 +98,9 @@ fn sync_while_filtered(filter: Filter, read_first: bool) -> Vec<String> {
             .reader
             .storage()
             .device()
-            .save_contact_device_pins(&id, &pins)
+            .save_contact_device_pins(&id, pins)
             .unwrap(),
     }
-    cohort.advance_to(NOW + 240);
-    let second = cohort.sync(true);
-    assert!(second.ok(), "{filter:?}: {:?}", second.outcome);
-    cohort.reader_values()
 }
 
 // @internal

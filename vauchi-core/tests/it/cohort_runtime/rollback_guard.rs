@@ -52,7 +52,7 @@ fn rounds(world: &mut World) -> [Vec<Result<(), String>>; 2] {
 /// Fails unless Alice was refused every time and wrote nothing from now
 /// on, Bob synced and wrote, and neither repeated an address over
 /// everything each wrote from `from` on.
-fn assert_alice_refused(world: &mut World, from: [usize; 2]) {
+pub(super) fn assert_alice_refused(world: &mut World, from: [usize; 2]) {
     let marks = marks(world);
     let [alice, bob] = rounds(world);
     assert_eq!(
@@ -73,7 +73,7 @@ fn assert_alice_refused(world: &mut World, from: [usize; 2]) {
     );
 }
 
-fn marks(world: &World) -> [usize; 2] {
+pub(super) fn marks(world: &World) -> [usize; 2] {
     [world.written[ALICE].len(), world.written[BOB].len()]
 }
 

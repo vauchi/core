@@ -352,6 +352,9 @@ mod catch_up_specs;
 #[path = "cohort_runtime/review_claims.rs"]
 mod review_claims;
 
+#[path = "cohort_runtime/rollback_catch_up.rs"]
+mod rollback_catch_up;
+
 #[path = "cohort_runtime/rollback_guard.rs"]
 mod rollback_guard;
 

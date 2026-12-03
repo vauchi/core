@@ -51,6 +51,9 @@ pub(super) enum Attempt {
         read: bool,
     },
     TooSoon,
+    /// `TooSoon` while the relay answered `not_published` during the sync:
+    /// the period is not published yet and Core asks again later.
+    NotYet,
     /// "cohort session state unavailable" while the relay answered
     /// `not_published` during the sync.
     NotPublished,
@@ -213,12 +216,13 @@ impl World {
                 serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["action"]
                     == "cohort_chunk"
             });
+        let refused = self.outer.not_published_answers() > refused;
         match result {
             Ok(VauchiSyncOutcome::Ok { .. }) => Attempt::Ok { read },
+            Ok(VauchiSyncOutcome::TooSoon { .. }) if refused => Attempt::NotYet,
             Ok(VauchiSyncOutcome::TooSoon { .. }) => Attempt::TooSoon,
             Err(VauchiError::InvalidState(message))
-                if message == "cohort session state unavailable"
-                    && self.outer.not_published_answers() > refused =>
+                if message == "cohort session state unavailable" && refused =>
             {
                 Attempt::NotPublished
             }

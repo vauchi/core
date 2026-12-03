@@ -6,7 +6,7 @@
 //! at the wall minute and asks at once for the minute that just ended; a
 //! relay whose clock is behind has not published it and answers
 //! `not_published`. These tests record what each skew does and assert
-//! only that no update is lost; what to change is decided after.
+//! only that no update is lost; `skew_not_yet` asserts the cadence.
 
 use std::collections::BTreeSet;
 
@@ -15,7 +15,7 @@ use crate::common::signed_gateway::NOW;
 
 /// Seconds the relay runs behind the clients; negative: ahead.
 const SKEWS: [i64; 7] = [0, 1, -1, 5, -5, 30, -30];
-const FOREGROUND_MINUTES: u64 = 15;
+pub(super) const FOREGROUND_MINUTES: u64 = 15;
 const EDIT_MINUTES: [u64; 5] = [1, 3, 5, 7, 9];
 const BACKGROUND_TICKS: usize = 10;
 /// W edits after these background ticks of R have read.
@@ -28,42 +28,51 @@ fn value(edit: u64) -> String {
 }
 
 #[derive(Default)]
-struct Row {
-    skew: i64,
+pub(super) struct Row {
+    pub(super) skew: i64,
     ticks: usize,
     refused: usize,
     recovered_next: usize,
-    most_attempts: usize,
-    unrecovered: usize,
+    pub(super) most_attempts: usize,
+    pub(super) unrecovered: usize,
     unread: usize,
-    other: Vec<String>,
+    pub(super) other: Vec<String>,
     writer_refused: usize,
-    made: Vec<String>,
-    seen: BTreeSet<String>,
-    final_view: Vec<String>,
+    /// Syncs of W and R that failed while the relay answered `not_published`.
+    pub(super) errors: usize,
+    pub(super) writer_syncs: usize,
+    pub(super) reader_syncs: usize,
+    pub(super) made: Vec<String>,
+    pub(super) seen: BTreeSet<String>,
+    pub(super) final_view: Vec<String>,
     /// Per tick of R: its syncs, then `r` when the last read a chunk, `-`
     /// when it read none, `s` when it was too soon, `x` when unrecovered.
     trace: Vec<String>,
 }
 
 /// R's ticks: a tick is the attempts from a scheduled sync to the first
-/// that does not fail.
+/// that is neither refused nor failed.
 #[derive(Default)]
 struct Open(Option<(bool, usize)>);
 
 impl Row {
     /// Notes R's attempt; true when it closed a tick.
     fn note(&mut self, open: &mut Open, attempt: &Attempt) -> bool {
+        self.reader_syncs += 1;
+        let refusal = matches!(attempt, Attempt::NotPublished | Attempt::NotYet);
         let (refused_first, attempts) = open.0.get_or_insert_with(|| {
             self.ticks += 1;
-            (*attempt == Attempt::NotPublished, 0)
+            (refusal, 0)
         });
         *attempts += 1;
         let (refused_first, attempts) = (*refused_first, *attempts);
         self.most_attempts = self.most_attempts.max(attempts);
+        if *attempt == Attempt::NotPublished {
+            self.errors += 1;
+        }
         match attempt {
-            Attempt::NotPublished if attempts == 1 => self.refused += 1,
-            Attempt::NotPublished => {}
+            Attempt::NotPublished | Attempt::NotYet if attempts == 1 => self.refused += 1,
+            Attempt::NotPublished | Attempt::NotYet => {}
             Attempt::Failed(message) => self.other.push(format!("R: {message}")),
             Attempt::Ok { .. } | Attempt::TooSoon => {
                 if refused_first && attempts == 2 {
@@ -86,8 +95,13 @@ impl Row {
     }
 
     fn note_writer(&mut self, attempt: &Attempt) {
+        self.writer_syncs += 1;
         match attempt {
-            Attempt::NotPublished => self.writer_refused += 1,
+            Attempt::NotPublished => {
+                self.writer_refused += 1;
+                self.errors += 1;
+            }
+            Attempt::NotYet => self.writer_refused += 1,
             Attempt::Failed(message) => self.other.push(format!("W: {message}")),
             Attempt::Ok { .. } | Attempt::TooSoon => {}
         }
@@ -101,9 +115,17 @@ impl Row {
         self.final_view = world.reader_view();
         self
     }
+
+    /// How many of the updates W made R held at some point.
+    pub(super) fn held(&self) -> usize {
+        self.made
+            .iter()
+            .filter(|made| self.seen.contains(*made))
+            .count()
+    }
 }
 
-fn foreground(skew: i64) -> Row {
+pub(super) fn foreground(skew: i64) -> Row {
     let mut world = World::new(Some(skew));
     let mut row = Row {
         skew,
@@ -182,21 +204,16 @@ fn background(skew: i64) -> Row {
     row.finish(&open, &world)
 }
 
-fn table(shape: &str, rows: &[Row]) -> String {
+pub(super) fn table(shape: &str, rows: &[Row]) -> String {
     let mut out = format!(
         "{shape}: skew (s, + = relay behind) | R ticks | R ticks refused not_published | \
          recovered on the next sync | most syncs in a tick | unrecovered at end | \
-         ticks ending without a chunk read | W syncs refused | updates made | \
-         updates R held at some point | R's final view\n"
+         ticks ending without a chunk read | W syncs refused | syncs failed (W+R) | \
+         W syncs | R syncs | updates made | updates R held at some point | R's final view\n"
     );
     for row in rows {
-        let held = row
-            .made
-            .iter()
-            .filter(|made| row.seen.contains(*made))
-            .count();
         out.push_str(&format!(
-            "{:+} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:?}\n",
+            "{:+} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {:?}\n",
             row.skew,
             row.ticks,
             row.refused,
@@ -205,8 +222,11 @@ fn table(shape: &str, rows: &[Row]) -> String {
             row.unrecovered,
             row.unread,
             row.writer_refused,
+            row.errors,
+            row.writer_syncs,
+            row.reader_syncs,
             row.made.len(),
-            held,
+            row.held(),
             row.final_view,
         ));
     }

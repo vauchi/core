@@ -256,6 +256,41 @@ fn a_catch_up_writes_at_most_one_tick_a_minute() {
     );
 }
 
+/// The two rules together (vauchi/private#1478, #1489): a catch-up step
+/// that reaches the newest period, refused by a relay 5 s behind, applies
+/// what it read and answers ok, neither "not yet" nor "more pending": the
+/// next sync is due at the next minute, not in a second. Its cursor stays
+/// on the refused period: that sync reads W's update filed there, and no
+/// chunk is read twice.
+// @internal
+#[test]
+fn a_step_that_ends_at_a_refused_newest_period_is_applied_and_ok() {
+    let mut cohort = Cohort::met_at(2, 1, NOW, 5);
+    cohort.advance_to(NOW + 5);
+    assert!(cohort.sync(false).ok());
+    assert!(cohort.sync(true).ok());
+    cohort.advance_to(NOW + 65);
+    cohort.edit();
+    assert!(cohort.sync(false).ok());
+    let back = NOW + 30 * 60 + 2;
+    cohort.hide(EDIT);
+    writer_shows(&mut cohort, back - 30, NEXT);
+    cohort.advance_to(back);
+    let step = cohort.sync(true);
+    assert!(step.ok(), "{:?}", step.outcome);
+    assert_eq!(cohort.reader_values(), [EDIT]);
+    assert_eq!(
+        cohort.reader.time_until_sync_due(),
+        Some(Duration::from_secs(58))
+    );
+    cohort.advance_to(back + 58);
+    let next = cohort.sync(true);
+    assert!(next.ok(), "{:?}", next.outcome);
+    assert_eq!(cohort.reader_values(), [NEXT]);
+    let chunks: Vec<Served> = step.chunks.iter().chain(&next.chunks).cloned().collect();
+    assert_eq!(read_twice(&chunks), Vec::<Served>::new());
+}
+
 // @internal
 #[test]
 fn the_specs_arrangement_delivers_inside_an_hour() {

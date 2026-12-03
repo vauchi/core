@@ -11,6 +11,8 @@
 //! as open: the next keystroke meant for the menu lands on the screen
 //! instead. `Shell` below applies a batch the way such a shell does.
 
+#![cfg(all(feature = "network-http", feature = "testing"))]
+
 use std::collections::HashMap;
 
 use crate::common::meeting::{deliver, meet};

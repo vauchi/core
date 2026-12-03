@@ -73,7 +73,17 @@ pub(super) struct World {
     filed: BTreeMap<u64, Vec<serde_json::Value>>,
     slots: BTreeSet<(String, String, u64, u64)>,
     consumed: usize,
+    received: [usize; 2],
+    /// Each batch a sync that returned `Ok` asked for: what was applied.
+    read: Vec<(Who, String)>,
     _dirs: [tempfile::TempDir; 2],
+}
+
+fn slot(who: Who) -> usize {
+    match who {
+        Who::Writer => 0,
+        Who::Reader => 1,
+    }
 }
 
 fn client(
@@ -148,6 +158,8 @@ impl World {
             filed: BTreeMap::new(),
             slots: BTreeSet::new(),
             consumed: 0,
+            received: [0, 0],
+            read: Vec::new(),
             _dirs: [writer_dir, reader_dir],
         }
     }
@@ -210,15 +222,31 @@ impl World {
             Shape::Background => client.background_sync_tick(None),
         };
         self.file();
-        let read = self.outer.ohttp_inner_requests()[mark..]
+        let requests: Vec<serde_json::Value> = self.outer.ohttp_inner_requests()[mark..]
             .iter()
-            .any(|bytes| {
-                serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["action"]
-                    == "cohort_chunk"
-            });
+            .map(|bytes| serde_json::from_slice(bytes).unwrap())
+            .collect();
+        let read = requests
+            .iter()
+            .any(|request| request["action"] == "cohort_chunk");
         let refused = self.outer.not_published_answers() > refused;
         match result {
-            Ok(VauchiSyncOutcome::Ok { .. }) => Attempt::Ok { read },
+            Ok(VauchiSyncOutcome::Ok { received, .. }) => {
+                self.received[slot(who)] += received;
+                self.read.extend(
+                    requests
+                        .iter()
+                        .filter(|request| request["action"] == "cohort_batch")
+                        .map(|request| {
+                            let batch = format!(
+                                "{}/{}/{}",
+                                request["tier"], request["class"], request["at"]
+                            );
+                            (who, batch)
+                        }),
+                );
+                Attempt::Ok { read }
+            }
             Ok(VauchiSyncOutcome::TooSoon { .. }) if refused => Attempt::NotYet,
             Ok(VauchiSyncOutcome::TooSoon { .. }) => Attempt::TooSoon,
             Err(VauchiError::InvalidState(message))
@@ -228,6 +256,25 @@ impl World {
             }
             other => Attempt::Failed(format!("{other:?}")),
         }
+    }
+
+    /// Card updates this client's syncs reported received.
+    pub(super) fn received(&self, who: Who) -> usize {
+        self.received[slot(who)]
+    }
+
+    /// The batches this client's successful syncs read, in order.
+    pub(super) fn batches_read(&self, who: Who) -> Vec<String> {
+        self.read
+            .iter()
+            .filter(|(by, _)| *by == who)
+            .map(|(_, batch)| batch.clone())
+            .collect()
+    }
+
+    /// The relay minute the first write was filed under.
+    pub(super) fn earliest_filed_minute(&self) -> Option<u64> {
+        self.filed.keys().next().copied()
     }
 
     /// When the shell wakes this client next, in wall seconds.

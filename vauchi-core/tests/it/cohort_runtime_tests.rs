@@ -348,3 +348,6 @@ mod read_cost;
 
 #[path = "cohort_runtime/catch_up_specs.rs"]
 mod catch_up_specs;
+
+#[path = "cohort_runtime/review_claims.rs"]
+mod review_claims;

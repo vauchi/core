@@ -38,7 +38,7 @@ use crate::common::signed_gateway::{NOW, SignedGateway};
 
 const HOUR: u64 = 3_600;
 const DAY: u64 = 24 * HOUR;
-const EDIT: &str = "w-0@example.invalid";
+pub(super) const EDIT: &str = "w-0@example.invalid";
 /// Fast ticks R reads in the steady-state measurement.
 const TICKS: u64 = 10;
 
@@ -61,6 +61,12 @@ pub(super) struct Cost {
     pub(super) outcome: VauchiResult<VauchiSyncOutcome>,
     pub(super) read: ReadMeter,
     pub(super) took: Duration,
+}
+
+impl Cost {
+    pub(super) fn ok(&self) -> bool {
+        matches!(self.outcome, Ok(VauchiSyncOutcome::Ok { .. }))
+    }
 }
 
 fn minus(after: ReadMeter, before: ReadMeter) -> ReadMeter {
@@ -88,7 +94,7 @@ fn plus(left: ReadMeter, right: ReadMeter) -> ReadMeter {
 impl Cohort {
     /// `open` devices write each fast tick; R has `contacts` contacts.
     pub(super) fn new(open: usize, contacts: usize) -> Self {
-        Self::met_at(open, contacts, NOW)
+        Self::met_at(open, contacts, NOW, 0)
     }
 
     /// Both read at `NOW`; W edits a minute later and syncs.
@@ -116,13 +122,18 @@ impl Cohort {
     }
 
     /// [`Self::new`], R and W meeting with `exchanged_at` recorded as the
-    /// exchange time.
-    pub(super) fn met_at(open: usize, contacts: usize, exchanged_at: u64) -> Self {
+    /// exchange time, on a relay whose clock runs `behind_secs` behind.
+    pub(super) fn met_at(
+        open: usize,
+        contacts: usize,
+        exchanged_at: u64,
+        behind_secs: i64,
+    ) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x89), window_of(NOW));
         let application = MockRelay::start();
         let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
-        outer.serve_cohort_reads_as_the_relay(clock.clone(), 0);
+        outer.serve_cohort_reads_as_the_relay(clock.clone(), behind_secs);
         let others = open.saturating_sub(2);
         outer.fill_cohort_periods(Box::new(move |tier, class, period| {
             let (size, slots) = match class {
@@ -270,6 +281,19 @@ impl Cohort {
             .set_contact_visibility_override(&self.met.b_at_a, &id, true)
             .unwrap();
         self.writer.update_own_card(&card).unwrap();
+    }
+
+    /// The values of W's card as R holds it.
+    pub(super) fn reader_values(&self) -> Vec<String> {
+        self.reader
+            .get_contact(&self.met.a_at_b)
+            .unwrap()
+            .unwrap()
+            .card()
+            .fields()
+            .iter()
+            .map(|field| field.value().to_owned())
+            .collect()
     }
 
     pub(super) fn reader_holds_the_edit(&self) -> bool {

@@ -44,13 +44,16 @@ impl Context {
     /// exchange, never before the device existed, so a restored or linked
     /// device starts at its own creation; with no cohort contact, `now`,
     /// since nothing can be addressed to it yet (maintainer, 2026-12-03,
-    /// vauchi/private#1489).
+    /// vauchi/private#1489). Never after `now`: an exchange stamped by a
+    /// clock set forward would otherwise move the cursor past periods
+    /// still to come.
     pub(super) fn read_from(&self, now: u64) -> u64 {
         self.views
             .iter()
             .filter_map(|view| view.contact.exchange_timestamp())
             .min()
             .map_or(now, |first| first.max(self.created_at))
+            .min(now)
     }
 
     pub(super) fn read(engine: &ProfileEngine) -> VauchiResult<Option<Self>> {

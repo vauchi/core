@@ -101,6 +101,23 @@ impl World {
         self.installs[side].open(&self.relays)
     }
 
+    /// `side`'s profile directory copied to another path while closed, and
+    /// opened there with the same keys and keychain: a second live copy of
+    /// the profile on the same machine.
+    pub(super) fn twin(&mut self, side: usize) -> (Install, Vauchi) {
+        drop(self.clients.remove(side));
+        let twin = self.installs[side].copy_sharing_keychain();
+        let reopened = self.installs[side].open(&self.relays);
+        self.clients.insert(side, reopened);
+        let client = twin.open(&self.relays);
+        (twin, client)
+    }
+
+    /// `side`'s profile directory.
+    pub(super) fn profile_dir(&self, side: usize) -> std::path::PathBuf {
+        self.installs[side].dir.path().to_owned()
+    }
+
     /// A fresh install on this world's relays, not yet holding an identity.
     pub(super) fn fresh_install(&self) -> (Install, Vauchi) {
         let install = Install::new();

@@ -460,6 +460,7 @@ mod notice_pairing_tests;
 mod notice_publish_tests;
 mod notice_rollback_guard_model_tests;
 mod notice_rollback_guard_tests;
+mod notice_rollback_guard_twin_model_tests;
 mod notice_saved_tests;
 mod notice_seal_tests;
 mod notice_session_tests;

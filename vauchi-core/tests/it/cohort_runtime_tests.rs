@@ -363,3 +363,9 @@ mod rollback_mask;
 
 #[path = "cohort_runtime/rollback_property.rs"]
 mod rollback_property;
+
+#[path = "cohort_runtime/rollback_reset.rs"]
+mod rollback_reset;
+
+#[path = "cohort_runtime/rollback_twins.rs"]
+mod rollback_twins;

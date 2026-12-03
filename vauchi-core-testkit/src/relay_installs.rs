@@ -99,6 +99,24 @@ impl Install {
         }
     }
 
+    /// A second install on a copy of this one's directory files, sharing
+    /// its keys and keychain: the profile copied to another path on the same
+    /// machine. Take it while nothing holds this install open.
+    pub fn copy_sharing_keychain(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for entry in std::fs::read_dir(self.dir.path()).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                std::fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+            }
+        }
+        Install {
+            dir,
+            key: self.key.clone(),
+            keychain: self.keychain.clone(),
+        }
+    }
+
     /// The install's keychain, for a test that empties it or reads what it
     /// holds; `None` for [`Install::without_keychain`].
     pub fn keychain(&self) -> Option<&Arc<Keychain>> {

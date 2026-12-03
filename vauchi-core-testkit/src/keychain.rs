@@ -4,7 +4,8 @@
 
 //! The OS keychain's test double: an in-memory secure store that counts the
 //! writes to each entry and can be told to refuse the next write to one, as
-//! a keychain that is full or unreachable does (vauchi/private#1492).
+//! a keychain that is full or unreachable does, or run a hook at one
+//! (vauchi/private#1492).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -20,6 +21,8 @@ pub struct Keychain {
     writes: Mutex<BTreeMap<String, usize>>,
     refusing: Mutex<BTreeSet<String>>,
     before_write: Mutex<BTreeMap<String, Hook>>,
+    before_access: Mutex<BTreeMap<String, Hook>>,
+    refusing_delete: Mutex<BTreeSet<String>>,
 }
 
 impl Keychain {
@@ -57,6 +60,28 @@ impl Keychain {
             .insert(name.to_owned(), Box::new(hook));
     }
 
+    /// Runs `hook` once, at the next read or write of `name` and before
+    /// it.
+    pub fn before_next_access_to(&self, name: &str, hook: impl FnOnce() + Send + 'static) {
+        self.before_access
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), Box::new(hook));
+    }
+
+    /// The next delete of `name` fails with the keychain unavailable, and
+    /// leaves the entry as it was.
+    pub fn refuse_next_delete_of(&self, name: &str) {
+        self.refusing_delete.lock().unwrap().insert(name.to_owned());
+    }
+
+    fn accessed(&self, name: &str) {
+        let hook = self.before_access.lock().unwrap().remove(name);
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
     /// Takes `name` out, as a keychain reset or a restore without it would.
     pub fn forget(&self, name: &str) {
         self.entries.lock().unwrap().remove(name);
@@ -65,6 +90,7 @@ impl Keychain {
 
 impl SecureStorage for Keychain {
     fn save_key(&self, name: &str, key: &[u8]) -> Result<(), StorageError> {
+        self.accessed(name);
         let hook = self.before_write.lock().unwrap().remove(name);
         if let Some(hook) = hook {
             hook();
@@ -86,10 +112,14 @@ impl SecureStorage for Keychain {
     }
 
     fn load_key(&self, name: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        self.accessed(name);
         Ok(self.entries.lock().unwrap().get(name).cloned())
     }
 
     fn delete_key(&self, name: &str) -> Result<(), StorageError> {
+        if self.refusing_delete.lock().unwrap().remove(name) {
+            return Err(StorageError::SecureStorageUnavailable);
+        }
         self.entries.lock().unwrap().remove(name);
         Ok(())
     }

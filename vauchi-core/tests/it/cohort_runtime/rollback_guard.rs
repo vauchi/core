@@ -23,10 +23,10 @@ use crate::common::cohort_relay::cohort_meet;
 use crate::common::signed_gateway::NOW;
 
 /// The keychain entry of the guard's anchor.
-const ANCHOR: &str = "notice_anchor";
+pub(super) const ANCHOR: &str = "notice_anchor";
 /// What a sync reports when the keychain refused the anchor write.
 const KEYCHAIN_UNAVAILABLE: &str = "storage error: Secure storage is unavailable";
-const ROUNDS: usize = 4;
+pub(super) const ROUNDS: usize = 4;
 
 fn anchor(world: &World, side: usize) -> Option<Anchor> {
     world
@@ -216,7 +216,7 @@ fn the_sequence_that_broke_the_count_is_refused_at_its_last_step() {
 }
 
 /// Alice's install starts over and a new identity on it meets Bob again.
-fn starts_over(world: &mut World) -> Vec<Result<(), String>> {
+pub(super) fn starts_over(world: &mut World) -> Vec<Result<(), String>> {
     world.clients[ALICE].create_identity("Alice again").unwrap();
     world.met = cohort_meet(&world.clients[ALICE], &world.clients[BOB], NOW);
     let mark = world.written[ALICE].len();

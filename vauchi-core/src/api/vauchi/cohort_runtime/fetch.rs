@@ -19,9 +19,9 @@ const BACKGROUND_PERIOD: u64 = 4 * 3_600;
 // period after it ended, that means "not yet"; otherwise it is a failure,
 // so a relay that never publishes cannot hold a client's place silently
 // (maintainer, 2026-12-03, vauchi/private#1478). A sync that read earlier
-// periods fails as before rather than apply them: applying writes this
-// tick at once, which a relay behind files under its previous minute,
-// before the cursor of a reader created in this minute.
+// periods applies them, moves its cursor onto the refused one and writes
+// its tick (maintainer, 2026-12-03, "apply what was read"); a write filed
+// a minute back is still read, as a new reader starts a minute early.
 const NOT_YET_SECONDS: u64 = FAST_PERIOD;
 // TODO(private#1375): larger absences need bounded replay/spooling before release.
 const MAX_WINDOW_PERIODS: u64 = 2_048;
@@ -76,16 +76,16 @@ impl BatchWindow {
     }
 
     /// Seconds until the next ask when the relay has not published the
-    /// newest period yet: nothing was read, so nothing is applied or
+    /// newest period yet and nothing was read: then nothing is applied or
     /// written now.
     pub(super) fn not_yet(&self) -> Option<u64> {
-        self.not_yet
+        self.not_yet.filter(|_| !self.read)
     }
 
     /// `read_from`: the time a tier without a cursor starts reading at.
     /// `wait_for_newest`: a `not_published` refusal of the newest period
-    /// of a tier, before any period was read, stops that tier there, its
-    /// cursor on the refused period.
+    /// of a tier stops that tier there, its cursor on the refused period;
+    /// what was read before it is applied.
     pub(super) fn download(
         transport: &HttpTransport,
         cursors: &Cursors,
@@ -121,10 +121,8 @@ impl BatchWindow {
             let mut next = Some(first.max(end));
             for period in first..end {
                 let elapsed = now.saturating_sub(period.saturating_add(1).saturating_mul(seconds));
-                let may_wait = wait_for_newest
-                    && !window.read
-                    && period.saturating_add(1) == end
-                    && elapsed < NOT_YET_SECONDS;
+                let may_wait =
+                    wait_for_newest && period.saturating_add(1) == end && elapsed < NOT_YET_SECONDS;
                 let Some(notices) = window.class::<96>(
                     transport,
                     tier,
@@ -152,9 +150,6 @@ impl BatchWindow {
                     .ok_or_else(unavailable)?;
                 window.contents.extend(contents);
                 window.read = true;
-            }
-            if window.read && window.not_yet.is_some() {
-                return Err(unavailable());
             }
             match tier {
                 CohortTier::Fast => window.cursors.fast = next,

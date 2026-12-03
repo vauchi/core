@@ -57,23 +57,53 @@ fn a_relay_that_publishes_late_in_the_minute_delivers_without_a_failure() {
     assert_delivered_without_a_failure(&foreground(45));
 }
 
-/// Applying the periods read would write this tick at once, which a relay
-/// behind files before the cursor of a reader created in this minute
-/// (`skew_first_tick`).
+/// A sync that read earlier periods and is refused the newest applies what
+/// it read, moves its cursor onto the refused period and writes its tick;
+/// the refused period is read at the next sync, and nothing else twice
+/// (maintainer, 2026-12-03, "apply what was read").
 // @internal
 #[test]
-fn a_sync_that_read_earlier_periods_fails_on_not_published_as_before() {
+fn a_sync_that_read_earlier_periods_applies_them_when_the_newest_is_not_yet() {
     let mut world = World::new(Some(5));
     world.advance_to(NOW + 5);
-    assert_eq!(
-        world.attempt(Who::Reader, Shape::Foreground),
-        Attempt::Ok { read: false }
-    );
+    for who in [Who::Writer, Who::Reader] {
+        assert_eq!(
+            world.attempt(who, Shape::Foreground),
+            Attempt::Ok { read: false }
+        );
+    }
+    world.advance_to(NOW + 65);
+    world.edit("w-1@example.invalid");
+    assert!(matches!(
+        world.attempt(Who::Writer, Shape::Foreground),
+        Attempt::Ok { .. }
+    ));
+    world.advance_to(NOW + 245);
+    world.edit("w-2@example.invalid");
+    assert!(matches!(
+        world.attempt(Who::Writer, Shape::Foreground),
+        Attempt::Ok { .. }
+    ));
     world.advance_to(NOW + 300);
     assert_eq!(
         world.attempt(Who::Reader, Shape::Foreground),
-        Attempt::NotPublished
+        Attempt::Ok { read: true }
     );
+    assert_eq!(world.reader_view(), ["w-1@example.invalid"]);
+    world.advance_to(NOW + 360);
+    assert_eq!(
+        world.attempt(Who::Reader, Shape::Foreground),
+        Attempt::Ok { read: true }
+    );
+    assert_eq!(world.reader_view(), ["w-2@example.invalid"]);
+    let mut seen = std::collections::BTreeSet::new();
+    let twice: Vec<String> = world
+        .batches_read(Who::Reader)
+        .into_iter()
+        .filter(|batch| !seen.insert(batch.clone()))
+        .collect();
+    let refused = format!("\"fast\"/\"notice\"/{}", NOW + 240);
+    assert_eq!(twice, [refused]);
 }
 
 /// R is new: its first sync already asks for the minute before its

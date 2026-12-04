@@ -1747,6 +1747,8 @@
   "notification.contact_added.body": "New contact added",
   "notification.emergency_alert.body": "{name} sent an emergency alert",
   "notification.emergency_alert.title": "Emergency Alert",
+  "notification.locked.body": "Unlock to see what's new",
+  "notification.locked.emergency_alert.body": "Unlock to see who sent it",
   "offline.banner": "You're offline. Changes will sync when you reconnect.",
   "onboarding.a11y_not_selected": "not selected",
   "onboarding.a11y_selected": "selected",

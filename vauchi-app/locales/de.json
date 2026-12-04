@@ -1747,6 +1747,8 @@
   "notification.contact_added.body": "Neuer Kontakt hinzugefügt",
   "notification.emergency_alert.body": "{name} hat einen Notfallalarm gesendet",
   "notification.emergency_alert.title": "Notfallalarm",
+  "notification.locked.body": "Entsperre, um Neues zu sehen",
+  "notification.locked.emergency_alert.body": "Entsperre, um zu sehen, wer ihn gesendet hat",
   "offline.banner": "Du bist offline. Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
   "onboarding.a11y_not_selected": "nicht ausgewählt",
   "onboarding.a11y_selected": "ausgewählt",

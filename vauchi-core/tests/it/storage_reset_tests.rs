@@ -12,16 +12,20 @@ use vauchi_core::api::legacy_pre_signed_file;
 use vauchi_core::api::storage_reset::{delete_unreadable_data, delete_unreadable_profile};
 use vauchi_core::storage::{MemoryKeyStorage, SecureStorage};
 
+/// The notice writer's lock file, which holds no bytes and is never
+/// unlinked while a writer may hold it (private#1375, vauchi/private#1492).
+const LOCK_FILE: &str = "vauchi.db.notice-writer";
+
 fn install(dir: &Path) -> MemoryKeyStorage {
     for name in [
         "vauchi.db",
         "vauchi.db-wal",
         "vauchi.db-shm",
-        "vauchi.db.notice-writer",
         "identity.json",
     ] {
         std::fs::write(dir.join(name), b"old").unwrap();
     }
+    std::fs::write(dir.join(LOCK_FILE), b"").unwrap();
     std::fs::write(legacy_pre_signed_file(dir), b"old purge").unwrap();
     std::fs::create_dir_all(dir.join("keys")).unwrap();
     std::fs::write(dir.join("keys").join("old.key"), b"old").unwrap();
@@ -49,7 +53,14 @@ fn starting_over_deletes_the_data_its_companions_and_the_storage_keys() {
 
     delete_unreadable_profile(&dir.path().join("vauchi.db"), dir.path(), &keys).unwrap();
 
-    assert_eq!(remaining(dir.path()), Vec::<String>::new());
+    assert_eq!(
+        (
+            remaining(dir.path()),
+            std::fs::metadata(dir.path().join(LOCK_FILE)).unwrap().len()
+        ),
+        (vec![LOCK_FILE.to_owned()], 0),
+        "only the empty notice-writer lock file stays: a writer may hold it"
+    );
     assert!(!keys.has_key("smk").unwrap());
     assert!(!keys.has_key("storage_bootstrap").unwrap());
     assert!(keys.has_key("unrelated").unwrap(), "only storage keys go");

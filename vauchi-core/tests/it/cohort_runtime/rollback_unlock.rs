@@ -128,8 +128,10 @@ fn an_earlier_format_or_a_missing_anchor_is_refused_at_the_real_unlock() {
 }
 
 /// A profile without an app password has no unlock to wait for: it is
-/// refused when it opens. Starting over leaves no database, key or anchor,
-/// and a new identity on the install syncs.
+/// refused when it opens. Starting over leaves no database, write-ahead
+/// file, key or anchor, only the notice writer's lock file, empty, which a
+/// writer may still hold (private#1375); a new identity on the install
+/// syncs.
 // @internal
 #[test]
 fn a_put_back_profile_without_an_app_password_is_refused_at_open_and_starts_over() {
@@ -148,14 +150,22 @@ fn a_put_back_profile_without_an_app_password_is_refused_at_open_and_starts_over
             keychain.names(),
             std::fs::read_dir(dir)
                 .unwrap()
-                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-                .filter(|name| name.starts_with("vauchi.db"))
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("vauchi.db"))
+                .map(|entry| {
+                    let size = entry.metadata().unwrap().len();
+                    format!("{} {size}", entry.file_name().to_string_lossy())
+                })
                 .collect(),
         );
     });
     assert_eq!(
         (at_open, left, started_over),
-        (Err(REFUSED.to_owned()), (Vec::new(), Vec::new()), Ok(()))
+        (
+            Err(REFUSED.to_owned()),
+            (Vec::new(), vec!["vauchi.db.notice-writer 0".to_owned()]),
+            Ok(())
+        )
     );
     assert_eq!(starts_over(&mut world), vec![Ok(()); ROUNDS]);
 }

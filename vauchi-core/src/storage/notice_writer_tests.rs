@@ -213,3 +213,30 @@ fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
     let _held = storage.try_notice_writer().unwrap().unwrap();
     assert!(storage.try_notice_writer().unwrap().is_none());
 }
+
+/// Starting over leaves the lock file in place: a writer that still holds
+/// it excludes the profile reopened on the same path, as two openers of one
+/// profile exclude each other (red-team F3, second pass,
+/// vauchi/private#1492; private#1375).
+// @internal
+#[test]
+fn starting_over_under_a_held_writer_leaves_one_writer() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("vauchi.db");
+    let first = Storage::open(&path, key()).unwrap();
+    let writer = first.try_notice_writer().unwrap().unwrap();
+
+    crate::api::storage_reset::delete_unreadable_data(
+        &path,
+        &crate::storage::MemoryKeyStorage::new(),
+    )
+    .unwrap();
+    let reopened = Storage::open(&path, key()).unwrap();
+    let second_writer = reopened.try_notice_writer().unwrap().is_some();
+    drop(writer);
+
+    assert!(
+        !second_writer,
+        "a second writer took the lock while the first still held it"
+    );
+}

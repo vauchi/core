@@ -49,14 +49,33 @@ impl NotificationEmitter {
         arrivals: vauchi_core::api::ArrivalsWhileSealed,
         locale: Locale,
     ) -> Vec<PendingNotification> {
-        let (event_key, category, title, body) = if arrivals.emergency_alert {
+        Self::locked(arrivals.something, arrivals.emergency_alert, locale)
+    }
+
+    /// What a locked app announces in place of `named`, the notifications
+    /// an open profile behind the lock screen would post: a seal that
+    /// failed leaves the lock in place, and the lock still names no one.
+    #[cfg(feature = "network-rustls")]
+    pub fn while_locked_instead_of(
+        named: &[PendingNotification],
+        locale: Locale,
+    ) -> Vec<PendingNotification> {
+        let emergency_alert = named
+            .iter()
+            .any(|notification| notification.category == NotificationCategory::EmergencyAlert);
+        Self::locked(!named.is_empty(), emergency_alert, locale)
+    }
+
+    #[cfg(feature = "network-rustls")]
+    fn locked(something: bool, emergency_alert: bool, locale: Locale) -> Vec<PendingNotification> {
+        let (event_key, category, title, body) = if emergency_alert {
             (
                 "locked_emergency_alert",
                 NotificationCategory::EmergencyAlert,
                 "notification.emergency_alert.title",
                 "notification.locked.emergency_alert.body",
             )
-        } else if arrivals.something {
+        } else if something {
             (
                 "locked_arrival",
                 NotificationCategory::CardUpdate,

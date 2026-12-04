@@ -101,7 +101,11 @@ impl AppEngine {
                 })
         };
 
-        NotificationEmitter::evaluate(&entries, &prefs, locale, name_resolver)
+        let named = NotificationEmitter::evaluate(&entries, &prefs, locale, name_resolver);
+        if self.session_locked {
+            return NotificationEmitter::while_locked_instead_of(&named, locale);
+        }
+        named
     }
 
     /// Drain the event receiver and write all events to the activity log.

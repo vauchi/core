@@ -69,7 +69,7 @@ fn a_device_offline_catches_up_in_bounded_steps() {
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-#[ignore = "vauchi/private#1489: 2,217 syncs and no failed one, but \"assertion failed: cohort.reader_holds_the_edit()\": the edit of the absence's first minute is not applied"]
+#[ignore = "vauchi/private#1489: 2,217 syncs and no failed one, but \"assertion failed: cohort.reader_holds_the_edit()\": the edit of the absence's first minute is not applied; W holds no session after R's return, so heal on return, which needs one, cannot bring it"]
 fn a_device_offline_100_days_catches_up_in_bounded_steps() {
     let mut cohort = shared_then_away();
     let done = cohort.catch_up(NOW + 100 * DAY, 10_000);
@@ -155,7 +155,7 @@ fn after_an_expiry_gap_the_senders_next_edit_converges_the_card() {
 /// heal on return).
 // @scenario: message_delivery :: A client away longer than retention asks its contacts for their cards
 #[test]
-#[ignore = "vauchi/private#1489: no failed sync, but \"assertion failed: cohort.reader_values().contains(&NEXT.to_owned())\": W's edit after the return is not applied"]
+#[ignore = "vauchi/private#1489: no failed sync, but \"assertion failed: cohort.reader_values().contains(&NEXT.to_owned())\": W's edit after the return is not applied; W syncs only before R's catch-up, so heal on return, which needs W's next session, cannot bring it"]
 fn a_catch_up_behind_retention_ends_without_error_and_keeps_what_it_held() {
     let mut cohort = shared_then_away();
     cohort.advance_to(NOW + 120);

@@ -295,14 +295,14 @@ fn a_reader_back_after_13_days_holds_the_recent_edit() {
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1489: an edit 20 days old is not applied: \"left: [] right: [\\\"w-old@example.invalid\\\"]\""]
+#[ignore = "vauchi/private#1489: an edit 20 days old is not applied: \"left: [] right: [\\\"w-old@example.invalid\\\"]\"; W holds no session after R's return, so heal on return, which needs one, cannot bring it"]
 fn an_edit_twenty_days_old_reaches_a_returning_reader() {
     assert_eq!(old_edit_only(20), [OLD]);
 }
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1489: after 21 days away R holds only W's value from before: \"left: [\\\"w-old@example.invalid\\\"] right: [\\\"w-recent@example.invalid\\\"]\"; heals after about 2.4 days of normal use"]
+#[ignore = "vauchi/private#1489: after 21 days away R holds only W's value from before: \"left: [\\\"w-old@example.invalid\\\"] right: [\\\"w-recent@example.invalid\\\"]\" right after R's catch-up, before W holds a session; heal on return brings it at W's next session (`a_reader_back_after_21_days_holds_the_current_card_within_three_days_of_normal_use`)"]
 fn a_reader_back_after_21_days_holds_the_recent_edit() {
     let (_, row) = absence(21, Away::Reader, true);
     assert_eq!(row.held, [RECENT]);

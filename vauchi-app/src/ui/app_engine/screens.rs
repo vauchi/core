@@ -37,6 +37,7 @@ use crate::ui::support::SupportEngine;
 use crate::ui::tag_promotion::{PromotionField, TagPromotionEngine};
 use crate::ui::tags_list::{TagSummary, TagsEngine};
 use vauchi_core::api::Vauchi;
+use vauchi_core::api::emergency::emergency_alerts_are_delivered;
 
 impl AppEngine {
     // Screen-dispatch factory: each argument is an independent input the
@@ -273,6 +274,7 @@ impl AppEngine {
                     },
                     delayed_fetching: DelayedFetching::of(vauchi, render_context.resolved_locale()),
                     offline: vauchi.config().offline,
+                    offers_emergency_broadcast: emergency_alerts_are_delivered(),
                 };
                 let mode = match screen {
                     AppScreen::SettingsAdvanced => SettingsMode::Advanced,

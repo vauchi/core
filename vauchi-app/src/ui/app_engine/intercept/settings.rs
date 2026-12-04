@@ -11,6 +11,7 @@ use super::super::AppEngine;
 use super::super::AppScreen;
 use crate::ui::action::{ActionResult, UserAction};
 use crate::ui::form_dialog::FormDialogType;
+use vauchi_core::api::emergency::emergency_alerts_are_delivered;
 
 impl AppEngine {
     /// Persist a consent toggle on the Privacy screen by flipping the
@@ -247,7 +248,7 @@ impl AppEngine {
                     let screen = self.navigate_to(AppScreen::DecoyContacts);
                     return Some(ActionResult::NavigateTo(screen));
                 }
-                "emergency_broadcast" => {
+                "emergency_broadcast" if emergency_alerts_are_delivered() => {
                     let screen = self.navigate_to(AppScreen::EmergencyBroadcast);
                     return Some(ActionResult::NavigateTo(screen));
                 }

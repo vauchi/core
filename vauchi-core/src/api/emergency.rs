@@ -24,6 +24,18 @@
 /// enforce this server-side.
 pub const BROADCAST_COOLDOWN_SECS: u64 = 60;
 
+/// Whether an emergency alert reaches the contacts it is sent to, and so
+/// whether the app may offer the broadcast.
+///
+/// `false`: since mailbox cohorts a sync carries cards and nothing else, so
+/// `send_emergency_broadcast()` queues an alert that is never sent. The
+/// alpha hides the broadcast rather than let a user believe it went out
+/// (owner decision 2026-12-04, vauchi/private#1509). The API below keeps
+/// its behaviour; the change that makes alerts travel turns this on.
+pub const fn emergency_alerts_are_delivered() -> bool {
+    false
+}
+
 /// Result of a broadcast operation.
 #[derive(Debug, Clone)]
 pub struct BroadcastResult {

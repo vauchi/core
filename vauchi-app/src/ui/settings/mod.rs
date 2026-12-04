@@ -117,6 +117,11 @@ pub struct SettingsConfig {
     pub delayed_fetching: DelayedFetching,
     #[serde(default)]
     pub offline: bool,
+    /// Lists the Emergency Broadcast row; the app engine sets it from
+    /// `vauchi_core::api::emergency::emergency_alerts_are_delivered`
+    /// (vauchi/private#1509).
+    #[serde(default)]
+    pub offers_emergency_broadcast: bool,
 }
 
 fn default_true() -> bool {

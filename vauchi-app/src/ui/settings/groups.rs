@@ -371,40 +371,44 @@ impl SettingsEngine {
             None,
         );
         duress_pin.info_key = self.config.show_help_icons.then(|| "duress_pin".into());
+        let emergency_broadcast = self.config.offers_emergency_broadcast.then(|| {
+            self.link_row(
+                "emergency_broadcast",
+                self.t("emergency.title"),
+                Some(self.t("settings.emergency_broadcast_hint")),
+                None,
+                None,
+            )
+        });
+        let items = [
+            Some(self.link_row(
+                "change_password",
+                self.t("settings.change_password"),
+                Some(self.t("settings.change_password_hint")),
+                None,
+                None,
+            )),
+            Some(duress_pin),
+            Some(self.link_row(
+                "decoy_contacts",
+                self.t("resistance.duress.decoy_contacts"),
+                Some(self.t("settings.decoy_contacts_hint")),
+                None,
+                None,
+            )),
+            emergency_broadcast,
+            Some(self.link_row(
+                "setup_new_device",
+                self.t("settings.setup_new_device"),
+                Some(self.t("settings.setup_new_device_hint")),
+                None,
+                None,
+            )),
+        ];
         Component::SettingsGroup {
             id: "security".into(),
             label: self.t("settings.security"),
-            items: vec![
-                self.link_row(
-                    "change_password",
-                    self.t("settings.change_password"),
-                    Some(self.t("settings.change_password_hint")),
-                    None,
-                    None,
-                ),
-                duress_pin,
-                self.link_row(
-                    "decoy_contacts",
-                    self.t("resistance.duress.decoy_contacts"),
-                    Some(self.t("settings.decoy_contacts_hint")),
-                    None,
-                    None,
-                ),
-                self.link_row(
-                    "emergency_broadcast",
-                    self.t("emergency.title"),
-                    Some(self.t("settings.emergency_broadcast_hint")),
-                    None,
-                    None,
-                ),
-                self.link_row(
-                    "setup_new_device",
-                    self.t("settings.setup_new_device"),
-                    Some(self.t("settings.setup_new_device_hint")),
-                    None,
-                    None,
-                ),
-            ],
+            items: items.into_iter().flatten().collect(),
         }
     }
 

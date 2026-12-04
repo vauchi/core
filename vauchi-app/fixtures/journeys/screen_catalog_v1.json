@@ -2491,7 +2491,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_55b2929aea4805a8",
+                    "id": "field_c8783957845967c3",
                     "label": "Contact fields",
                     "rows": [
                       {
@@ -2529,13 +2529,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:55b2929aea4805a8",
+                    "id": "field_note:c8783957845967c3",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:55b2929aea4805a8",
+                          "id": "field_note:c8783957845967c3",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -2575,7 +2575,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_e2298b28997b1820",
+                    "id": "field_a0fa1722edea022e",
                     "label": null,
                     "rows": [
                       {
@@ -2613,13 +2613,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:e2298b28997b1820",
+                    "id": "field_note:a0fa1722edea022e",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:e2298b28997b1820",
+                          "id": "field_note:a0fa1722edea022e",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -2659,7 +2659,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_31762149d04c1453",
+                    "id": "field_e2e8093b711dff76",
                     "label": null,
                     "rows": [
                       {
@@ -2697,13 +2697,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:31762149d04c1453",
+                    "id": "field_note:e2e8093b711dff76",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:31762149d04c1453",
+                          "id": "field_note:e2e8093b711dff76",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -5066,10 +5066,10 @@
                 {
                   "Text": {
                     "id": "their_fingerprint",
-                    "content": "A9F5 BA0A 5F38 D652 A5E9 8AB7 C511 04E7 701E 16BE 9538 3B89 BB18 BA32 15FC 8CD8",
+                    "content": "A7E8 4843 0AAA C272 6480 EAB0 D583 0F96 8AFE F660 37A9 F40E 940A EFAD CEE9 B920",
                     "style": "body",
                     "accessibility": {
-                      "label": "A9F5 BA0A 5F38 D652 A5E9 8AB7 C511 04E7 701E 16BE 9538 3B89 BB18 BA32 15FC 8CD8",
+                      "label": "A7E8 4843 0AAA C272 6480 EAB0 D583 0F96 8AFE F660 37A9 F40E 940A EFAD CEE9 B920",
                       "description": null
                     }
                   }
@@ -5088,10 +5088,10 @@
                 {
                   "Text": {
                     "id": "our_fingerprint",
-                    "content": "3572 F11E 054B C1E3 8768 A7F0 C570 FDB2 0C49 1F16 8F76 CC6C BD62 22DE 1C6F 40A4",
+                    "content": "946C B659 4769 63C9 9D1A 8A20 05C5 0F1D 9C5B 24FD 7424 BD83 F639 A98F 5C87 7255",
                     "style": "body",
                     "accessibility": {
-                      "label": "3572 F11E 054B C1E3 8768 A7F0 C570 FDB2 0C49 1F16 8F76 CC6C BD62 22DE 1C6F 40A4",
+                      "label": "946C B659 4769 63C9 9D1A 8A20 05C5 0F1D 9C5B 24FD 7424 BD83 F639 A98F 5C87 7255",
                       "description": null
                     }
                   }
@@ -6676,30 +6676,6 @@
                         }
                       },
                       {
-                        "title": "Emergency Broadcast",
-                        "subtitle": null,
-                        "detail": null,
-                        "icon_token": null,
-                        "image_data": null,
-                        "fallback_text": null,
-                        "selected": false,
-                        "enabled": true,
-                        "activation": {
-                          "interaction_id": "surface.1.interaction.5",
-                          "label": "Emergency Broadcast",
-                          "accessibility_label": "Emergency Broadcast",
-                          "icon_token": null,
-                          "enabled": true,
-                          "shortcut": null
-                        },
-                        "secondary_actions": [],
-                        "controls": [],
-                        "accessibility": {
-                          "label": "Emergency Broadcast",
-                          "description": "Opens the emergency broadcast: choose trusted contacts and send a silent alert"
-                        }
-                      },
-                      {
                         "title": "Set Up New Device",
                         "subtitle": null,
                         "detail": null,
@@ -6709,7 +6685,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.6",
+                          "interaction_id": "surface.1.interaction.5",
                           "label": "Set Up New Device",
                           "accessibility_label": "Set Up New Device",
                           "icon_token": null,
@@ -6747,7 +6723,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.7",
+                          "interaction_id": "surface.1.interaction.6",
                           "label": "Backup reminders",
                           "accessibility_label": "Backup reminder frequency",
                           "icon_token": null,
@@ -6785,7 +6761,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.8",
+                          "interaction_id": "surface.1.interaction.7",
                           "label": "Offline mode",
                           "accessibility_label": "Offline mode",
                           "icon_token": null,
@@ -6809,7 +6785,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.9",
+                          "interaction_id": "surface.1.interaction.8",
                           "label": "Relay URL",
                           "accessibility_label": "Relay URL",
                           "icon_token": null,
@@ -6833,7 +6809,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.10",
+                          "interaction_id": "surface.1.interaction.9",
                           "label": "Delayed fetching",
                           "accessibility_label": "Delayed fetching",
                           "icon_token": null,
@@ -6941,7 +6917,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.11",
+                          "interaction_id": "surface.1.interaction.10",
                           "label": "Pending Updates",
                           "accessibility_label": "Pending Updates",
                           "icon_token": null,
@@ -6965,7 +6941,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.12",
+                          "interaction_id": "surface.1.interaction.11",
                           "label": "Failed Deliveries",
                           "accessibility_label": "Failed Deliveries",
                           "icon_token": null,
@@ -7003,7 +6979,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.13",
+                          "interaction_id": "surface.1.interaction.12",
                           "label": "What is Vauchi?",
                           "accessibility_label": "What is Vauchi?",
                           "icon_token": null,
@@ -7027,7 +7003,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.14",
+                          "interaction_id": "surface.1.interaction.13",
                           "label": "Support Development",
                           "accessibility_label": "Support Development",
                           "icon_token": null,
@@ -7051,7 +7027,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.15",
+                          "interaction_id": "surface.1.interaction.14",
                           "label": "Support",
                           "accessibility_label": "Support",
                           "icon_token": null,
@@ -7075,7 +7051,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.16",
+                          "interaction_id": "surface.1.interaction.15",
                           "label": "Version",
                           "accessibility_label": "Version",
                           "icon_token": null,
@@ -7143,7 +7119,7 @@
                         "selected": false,
                         "enabled": true,
                         "activation": {
-                          "interaction_id": "surface.1.interaction.17",
+                          "interaction_id": "surface.1.interaction.16",
                           "label": "Emergency Wipe",
                           "accessibility_label": "Emergency Wipe",
                           "icon_token": null,
@@ -18627,7 +18603,7 @@
                 {
                   "Text": {
                     "id": "link_url",
-                    "content": "https://vauchi.app/x#pk=p1FYG0_CrY4Lg_W3SdWirwNfrYDDihW9jXCNY4VMrUw&n=AG6rsrnP3WDvOxQ7C8e0ecrohMc05I9IsU9s3F_grp0&v=2&nm=QWRhIExvdmVsYWNl",
+                    "content": "https://vauchi.app/x#pk=jzmqKDsNVcAvyKxDAXDd7xTlK0rxuMPii7l0wjT3DgU&n=6YjtbjnuEMIPfFaEYb1DpboKXgJO5Lv2sQ2lox7xfB4&v=2&nm=QWRhIExvdmVsYWNl",
                     "style": "body",
                     "accessibility": {
                       "label": "Exchange link",
@@ -18638,7 +18614,7 @@
                 {
                   "Text": {
                     "id": "link_code",
-                    "content": "916 505",
+                    "content": "977 661",
                     "style": "heading",
                     "accessibility": {
                       "label": "Confirmation code",
@@ -19215,7 +19191,7 @@
         },
         {
           "DirectSend": {
-            "payload": [86,48,74,70,87,65,77,49,99,118,69,101,66,85,118,66,52,52,100,111,112,47,68,70,99,80,50,121,68,69,107,102,70,111,57,50,122,71,121,57,89,105,76,101,72,71,57,65,112,77,111,89,122,108,51,110,100,116,90,76,118,101,76,89,51,84,97,121,107,49,97,98,67,80,53,122,99,106,83,57,118,114,43,117,53,116,116,88,106,113,85,69,89,99,54,87,87,55,88,102,89,113,66,90,81,65,85,65,74,65,110,122,85,99,122,68,104,79,55,65,98,104,53,52,115,55,113,120,101,77,71,49,43,112,113,81,76,113,100,57,80,118,120,75,72,108,90,107,43,49,68,86,77,84,121,107,65,65,65,65,65,71,115,81,81,88,73,65,68,69,70,107,89,83,66,77,98,51,90,108,98,71,70,106,90,81,68,52,97,90,113,105,82,88,110,108,113,104,54,108,86,90,84,69,47,85,110,101,115,121,113,56,121,117,71,77,57,113,52,103,120,101,106,97,78,109,107,50,70,116,109,83,113,78,109,83,98,107,53,120,52,103,88,87,83,48,116,55,73,43,86,79,67,76,81,117,69,88,117,111,83,107,88,78,66,89,105,66,107,49,99,72],
+            "payload": [86,48,74,70,87,65,79,85,98,76,90,90,82,50,108,106,121,90,48,97,105,105,65,70,120,81,56,100,110,70,115,107,47,88,81,107,118,89,80,50,79,97,109,80,88,73,100,121,86,82,70,81,80,122,43,122,75,106,84,72,119,78,108,113,90,71,101,104,110,66,48,76,53,120,98,116,100,87,70,121,120,90,54,75,82,117,112,102,74,81,103,81,53,48,72,75,80,104,89,47,49,101,52,49,47,111,85,56,43,53,99,81,103,79,78,116,80,47,82,76,82,104,117,74,88,112,76,66,56,87,84,77,79,115,47,115,88,82,57,56,85,109,49,114,88,113,76,53,67,119,118,71,82,90,82,71,65,65,65,65,65,71,115,84,68,73,103,65,68,69,70,107,89,83,66,77,98,51,90,108,98,71,70,106,90,81,65,78,53,73,86,97,84,103,52,103,50,73,86,55,66,49,69,89,49,97,90,54,74,50,74,68,74,49,110,51,80,99,98,119,89,78,110,113,109,54,81,74,81,75,54,72,43,89,49,43,53,98,49,107,105,105,72,106,67,72,119,106,54,120,65,102,54,76,48,113,119,104,81,122,49,74,67,113,77,116,83,107,72,107,111,70],
             "is_initiator": true,
             "endpoint": {
               "service_type": "_vauchi-exchange._tcp.local.",
@@ -19303,7 +19279,7 @@
                   "Qr": {
                     "id": "surface.1.own_qr",
                     "payloads": [
-                      "INI30:0:0:00/NRU%RD/UV%Q--A0XFT4SLO1HI3S6OR-U*NJ-:33AF059+JM XB8IO965T:29-2HHL1/97RH4BA4:C4%0%3WFAPQ100ROJSCS-L0CMZ7QF8R8M40/LBHOD-811Vauchi User00"
+                      "INI30:0:0:00DZE.ETJ*OM:ARQOV09+RB-G8SHDAF8/I0 4PVUU7AUEUIR678NLYQQ9IT. N$8GP:A/ANMGS7M3358FMJ7BD.R3VPE6DWBQGJF15M51F1FZCV CB$IPDL7UO11Vauchi User00"
                     ],
                     "purpose": "display",
                     "label": null,
@@ -19511,8 +19487,8 @@
             "earliest_secs": 1,
             "deadline_secs": 1,
             "min_interval_secs": 1,
-            "earliest_millis": 108,
-            "delay_millis": 108
+            "earliest_millis": 88,
+            "delay_millis": 88
           }
         }
       ]
@@ -20794,7 +20770,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [57,21,246,124,51,237,22,227,38,11,42,247,83,157,172,5,76,54,43,232,172,193,201,90,210,202,46,175,71,70,129,147],
+            "payload": [183,221,72,255,113,32,77,99,53,238,101,45,249,184,53,177,74,47,251,172,33,126,76,33,9,89,142,211,29,158,176,139],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -20802,7 +20778,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [57,21]
+                    "Uuid16": [183,221]
                   }
                 ],
                 "parameters": {
@@ -20830,7 +20806,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [57,21,246,124,51,237,22,227,38,11,42,247,83,157,172,5,76,54,43,232,172,193,201,90,210,202,46,175,71,70,129,147],
+                    "initial_value": [183,221,72,255,113,32,77,99,53,238,101,45,249,184,53,177,74,47,251,172,33,126,76,33,9,89,142,211,29,158,176,139],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -21188,7 +21164,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [159,95,232,135,153,206,178,253,189,184,38,108,40,51,15,172,23,137,215,243,213,44,120,14,102,204,246,240,222,72,183,106],
+            "payload": [149,158,186,243,192,129,52,118,114,193,233,109,242,123,27,144,240,236,107,143,234,199,112,22,105,160,71,135,105,212,144,245],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -21196,7 +21172,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [159,95]
+                    "Uuid16": [149,158]
                   }
                 ],
                 "parameters": {
@@ -21224,7 +21200,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [159,95,232,135,153,206,178,253,189,184,38,108,40,51,15,172,23,137,215,243,213,44,120,14,102,204,246,240,222,72,183,106],
+                    "initial_value": [149,158,186,243,192,129,52,118,114,193,233,109,242,123,27,144,240,236,107,143,234,199,112,22,105,160,71,135,105,212,144,245],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -21582,7 +21558,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [151,79,239,215,209,20,52,183,129,135,107,119,52,226,105,55,185,11,138,234,242,186,166,107,225,110,127,15,47,62,95,42],
+            "payload": [97,3,81,116,81,238,120,64,137,166,33,25,213,232,178,38,94,238,113,171,119,203,143,12,170,245,155,219,123,122,105,97],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -21590,7 +21566,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [151,79]
+                    "Uuid16": [97,3]
                   }
                 ],
                 "parameters": {
@@ -21618,7 +21594,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [151,79,239,215,209,20,52,183,129,135,107,119,52,226,105,55,185,11,138,234,242,186,166,107,225,110,127,15,47,62,95,42],
+                    "initial_value": [97,3,81,116,81,238,120,64,137,166,33,25,213,232,178,38,94,238,113,171,119,203,143,12,170,245,155,219,123,122,105,97],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -25761,7 +25737,7 @@
                   "Qr": {
                     "id": "surface.1.claim_qr",
                     "payloads": [
-                      "Aah14cINLbdeAIQmYuqfTWoxetSK2+RoQ+4R4vzP4e7uYNBNcaMQk68R+qMXtgOryQVN5JY3j1K9mT2IirZ+J9oA8VNlAAAAAA=="
+                      "AQ4VE6sPVFpCGrRM1TSscGBY68Pd3lqs4lqwq33dJ1wa69udhpx74FGCVbozi39cswiOCoGE+l6M0tWiyhzb0sMA8VNlAAAAAA=="
                     ],
                     "purpose": "display",
                     "label": "Recovery claim — scan to vouch",
@@ -25789,10 +25765,10 @@
                 {
                   "Text": {
                     "id": "claim_data",
-                    "content": "Aah14cINLbdeAIQmYuqfTWoxetSK2+RoQ+4R4vzP4e7uYNBNcaMQk68R+qMXtgOryQVN5JY3j1K9mT2IirZ+J9oA8VNlAAAAAA==",
+                    "content": "AQ4VE6sPVFpCGrRM1TSscGBY68Pd3lqs4lqwq33dJ1wa69udhpx74FGCVbozi39cswiOCoGE+l6M0tWiyhzb0sMA8VNlAAAAAA==",
                     "style": "caption",
                     "accessibility": {
-                      "label": "Aah14cINLbdeAIQmYuqfTWoxetSK2+RoQ+4R4vzP4e7uYNBNcaMQk68R+qMXtgOryQVN5JY3j1K9mT2IirZ+J9oA8VNlAAAAAA==",
+                      "label": "AQ4VE6sPVFpCGrRM1TSscGBY68Pd3lqs4lqwq33dJ1wa69udhpx74FGCVbozi39cswiOCoGE+l6M0tWiyhzb0sMA8VNlAAAAAA==",
                       "description": null
                     }
                   }

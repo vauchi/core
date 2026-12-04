@@ -6,6 +6,7 @@
 //! split out of `platform_app_engine.rs` (pure code motion).
 
 use vauchi_app::ui::{AppEngine, AppScreen};
+use vauchi_core::api::emergency::emergency_alerts_are_delivered;
 
 use crate::domain_command::{DomainCommand, DomainCommandResult};
 use crate::error::MobileError;
@@ -389,6 +390,7 @@ impl PlatformAppEngine {
                 message,
                 include_location,
             } => {
+                refuse_unless_emergency_alerts_are_delivered()?;
                 engine
                     .vauchi_mut()
                     .configure_emergency_broadcast(contact_ids, message, include_location)
@@ -400,6 +402,7 @@ impl PlatformAppEngine {
                 Ok(DomainCommandResult::Bool { value: true })
             }
             DomainCommand::SendEmergencyBroadcast => {
+                refuse_unless_emergency_alerts_are_delivered()?;
                 let result = engine
                     .vauchi_mut()
                     .send_emergency_broadcast()
@@ -445,4 +448,16 @@ impl PlatformAppEngine {
             other => unreachable!("non-security command {other:?} routed to security dispatcher"),
         }
     }
+}
+
+/// The app does not offer what it cannot deliver (vauchi/private#1509);
+/// reading and disabling a configuration stay allowed.
+fn refuse_unless_emergency_alerts_are_delivered() -> Result<(), MobileError> {
+    if emergency_alerts_are_delivered() {
+        return Ok(());
+    }
+    Err(MobileError::InvalidInput {
+        field: String::new(),
+        detail: "emergency broadcast is not offered: alerts are not delivered yet".into(),
+    })
 }

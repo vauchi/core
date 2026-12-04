@@ -324,6 +324,34 @@ fn advanced_screen_keeps_every_row_the_canvas_dropped() {
     );
 }
 
+// @internal — the row the slice that makes alerts travel turns back on
+// (vauchi/private#1509).
+#[test]
+fn security_lists_the_emergency_broadcast_after_decoy_contacts_when_offered() {
+    let offered = SettingsConfig {
+        offers_emergency_broadcast: true,
+        ..config()
+    };
+    let screen = SettingsEngine::new_advanced(offered).current_screen();
+
+    let (_, security) = group(&screen.components, "security");
+    assert_eq!(
+        ids(security),
+        vec![
+            "change_password",
+            "duress_pin",
+            "decoy_contacts",
+            "emergency_broadcast",
+            "setup_new_device"
+        ]
+    );
+    let row = security
+        .iter()
+        .find(|item| item.id == "emergency_broadcast")
+        .expect("the row is listed");
+    assert_eq!(row.label, "Emergency Broadcast");
+}
+
 // @scenario: navigation :: Settings groups follow the design canvas
 #[test]
 fn a_privacy_toggle_flips_in_place_on_the_main_screen() {

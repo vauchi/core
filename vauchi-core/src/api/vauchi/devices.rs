@@ -34,6 +34,15 @@ pub struct DeviceLinkResult {
 }
 
 impl ProfileEngine {
+    /// Whether a sync has anyone to reach: a contact, or another active
+    /// device of the identity.
+    pub fn has_someone_to_sync_with(&self) -> bool {
+        matches!(self.storage.contacts().has_contacts(), Ok(true))
+            || self
+                .list_devices()
+                .is_ok_and(|devices| devices.iter().filter(|d| d.is_active).count() > 1)
+    }
+
     /// Lists all linked devices.
     ///
     /// Returns device info from the registry, or falls back to the current

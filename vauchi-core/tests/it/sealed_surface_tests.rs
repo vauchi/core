@@ -243,6 +243,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::hand_back_restore_status, read),
         row!(ProfileEngine::hard_delete_imported_contact, StandIn),
         row!(ProfileEngine::has_identity, read),
+        row!(ProfileEngine::has_someone_to_sync_with, read),
         row!(ProfileEngine::has_ohttp_key, read),
         row!(ProfileEngine::has_recovery_passphrase, read),
         row!(ProfileEngine::has_seen_aha_moment, StandIn),
@@ -511,6 +512,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(Vauchi::connect, Sealed),
         row!(Vauchi::guardian_backup_needs_passphrase, NoProfile),
         row!(Vauchi::has_identity, read),
+        row!(Vauchi::has_someone_to_sync_with, read),
         row!(Vauchi::in_memory, NoProfile),
         row!(Vauchi::in_memory_with_clock, NoProfile),
         row!(Vauchi::in_memory_with_clock_and_rng, NoProfile),
@@ -749,7 +751,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            127,
+            129,
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

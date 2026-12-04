@@ -93,6 +93,12 @@ impl Vauchi {
         self.engine_behind_the_seal().time_until_sync_due()
     }
 
+    /// [`ProfileEngine::has_someone_to_sync_with`] of the engine that
+    /// syncs, so a locked wakeup still syncs a profile with contacts.
+    pub fn has_someone_to_sync_with(&self) -> bool {
+        self.engine_behind_the_seal().has_someone_to_sync_with()
+    }
+
     /// [`ProfileEngine::note_missed_background_run`] on the engine that
     /// syncs: the host notes it as it opens the engine, before any unlock
     /// (vauchi/private#1093).

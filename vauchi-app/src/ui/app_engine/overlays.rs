@@ -469,13 +469,10 @@ impl AppEngine {
         screen
     }
 
+    /// Asked of the profile behind the seal, so a locked app's wakeup still
+    /// syncs (vauchi/private#1503).
     pub(super) fn has_someone_to_sync_with(&self) -> bool {
-        let has_contacts = matches!(self.vauchi.storage().contacts().has_contacts(), Ok(true));
-        has_contacts
-            || self
-                .vauchi
-                .list_devices()
-                .is_ok_and(|devices| devices.iter().filter(|d| d.is_active).count() > 1)
+        self.vauchi.has_someone_to_sync_with()
     }
 
     /// Inject the global Settings chrome action on the home screen. Core

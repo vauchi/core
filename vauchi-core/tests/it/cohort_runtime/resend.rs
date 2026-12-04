@@ -29,12 +29,17 @@ struct Plan {
     /// R leaves W out of its syncs on these days.
     filter: Option<(Filter, Range<u64>)>,
     days: u64,
+    /// W edits again at every 09:00 session after the first edit.
+    daily: bool,
 }
 
 #[derive(Debug, Default)]
 struct Seen {
     /// Days from W's edit until R first holds it.
     held_after_days: Option<f64>,
+    /// The session (day and hour) and its tick (0 to 2) at whose sync R
+    /// first holds it. In each tick W syncs before R.
+    held_at: Option<(u64, u64, usize)>,
     /// Each of R's sessions from the edit on: what R holds and the state of
     /// the direction W to R.
     log: Vec<String>,
@@ -58,6 +63,7 @@ fn run(plan: &Plan) -> Seen {
     let mut seen = Seen::default();
     let mut pins = None;
     let mut edited_at = None;
+    let mut current = OLD.to_owned();
     'days: for day in 0..plan.days {
         for hour in [9, 19] {
             let at = (first_day + day) * DAY + hour * HOUR;
@@ -70,15 +76,28 @@ fn run(plan: &Plan) -> Seen {
                     take_back(&cohort, *filter, pins.as_ref().unwrap());
                 }
             }
-            if (day, hour) == plan.edit {
-                cohort.change(OLD, NEW);
-                edited_at = Some(at);
+            let daily = plan.daily && hour == 9 && day > plan.edit.0;
+            if (day, hour) == plan.edit || daily {
+                let next = if daily {
+                    format!("w-day-{day}@example.invalid")
+                } else {
+                    NEW.to_owned()
+                };
+                cohort.change(&current, &next);
+                current = next;
+                edited_at.get_or_insert(at);
             }
             let reader = !plan.reader_away.contains(&day);
-            for _ in 0..3 {
+            for tick in 0..3 {
                 settle(&mut cohort, false);
                 if reader {
                     settle(&mut cohort, true);
+                    if edited_at.is_some()
+                        && seen.held_at.is_none()
+                        && cohort.reader_values().contains(&current)
+                    {
+                        seen.held_at = Some((day, hour, tick));
+                    }
                 }
                 let minute = cohort.now() + 60;
                 cohort.advance_to(minute - minute % 60);
@@ -96,11 +115,11 @@ fn run(plan: &Plan) -> Seen {
                     .into_iter()
                     .map(|alarm| format!("day {day} {hour}:00: alarm {alarm}")),
             );
-            if seen.held_after_days.is_some() && !held.contains(&NEW.to_owned()) {
+            if seen.held_after_days.is_some() && !held.contains(&current) {
                 seen.unsafe_
                     .push(format!("day {day} {hour}:00: R went back to {held:?}"));
             }
-            if held.contains(&NEW.to_owned()) {
+            if held.contains(&current) {
                 seen.held_after_days
                     .get_or_insert((cohort.now() - edited_at) as f64 / DAY as f64);
                 break 'days;
@@ -120,6 +139,7 @@ fn away_edit_first(read_first: bool) -> Plan {
         edit: (0, 9),
         filter: None,
         days: 60,
+        daily: false,
     }
 }
 
@@ -131,6 +151,7 @@ fn away_edit_late() -> Plan {
         edit: (29, 9),
         filter: None,
         days: 60,
+        daily: false,
     }
 }
 
@@ -142,6 +163,7 @@ fn filtered(filter: Filter) -> Plan {
         edit: (1, 9),
         filter: Some((filter, 0..3)),
         days: 30,
+        daily: false,
     }
 }
 
@@ -152,6 +174,7 @@ fn control() -> Plan {
         edit: (0, 9),
         filter: None,
         days: 30,
+        daily: false,
     }
 }
 
@@ -243,32 +266,62 @@ fn an_edit_made_while_the_writer_has_no_verified_peer_or_is_blocked_arrives_a_we
     }
 }
 
-/// R away 30 days, W editing in its first minute: R holds the edit at the
-/// return when it had not read W before it left, and 35 days after the
-/// edit, five days after the return, when it had.
+/// The rule (maintainer, 2026-12-03, heal on return): a reader who missed a
+/// card holds it at its first sync after the writer's next session. R comes
+/// back at day 30, 09:00, tick 0, and writes its refresh; W follows it at
+/// its sync in tick 1. The relay publishes a minute only once it has ended,
+/// so R's first sync that can read W's tick 1 is its sync in tick 2: R must
+/// hold W's current value by then.
+const BY_THE_RULE: (u64, u64, usize) = (30, 9, 2);
+
+/// R away 30 days, W editing in its first minute, whether or not R read W
+/// before it left.
 // @internal
 #[test]
 #[ignore = "vauchi/private#1489, minutes long: run with `cargo test -- --ignored resend`"]
-fn an_edit_made_as_the_reader_left_for_30_days_arrives_at_the_return_or_35_days_after_it() {
-    for (read_first, days) in [(false, 30.0), (true, 35.0)] {
+fn an_edit_made_as_the_reader_left_for_30_days_arrives_by_the_rule() {
+    for read_first in [false, true] {
         let seen = run(&away_edit_first(read_first));
         assert_eq!(seen.unsafe_, Vec::<String>::new(), "{read_first}");
-        assert_eq!(
-            whole_days(&seen),
-            Some(days),
-            "{read_first}: {:?}",
+        assert!(
+            seen.held_at.is_some_and(|at| at <= BY_THE_RULE),
+            "{read_first}: held at {:?}: {:?}",
+            seen.held_at,
             seen.log
         );
     }
 }
 
-/// R away 30 days, W editing the day before the return: R holds the edit 7
-/// days after it, six days after the return.
+/// R away 30 days, W editing the day before the return.
 // @internal
 #[test]
 #[ignore = "vauchi/private#1489, minutes long: run with `cargo test -- --ignored resend`"]
-fn an_edit_made_the_day_before_the_return_arrives_a_week_after_it() {
+fn an_edit_made_the_day_before_the_return_arrives_by_the_rule() {
     let seen = run(&away_edit_late());
     assert_eq!(seen.unsafe_, Vec::<String>::new());
-    assert_eq!(whole_days(&seen), Some(7.0), "{:?}", seen.log);
+    assert!(
+        seen.held_at.is_some_and(|at| at <= BY_THE_RULE),
+        "held at {:?}: {:?}",
+        seen.held_at,
+        seen.log
+    );
+}
+
+/// R away 30 days having read W, W editing every day of the absence and
+/// again at the return session: R holds W's current value by the rule.
+// @internal
+#[test]
+#[ignore = "vauchi/private#1489, minutes long: run with `cargo test -- --ignored resend`"]
+fn a_writer_editing_daily_through_the_absence_reaches_the_reader_by_the_rule() {
+    let seen = run(&Plan {
+        daily: true,
+        ..away_edit_first(true)
+    });
+    assert_eq!(seen.unsafe_, Vec::<String>::new());
+    assert!(
+        seen.held_at.is_some_and(|at| at <= BY_THE_RULE),
+        "held at {:?}: {:?}",
+        seen.held_at,
+        seen.log
+    );
 }

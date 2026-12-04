@@ -272,3 +272,32 @@ fn a_keychain_or_database_failure_at_the_real_unlock_is_retried_not_refused() {
         )
     );
 }
+
+/// The real password on the inner engine, reached through `Vauchi`'s
+/// `DerefMut`, meets the same refusal as on `Vauchi` (red-team F1, second
+/// pass): no public unlock goes around the check.
+// @internal
+#[test]
+fn the_real_password_on_the_inner_engine_meets_the_same_refusal() {
+    let mut world = warmed();
+    put_back_one_round(&mut world);
+    let engine: &mut vauchi_core::api::ProfileEngine = &mut world.clients[ALICE];
+    let unlocked = named(engine.authenticate(APP_PASSWORD));
+    let biometric = named(engine.biometric_unlock_check());
+    assert_eq!(
+        (
+            unlocked,
+            biometric,
+            engine.auth_mode(),
+            engine.notice_state_untrusted(),
+            engine.has_identity()
+        ),
+        (
+            Err(REFUSED.to_owned()),
+            Err(REFUSED.to_owned()),
+            AuthMode::Unauthenticated,
+            true,
+            false
+        )
+    );
+}

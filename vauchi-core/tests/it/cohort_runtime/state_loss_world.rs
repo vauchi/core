@@ -96,6 +96,19 @@ impl World {
         self.clients.insert(side, reopened);
     }
 
+    /// The database files in `side`'s profile directory; none once the
+    /// directory is gone.
+    pub(super) fn database_files(&self, side: usize) -> Vec<String> {
+        std::fs::read_dir(self.installs[side].dir.path())
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.starts_with("vauchi.db"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// `side`'s keychain test double.
     pub(super) fn keychain(&self, side: usize) -> Arc<Keychain> {
         self.installs[side]

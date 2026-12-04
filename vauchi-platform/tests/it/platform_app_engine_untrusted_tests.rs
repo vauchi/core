@@ -121,8 +121,9 @@ fn a_profile_without_an_app_password_opens_to_the_reset_and_starts_over() {
     );
 }
 
-/// The real password refused by the guard while the engine runs: the next
-/// batch is the reset, not the app's screens.
+/// The real password refused by the guard while the engine runs: no
+/// domain read gets the profile in between, and the next batch is the
+/// reset, not the app's screens.
 // @internal
 #[test]
 fn a_refused_real_password_replaces_the_running_engine_with_the_reset() {
@@ -140,10 +141,17 @@ fn a_refused_real_password_replaces_the_running_engine_with_the_reset() {
     let unlock = engine.dispatch_domain_command(DomainCommand::Authenticate {
         password: PASSWORD.into(),
     });
+    let reads_between = [DomainCommand::GetOwnCard, DomainCommand::ListContacts]
+        .map(|read| format!("{:?}", engine.dispatch_domain_command(read)));
     let shown = batch(engine.initial_commands_json().unwrap());
 
     assert_eq!(
-        (unlock.is_err(), surface(&shown)),
-        (true, "storage_lock.untrusted".to_owned())
+        (
+            unlock.is_err(),
+            reads_between.clone().map(|r| r.starts_with("Err")),
+            surface(&shown)
+        ),
+        (true, [true, true], "storage_lock.untrusted".to_owned()),
+        "reads after the refusal: {reads_between:?}"
     );
 }

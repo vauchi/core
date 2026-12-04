@@ -68,12 +68,14 @@ fn a_refusal_in_a_sealed_sync_shows_nothing_until_the_unlock_meets_it() {
 }
 
 /// No event a sealed sync raises reaches a handler the app registered
-/// while sealed, so none names a contact (critic finding F1, run
-/// r26120413023826060; vauchi/private#1503 slice 2): the events stay with
-/// the sealed engine, which writes them to its own activity log.
+/// while sealed, not even one that names no contact, while the sync does
+/// receive the update (critic findings r26120413023826060 F1,
+/// r26120416102143929 codex F8 and kimi F3; vauchi/private#1503 slice 2):
+/// the events stay with the sealed engine, which writes them to its own
+/// activity log.
 // @internal
 #[test]
-fn no_event_a_sealed_sync_raises_names_a_contact() {
+fn no_event_a_sealed_sync_raises_reaches_a_handler() {
     let mut world = warmed();
     world.with_closed(ALICE, |_| {});
     let raised = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -81,17 +83,14 @@ fn no_event_a_sealed_sync_raises_names_a_contact() {
     world.clients[ALICE].add_event_handler(std::sync::Arc::new(move |event| {
         sink.lock().unwrap().push(format!("{event:?}"));
     }));
-    world.edit(BOB);
+    let sent = world.edit(BOB);
     for _ in 0..ROUNDS {
         let _ = world.round();
     }
-    let contact = world.met.b_at_a.clone();
-    let naming: Vec<String> = raised
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|event| event.contains(&contact))
-        .cloned()
-        .collect();
-    assert_eq!(naming, Vec::<String>::new());
+    let reached_the_handler = raised.lock().unwrap().clone();
+    world.clients[ALICE].authenticate(APP_PASSWORD).unwrap();
+    assert_eq!(
+        (reached_the_handler, world.sees(ALICE)),
+        (Vec::<String>::new(), vec![sent])
+    );
 }

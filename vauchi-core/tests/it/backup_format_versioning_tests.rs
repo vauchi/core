@@ -327,7 +327,7 @@ fn test_v2_wrong_password() {
 /// Feature: backup_format_versioning.feature
 /// Scenario: V2 backup includes salt
 // @scenario: backup_format_versioning :: V2 backup includes salt
-// @scenario: backup_format_versioning :: New backups use v2 format
+// @scenario: backup_format_versioning :: New backups use version 4 format
 #[test]
 fn test_v2_format_structure() {
     let identity = Identity::create("Format Test User", 0);
@@ -472,7 +472,7 @@ fn test_backup_import_creates_identical_signing_keys() {
 /// backup that carried it in the clear would hand an attacker the identity
 /// while still looking like a valid encrypted file.
 // @scenario: backup_format_versioning :: Identity backup carries no plaintext key material
-// @scenario: backup_format_versioning :: New backups use v2 format
+// @scenario: backup_format_versioning :: New backups use version 4 format
 #[test]
 fn v2_backup_encrypts_the_seed_and_leaks_no_key_material() {
     let identity = Identity::create("Seed Keeper", 0);

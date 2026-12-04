@@ -349,7 +349,10 @@ fn main() {
     // Still 178 once their steps take the reworded text: on the old features
     // text the three bind to nothing and are skipped, so the floor rises
     // only after the features MR has merged.
-    const MIN_WIRED_SCENARIOS: usize = 178;
+    // 180 since the reworded Backup Format Versioning is on features main:
+    // two of the three pass again, and the version 3 scenario is gone with
+    // the API it described (vauchi/private#1500).
+    const MIN_WIRED_SCENARIOS: usize = 180;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

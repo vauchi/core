@@ -172,13 +172,7 @@ fn backup_treated_as_version_four(world: &mut VauchiWorld) {
 }
 
 /// Keeps valid hex encoding while replacing the format byte with an unknown version.
-///
-/// The first alternative is the sentence features main held before
-/// vauchi/private#1500; it binds until the reworded feature file merges, so
-/// the scenario keeps running on either side of that merge.
-#[when(
-    regex = r"^the first byte is not a known version \((?:0x02 identity, 0x03 legacy full, 0x06 password snapshot|0x04 identity, 0x08 password snapshot)\)$"
-)]
+#[when("the first byte is not a known version (0x04 identity, 0x08 password snapshot)")]
 fn first_byte_unknown_version(world: &mut VauchiWorld) {
     let encoded = world.backup_data.as_ref().expect("no backup data");
     let mut data = hex::decode(encoded).expect("backup is valid hex");

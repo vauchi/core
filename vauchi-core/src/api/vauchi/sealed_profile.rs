@@ -154,7 +154,7 @@ impl Vauchi {
 impl ProfileEngine {
     /// An unreadable password state counts as set, so the seal fails closed
     /// as the app's lock does (vauchi/private#1370).
-    fn is_guarded_by_a_password(&self) -> bool {
+    pub(super) fn is_guarded_by_a_password(&self) -> bool {
         self.has_identity() && self.is_password_enabled().unwrap_or(true)
     }
 

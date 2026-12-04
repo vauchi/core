@@ -53,6 +53,9 @@ pub(super) struct World {
     /// Each side's device id as last seen, so a sync that closes a refused
     /// profile (vauchi/private#1503) is still scanned for its writes.
     devices: [Option<String>; 2],
+    /// Each side's key shared with the other and its own exchange key, as
+    /// last seen, for the same reason.
+    address_keys: [Option<([u8; 32], [u8; 32])>; 2],
 }
 
 impl World {
@@ -88,6 +91,7 @@ impl World {
             written: [Vec::new(), Vec::new()],
             edits: [0, 0],
             devices: [None, None],
+            address_keys: [None, None],
         }
     }
 
@@ -181,6 +185,22 @@ impl World {
         client.sealed_engine_for_testing().unwrap_or(client)
     }
 
+    /// The key `side` shares with the other and its own exchange key: from
+    /// its engine, or as last seen before a round closed its profile.
+    pub(super) fn address_keys(&self, side: usize) -> ([u8; 32], [u8; 32]) {
+        self.live_address_keys(side)
+            .or(self.address_keys[side])
+            .unwrap()
+    }
+
+    fn live_address_keys(&self, side: usize) -> Option<([u8; 32], [u8; 32])> {
+        let engine = self.engine(side);
+        let contact = engine.get_contact(self.other_at(side)).ok()??;
+        let shared = *contact.shared_key()?.as_bytes();
+        let exchange = *engine.identity()?.device_info().exchange_public_key();
+        Some((shared, exchange))
+    }
+
     /// The id under which `side` holds the other.
     pub(super) fn other_at(&self, side: usize) -> &str {
         if side == ALICE {
@@ -238,6 +258,9 @@ impl World {
         let mark = self.relays.mark();
         if let Some(identity) = self.engine(side).identity() {
             self.devices[side] = Some(STANDARD.encode(identity.device_id()));
+        }
+        if let Some(keys) = self.live_address_keys(side) {
+            self.address_keys[side] = Some(keys);
         }
         let client = &mut self.clients[side];
         client.set_next_sync_allowed(Instant::now());

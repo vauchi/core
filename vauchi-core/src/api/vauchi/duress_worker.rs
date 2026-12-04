@@ -51,7 +51,7 @@ impl Vauchi {
             return outcome;
         }
         if self.held.is_none() {
-            return run(&mut self.foreground);
+            return self.foreground.sync_closing_a_refused_password_profile(run);
         }
         match self.sync_the_real_profile_as_worker(run) {
             // The mask has no notice state of its own, so this refusal can
@@ -159,6 +159,32 @@ fn the_mask_s_own(outcome: VauchiResult<VauchiSyncOutcome>) -> VauchiResult<Vauc
 }
 
 impl ProfileEngine {
+    /// Runs `run` on this engine in front. A profile with an app password
+    /// that the rollback guard refuses in the round is closed, as at its
+    /// unlock, and a closed refused profile refuses every later round
+    /// (vauchi/private#1503; maintainer, 2026-12-04). Without an app
+    /// password the profile has no lock to wait behind and stays as it was.
+    fn sync_closing_a_refused_password_profile(
+        &mut self,
+        run: impl FnOnce(&mut ProfileEngine) -> VauchiResult<VauchiSyncOutcome>,
+    ) -> VauchiResult<VauchiSyncOutcome> {
+        if self.notice_state_untrusted() && !self.has_identity() {
+            return Err(StorageError::NoticeStateUntrusted.into());
+        }
+        let guarded = self.is_guarded_by_a_password();
+        let outcome = run(self);
+        if guarded
+            && matches!(
+                outcome,
+                Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
+            )
+            && let Err(error) = self.close_the_profile()
+        {
+            tracing::warn!(%error, "[Seal] closing a refused profile failed");
+        }
+        outcome
+    }
+
     /// Runs this real engine's sync for the mask `foreground`: first it
     /// queues the cover the mask's edits owe (ADR-080 point 5, amended
     /// 2026-11-09), then syncs, and records what the sync raised without a

@@ -266,8 +266,9 @@ fn a_refused_profile_reads_nothing_and_no_catch_up_paces_its_next_sync() {
 
 /// A profile the guard refuses at the real unlock in the middle of a
 /// catch-up is closed (vauchi/private#1492): its next sync reads nothing,
-/// writes nothing, names nothing in secure storage, answers as a profile
-/// with no identity does, and is not paced by the catch-up's 1 s.
+/// writes nothing, names nothing in secure storage, is refused as every
+/// round of a closed refused profile is (vauchi/private#1503), and is not
+/// paced by the catch-up's 1 s.
 // @internal
 #[test]
 fn a_profile_closed_at_the_real_unlock_mid_catch_up_reads_on_no_further() {
@@ -289,7 +290,10 @@ fn a_profile_closed_at_the_real_unlock_mid_catch_up_reads_on_no_further() {
                 unlock,
                 Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
             ),
-            matches!(cost.outcome, Ok(VauchiSyncOutcome::NoIdentity)),
+            matches!(
+                cost.outcome,
+                Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
+            ),
             cost.read.batch_requests,
             cost.read.write_requests,
             anchor(&cohort).1 - writes,

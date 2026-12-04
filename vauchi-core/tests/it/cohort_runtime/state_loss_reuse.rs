@@ -109,18 +109,12 @@ pub(super) fn repeats(
 /// earlier records carried, named as one of its seed-epoch addresses toward
 /// the other side when it is one.
 pub(super) fn reused_addresses(world: &World, side: usize, from: usize) -> Vec<String> {
-    let shared = *world
-        .engine(side)
-        .get_contact(world.other_at(side))
-        .unwrap()
-        .unwrap()
-        .shared_key()
-        .unwrap()
-        .as_bytes();
+    let (shared, own) = world.address_keys(side);
+    let (_, theirs) = world.address_keys(1 - side);
     let named = seed_addresses(
         &shared,
-        &exchange_key(world.engine(side)),
-        &exchange_key(world.engine(1 - side)),
+        &own,
+        &theirs,
         week(NOW)..=week(world.relays.clock.unix_seconds()),
     );
     let written: Vec<Written<'_>> = world.written[side]

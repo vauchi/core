@@ -15,7 +15,9 @@ use common::assert_refuses_with;
 use vauchi_core::identity::Identity;
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, Vauchi};
 use vauchi_core_testkit::scenarios::full_backup::{AtomicImport, WeakPassword};
-use vauchi_core_testkit::scenarios::identity_backup::{IdentityBackupFile, build_parameters};
+use vauchi_core_testkit::scenarios::identity_backup::{
+    IdentityBackupFile, VERSION, build_parameters,
+};
 use vauchi_core_testkit::scenarios::restored_install::RestoredInstall;
 
 const PASSWORD: &str = "SecureP@ssw0rd!2024";
@@ -27,8 +29,9 @@ fn real() -> (Identity, IdentityBackupFile) {
     (identity, file)
 }
 
-/// A file laid out like a v2 backup whose key comes from `algorithm` and whose plaintext is `plaintext`.
-fn laid_out_like_v2(algorithm: Algorithm, plaintext: &[u8]) -> IdentityBackupFile {
+/// A file laid out like a version 4 identity backup whose key comes from
+/// `algorithm` and whose plaintext is `plaintext`.
+fn laid_out_like_version_4(algorithm: Algorithm, plaintext: &[u8]) -> IdentityBackupFile {
     let salt = [0x5A; 16];
     let nonce = [0x33; 24];
     let (memory, time, lanes) = build_parameters();
@@ -40,8 +43,9 @@ fn laid_out_like_v2(algorithm: Algorithm, plaintext: &[u8]) -> IdentityBackupFil
     let sealed = XChaCha20Poly1305::new((&key).into())
         .encrypt(XNonce::from_slice(&nonce), plaintext)
         .unwrap();
-    let mut bytes = vec![0x02];
+    let mut bytes = vec![VERSION];
     bytes.extend(salt);
+    // XChaCha20-Poly1305's algorithm tag.
     bytes.push(0x02);
     bytes.extend(nonce);
     bytes.extend(sealed);
@@ -53,8 +57,8 @@ fn laid_out_like_v2(algorithm: Algorithm, plaintext: &[u8]) -> IdentityBackupFil
 fn the_version_assertion_names_the_byte_that_differs() {
     let (_, file) = real();
 
-    file.assert_version(0x02);
-    assert_refuses_with(|| file.assert_version(0x03), "the version byte differs");
+    file.assert_version(0x04);
+    assert_refuses_with(|| file.assert_version(0x02), "the version byte differs");
 }
 
 // @internal
@@ -68,12 +72,12 @@ fn the_kdf_assertion_refuses_another_algorithm_or_password() {
         || file.assert_key_derived_with_argon2id(ANOTHER_PASSWORD),
         "does not open under an Argon2id key",
     );
-    let under_argon2d = laid_out_like_v2(Algorithm::Argon2d, &seed);
+    let under_argon2d = laid_out_like_version_4(Algorithm::Argon2d, &seed);
     assert_refuses_with(
         || under_argon2d.assert_key_derived_with_argon2id(PASSWORD),
         "does not open under an Argon2id key",
     );
-    laid_out_like_v2(Algorithm::Argon2id, &seed).assert_key_derived_with_argon2id(PASSWORD);
+    laid_out_like_version_4(Algorithm::Argon2id, &seed).assert_key_derived_with_argon2id(PASSWORD);
 }
 
 // @internal
@@ -83,7 +87,8 @@ fn the_cipher_assertion_refuses_another_tag_password_or_plaintext() {
     let seed = *identity.master_seed();
 
     file.assert_encrypted_with_xchacha20poly1305(PASSWORD, &seed);
-    let without_the_seed = laid_out_like_v2(Algorithm::Argon2id, b"not the seed, just words");
+    let without_the_seed =
+        laid_out_like_version_4(Algorithm::Argon2id, b"not the seed, just words");
     assert_refuses_with(
         || without_the_seed.assert_encrypted_with_xchacha20poly1305(PASSWORD, &seed),
         "does not hold the secret",
@@ -261,7 +266,7 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
     };
     assert_refuses_with(
         || old_format.assert_a_strong_password_still_exports(),
-        "the strong password's export is not a v7 file",
+        "the strong password's export is not a version 8 file",
     );
 }
 

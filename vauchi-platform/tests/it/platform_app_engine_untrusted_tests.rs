@@ -219,12 +219,15 @@ fn a_refused_real_password_replaces_the_running_engine_with_the_reset() {
     let shown = batch(engine.initial_commands_json().unwrap());
 
     assert_eq!(
+        (unlock.is_err(), reads_between, surface(&shown)),
         (
-            unlock.is_err(),
-            reads_between.clone().map(|r| r.starts_with("Err")),
-            surface(&shown)
+            true,
+            [
+                r#"Err(Other { detail: "Identity not found" })"#.to_owned(),
+                "Ok(Contacts { contacts: [] })".to_owned()
+            ],
+            "storage_lock.untrusted".to_owned()
         ),
-        (true, [true, true], "storage_lock.untrusted".to_owned()),
-        "reads after the refusal: {reads_between:?}"
+        "the profile is closed: no card, no contact"
     );
 }

@@ -65,7 +65,7 @@ fn an_initiating_guardian_hands_back_as_the_exchange_completes() {
             .returned_backups()
             .kept(&g_at_phone)
             .unwrap()
-            .is_some_and(|returned| returned.sealed_share().len() == 124)
+            .is_some_and(|returned| returned.sealed_share().len() == 125)
     );
 }
 

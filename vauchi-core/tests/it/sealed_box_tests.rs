@@ -82,11 +82,11 @@ fn test_sealed_box_output_size() {
     let sealed =
         sealed_box::seal(&plaintext, &public).expect("seal succeeds for a valid recipient key");
 
-    // ephemeral_pk (32) + nonce (24) + ciphertext (100) + tag (16) = 172
+    // version (1) + ephemeral_pk (32) + nonce (24) + ciphertext (100) + tag (16) = 173
     assert_eq!(
         sealed.len(),
-        172,
-        "sealed output must be exactly 32+24+100+16 = 172 bytes"
+        173,
+        "sealed output must be exactly 1+32+24+100+16 = 173 bytes"
     );
 }
 
@@ -107,8 +107,8 @@ fn test_sealed_box_output_size_per_plaintext(#[case] plaintext_len: usize) {
     let sealed =
         sealed_box::seal(&plaintext, &public).expect("seal succeeds for a valid recipient key");
 
-    // Output = ephemeral_pk (32) + nonce (24) + ciphertext (plaintext_len) + tag (16)
-    let expected = 32 + 24 + plaintext_len + 16;
+    // Output = version (1) + ephemeral_pk (32) + nonce (24) + ciphertext + tag (16)
+    let expected = 1 + 32 + 24 + plaintext_len + 16;
     assert_eq!(sealed.len(), expected);
 }
 
@@ -118,10 +118,10 @@ fn test_sealed_box_output_size_per_plaintext(#[case] plaintext_len: usize) {
 #[case(1)]
 #[case(32)]
 #[case(55)]
-#[case(71)] // one byte short of MIN_SEALED_LEN
+#[case(71)] // one byte short of MIN_SEALED_LEN after the version byte
 fn test_open_too_short_returns_invalid_format(#[case] len: usize) {
     let (secret, _public) = generate_keypair();
-    let too_short = vec![0u8; len];
+    let too_short = [vec![sealed_box::VERSION], vec![0u8; len]].concat();
     let result = sealed_box::open(&too_short, &secret);
     // Pin the exact error variant. Catches mutations that swap which
     // error is returned (InvalidFormat ↔ DecryptionFailed).
@@ -185,8 +185,8 @@ fn test_tampered_ephemeral_pk_fails_decryption() {
     let plaintext = b"some payload";
     let mut sealed =
         sealed_box::seal(plaintext, &public).expect("seal succeeds for a valid recipient key");
-    // Flip a bit in the ephemeral public key.
-    sealed[0] ^= 0x01;
+    // Flip a bit in the ephemeral public key, after the version byte.
+    sealed[1] ^= 0x01;
 
     let result = sealed_box::open(&sealed, &secret);
     // A modified ephemeral_pk derives a different shared secret →
@@ -202,7 +202,7 @@ fn test_tampered_nonce_fails_decryption() {
     let mut sealed =
         sealed_box::seal(plaintext, &public).expect("seal succeeds for a valid recipient key");
     // Flip a bit inside the nonce region.
-    sealed[40] ^= 0x80;
+    sealed[41] ^= 0x80;
 
     let result = sealed_box::open(&sealed, &secret);
     assert!(matches!(result, Err(RecoveryError::DecryptionFailed)));
@@ -228,9 +228,9 @@ fn test_truncated_ciphertext_fails_decryption() {
 fn test_seal_open_empty_plaintext_at_min_length() {
     let (secret, public) = generate_keypair();
     let sealed = sealed_box::seal(b"", &public).expect("seal succeeds for a valid recipient key");
-    // Empty plaintext means sealed is exactly 32 + 24 + 0 + 16 = 72 bytes
-    // (MIN_SEALED_LEN). This tests the boundary of the length check.
-    assert_eq!(sealed.len(), 72);
+    // Empty plaintext means sealed is exactly 1 + 32 + 24 + 0 + 16 = 73
+    // bytes. This tests the boundary of the length check.
+    assert_eq!(sealed.len(), 73);
     let opened = sealed_box::open(&sealed, &secret).expect("must open");
     assert!(opened.is_empty());
 }
@@ -277,4 +277,82 @@ fn a_sealed_box_leads_with_its_version() {
     let sealed = sealed_box::seal(b"share", &public).expect("seal");
 
     assert_eq!((sealed[0], sealed.len()), (1, 1 + 32 + 24 + 5 + 16));
+}
+
+// @internal
+#[test]
+fn an_empty_box_is_refused_as_malformed() {
+    let (secret, _public) = generate_keypair();
+
+    assert!(matches!(
+        sealed_box::open(&[], &secret),
+        Err(RecoveryError::InvalidFormat)
+    ));
+}
+
+/// Only version 1 is opened; any other version byte is refused before the
+/// key agreement runs.
+// @internal
+#[rstest]
+#[case(0)]
+#[case(2)]
+#[case(0xff)]
+fn a_box_of_another_version_is_refused(#[case] version: u8) {
+    let (secret, public) = generate_keypair();
+    let mut sealed = sealed_box::seal(b"share", &public).expect("seal");
+    sealed[0] = version;
+
+    let result = sealed_box::open(&sealed, &secret);
+
+    assert!(
+        matches!(result, Err(RecoveryError::UnsupportedVersion(v)) if v == version),
+        "{result:?}"
+    );
+}
+
+/// A box as the unversioned construction wrote it starts with its random
+/// ephemeral key. Its first byte is read as the version: refused as another
+/// version, or, the one time in 256 it reads as version 1, by the tag.
+// @internal
+#[test]
+fn a_box_without_a_version_byte_is_refused() {
+    let (secret, public) = generate_keypair();
+    let unversioned = sealed_box::seal(b"share", &public).expect("seal")[1..].to_vec();
+
+    let result = sealed_box::open(&unversioned, &secret);
+
+    if unversioned[0] == sealed_box::VERSION {
+        assert!(
+            matches!(result, Err(RecoveryError::DecryptionFailed)),
+            "{result:?}"
+        );
+    } else {
+        assert!(
+            matches!(result, Err(RecoveryError::UnsupportedVersion(v)) if v == unversioned[0]),
+            "{result:?}"
+        );
+    }
+}
+
+/// Cut at each field boundary, or followed by one more byte.
+// @internal
+#[test]
+fn a_box_cut_short_or_followed_by_more_bytes_is_refused() {
+    let (secret, public) = generate_keypair();
+    let sealed = sealed_box::seal(b"share", &public).expect("seal");
+
+    for cut in [1, 1 + 32, 1 + 32 + 24] {
+        let result = sealed_box::open(&sealed[..cut], &secret);
+        assert!(
+            matches!(result, Err(RecoveryError::InvalidFormat)),
+            "{cut} bytes: {result:?}"
+        );
+    }
+    let mut longer = sealed.clone();
+    longer.push(0);
+    let result = sealed_box::open(&longer, &secret);
+    assert!(
+        matches!(result, Err(RecoveryError::DecryptionFailed)),
+        "{result:?}"
+    );
 }

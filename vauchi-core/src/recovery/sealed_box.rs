@@ -11,16 +11,21 @@
 //!
 //! # Output format
 //!
-//! `ephemeral_pk (32) || nonce (24) || ciphertext+tag`
+//! `version (1) || ephemeral_pk (32) || nonce (24) || ciphertext+tag`
 //!
-//! Minimum sealed size for `open`: 32 + 24 + 16 = 72 bytes.
+//! The version byte is also the AEAD's associated data, so it cannot be
+//! changed without failing the tag; only [`VERSION`] is opened, so a later
+//! construction is a new version, not a box no reader can tell apart
+//! (vauchi/private#1500, #1501).
+//!
+//! Minimum sealed size for `open`: 1 + 32 + 24 + 16 = 73 bytes.
 //!
 //! # Key derivation
 //!
 //! HKDF-SHA256(salt=None, ikm=shared_secret, info="vauchi-sealed-box-v1") → 32-byte symmetric key.
 
 use crate::capacity::capacity;
-use chacha20poly1305::aead::Aead;
+use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use rand_core::OsRng;
 use rand_core::RngCore;
@@ -32,7 +37,12 @@ use crate::crypto::HKDF;
 /// Domain separation string for key derivation.
 const DOMAIN: &[u8] = b"vauchi-sealed-box-v1";
 
-/// Minimum size of a valid sealed blob: ephemeral_pk (32) + nonce (24) + tag (16).
+/// The construction's version: X25519 with an ephemeral key, HKDF-SHA256,
+/// XChaCha20-Poly1305.
+pub const VERSION: u8 = 1;
+
+/// Minimum size of a valid sealed blob after its version byte:
+/// ephemeral_pk (32) + nonce (24) + tag (16).
 const MIN_SEALED_LEN: usize = 32 + 24 + 16;
 
 /// Derives the sealed-box symmetric key from a DH shared secret.
@@ -50,7 +60,7 @@ fn derive_sealed_box_key(ikm: &[u8]) -> zeroize::Zeroizing<[u8; 32]> {
 ///
 /// # Output format
 ///
-/// `ephemeral_pk (32) || nonce (24) || ciphertext+tag`
+/// `version (1) || ephemeral_pk (32) || nonce (24) || ciphertext+tag`
 ///
 /// # Errors
 ///
@@ -92,11 +102,18 @@ pub(crate) fn seal_with(
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref())
         .expect("32-byte key is always valid for XChaCha20Poly1305");
     let ciphertext = cipher
-        .encrypt(&nonce, plaintext)
+        .encrypt(
+            &nonce,
+            Payload {
+                msg: plaintext,
+                aad: &[VERSION],
+            },
+        )
         .map_err(|_| RecoveryError::SerializationError("sealing failed".into()))?;
 
-    // 6. Assemble output: ephemeral_pk || nonce || ciphertext+tag.
-    let mut out = Vec::with_capacity(capacity(&[32, 24, ciphertext.len()]));
+    // 6. Assemble output: version || ephemeral_pk || nonce || ciphertext+tag.
+    let mut out = Vec::with_capacity(capacity(&[1, 32, 24, ciphertext.len()]));
+    out.push(VERSION);
     out.extend_from_slice(ephemeral_pk.as_bytes());
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
@@ -107,8 +124,9 @@ pub(crate) fn seal_with(
 ///
 /// # Errors
 ///
-/// Returns [`RecoveryError::InvalidFormat`] if the blob is too short.
-/// Returns [`RecoveryError::DecryptionFailed`] if authentication fails
+/// Returns [`RecoveryError::InvalidFormat`] if the blob is empty or too short,
+/// [`RecoveryError::UnsupportedVersion`] if it names another version, and
+/// [`RecoveryError::DecryptionFailed`] if authentication fails
 /// (wrong key, tampered ciphertext, or truncated input).
 pub fn open(sealed: &[u8], recipient_secret: &StaticSecret) -> Result<Vec<u8>, RecoveryError> {
     open_with(derive_sealed_box_key, sealed, recipient_secret)
@@ -120,6 +138,10 @@ pub(crate) fn open_with(
     sealed: &[u8],
     recipient_secret: &StaticSecret,
 ) -> Result<Vec<u8>, RecoveryError> {
+    let (&version, sealed) = sealed.split_first().ok_or(RecoveryError::InvalidFormat)?;
+    if version != VERSION {
+        return Err(RecoveryError::UnsupportedVersion(version));
+    }
     if sealed.len() < MIN_SEALED_LEN {
         return Err(RecoveryError::InvalidFormat);
     }
@@ -152,7 +174,13 @@ pub(crate) fn open_with(
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref())
         .expect("32-byte key is always valid for XChaCha20Poly1305");
     cipher
-        .decrypt(&nonce, ciphertext)
+        .decrypt(
+            &nonce,
+            Payload {
+                msg: ciphertext,
+                aad: &[version],
+            },
+        )
         .map_err(|_| RecoveryError::DecryptionFailed)
 }
 
@@ -181,11 +209,14 @@ mod tests {
         let forged_ct = cipher
             .encrypt(
                 &XNonce::from(nonce_bytes),
-                b"attacker-chosen token".as_ref(),
+                Payload {
+                    msg: b"attacker-chosen token".as_ref(),
+                    aad: &[VERSION],
+                },
             )
             .expect("encrypt under predictable key");
 
-        let mut blob = Vec::new();
+        let mut blob = vec![VERSION];
         blob.extend_from_slice(&[0u8; 32]); // small-order ephemeral_pk
         blob.extend_from_slice(&nonce_bytes);
         blob.extend_from_slice(&forged_ct);

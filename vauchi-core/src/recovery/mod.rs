@@ -66,6 +66,11 @@ pub enum RecoveryError {
     #[error("Invalid recovery data format")]
     InvalidFormat,
 
+    /// A sealed box of a version this build does not open
+    /// (vauchi/private#1500).
+    #[error("Unsupported sealed box version: {0:#x}")]
+    UnsupportedVersion(u8),
+
     #[error("Decryption failed")]
     DecryptionFailed,
 

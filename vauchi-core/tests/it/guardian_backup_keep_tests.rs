@@ -34,7 +34,7 @@ fn guardian() -> (Vauchi, String) {
 }
 
 fn delivery(created_at: u64, fill: u8) -> GuardianDelivery {
-    GuardianDelivery::new(created_at, vec![fill; 124], vec![fill; 120_000]).unwrap()
+    GuardianDelivery::new(created_at, vec![fill; 125], vec![fill; 120_000]).unwrap()
 }
 
 fn pieces(backup: u8, delivery: &GuardianDelivery) -> Vec<GuardianBackupPiece> {
@@ -252,6 +252,6 @@ fn designating_three_guardians_leaves_each_keeping_its_share_and_the_same_backup
             .vauchi()
             .respond_to_recovery(delivery.sealed_share(), &new_pk)
             .expect("each guardian opens its own share");
-        assert_eq!(resealed.len(), 124, "a share re-sealed to the new key");
+        assert_eq!(resealed.len(), 125, "a share re-sealed to the new key");
     }
 }

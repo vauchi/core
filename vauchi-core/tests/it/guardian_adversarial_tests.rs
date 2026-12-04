@@ -184,13 +184,13 @@ fn test_sealed_box_open_empty_slice() {
 #[test]
 fn test_sealed_box_open_71_bytes_too_short() {
     let (secret, _) = generate_x25519_keypair();
-    // Minimum valid length is 72 (32 + 24 + 16). 71 is one byte too short.
-    let input = vec![0u8; 71];
+    // Minimum valid length is 73 (1 + 32 + 24 + 16). 72 is one byte too short.
+    let input = [vec![sealed_box::VERSION], vec![0u8; 71]].concat();
     let result = sealed_box::open(&input, &secret);
 
     assert!(
         result.is_err(),
-        "71-byte input must be rejected (below minimum 72)"
+        "72-byte input must be rejected (below minimum 73)"
     );
     let err = result.unwrap_err();
     assert!(
@@ -204,7 +204,7 @@ fn test_sealed_box_open_71_bytes_too_short() {
 fn test_sealed_box_open_72_zero_bytes_decryption_fails() {
     let (secret, _) = generate_x25519_keypair();
     // Exactly minimum length — passes the format check but cannot decrypt.
-    let input = vec![0u8; 72];
+    let input = [vec![sealed_box::VERSION], vec![0u8; 72]].concat();
     let result = sealed_box::open(&input, &secret);
 
     assert!(result.is_err(), "72 zero bytes must fail decryption");
@@ -219,8 +219,9 @@ fn test_sealed_box_open_72_zero_bytes_decryption_fails() {
 #[test]
 fn test_sealed_box_open_one_megabyte_random_looking() {
     let (secret, _) = generate_x25519_keypair();
-    // 1 MB of 0xAB bytes — passes format check (too long ≥ 72), decryption must fail.
-    let input = vec![0xABu8; 1024 * 1024];
+    // 1 MB of 0xAB bytes after the version byte — passes the format check,
+    // decryption must fail.
+    let input = [vec![sealed_box::VERSION], vec![0xABu8; 1024 * 1024]].concat();
     let result = sealed_box::open(&input, &secret);
 
     assert!(result.is_err(), "1 MB of junk must fail to decrypt");
@@ -237,8 +238,8 @@ fn test_sealed_box_open_nonce_zeroed_fails() {
     let (secret, public) = generate_x25519_keypair();
     let mut blob = valid_sealed_blob(&public);
 
-    // Bytes 32..56 are the nonce; zero them out.
-    for b in &mut blob[32..56] {
+    // Bytes 33..57 are the nonce, after the version byte; zero them out.
+    for b in &mut blob[33..57] {
         *b = 0;
     }
 
@@ -261,8 +262,8 @@ fn test_sealed_box_open_ephemeral_pk_zeroed_fails() {
     let (secret, public) = generate_x25519_keypair();
     let mut blob = valid_sealed_blob(&public);
 
-    // Bytes 0..32 are the ephemeral pk; zero them out.
-    for b in &mut blob[..32] {
+    // Bytes 1..33 are the ephemeral pk; zero them out.
+    for b in &mut blob[1..33] {
         *b = 0;
     }
 

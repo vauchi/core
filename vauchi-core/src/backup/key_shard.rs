@@ -133,8 +133,9 @@ impl fmt::Debug for BackupKeyShard {
 impl BackupKeyShard {
     /// Serialized byte length of one v2 guardian shard.
     pub const SERIALIZED_LENGTH: usize = 1 + 1 + 1 + CEREMONY_ID_LENGTH + 1 + 32;
-    /// Sealed-box byte length for one serialized guardian shard.
-    pub const SEALED_LENGTH: usize = 32 + 24 + Self::SERIALIZED_LENGTH + 16;
+    /// Sealed-box byte length for one serialized guardian shard: the box's
+    /// version byte, ephemeral key, nonce, shard and tag.
+    pub const SEALED_LENGTH: usize = 1 + 32 + 24 + Self::SERIALIZED_LENGTH + 16;
 
     /// Creates a shard after validating its ceremony-bound public index.
     pub fn from_parts(

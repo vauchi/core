@@ -264,3 +264,17 @@ fn test_seal_rejects_small_order_recipient(#[case] point_hex: &str) {
         "seal must reject small-order recipient {point_hex}: {result:?}"
     );
 }
+
+// ── Version (vauchi/private#1500, #1501) ─────────────────────────
+
+/// A sealed box names the version of its construction, so a later key
+/// agreement is a new version rather than a box no reader can tell apart.
+// @internal
+#[test]
+fn a_sealed_box_leads_with_its_version() {
+    let (_secret, public) = generate_keypair();
+
+    let sealed = sealed_box::seal(b"share", &public).expect("seal");
+
+    assert_eq!((sealed[0], sealed.len()), (1, 1 + 32 + 24 + 5 + 16));
+}

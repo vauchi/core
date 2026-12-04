@@ -517,6 +517,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(Vauchi::is_sealed, read),
         row!(Vauchi::new, NoProfile),
         row!(Vauchi::new_with, NoProfile),
+        row!(Vauchi::note_missed_background_run, Sealed),
         row!(Vauchi::perform_emergency_wipe, Sealed),
         row!(Vauchi::periodic_sync_tick, Sealed),
         row!(Vauchi::remove_identity_from_this_device, StandIn),

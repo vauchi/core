@@ -92,6 +92,16 @@ impl Vauchi {
         self.engine_behind_the_seal().time_until_sync_due()
     }
 
+    /// [`ProfileEngine::note_missed_background_run`] on the engine that
+    /// syncs: the host notes it as it opens the engine, before any unlock
+    /// (vauchi/private#1093).
+    pub fn note_missed_background_run(&mut self, at_unix_seconds: u64) {
+        self.sealed
+            .as_mut()
+            .unwrap_or(&mut self.foreground)
+            .note_missed_background_run(at_unix_seconds);
+    }
+
     fn engine_behind_the_seal(&self) -> &ProfileEngine {
         self.sealed.as_ref().unwrap_or(&self.foreground)
     }

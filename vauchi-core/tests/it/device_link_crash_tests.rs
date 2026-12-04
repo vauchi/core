@@ -14,8 +14,9 @@ use zeroize::Zeroizing;
 
 use crate::common::relay_installs::{Install, Relays};
 use vauchi_core::Vauchi;
+use vauchi_core::api::VauchiError;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ExchangeError, ProximityProof};
 use vauchi_core::identity::{DeviceRegistry, RegisteredDevice};
 
 /// What a link holds once the phone confirmed it: the drawn number is in
@@ -27,7 +28,7 @@ struct Confirmed {
     registry: DeviceRegistry,
 }
 
-fn confirm(phone: &Vauchi) -> Result<Confirmed, vauchi_core::exchange::ExchangeError> {
+fn confirm(phone: &Vauchi) -> Result<Confirmed, ExchangeError> {
     let now = phone.storage().clock().unix_seconds();
     let initiator = phone.device_link_initiator().unwrap();
     let qr_data = initiator.qr().to_data_string();
@@ -139,10 +140,20 @@ fn a_link_stopped_after_the_number_was_drawn_leaves_the_registry_and_links_once_
     let dropped = confirm(&world.phone()).unwrap();
 
     let phone = world.phone();
+    let dropped_id = dropped
+        .registry
+        .active_devices()
+        .into_iter()
+        .find(|device| device.device_name == "Tablet")
+        .expect("the confirmed registry names the tablet")
+        .device_id;
     assert!(
-        tablets(&phone).is_empty(),
-        "the drawn number was never saved"
+        listed(&phone)
+            .iter()
+            .all(|device| device.device_id != dropped_id),
+        "the dropped number names no listed device"
     );
+    assert_eq!(listed(&phone).len(), 1, "the phone lists itself alone");
     assert!(world.tablet().identity().is_none());
 
     let retry = confirm(&phone).unwrap();
@@ -152,20 +163,16 @@ fn a_link_stopped_after_the_number_was_drawn_leaves_the_registry_and_links_once_
 
     let (phone, tablet) = (world.phone(), world.tablet());
     assert_they_agree(&phone, &tablet);
-    assert!(
-        dropped
-            .registry
-            .active_devices()
-            .iter()
-            .filter(|device| device.device_name == "Tablet")
-            .all(|device| device.device_id != tablets(&phone)[0].device_id),
-        "the dropped number names no listed device"
-    );
+    assert_eq!(listed(&phone).len(), 2, "the retry linked once");
 }
 
+/// Today's outcome, pinned so a change turns this red: the saved entry for
+/// a tablet that never got its response stays, and a retry under the same
+/// name is refused because an active device already has the name. Whether
+/// the host should replace that entry is open: vauchi/private#1502.
 // @internal
 #[test]
-fn a_link_stopped_after_the_registry_was_saved_adds_no_second_entry_on_retry() {
+fn a_retry_under_the_same_name_after_a_saved_but_undelivered_link_is_refused() {
     let world = World::new();
     let phone = world.phone();
     let stopped = confirm(&phone).unwrap();
@@ -183,17 +190,25 @@ fn a_link_stopped_after_the_registry_was_saved_adds_no_second_entry_on_retry() {
         "the response never left"
     );
 
-    if let Ok(retry) = confirm(&phone) {
-        save_registry(&phone, &retry);
-        adopt(&mut world.tablet(), &retry).unwrap();
-        assert_they_agree(&world.phone(), &world.tablet());
-    }
+    let retry = confirm(&phone);
+
+    assert!(
+        matches!(retry, Err(ExchangeError::SelfLinkingNotAllowed)),
+        "{:?}",
+        retry.err()
+    );
     assert_eq!(tablets(&world.phone()).len(), 1);
+    assert!(world.tablet().identity().is_none());
 }
 
+/// The tablet reads the response again with the QR and signing seed the
+/// test kept. The app holds both only in memory, so an app that restarted
+/// here has neither (the app-level test in `device_link_responder.rs`,
+/// vauchi/private#1502); this shows only that one response, read twice,
+/// gives the keys the phone lists and is not adopted twice.
 // @internal
 #[test]
-fn a_link_stopped_after_the_response_was_sent_completes_when_the_tablet_reads_it_again() {
+fn a_response_read_again_with_the_retained_qr_and_seed_agrees_and_is_adopted_once() {
     let world = World::new();
     let phone = world.phone();
     let sent = confirm(&phone).unwrap();
@@ -209,8 +224,10 @@ fn a_link_stopped_after_the_response_was_sent_completes_when_the_tablet_reads_it
     let (phone, tablet) = (world.phone(), world.tablet());
     assert_they_agree(&phone, &tablet);
     drop(tablet);
-    assert!(
-        adopt(&mut world.tablet(), &sent).is_err(),
+    let again = adopt(&mut world.tablet(), &sent);
+    assert_eq!(
+        again,
+        Err(VauchiError::AlreadyInitialized.to_string()),
         "a second read of the one response is refused"
     );
     assert_they_agree(&world.phone(), &world.tablet());

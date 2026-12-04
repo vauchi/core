@@ -17,6 +17,7 @@ use super::rollback_guard::ANCHOR;
 use crate::common::signed_gateway::NOW;
 
 const DAY: u64 = 86_400;
+const PASSWORD: &str = "correct-horse-battery-staple-app";
 
 /// R and W, both guarded, read at `NOW`; W edits a minute later.
 fn guarded_then_away() -> Cohort {
@@ -202,6 +203,10 @@ fn refusals() -> Vec<(bool, usize, usize, usize, Duration)> {
         ));
     };
     let mut cohort = guarded_then_away();
+    // A profile without an app password is refused when it opens
+    // (vauchi/private#1492): with one, the put-back files open and the
+    // round meets the refusal this measures.
+    cohort.reader.setup_app_password(PASSWORD).unwrap();
     let back = NOW + DAY;
     cohort.advance_to(back);
     let point = cohort.crash_point();
@@ -244,5 +249,50 @@ fn a_refused_profile_reads_nothing_and_no_catch_up_paces_its_next_sync() {
     assert_eq!(
         seen.iter().map(|(.., due)| *due).collect::<Vec<_>>(),
         vec![Duration::ZERO; 4]
+    );
+}
+
+/// A profile the guard refuses at the real unlock in the middle of a
+/// catch-up is closed (vauchi/private#1492): its next sync reads nothing,
+/// writes nothing, names nothing in secure storage, answers as a profile
+/// with no identity does, and is not paced by the catch-up's 1 s.
+// @internal
+#[test]
+fn a_profile_closed_at_the_real_unlock_mid_catch_up_reads_on_no_further() {
+    let mut cohort = guarded_then_away();
+    cohort.reader.setup_app_password(PASSWORD).unwrap();
+    let back = NOW + DAY;
+    cohort.advance_to(back);
+    assert!(cohort.sync(true).ok());
+    let paced = cohort.reader.time_until_sync_due();
+    cohort.keychain(true).unwrap().delete_key(ANCHOR).unwrap();
+    let unlock = cohort.reader.authenticate(PASSWORD).map(|_| ());
+    cohort.advance_to(back + 1);
+    let (_, writes) = anchor(&cohort);
+    let cost = cohort.sync(true);
+    assert_eq!(
+        (
+            paced,
+            matches!(
+                unlock,
+                Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
+            ),
+            matches!(cost.outcome, Ok(VauchiSyncOutcome::NoIdentity)),
+            cost.read.batch_requests,
+            cost.read.write_requests,
+            anchor(&cohort).1 - writes,
+            cohort.reader.time_until_sync_due().unwrap_or_default()
+        ),
+        (
+            Some(Duration::from_secs(1)),
+            true,
+            true,
+            0,
+            0,
+            0,
+            Duration::ZERO
+        ),
+        "{:?}",
+        cost.outcome
     );
 }

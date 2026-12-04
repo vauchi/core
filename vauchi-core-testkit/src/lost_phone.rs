@@ -45,7 +45,8 @@ pub fn lost_with_guardians_on(clock: &Arc<dyn Clock>) -> Lost {
     let alice_pk = signing_pk(&alice);
     let guardians = (0..3)
         .map(|index| {
-            let mut guardian = Vauchi::in_memory_with_clock(Arc::clone(clock)).unwrap();
+            let mut guardian =
+                super::helpers::offline(Vauchi::in_memory_with_clock(Arc::clone(clock)).unwrap());
             guardian.create_identity(&format!("G{index}")).unwrap();
             add_recipient_from(&alice, &alice_pk, guardian)
         })

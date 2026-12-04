@@ -11,11 +11,20 @@ use vauchi_core::{
     crypto::ratchet::DoubleRatchetState, exchange::X25519KeyPair,
 };
 
-/// Create an in-memory Vauchi with an identity.
+/// Create an in-memory Vauchi with an identity, offline.
 pub fn create_vauchi_with_identity(name: &str) -> Vauchi {
-    let mut wb: Vauchi = Vauchi::in_memory().unwrap();
+    let mut wb = offline(Vauchi::in_memory().unwrap());
     wb.create_identity(name).unwrap();
     wb
+}
+
+/// `engine` offline. An in-memory engine takes the production relay
+/// configuration; offline, it builds no transport and reaches no host, so
+/// a test never waits on production's (vauchi/private#1505). A test that
+/// needs a relay passes a local mock's URL instead.
+pub fn offline(mut engine: Vauchi) -> Vauchi {
+    engine.config_mut().offline = true;
+    engine
 }
 
 pub fn create_vauchi_with_contact(

@@ -61,7 +61,7 @@ fn add_recipient_impl(
     name: &str,
     with_cek: bool,
 ) -> Recipient {
-    let mut wb = Vauchi::in_memory().unwrap();
+    let mut wb = crate::helpers::offline(Vauchi::in_memory().unwrap());
     wb.create_identity(name).unwrap();
     pair(sharer, sharer_pk, wb, name, with_cek)
 }

@@ -98,7 +98,7 @@ pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
     let identity = phone.identity().unwrap();
     let seed = *identity.master_seed();
     let now = phone.storage().clock().unix_seconds();
-    let mut tablet = Vauchi::in_memory().unwrap();
+    let mut tablet = crate::helpers::offline(Vauchi::in_memory().unwrap());
     tablet
         .set_identity(Identity::from_device_link(
             seed,

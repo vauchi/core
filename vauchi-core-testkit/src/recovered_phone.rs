@@ -16,7 +16,7 @@ use vauchi_core::recovery::authorization::RecoveryAuthorization;
 use vauchi_core::recovery::rekey::RekeyOffer;
 use vauchi_core::{SymmetricKey, Vauchi};
 
-use crate::helpers::create_vauchi_with_identity;
+use crate::helpers::{create_vauchi_with_identity, offline};
 use crate::meeting::{deliver, meet, signing_pk};
 use crate::two_recipient::{Recipient, add_recipient, add_recipient_from, receive};
 
@@ -72,7 +72,7 @@ pub fn recovered(phone: Vauchi, passphrase: Option<&str>, handing_back: usize) -
     let alice = create_vauchi_with_identity("Alice");
     let alice_pk = signing_pk(&alice);
     let dave_clock = Arc::new(FakeClock::new(SystemTime::now()));
-    let mut dave_vauchi = Vauchi::in_memory_with_clock(dave_clock.clone()).unwrap();
+    let mut dave_vauchi = offline(Vauchi::in_memory_with_clock(dave_clock.clone()).unwrap());
     dave_vauchi.create_identity("Dave").unwrap();
     let dave = add_recipient_from(&alice, &alice_pk, dave_vauchi);
     let family = alice.create_group("Family").unwrap();

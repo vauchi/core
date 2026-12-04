@@ -80,6 +80,7 @@ mod link_responder_poll_tests;
 mod link_two_party_escrow_convergence_tests;
 mod location_capture_opt_in_tests;
 mod lock_screen_engine_tests;
+mod locked_notification_tests;
 #[cfg(feature = "testing")]
 mod missed_background_run_tests;
 mod my_card_undo_tests;

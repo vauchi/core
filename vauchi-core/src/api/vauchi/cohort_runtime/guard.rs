@@ -60,6 +60,10 @@ impl ProfileEngine {
     /// (maintainer, 2026-12-03). A new profile or a gap needs nothing here,
     /// as the round writes the genesis id or closes the gap. Another failure
     /// does not block the unlock: the round meets it again.
+    ///
+    /// A refused profile is closed, so no caller of Core reads it before
+    /// the host shows the reset (red-team F1); its files stay for the reset
+    /// or a wipe.
     pub(in crate::api) fn check_notice_state_at_unlock(&mut self) -> VauchiResult<()> {
         let (Some(secure), Some(identity)) =
             (self.secure_storage.as_deref(), self.identity.as_ref())
@@ -78,6 +82,7 @@ impl ProfileEngine {
             Ok(true)
             | Err(crate::api::VauchiError::Storage(StorageError::NoticeStateUntrusted)) => {
                 self.notice_state_untrusted = true;
+                self.close_the_profile()?;
                 Err(untrusted().into())
             }
             Ok(false) | Err(_) => Ok(()),

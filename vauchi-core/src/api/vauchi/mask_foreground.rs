@@ -18,6 +18,7 @@ impl Vauchi {
     /// [`ProfileEngine::authenticate`] on the real engine. A duress unlock
     /// then puts the mask engine in the foreground.
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
+        self.refuse_an_untrusted_profile()?;
         self.bring_the_real_engine_back()?;
         let mode = self.foreground.authenticate(password)?;
         if mode == AuthMode::Duress {
@@ -38,6 +39,7 @@ impl Vauchi {
     /// setup. An unlock brings the real engine back; a prompt for the PIN
     /// leaves the mask in front until the PIN decides.
     pub fn biometric_unlock_check(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
+        self.refuse_an_untrusted_profile()?;
         let outcome = self.real_engine_mut().biometric_unlock_check()?;
         if outcome == BiometricUnlockOutcome::Unlocked {
             self.bring_the_real_engine_back()?;
@@ -75,6 +77,16 @@ impl Vauchi {
         }
         self.foreground
             .remove_identity_from_this_device(wipe_if_not_told)
+    }
+
+    /// A profile the rollback guard refused stays refused: its closed
+    /// engine would otherwise take any unlock as a new profile's
+    /// (vauchi/private#1492).
+    fn refuse_an_untrusted_profile(&mut self) -> VauchiResult<()> {
+        if self.real_engine_mut().notice_state_untrusted {
+            return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
+        }
+        Ok(())
     }
 
     fn drop_the_mask(&mut self) {

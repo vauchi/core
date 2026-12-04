@@ -33,6 +33,12 @@ struct World {
 /// Alice with one contact and a due sync, her requests going through an
 /// OHTTP gateway that records what it decapsulates.
 fn alice_with_a_contact() -> World {
+    alice_with_a_contact_reopened(|_| {})
+}
+
+/// Alice with one contact as the app opens her after a restart, her
+/// profile secured by `secure` before it.
+fn alice_with_a_contact_reopened(secure: impl FnOnce(&mut Vauchi)) -> World {
     let gateway = MockRelay::start();
     gateway.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
     gateway.answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));
@@ -46,9 +52,8 @@ fn alice_with_a_contact() -> World {
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
         .with_ohttp_relay_url(gateway.url());
-    let mut vauchi = Vauchi::new(config).expect("vauchi");
+    let mut vauchi = Vauchi::new(config.clone()).expect("vauchi");
     vauchi.create_identity("Alice").expect("identity");
-    vauchi.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).expect("key"));
     vauchi
         .add_contact(Contact::from_import(
             "contact-Bob".into(),
@@ -58,6 +63,10 @@ fn alice_with_a_contact() -> World {
             0,
         ))
         .expect("contact");
+    secure(&mut vauchi);
+    drop(vauchi);
+    let mut vauchi = Vauchi::new(config).expect("vauchi");
+    vauchi.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).expect("key"));
     World {
         engine: AppEngine::new(vauchi),
         gateway,
@@ -97,6 +106,23 @@ fn a_wakeup_with_a_due_sync_puts_a_request_on_the_relay() {
 
     world.engine.on_wakeup();
 
+    assert_fixed_cohort_slots(&world);
+}
+
+/// Critic finding F3 (run r26120413023826060): the profile behind the lock
+/// screen is sealed (vauchi/private#1503), and a wakeup with a due sync
+/// still syncs it.
+// @internal
+#[test]
+fn a_locked_wakeup_with_a_due_sync_puts_a_request_on_the_relay() {
+    let mut world = alice_with_a_contact_reopened(|alice| {
+        alice.setup_app_password("correct-horse-alice-42").unwrap();
+    });
+    let locked = world.engine.vauchi().is_sealed();
+
+    world.engine.on_wakeup();
+
+    assert!(locked);
     assert_fixed_cohort_slots(&world);
 }
 

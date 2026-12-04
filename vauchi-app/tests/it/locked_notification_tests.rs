@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use vauchi_app::ui::{AppEngine, UserAction, WorkflowEngine};
+use vauchi_app::ui::{AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::api::{Vauchi, VauchiEvent};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
@@ -222,6 +222,38 @@ fn an_emergency_alert_while_locked_shows_its_kind_and_not_its_sender() {
             "Unlock to see who sent it".to_owned(),
             false
         )]
+    );
+}
+
+/// A seal can fail while the app's lock stays in place: the profile is then
+/// open behind the lock screen, and a notification still names no one and
+/// opens nothing (critic r26120416102143929 codex F1). The real unlock
+/// beside the lock screen leaves the app as a failed seal does.
+// @internal
+#[test]
+fn a_locked_app_whose_profile_is_not_sealed_names_no_one() {
+    let mut pair = pair(with_a_password);
+    pair.alice.vauchi_mut().authenticate(PIN).unwrap();
+    let behind_the_lock = (
+        pair.alice.current_app_screen().clone(),
+        pair.alice.vauchi().is_sealed(),
+    );
+
+    let posted = pair.bob_edits_and_syncs(ROUNDS);
+
+    let said: Vec<_> = posted.iter().map(|n| said(&pair, n)).collect();
+    let opens: Vec<_> = posted.iter().map(|n| n.contains("vauchi://")).collect();
+    assert_eq!(
+        (behind_the_lock, said, opens),
+        (
+            (AppScreen::Lock, false),
+            vec![(
+                "Vauchi".to_owned(),
+                "Unlock to see what's new".to_owned(),
+                false
+            )],
+            vec![false]
+        )
     );
 }
 

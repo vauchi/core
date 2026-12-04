@@ -112,3 +112,44 @@ fn before_any_pick_the_app_choice_still_applies() {
     assert_eq!(engine.render_context().locale.as_deref(), Some("de"));
     assert_eq!(engine.render_context().theme_id.as_deref(), Some("classic"));
 }
+
+const PIN: &str = "correct-horse-appearance";
+
+/// Critic finding F5 (run r26120413023826060): a profile with an app
+/// password opens sealed (vauchi/private#1503), so the language and theme
+/// picked in Settings cannot be read until the unlock. Without a value the
+/// host keeps, the lock screen shows the defaults, and the pick takes
+/// effect at the unlock.
+// @internal
+#[test]
+fn a_saved_pick_behind_the_lock_takes_effect_at_the_unlock() {
+    let device = device();
+    let mut engine = open(&device);
+    pick(&mut engine, "language", "de");
+    pick(&mut engine, "theme", "cyber");
+    engine.vauchi_mut().setup_app_password(PIN).unwrap();
+    drop(engine);
+
+    let mut engine = open(&device);
+    let locked = (
+        engine.current_app_screen().clone(),
+        engine.render_context().locale.clone(),
+        engine.render_context().theme_id.clone(),
+    );
+    let _ = engine.handle_action(UserAction::TextChanged {
+        component_id: "pin".into(),
+        value: PIN.into(),
+    });
+    let _ = engine.handle_action(UserAction::ActionPressed {
+        action_id: "unlock".into(),
+    });
+
+    assert_eq!(
+        (
+            locked,
+            engine.render_context().locale.as_deref(),
+            engine.render_context().theme_id.as_deref()
+        ),
+        ((AppScreen::Lock, None, None), Some("de"), Some("cyber"))
+    );
+}

@@ -259,6 +259,20 @@ impl AppScreen {
         )
     }
 
+    /// Whether a shell may be sent to this screen. The emergency broadcast
+    /// stays hidden while its alerts are not delivered (private#1509); direct
+    /// `AppEngine::navigate_to` calls are not gated.
+    pub fn is_offered_to_shells(&self) -> bool {
+        !matches!(self, Self::EmergencyBroadcast)
+            || vauchi_core::api::emergency::emergency_alerts_are_delivered()
+    }
+
+    /// `from_screen_id` for ids a shell sent: a screen not offered to shells
+    /// resolves like an unknown id.
+    pub fn from_shell_screen_id(id: &str) -> Option<Self> {
+        Self::from_screen_id(id).filter(Self::is_offered_to_shells)
+    }
+
     pub fn from_screen_id(id: &str) -> Option<Self> {
         Some(match id {
             "onboarding" => Self::Onboarding,

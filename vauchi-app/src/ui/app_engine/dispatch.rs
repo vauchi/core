@@ -205,7 +205,7 @@ impl AppEngine {
             if self.is_locked() {
                 return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
             }
-            return Some(match AppScreen::from_screen_id(action_id) {
+            return Some(match AppScreen::from_shell_screen_id(action_id) {
                 Some(target) => ActionResult::NavigateTo(self.navigate_to(target)),
                 None => ActionResult::UpdateScreen(self.engine.current_screen()),
             });

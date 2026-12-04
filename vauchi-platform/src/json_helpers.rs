@@ -116,11 +116,13 @@ pub(crate) fn batch_to_json(
 ///    vocabulary in frontends). Only simple (non-parameterized) screens
 ///    resolve this way.
 pub(crate) fn app_screen_from_json(json: &str) -> Result<AppScreen, MobileError> {
-    if let Ok(screen) = serde_json::from_str::<AppScreen>(json) {
+    if let Ok(screen) = serde_json::from_str::<AppScreen>(json)
+        && screen.is_offered_to_shells()
+    {
         return Ok(screen);
     }
     if let Ok(id) = serde_json::from_str::<String>(json)
-        && let Some(screen) = AppScreen::from_screen_id(&id)
+        && let Some(screen) = AppScreen::from_shell_screen_id(&id)
     {
         return Ok(screen);
     }
@@ -168,6 +170,21 @@ mod tests {
             AppScreen::MyInfo
         );
         assert_eq!(app_screen_from_json("\"tags\"").unwrap(), AppScreen::Tags);
+    }
+
+    // @internal
+    #[test]
+    fn app_screen_from_json_does_not_offer_the_emergency_broadcast_screen() {
+        for json in ["\"emergency_broadcast\"", "\"EmergencyBroadcast\""] {
+            match app_screen_from_json(json) {
+                Err(MobileError::InvalidInput { field, .. }) => assert_eq!(field, ""),
+                other => panic!("{json} must be refused as invalid input, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            app_screen_from_json("\"contacts\"").unwrap(),
+            AppScreen::Contacts
+        );
     }
 
     // @internal

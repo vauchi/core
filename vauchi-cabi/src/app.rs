@@ -347,7 +347,7 @@ pub unsafe extern "C" fn vauchi_app_navigate_to(
                 Some(s) => s,
                 None => return to_c_string(r#"{"error":"null screen name"}"#),
             };
-            let screen = match AppScreen::from_screen_id(&name) {
+            let screen = match AppScreen::from_shell_screen_id(&name) {
                 Some(s) => s,
                 None => return to_c_string(&format!(r#"{{"error":"unknown screen: {}"}}"#, name)),
             };

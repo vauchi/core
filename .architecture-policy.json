@@ -111,6 +111,7 @@
     "vauchi-platform/platform_app_engine_locked": 0,
     "vauchi-platform/platform_app_engine_reopen": 0,
     "vauchi-platform/platform_app_engine_test_helpers": 0,
+    "vauchi-platform/platform_app_engine_untrusted": 0,
     "vauchi-platform/policies": 0,
     "vauchi-platform/sync_presentation": 0,
     "vauchi-platform/types": 0,

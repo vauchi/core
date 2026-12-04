@@ -139,3 +139,14 @@ fn pending_contact_carries_no_reciprocity_status() {
 
     assert_eq!(format!("{:?}", mc.reciprocity), "Unknown");
 }
+
+// @internal
+#[test]
+fn contact_confirmed_at_the_exchange_keeps_its_status() {
+    let mut contact = make_contact("Bob");
+    contact.set_reciprocity(vauchi_core::exchange::Reciprocity::Confirmed);
+
+    let mc = MobileContact::from(&contact);
+
+    assert_eq!(format!("{:?}", mc.reciprocity), "Confirmed");
+}

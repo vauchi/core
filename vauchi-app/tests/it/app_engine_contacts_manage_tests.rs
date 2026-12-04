@@ -151,6 +151,7 @@ fn contact_detail_of_pending_contact_shows_no_exchange_status() {
     let screen = engine.navigate_to(AppScreen::ContactDetail { contact_id: bob_id });
 
     let json = serde_json::to_string(&screen).unwrap();
+    assert!(json.contains("Bob"), "expected Bob's detail screen: {json}");
     assert!(
         !json.contains("exchange_status_label") && !json.contains("Awaiting confirmation"),
         "pending contact must show no exchange status: {json}"

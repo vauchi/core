@@ -129,10 +129,6 @@ fn drive_onboarding(engine: &PlatformAppEngine) {
     let _ = dispatch_primary(engine, &batch); // what_next → complete → home
 }
 
-// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
-//
-// SPDX-License-Identifier: GPL-3.0-or-later
-
 // ── Dispatch helpers (typed methods retired in Track B B4b) ──
 
 fn save_config(

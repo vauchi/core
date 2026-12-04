@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The emergency broadcast screen (ADR-036, private#895): Settings →
-//! Security → Emergency Broadcast picks up to ten trusted contacts, the
-//! alert message and the location choice, and sends the alert after a
-//! question that closes by itself. Core had the broadcast and only the CLI
-//! could reach it; this screen is what every shell renders.
+//! The emergency broadcast screen (ADR-036, private#895) picks up to ten
+//! trusted contacts, the alert message and the location choice, and sends
+//! the alert after a question that closes by itself. The alpha does not
+//! offer it from Settings, because the alert it queues is never sent
+//! (vauchi/private#1509); the screen and these tests stay for the slice
+//! that makes alerts travel.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -89,17 +90,17 @@ fn toggle(engine: &mut AppEngine, component_id: &str, item_id: &str) -> ActionRe
     })
 }
 
-fn open_from_settings(engine: &mut AppEngine) {
-    engine.navigate_to(AppScreen::SettingsAdvanced);
-    let result = engine.handle_action(UserAction::ListItemSelected {
-        component_id: "security".into(),
-        item_id: "emergency_broadcast".into(),
-    });
-    assert!(
-        matches!(result, ActionResult::NavigateTo(_)),
-        "the Security row opens the screen, got {result:?}"
-    );
-    assert_eq!(*engine.current_app_screen(), AppScreen::EmergencyBroadcast);
+fn security_row_ids(screen: &vauchi_app::ui::ScreenModel) -> Vec<String> {
+    screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::SettingsGroup { id, items, .. } if id == "security" => {
+                Some(items.iter().map(|item| item.id.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no security group on {}", screen.screen_id))
 }
 
 fn toggle_items(screen: &vauchi_app::ui::ScreenModel, id: &str) -> Vec<ToggleItem> {
@@ -167,12 +168,45 @@ fn configured_engine(contacts: usize) -> EmergencyBroadcastEngine {
     )
 }
 
-// @scenario: emergency_broadcast :: Send emergency broadcast from app
+// @internal — the alpha does not offer the broadcast: its alert is queued
+// and never sent (vauchi/private#1509).
 #[test]
-fn sending_an_emergency_broadcast_is_reachable() {
+fn the_emergency_broadcast_cannot_be_opened_from_settings() {
+    let mut engine = engine_ready();
+    add_exchanged_contact(&engine, "Bob", 0xB0);
+    engine.navigate_to(AppScreen::SettingsAdvanced);
+    assert_eq!(
+        security_row_ids(&engine.current_screen()),
+        vec![
+            "change_password",
+            "duress_pin",
+            "decoy_contacts",
+            "setup_new_device"
+        ],
+        "Security lists no Emergency Broadcast row"
+    );
+
+    let result = pick(&mut engine, "security", "emergency_broadcast");
+
+    assert_eq!(*engine.current_app_screen(), AppScreen::SettingsAdvanced);
+    match result {
+        ActionResult::NavigateTo(screen) | ActionResult::UpdateScreen(screen) => {
+            assert_eq!(screen.screen_id, "settings_advanced")
+        }
+        other => panic!("the row's id opens nothing, got {other:?}"),
+    }
+    let opened = pick(&mut engine, "security", "decoy_contacts");
+    assert!(matches!(opened, ActionResult::NavigateTo(_)), "{opened:?}");
+    assert_eq!(*engine.current_app_screen(), AppScreen::DecoyContacts);
+}
+
+// @internal — the screen is kept for the slice that makes alerts travel
+// (vauchi/private#1509); it is opened directly because Settings does not.
+#[test]
+fn saving_then_sending_from_the_screen_queues_one_alert() {
     let mut engine = engine_ready();
     let bob = add_exchanged_contact(&engine, "Bob", 0xB0);
-    open_from_settings(&mut engine);
+    engine.navigate_to(AppScreen::EmergencyBroadcast);
 
     let _ = toggle(&mut engine, "trusted_contacts", &bob);
     let _ = pick(&mut engine, "config_actions", "save_emergency_config");

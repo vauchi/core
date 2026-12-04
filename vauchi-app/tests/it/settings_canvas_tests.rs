@@ -303,9 +303,9 @@ fn advanced_screen_keeps_every_row_the_canvas_dropped() {
             "change_password",
             "duress_pin",
             "decoy_contacts",
-            "emergency_broadcast",
             "setup_new_device"
-        ]
+        ],
+        "no Emergency Broadcast row while alerts are not delivered (vauchi/private#1509)"
     );
     let (label, backup) = group(&screen.components, "backup");
     assert_eq!(label, "Backup");

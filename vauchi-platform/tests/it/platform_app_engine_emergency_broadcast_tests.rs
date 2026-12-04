@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use vauchi_platform::PlatformAppEngineTestHelpers;
 use vauchi_platform::{
-    DomainCommand, DomainCommandResult, MobileEmergencyConfig, PlatformAppEngine,
+    DomainCommand, DomainCommandResult, MobileEmergencyConfig, MobileError, PlatformAppEngine,
 };
 
 /// Create a `PlatformAppEngine` with a temp directory, drive it through
@@ -129,25 +129,21 @@ fn drive_onboarding(engine: &PlatformAppEngine) {
     let _ = dispatch_primary(engine, &batch); // what_next → complete → home
 }
 
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ── Dispatch helpers (typed methods retired in Track B B4b) ──
 
-fn configure(
+fn save_config(
     engine: &PlatformAppEngine,
     contact_ids: Vec<String>,
     message: &str,
     include_location: bool,
 ) {
-    let result = engine
-        .dispatch_domain_command(DomainCommand::ConfigureEmergencyBroadcast {
-            contact_ids,
-            message: message.to_string(),
-            include_location,
-        })
-        .expect("dispatch ConfigureEmergencyBroadcast");
-    assert!(
-        matches!(result, DomainCommandResult::Bool { value: true }),
-        "configure must return Bool(true), got {result:?}"
-    );
+    engine
+        .save_test_emergency_config(contact_ids, message.to_string(), include_location)
+        .expect("save emergency config");
 }
 
 fn get_config(engine: &PlatformAppEngine) -> Option<MobileEmergencyConfig> {
@@ -166,6 +162,18 @@ fn disable(
     engine.dispatch_domain_command(DomainCommand::DisableEmergencyBroadcast)
 }
 
+fn assert_refused_as_invalid_input(
+    command: &str,
+    result: Result<DomainCommandResult, MobileError>,
+) {
+    match result {
+        Err(MobileError::InvalidInput { field, .. }) => {
+            assert_eq!(field, "", "{command} names no input field")
+        }
+        other => panic!("{command} must be refused as invalid input, got {other:?}"),
+    }
+}
+
 // ── get_emergency_config ─────────────────────────────────────────────
 
 // @internal
@@ -176,20 +184,18 @@ fn get_emergency_config_is_none_initially() {
     assert!(config.is_none(), "no config before configure");
 }
 
-// ── configure_emergency_broadcast ────────────────────────────────────
-
 // @internal
 #[test]
-fn configure_emergency_broadcast_persists_via_get_config() {
+fn get_emergency_config_returns_the_saved_configuration() {
     let (engine, _dir) = create_engine_with_identity();
-    configure(
+    save_config(
         &engine,
         vec!["contact-1".into(), "contact-2".into()],
         "Help me",
         true,
     );
 
-    let config = get_config(&engine).expect("config exists after configure");
+    let config = get_config(&engine).expect("config exists after saving");
 
     assert_eq!(
         config.trusted_contact_ids,
@@ -201,12 +207,47 @@ fn configure_emergency_broadcast_persists_via_get_config() {
 
 // @internal
 #[test]
-fn configure_emergency_broadcast_with_no_location_persists_flag() {
+fn get_emergency_config_keeps_location_off_when_saved_off() {
     let (engine, _dir) = create_engine_with_identity();
-    configure(&engine, vec![], "msg", false);
+    save_config(&engine, vec!["contact-1".into()], "msg", false);
 
     let config = get_config(&engine).expect("present");
     assert!(!config.include_location);
+}
+
+// ── The alpha does not offer the broadcast (vauchi/private#1509) ─────
+
+// @internal
+#[test]
+fn configuring_an_emergency_broadcast_is_refused_and_saves_nothing() {
+    let (engine, _dir) = create_engine_with_identity();
+
+    let result = engine.dispatch_domain_command(DomainCommand::ConfigureEmergencyBroadcast {
+        contact_ids: vec!["contact-1".into()],
+        message: "Help me".into(),
+        include_location: false,
+    });
+
+    assert_refused_as_invalid_input("ConfigureEmergencyBroadcast", result);
+    assert!(get_config(&engine).is_none(), "nothing was saved");
+}
+
+// @internal
+#[test]
+fn sending_an_emergency_broadcast_is_refused_even_when_one_is_configured() {
+    let (engine, _dir) = create_engine_with_identity();
+    save_config(
+        &engine,
+        vec!["contact-1".into(), "contact-2".into()],
+        "Help me",
+        false,
+    );
+
+    let result = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
+
+    assert_refused_as_invalid_input("SendEmergencyBroadcast", result);
+    let config = get_config(&engine).expect("the configuration is kept");
+    assert_eq!(config.message, "Help me");
 }
 
 // ── disable_emergency_broadcast ──────────────────────────────────────
@@ -215,7 +256,7 @@ fn configure_emergency_broadcast_with_no_location_persists_flag() {
 #[test]
 fn disable_emergency_broadcast_clears_config() {
     let (engine, _dir) = create_engine_with_identity();
-    configure(&engine, vec![], "msg", false);
+    save_config(&engine, vec!["contact-1".into()], "msg", false);
     assert!(get_config(&engine).is_some());
 
     disable(&engine).expect("disable_emergency_broadcast");
@@ -229,62 +270,4 @@ fn disable_emergency_broadcast_is_idempotent_when_no_config() {
     let (engine, _dir) = create_engine_with_identity();
     // No prior configure — disabling must succeed (idempotent).
     disable(&engine).expect("disable on empty must not error");
-}
-
-// ── send_emergency_broadcast ─────────────────────────────────────────
-
-// @internal
-#[test]
-fn send_emergency_broadcast_errors_when_no_config() {
-    let (engine, _dir) = create_engine_with_identity();
-    let result = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
-    assert!(
-        result.is_err(),
-        "send without configure must error (no config to read)"
-    );
-}
-
-// @internal
-#[test]
-fn send_emergency_broadcast_returns_total_after_configure() {
-    let (engine, _dir) = create_engine_with_identity();
-    configure(
-        &engine,
-        vec!["unknown-1".into(), "unknown-2".into()],
-        "msg",
-        false,
-    );
-
-    // Sending fails to deliver because the contacts don't exist in
-    // storage, but the call must surface a result with `total` > 0
-    // OR a clearly-attributable error. Either is acceptable surface
-    // behavior — assert the dispatch routes to the right result shape
-    // on the Ok path and tolerate the delivery error.
-    let result = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
-    match result {
-        Ok(r) => assert!(
-            matches!(r, DomainCommandResult::BroadcastResult { .. }),
-            "SendEmergencyBroadcast must yield a BroadcastResult, got {r:?}"
-        ),
-        Err(_) => { /* delivery to non-existent contacts may legitimately error */ }
-    }
-}
-
-// ── Cache invalidation contract ──────────────────────────────────────
-
-// @internal
-#[test]
-fn configure_emergency_broadcast_invalidates_settings_cache() {
-    // After a write, the next initial_commands_json must rebuild the
-    // affected screens rather than serve stale data. Smoke-level:
-    // assert no panic on read-after-write.
-    let (engine, _dir) = create_engine_with_identity();
-    configure(&engine, vec![], "msg", false);
-
-    engine
-        .dispatch_json(r#""PresentationInvalidated""#.into())
-        .expect("presentation invalidation");
-    let _ = engine
-        .initial_commands_json()
-        .expect("initial_commands_json after configure");
 }

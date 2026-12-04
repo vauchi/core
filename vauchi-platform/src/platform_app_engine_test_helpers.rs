@@ -100,6 +100,18 @@ pub trait PlatformAppEngineTestHelpers {
         record: &vauchi_core::storage::DeliveryRecord,
     ) -> Result<(), MobileError>;
 
+    /// Save an emergency broadcast configuration directly to storage.
+    ///
+    /// The `ConfigureEmergencyBroadcast` command is refused while alerts
+    /// are not delivered (vauchi/private#1509); the commands that read and
+    /// remove a configuration are still offered and need one to act on.
+    fn save_test_emergency_config(
+        &self,
+        contact_ids: Vec<String>,
+        message: String,
+        include_location: bool,
+    ) -> Result<(), MobileError>;
+
     // ── Multi-stage exchange test helpers retired (slice 32m T1.3) ──
     //
     // The 4 `apply_multi_stage_*_for_test` methods were scaffolding
@@ -249,6 +261,22 @@ impl PlatformAppEngineTestHelpers for PlatformAppEngine {
             .storage()
             .deliveries()
             .create_delivery_record(record)
+            .map_err(|e| MobileError::StorageError {
+                detail: e.to_string(),
+            })
+    }
+
+    fn save_test_emergency_config(
+        &self,
+        contact_ids: Vec<String>,
+        message: String,
+        include_location: bool,
+    ) -> Result<(), MobileError> {
+        let mut engine_slot = self.lock_engine()?;
+        let engine = crate::platform_app_engine_internals::open_engine(&mut engine_slot)?;
+        engine
+            .vauchi_mut()
+            .configure_emergency_broadcast(contact_ids, message, include_location)
             .map_err(|e| MobileError::StorageError {
                 detail: e.to_string(),
             })

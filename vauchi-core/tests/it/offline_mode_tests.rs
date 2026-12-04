@@ -12,9 +12,9 @@ use vauchi_core::network::{
 
 use crate::common::mock_relay::MockRelay;
 
-// @scenario: sync_updates :: Offline mode blocks every relay path
-#[test]
-fn offline_mode_blocks_bootstrap_sync_and_action_requests() {
+/// An identity switched offline, with the two relays it is configured for
+/// and the directory that holds its database.
+fn an_offline_identity() -> (MockRelay, MockRelay, tempfile::TempDir, Vauchi) {
     let application = MockRelay::start();
     let outer = MockRelay::start();
     let dir = tempfile::tempdir().expect("temp dir");
@@ -25,6 +25,13 @@ fn offline_mode_blocks_bootstrap_sync_and_action_requests() {
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Offline").expect("identity");
     vauchi.config_mut().offline = true;
+    (application, outer, dir, vauchi)
+}
+
+// @scenario: sync_updates :: Offline mode blocks every relay path
+#[test]
+fn offline_mode_blocks_bootstrap_sync_and_action_requests() {
+    let (application, outer, _dir, mut vauchi) = an_offline_identity();
 
     let error = vauchi.connect().expect_err("offline connect must fail");
     assert!(error.to_string().contains("offline mode"), "{error}");
@@ -92,16 +99,7 @@ fn offline_mode_persists_and_seeds_config_on_reopen() {
 // @scenario: sync_updates :: Offline mode blocks every relay path
 #[test]
 fn offline_mode_skips_the_guardian_upload() {
-    let application = MockRelay::start();
-    let outer = MockRelay::start();
-    let dir = tempfile::tempdir().expect("temp dir");
-    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
-    let mut vauchi = Vauchi::new(config).expect("create Vauchi");
-    vauchi.create_identity("Offline").expect("identity");
-    vauchi.config_mut().offline = true;
+    let (application, outer, _dir, vauchi) = an_offline_identity();
 
     let uploaded = vauchi.upload_guardian_entries().map_err(|e| e.to_string());
 

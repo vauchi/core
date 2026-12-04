@@ -67,13 +67,12 @@ fn a_refusal_in_a_sealed_sync_shows_nothing_until_the_unlock_meets_it() {
     );
 }
 
-/// No event a sealed sync raises names a contact to a handler the app
-/// registered while sealed (critic finding F1, run r26120413023826060).
-/// Today an `IncomingUpdate` carries the contact's id: what a locked app
-/// may announce is generic text built with the typed answers.
+/// No event a sealed sync raises reaches a handler the app registered
+/// while sealed, so none names a contact (critic finding F1, run
+/// r26120413023826060; vauchi/private#1503 slice 2): the events stay with
+/// the sealed engine, which writes them to its own activity log.
 // @internal
 #[test]
-#[ignore = "vauchi/private#1503 slice 2: events raised while sealed become generic; slice 1 leaves them as they are"]
 fn no_event_a_sealed_sync_raises_names_a_contact() {
     let mut world = warmed();
     world.with_closed(ALICE, |_| {});

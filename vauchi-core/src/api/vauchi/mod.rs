@@ -69,6 +69,7 @@ mod registry_sibling_apply;
 #[cfg(feature = "network-http")]
 mod relay_purge;
 mod resync;
+mod sealed_events;
 mod sealed_profile;
 mod sealing;
 mod search;
@@ -98,6 +99,7 @@ pub use receive_routing::process_received_blobs;
 #[allow(unused_imports)]
 // re-exported for integration tests; lint can't see external consumers
 pub use receive_routing::{BlobOutcome, incoming_update_events};
+pub use sealed_events::ArrivalsWhileSealed;
 pub use search::SearchFacets;
 pub use security::{BIOMETRIC_UNLOCK_MIN_DURATION, validate_duress_pin};
 pub use setup::SetupProgress;
@@ -249,6 +251,9 @@ pub struct Vauchi {
     /// unlock, while a closed stand-in is in the foreground
     /// (vauchi/private#1503): only the methods in `sealed_profile.rs` reach it.
     sealed: Option<ProfileEngine>,
+    /// What the sealed engine raised, until Core writes it to that
+    /// profile's activity log: no handler in front hears it.
+    heard_while_sealed: sealed_events::Heard,
 }
 
 impl std::ops::Deref for Vauchi {
@@ -341,6 +346,7 @@ impl Vauchi {
             foreground: change(self.foreground),
             held: self.held.map(&change),
             sealed: self.sealed.map(&change),
+            heard_while_sealed: self.heard_while_sealed,
         }
     }
 }

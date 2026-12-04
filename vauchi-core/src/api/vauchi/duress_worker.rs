@@ -44,6 +44,7 @@ impl Vauchi {
     ) -> VauchiResult<VauchiSyncOutcome> {
         if let Some(sealed) = self.sealed.as_mut() {
             let outcome = run(sealed);
+            super::sealed_events::write_heard(&self.heard_while_sealed, sealed);
             self.foreground.last_sync_unix_seconds = sealed.last_sync_unix_seconds;
             if sealed.was_wiped_by_another_device() {
                 self.end_the_seal_wiped();

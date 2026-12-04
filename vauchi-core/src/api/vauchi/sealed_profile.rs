@@ -6,9 +6,9 @@
 //! (vauchi/private#1503). The real engine waits in `Vauchi`'s sealed slot;
 //! the foreground is a closed stand-in with no identity, an empty in-memory
 //! storage that refuses every write, no keychain, the configuration without
-//! its key, and the real engine's event dispatcher, so the app's handlers
-//! keep listening. Every
-//! method reached through the foreground answers from the stand-in: the
+//! its key, and the event dispatcher the app's handlers listen on; the
+//! sealed engine raises its events on one of its own (`sealed_events.rs`).
+//! Every method reached through the foreground answers from the stand-in: the
 //! boundary is the object, not a check in each method (ADR-080). Only the
 //! methods here and the unlocks, wipes and syncs of `mask_foreground.rs`,
 //! `duress_policy.rs` and `duress_worker.rs` reach the sealed engine.
@@ -25,6 +25,7 @@ impl Vauchi {
             foreground: engine,
             held: None,
             sealed: None,
+            heard_while_sealed: Default::default(),
         };
         vauchi.seal()?;
         Ok(vauchi)
@@ -127,6 +128,8 @@ impl Vauchi {
             return unlock(self);
         };
         let stand_in = std::mem::replace(&mut self.foreground, real);
+        self.foreground.events = stand_in.events.clone();
+        self.write_what_the_seal_heard_to(&self.foreground);
         let result = unlock(self);
         let stays_open = match &result {
             Ok(value) => opens(value),
@@ -158,7 +161,9 @@ impl Vauchi {
     /// The sealed engine leaves the seal for good: another device wiped
     /// it in a sync, and the app returns to setup as after any wipe.
     pub(super) fn end_the_seal_wiped(&mut self) {
-        if let Some(wiped) = self.sealed.take() {
+        if let Some(mut wiped) = self.sealed.take() {
+            self.forget_what_the_seal_heard();
+            wiped.events = self.foreground.events.clone();
             self.foreground = wiped;
         }
     }
@@ -166,6 +171,7 @@ impl Vauchi {
     fn put_in_the_seal(&mut self, stand_in: ProfileEngine) {
         let mut real = std::mem::replace(&mut self.foreground, stand_in);
         real.enter_auth_mode(AuthMode::Unauthenticated);
+        real.events = self.dispatcher_for_the_seal();
         self.sealed = Some(real);
     }
 }

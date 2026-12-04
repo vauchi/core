@@ -528,6 +528,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(Vauchi::sealed_engine_for_testing, TestOracle),
         row!(Vauchi::sync, Sealed),
         row!(Vauchi::sync_due, read),
+        row!(Vauchi::take_arrivals_while_sealed, read),
         row!(
             Vauchi::time_until_sync_due,
             Read(|v| format!("{:?}", v.time_until_sync_due().is_some()))
@@ -751,7 +752,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            129,
+            130,
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

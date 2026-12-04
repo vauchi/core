@@ -317,6 +317,52 @@ fn after_the_unlock_nothing_is_announced_twice() {
     );
 }
 
+/// An alert the unlock could not log is logged by the next open sync and
+/// announced by name while the app stays open, not held back until the
+/// next lock (critic r26120416103544471 codex F4, r26120416261757625
+/// kimi F3).
+// @internal
+#[test]
+fn an_alert_the_unlock_could_not_log_is_announced_while_open() {
+    let mut pair = pair(with_a_password);
+    pair.alice
+        .vauchi()
+        .sealed_engine_for_testing()
+        .unwrap()
+        .storage()
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER refuse_alerts BEFORE INSERT ON activity_log
+             WHEN NEW.category = 'emergency_alert_received'
+             BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )
+        .unwrap();
+    pair.bob_sends_an_emergency_alert();
+    pair.unlock();
+    let opened = !pair.alice.vauchi().is_sealed();
+    pair.alice
+        .vauchi()
+        .storage()
+        .connection()
+        .execute_batch("DROP TRIGGER refuse_alerts;")
+        .unwrap();
+
+    let posted: Vec<_> = (0..2).flat_map(|_| pair.round()).collect();
+
+    let said: Vec<_> = posted.iter().map(|n| said(&pair, n)).collect();
+    assert_eq!(
+        (opened, said),
+        (
+            true,
+            vec![(
+                "Emergency Alert".to_owned(),
+                format!("{BOB} sent an emergency alert"),
+                true
+            )]
+        )
+    );
+}
+
 /// A profile without an app password is never sealed: its notifications
 /// name the sender, as on origin/main.
 // @internal

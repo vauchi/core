@@ -13,9 +13,17 @@ use crate::api::{AppPasswordConfig, VauchiError, VauchiResult};
 use crate::storage::Storage;
 
 impl Vauchi {
-    /// [`ProfileEngine::authenticate`] on the real engine. A duress unlock
-    /// then puts the mask engine in the foreground.
+    /// [`ProfileEngine::authenticate`] on the real engine, out of the seal
+    /// while sealed. A duress unlock then puts the mask engine in the
+    /// foreground.
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
+        self.opened_by(
+            |vauchi| vauchi.authenticate_the_real_engine(password),
+            |_| true,
+        )
+    }
+
+    fn authenticate_the_real_engine(&mut self, password: &str) -> VauchiResult<AuthMode> {
         self.real_engine_mut().refuse_an_untrusted_profile()?;
         self.bring_the_real_engine_back()?;
         let mode = self.foreground.authenticate(password)?;
@@ -31,8 +39,15 @@ impl Vauchi {
 
     /// [`ProfileEngine::biometric_unlock_check`], decided by the real
     /// setup. An unlock brings the real engine back; a prompt for the PIN
-    /// leaves the mask in front until the PIN decides.
+    /// leaves the mask in front, or the profile sealed, until the PIN
+    /// decides.
     pub fn biometric_unlock_check(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
+        self.opened_by(Self::biometric_unlock_of_the_real_engine, |outcome| {
+            *outcome == BiometricUnlockOutcome::Unlocked
+        })
+    }
+
+    fn biometric_unlock_of_the_real_engine(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
         let outcome = self.real_engine_mut().biometric_unlock_check()?;
         if outcome == BiometricUnlockOutcome::Unlocked {
             self.bring_the_real_engine_back()?;
@@ -46,8 +61,14 @@ impl Vauchi {
     /// device. Under duress the real engine wipes, not the mask in front:
     /// its profile directory holds the sealed mask too, so nothing survives
     /// (ADR-080 decision 9, vauchi/private#1420). A wipe the real engine
-    /// would refuse fails with the mask still in front.
+    /// would refuse fails with the mask still in front. A sealed profile is
+    /// wiped, not the stand-in in front of it, and a refused wipe leaves it
+    /// sealed.
     pub fn perform_emergency_wipe(&mut self, confirm: bool) -> VauchiResult<()> {
+        self.opened_by(|vauchi| vauchi.wipe_every_profile(confirm), |_| true)
+    }
+
+    fn wipe_every_profile(&mut self, confirm: bool) -> VauchiResult<()> {
         if confirm && self.held.is_some() {
             self.real_engine_mut().files_an_emergency_wipe_shreds()?;
             self.drop_the_mask();
@@ -76,8 +97,12 @@ impl Vauchi {
         }
     }
 
+    /// The real engine: sealed, held behind the mask, or in front.
     pub(super) fn real_engine_mut(&mut self) -> &mut ProfileEngine {
-        self.held.as_mut().unwrap_or(&mut self.foreground)
+        self.sealed
+            .as_mut()
+            .or(self.held.as_mut())
+            .unwrap_or(&mut self.foreground)
     }
 
     fn put_the_mask_in_front(&mut self) -> VauchiResult<()> {
@@ -101,7 +126,7 @@ impl Vauchi {
         Ok(())
     }
 
-    fn bring_the_real_engine_back(&mut self) -> VauchiResult<()> {
+    pub(super) fn bring_the_real_engine_back(&mut self) -> VauchiResult<()> {
         let Some(real) = self.held.take() else {
             return Ok(());
         };

@@ -5,7 +5,8 @@
 //! Under duress the real profile syncs as a background worker: its own
 //! connection, identity and event dispatcher, which nothing in the UI holds
 //! (ADR-080 points 2 and 5). It runs in duress mode, so it syncs exactly as a
-//! duress session does today.
+//! duress session does today. A sealed profile syncs in its seal
+//! (vauchi/private#1503).
 
 use std::sync::{Arc, Mutex};
 
@@ -41,6 +42,14 @@ impl Vauchi {
         &mut self,
         run: impl FnOnce(&mut ProfileEngine) -> VauchiResult<VauchiSyncOutcome>,
     ) -> VauchiResult<VauchiSyncOutcome> {
+        if let Some(sealed) = self.sealed.as_mut() {
+            let outcome = run(sealed);
+            self.foreground.last_sync_unix_seconds = sealed.last_sync_unix_seconds;
+            if sealed.was_wiped_by_another_device() {
+                self.end_the_seal_wiped();
+            }
+            return outcome;
+        }
         if self.held.is_none() {
             return run(&mut self.foreground);
         }

@@ -129,6 +129,7 @@ impl ProfileEngine {
     /// - `Duress` if the duress PIN matches
     /// - Returns an error if neither matches
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
+        self.refuse_an_unlock_of_the_stand_in()?;
         self.refuse_an_untrusted_profile()?;
         let config = self
             .password_config()?
@@ -174,6 +175,7 @@ impl ProfileEngine {
     /// floor (audit item
     /// `2026-04-28-lifecycle-session-residue-umbrella` P2-B).
     pub fn biometric_unlock_check(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
+        self.refuse_an_unlock_of_the_stand_in()?;
         self.refuse_an_untrusted_profile()?;
         let start = self.monotonic.now();
         let outcome = self.biometric_unlock_decision()?;

@@ -41,7 +41,8 @@ fn rounds_with_edits(world: &mut World) -> ([String; 2], Vec<Result<(), String>>
 
 /// The seed epoch ids of Alice's two directions with Bob.
 fn seed_ids(world: &World) -> [[u8; 16]; 2] {
-    let shared = *world.clients[ALICE]
+    let shared = *world
+        .engine(ALICE)
         .get_contact(&world.met.b_at_a)
         .unwrap()
         .unwrap()
@@ -49,8 +50,8 @@ fn seed_ids(world: &World) -> [[u8; 16]; 2] {
         .unwrap()
         .as_bytes();
     let (alice, bob) = (
-        exchange_key(&world.clients[ALICE]),
-        exchange_key(&world.clients[BOB]),
+        exchange_key(world.engine(ALICE)),
+        exchange_key(world.engine(BOB)),
     );
     [
         seed_epoch(&shared, &Label::new(&alice, &bob)).id(),
@@ -60,8 +61,8 @@ fn seed_ids(world: &World) -> [[u8; 16]; 2] {
 
 /// Alice's saved sender, receiver and pending state toward Bob, opened.
 fn alice_directions(world: &World) -> Vec<Option<Vec<u8>>> {
-    let peer = *world.clients[BOB].identity().unwrap().device_id();
-    let notices = world.clients[ALICE].storage().notices();
+    let peer = *world.engine(BOB).identity().unwrap().device_id();
+    let notices = world.engine(ALICE).storage().notices();
     [
         NoticeStateKind::Sender,
         NoticeStateKind::Receiver,

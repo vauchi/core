@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
-use vauchi_core::Vauchi;
+use vauchi_core::api::ProfileEngine;
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::chain::ChainWriter;
 use vauchi_core::notice::direction::{ATTEMPTS, week};
@@ -66,7 +66,7 @@ pub(super) fn seed_addresses(
 }
 
 /// The device exchange key `client` holds.
-pub(super) fn exchange_key(client: &Vauchi) -> [u8; 32] {
+pub(super) fn exchange_key(client: &ProfileEngine) -> [u8; 32] {
     *client
         .identity()
         .unwrap()
@@ -109,7 +109,8 @@ pub(super) fn repeats(
 /// earlier records carried, named as one of its seed-epoch addresses toward
 /// the other side when it is one.
 pub(super) fn reused_addresses(world: &World, side: usize, from: usize) -> Vec<String> {
-    let shared = *world.clients[side]
+    let shared = *world
+        .engine(side)
         .get_contact(world.other_at(side))
         .unwrap()
         .unwrap()
@@ -118,8 +119,8 @@ pub(super) fn reused_addresses(world: &World, side: usize, from: usize) -> Vec<S
         .as_bytes();
     let named = seed_addresses(
         &shared,
-        &exchange_key(&world.clients[side]),
-        &exchange_key(&world.clients[1 - side]),
+        &exchange_key(world.engine(side)),
+        &exchange_key(world.engine(1 - side)),
         week(NOW)..=week(world.relays.clock.unix_seconds()),
     );
     let written: Vec<Written<'_>> = world.written[side]

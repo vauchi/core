@@ -19,7 +19,7 @@ use super::state_loss_world::{
 use crate::common::relay_installs::Install;
 
 /// What an unlock answered, refusals named as a sync's are.
-fn named<T>(result: VauchiResult<T>) -> Result<(), String> {
+pub(super) fn named<T>(result: VauchiResult<T>) -> Result<(), String> {
     result.map(|_| ()).map_err(|error| match error {
         VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
         other => other.to_string(),
@@ -312,30 +312,41 @@ fn a_keychain_or_database_failure_at_the_real_unlock_is_retried_not_refused() {
 }
 
 /// The real password on the inner engine, reached through `Vauchi`'s
-/// `DerefMut`, meets the same refusal as on `Vauchi` (red-team F1, second
-/// pass): no public unlock goes around the check.
+/// `DerefMut`, meets the stand-in of the sealed profile (vauchi/private#1503):
+/// it opens nothing and shows nothing of the refusal, and `Vauchi`'s unlock
+/// then meets the refusal (red-team F1, second pass): no public unlock goes
+/// around the check.
 // @internal
 #[test]
-fn the_real_password_on_the_inner_engine_meets_the_same_refusal() {
+fn the_real_password_on_the_inner_engine_opens_nothing_and_goes_around_no_check() {
     let mut world = warmed();
     put_back_one_round(&mut world);
     let engine: &mut vauchi_core::api::ProfileEngine = &mut world.clients[ALICE];
-    let unlocked = named(engine.authenticate(APP_PASSWORD));
-    let biometric = named(engine.biometric_unlock_check());
+    let inner = (
+        named(engine.authenticate(APP_PASSWORD)),
+        named(engine.biometric_unlock_check()),
+        engine.auth_mode(),
+        engine.notice_state_untrusted(),
+        engine.has_identity(),
+    );
+    let unlocked = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+    let sealed = Err("invalid state: the profile is sealed until its unlock".to_owned());
     assert_eq!(
         (
+            inner,
             unlocked,
-            biometric,
-            engine.auth_mode(),
-            engine.notice_state_untrusted(),
-            engine.has_identity()
+            world.clients[ALICE].notice_state_untrusted()
         ),
         (
+            (
+                sealed.clone(),
+                sealed,
+                AuthMode::Unauthenticated,
+                false,
+                false
+            ),
             Err(REFUSED.to_owned()),
-            Err(REFUSED.to_owned()),
-            AuthMode::Unauthenticated,
-            true,
-            false
+            true
         )
     );
 }

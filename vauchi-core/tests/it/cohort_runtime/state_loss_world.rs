@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_core::Vauchi;
-use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
+use vauchi_core::api::{ProfileEngine, VauchiError, VauchiSyncOutcome};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::hkdf::HKDF;
@@ -169,6 +169,14 @@ impl World {
         self.installs[side] = install;
     }
 
+    /// `side`'s real engine, sealed or not: the oracle of what its profile
+    /// holds, read while a reopened profile waits for its unlock
+    /// (vauchi/private#1503).
+    pub(super) fn engine(&self, side: usize) -> &ProfileEngine {
+        let client = &self.clients[side];
+        client.sealed_engine_for_testing().unwrap_or(client)
+    }
+
     /// The id under which `side` holds the other.
     pub(super) fn other_at(&self, side: usize) -> &str {
         if side == ALICE {
@@ -182,7 +190,7 @@ impl World {
     pub(super) fn edit(&mut self, side: usize) -> String {
         self.edits[side] += 1;
         let value = format!("{side}-{}@example.invalid", self.edits[side]);
-        let client = &self.clients[side];
+        let client = self.engine(side);
         let mut card = client.own_card().unwrap().unwrap();
         let now = self.relays.clock.unix_seconds();
         match card.fields().first().map(|field| field.id().to_owned()) {
@@ -230,7 +238,13 @@ impl World {
             VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
             other => other.to_string(),
         });
-        let device = STANDARD.encode(client.identity().unwrap().device_id());
+        let device = STANDARD.encode(
+            client
+                .sealed_engine_for_testing()
+                .map_or(client.identity(), ProfileEngine::identity)
+                .unwrap()
+                .device_id(),
+        );
         let wrote: Vec<Clear> = self.relays.outer.ohttp_inner_requests()[mark..]
             .iter()
             .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
@@ -266,7 +280,7 @@ impl World {
 
     /// The values `side` holds on the other's card.
     pub(super) fn sees(&self, side: usize) -> Vec<String> {
-        self.clients[side]
+        self.engine(side)
             .get_contact(self.other_at(side))
             .unwrap()
             .unwrap()
@@ -279,8 +293,9 @@ impl World {
 
     /// The epochs `side`'s sender toward the other keeps, if it has one.
     pub(super) fn sender_epochs(&self, side: usize) -> Option<Vec<u32>> {
-        let peer = *self.clients[1 - side].identity().unwrap().device_id();
-        let saved = self.clients[side]
+        let peer = *self.engine(1 - side).identity().unwrap().device_id();
+        let saved = self
+            .engine(side)
             .storage()
             .notices()
             .snapshot(self.other_at(side), NoticeStateKind::Sender, &peer)
@@ -294,7 +309,7 @@ impl World {
     /// again: what an upgrade that discards saved state leaves behind.
     pub(super) fn lose(&mut self, side: usize, loss: Loss) {
         let other = self.other_at(side).to_owned();
-        let client = &self.clients[side];
+        let client = self.engine(side);
         let connection = client.storage().connection();
         match loss {
             Loss::Everything => {
@@ -325,7 +340,7 @@ impl World {
 
 /// `client`'s runtime checkpoint opened, rewritten by `rewrite` and sealed
 /// again under the same key.
-fn rewrite_checkpoint(client: &Vauchi, rewrite: impl FnOnce(&mut Vec<u8>)) {
+fn rewrite_checkpoint(client: &ProfileEngine, rewrite: impl FnOnce(&mut Vec<u8>)) {
     let connection = client.storage().connection();
     let device = *client.identity().unwrap().device_id();
     let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();

@@ -85,6 +85,8 @@ fn disabling_the_duress_pin_leaves_the_rows_shaped_as_without_one() {
     let with = alice(true);
     {
         let mut vauchi = with.open();
+        // The profile is sealed until the real unlock (vauchi/private#1503).
+        vauchi.authenticate(APP_PASSWORD).unwrap();
         vauchi.disable_duress().unwrap();
         assert!(!vauchi.is_duress_enabled().unwrap());
         assert!(
@@ -147,12 +149,14 @@ fn a_database_from_before_v93_is_sealed_and_keeps_its_duress_pin() {
     store_as_before_v93(&legacy_without, false);
 
     let mut vauchi = legacy_with.open();
+    // The profile is sealed until the real unlock (vauchi/private#1503).
+    assert_eq!(vauchi.authenticate(APP_PASSWORD).unwrap(), AuthMode::Normal);
     assert!(vauchi.is_duress_enabled().unwrap());
     assert_eq!(vauchi.authenticate(DURESS_PIN).unwrap(), AuthMode::Duress);
     drop(vauchi);
     let mut vauchi = legacy_without.open();
-    assert!(!vauchi.is_duress_enabled().unwrap());
     assert_eq!(vauchi.authenticate(APP_PASSWORD).unwrap(), AuthMode::Normal);
+    assert!(!vauchi.is_duress_enabled().unwrap());
     drop(vauchi);
 
     for table in ["identity", "duress_content"] {

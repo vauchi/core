@@ -69,6 +69,7 @@ mod registry_sibling_apply;
 #[cfg(feature = "network-http")]
 mod relay_purge;
 mod resync;
+mod sealed_profile;
 mod sealing;
 mod search;
 mod security;
@@ -244,6 +245,10 @@ pub struct Vauchi {
     /// The real engine while the mask is in the foreground (ADR-080): no
     /// method returns it, and nothing derefs to it.
     held: Option<ProfileEngine>,
+    /// The real engine of a profile with an app password until its real
+    /// unlock, while a closed stand-in is in the foreground
+    /// (vauchi/private#1503): only the methods in `sealed_profile.rs` reach it.
+    sealed: Option<ProfileEngine>,
 }
 
 impl std::ops::Deref for Vauchi {
@@ -263,7 +268,7 @@ impl std::ops::DerefMut for Vauchi {
 impl Vauchi {
     /// Creates a new Vauchi instance with mock transport (for testing).
     pub fn new(config: VauchiConfig) -> VauchiResult<Self> {
-        ProfileEngine::new(config).map(Self::from)
+        ProfileEngine::new(config).and_then(Self::over)
     }
 
     /// Creates a new Vauchi instance using SMK from SecureStorage for encryption.
@@ -274,7 +279,7 @@ impl Vauchi {
         config: VauchiConfig,
         secure_storage: Arc<dyn SecureStorage>,
     ) -> VauchiResult<Self> {
-        ProfileEngine::with_secure_storage(config, secure_storage).map(Self::from)
+        ProfileEngine::with_secure_storage(config, secure_storage).and_then(Self::over)
     }
 
     /// Creates a new Vauchi instance with an explicit [`Clock`] and
@@ -285,18 +290,18 @@ impl Vauchi {
         rng: Arc<dyn SecureRng>,
         secure_storage: Option<Arc<dyn SecureStorage>>,
     ) -> VauchiResult<Self> {
-        ProfileEngine::new_with(config, clock, rng, secure_storage).map(Self::from)
+        ProfileEngine::new_with(config, clock, rng, secure_storage).and_then(Self::over)
     }
 
     /// Creates a new Vauchi instance with in-memory storage (for testing).
     pub fn in_memory() -> VauchiResult<Self> {
-        ProfileEngine::in_memory().map(Self::from)
+        ProfileEngine::in_memory().and_then(Self::over)
     }
 
     /// In-memory Vauchi with an injected [`Clock`] (production
     /// [`SecureRng`]).
     pub fn in_memory_with_clock(clock: Arc<dyn Clock>) -> VauchiResult<Self> {
-        ProfileEngine::in_memory_with_clock(clock).map(Self::from)
+        ProfileEngine::in_memory_with_clock(clock).and_then(Self::over)
     }
 
     /// In-memory Vauchi with both seams injected; pass `FakeClock` and
@@ -305,7 +310,7 @@ impl Vauchi {
         clock: Arc<dyn Clock>,
         rng: Arc<dyn SecureRng>,
     ) -> VauchiResult<Self> {
-        ProfileEngine::in_memory_with_clock_and_rng(clock, rng).map(Self::from)
+        ProfileEngine::in_memory_with_clock_and_rng(clock, rng).and_then(Self::over)
     }
 
     /// Replaces the [`Sleeper`]. Test-only: a `FakeSleeper` in a production
@@ -313,14 +318,14 @@ impl Vauchi {
     /// against the duress side-channel.
     #[must_use]
     pub fn with_sleeper(self, sleeper: Arc<dyn Sleeper>) -> Self {
-        self.foreground.with_sleeper(sleeper).into()
+        self.map_engines(|engine| engine.with_sleeper(sleeper.clone()))
     }
 
     /// Replaces the [`MonotonicClock`]. Test-only: tests inject a
     /// `FakeMonotonicClock` to advance timeouts without waiting.
     #[must_use]
     pub fn with_monotonic(self, monotonic: Arc<dyn MonotonicClock>) -> Self {
-        self.foreground.with_monotonic(monotonic).into()
+        self.map_engines(|engine| engine.with_monotonic(monotonic.clone()))
     }
 
     /// Replaces the pacing of requests to the outer relay; call after
@@ -328,7 +333,15 @@ impl Vauchi {
     #[cfg(feature = "network-http")]
     #[must_use]
     pub fn with_ohttp_pacer(self, pacer: Arc<crate::network::request_pacer::RequestPacer>) -> Self {
-        self.foreground.with_ohttp_pacer(pacer).into()
+        self.map_engines(|engine| engine.with_ohttp_pacer(pacer.clone()))
+    }
+
+    fn map_engines(self, change: impl Fn(ProfileEngine) -> ProfileEngine) -> Self {
+        Vauchi {
+            foreground: change(self.foreground),
+            held: self.held.map(&change),
+            sealed: self.sealed.map(&change),
+        }
     }
 }
 
@@ -336,15 +349,6 @@ impl Vauchi {
     /// Whether a guardian backup needs the recovery passphrase to open.
     pub fn guardian_backup_needs_passphrase(backup_data: &str) -> bool {
         ProfileEngine::guardian_backup_needs_passphrase(backup_data)
-    }
-}
-
-impl From<ProfileEngine> for Vauchi {
-    fn from(foreground: ProfileEngine) -> Self {
-        Vauchi {
-            foreground,
-            held: None,
-        }
     }
 }
 
@@ -467,6 +471,10 @@ pub struct ProfileEngine {
     /// The rollback guard refused this profile's notice state, at an unlock
     /// or in a sync round: only a reset goes on (vauchi/private#1492).
     notice_state_untrusted: bool,
+    /// This engine is the closed stand-in in front of a sealed profile: it
+    /// refuses every unlock, which only the sealed engine can take
+    /// (vauchi/private#1503).
+    stands_in_for_a_sealed_profile: bool,
 }
 
 #[cfg(feature = "network-http")]
@@ -644,6 +652,7 @@ impl ProfileEngine {
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
+            stands_in_for_a_sealed_profile: false,
         };
         if wb.identity.is_some() && wb.secure_storage.is_some() {
             wb.migrate_to_smk()?;
@@ -882,6 +891,7 @@ impl ProfileEngine {
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
+            stands_in_for_a_sealed_profile: false,
         })
     }
 
@@ -918,6 +928,7 @@ impl ProfileEngine {
             missed_background_run_unix_seconds: None,
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
+            stands_in_for_a_sealed_profile: false,
         }
     }
 }

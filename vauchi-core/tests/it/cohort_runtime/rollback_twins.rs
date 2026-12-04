@@ -22,8 +22,11 @@ use super::state_loss_world::{ALICE, REFUSED, World};
 use crate::common::relay_installs::Install;
 
 /// `copy` changes the field its contact sees, so it too has an update to
-/// seal at its next chain position.
+/// seal at its next chain position. A copy opened with an app password is
+/// sealed (vauchi/private#1503), so the edit is made on its real engine, as
+/// after the unlock that would precede it.
 fn edit(copy: &Vauchi, now: u64) {
+    let copy = copy.sealed_engine_for_testing().unwrap_or(copy);
     let mut card = copy.own_card().unwrap().unwrap();
     let field = card.fields().first().unwrap().id().to_owned();
     card.update_field_value(&field, "copy@example.invalid", now)

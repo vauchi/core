@@ -191,7 +191,7 @@ fn an_undecodable_checkpoint_fails_every_later_sync_and_its_peer_reads_nothing_n
     alice.push(result);
     bob.unwrap();
     assert_eq!(
-        (alice, world.clients[ALICE].notice_state_untrusted()),
+        (alice, world.engine(ALICE).notice_state_untrusted()),
         (vec![Err(REFUSED.to_owned()); ROUNDS_AFTER + 1], true),
         "a checkpoint this build cannot decode is refused for the reset (review F2)"
     );

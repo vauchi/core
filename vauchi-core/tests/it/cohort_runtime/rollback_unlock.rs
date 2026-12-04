@@ -189,6 +189,34 @@ fn a_profile_refused_in_a_sync_round_is_marked_for_the_reset() {
     );
 }
 
+/// PINS TODAY'S BEHAVIOUR, accepted for vauchi/private#1492: a profile the
+/// guard refuses in a sync round while it is open stays readable through
+/// Core until the host shows the reset. Only what the unlocked person was
+/// already shown, and every later round refuses. The Core-level fix of
+/// vauchi/private#1503 is meant to turn the reads red; restate them then.
+// @internal
+#[test]
+fn a_profile_refused_in_a_sync_round_stays_readable_until_the_host_resets() {
+    let mut world = warmed();
+    world.keychain(ALICE).forget(ANCHOR);
+    let [refused, _] = world.round();
+    let alice = &world.clients[ALICE];
+    let readable = (
+        alice.has_identity(),
+        matches!(alice.own_card(), Ok(Some(_))),
+        alice.list_contacts().map_or(0, |contacts| contacts.len()),
+    );
+    let [again, _] = world.round();
+    assert_eq!(
+        (refused.map(|_| ()), readable, again.map(|_| ())),
+        (
+            Err(REFUSED.to_owned()),
+            (true, true, 1),
+            Err(REFUSED.to_owned())
+        )
+    );
+}
+
 /// A runtime checkpoint this build cannot decode is notice state it cannot
 /// trust: the real unlock is refused and the reset offered, never a
 /// profile opened whose every round then fails (maintainer, 2026-12-03;

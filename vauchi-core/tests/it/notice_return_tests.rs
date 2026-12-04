@@ -227,7 +227,10 @@ proptest! {
     /// Any order of waits, sessions, writes the relay never took and
     /// re-sends: no record ID is written twice, every record is one of
     /// four transmissions, and no publication week gets more than four of
-    /// any record (so at most three re-sends beyond its first).
+    /// any record (so at most three re-sends beyond its first). The bound
+    /// is per publication week: the previous week's publication can spend
+    /// its last transmissions and then this week's its own, so up to six
+    /// extra transmissions can fall in one calendar week.
     // @internal
     #[test]
     fn no_record_id_is_written_twice_and_none_beyond_four_transmissions(

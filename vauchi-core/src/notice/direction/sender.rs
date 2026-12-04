@@ -137,7 +137,9 @@ pub struct Sender {
 /// One period and three days: a receiver whose refreshes arrive further
 /// apart missed at least one weekly refresh, and so may have missed a body
 /// (maintainer, 2026-12-03, heal on return, vauchi/private#1489). An
-/// ordinary weekly refresh stays inside it, so it re-sends nothing.
+/// ordinary weekly refresh stays inside it, so it re-sends nothing. A
+/// sender that was itself away as long passes it too, and re-sends a body
+/// the receiver may already hold: one transmission per group.
 pub const RETURN_GAP_SECONDS: u64 = PERIOD_SECONDS + 3 * 86_400;
 
 #[cfg(feature = "testing")]

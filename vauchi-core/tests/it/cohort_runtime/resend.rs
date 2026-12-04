@@ -267,11 +267,11 @@ fn an_edit_made_while_the_writer_has_no_verified_peer_or_is_blocked_arrives_a_we
 }
 
 /// The rule (maintainer, 2026-12-03, heal on return): a reader who missed a
-/// card holds it at its first sync after the writer's next session. R comes
-/// back at day 30, 09:00, tick 0, and writes its refresh; W follows it at
-/// its sync in tick 1. The relay publishes a minute only once it has ended,
-/// so R's first sync that can read W's tick 1 is its sync in tick 2: R must
-/// hold W's current value by then.
+/// card holds it at its first sync after the minute of the writer's next
+/// session. R comes back at day 30, 09:00, tick 0, and writes its refresh;
+/// W follows it at its sync in tick 1. The relay publishes a minute only
+/// once it has ended, so R's first sync after that minute is its sync in
+/// tick 2: R must hold W's current value by then.
 const BY_THE_RULE: (u64, u64, usize) = (30, 9, 2);
 
 /// R away 30 days, W editing in its first minute, whether or not R read W

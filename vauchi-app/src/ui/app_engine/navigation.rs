@@ -181,13 +181,16 @@ impl AppEngine {
 
     /// Opens the session after the password or a biometric unlock without
     /// a duress PIN; the only way `session_locked` is cleared. The start-up
-    /// work waits for the real profile: a duress session leaves it pending.
+    /// work and the language and theme picked in Settings wait for the real
+    /// profile: a duress session leaves them pending.
     pub(super) fn unlock_session(&mut self) {
         self.session_locked = false;
         if self.start_up_work_pending
             && self.vauchi.auth_mode() != vauchi_core::api::AuthMode::Duress
         {
             self.start_up_work_pending = false;
+            // The pick kept in the vault could not be read while sealed.
+            self.set_render_context(self.render_context.clone());
             super::startup::run_start_up_work(&self.vauchi);
         }
     }

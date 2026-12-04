@@ -36,6 +36,13 @@ impl ProfileEngine {
             .identity
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
+        if self.config.offline {
+            return Err(VauchiError::Network(
+                crate::network::NetworkError::ConnectionFailed(
+                    "offline mode blocks relay requests".into(),
+                ),
+            ));
+        }
 
         let contacts = self.storage.contacts().list_contacts()?;
         let guardians: Vec<_> = contacts

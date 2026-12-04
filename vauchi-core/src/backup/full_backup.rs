@@ -2,22 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Full backup: v3 format combining identity and contacts in one encrypted envelope.
-//!
-//! ## Format
-//!
-//! ```text
-//! version_byte (0x03) || salt (16 bytes) || ciphertext (XChaCha20-Poly1305)
-//! ```
-//!
-//! The ciphertext encrypts a zlib-compressed JSON `FullBackupEnvelope`.
-//! Backward compatibility: ciphertexts produced before this change (uncompressed
-//! JSON) are still accepted because JSON objects start with `{` (0x7B) and never
-//! with the zlib magic byte `0x78`.
-//!
-//! The encryption key is derived via Argon2id followed by HKDF with domain
-//! separation `b"vauchi-backup-v3"`, ensuring v3 backup keys are independent of
-//! v1/v2 keys even with the same password+salt.
+//! The backup envelope, identity and contacts in one zlib-compressed JSON
+//! document, and the guardian backup that encrypts it under a random key
+//! (format at `GUARDIAN_BACKUP_VERSION`).
 
 #![cfg_attr(
     not(test),

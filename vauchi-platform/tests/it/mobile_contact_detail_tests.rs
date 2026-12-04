@@ -432,33 +432,31 @@ fn wall_clock_now() -> u64 {
 
 // @internal
 #[test]
-fn fresh_pending_contact_shows_localized_pending_banner() {
+fn fresh_pending_contact_shows_no_reciprocity_banner() {
     let (engine, _dir) = setup();
     let id = add_exchanged_with_reciprocity(&engine, "Bob", 0x21, wall_clock_now() - 60);
 
     let state = view_state(&engine, id).unwrap();
 
-    match state.banners.as_slice() {
-        [MobileContactDetailBanner::ReciprocityPending { label }] => {
-            assert_eq!(label, "Waiting for them to share their info");
-        }
-        other => panic!("expected one pending banner, got {other:?}"),
-    }
+    assert!(
+        state.banners.is_empty(),
+        "expected no banner, got {:?}",
+        state.banners
+    );
 }
 
 // @internal
 #[test]
-fn week_old_pending_contact_shows_localized_unreciprocated_banner() {
+fn week_old_pending_contact_shows_no_reciprocity_banner() {
     let (engine, _dir) = setup();
     let eight_days = 8 * 24 * 60 * 60;
     let id = add_exchanged_with_reciprocity(&engine, "Bob", 0x22, wall_clock_now() - eight_days);
 
     let state = view_state(&engine, id).unwrap();
 
-    match state.banners.as_slice() {
-        [MobileContactDetailBanner::ReciprocityUnreciprocated { label }] => {
-            assert_eq!(label, "They haven't shared their info");
-        }
-        other => panic!("expected one unreciprocated banner, got {other:?}"),
-    }
+    assert!(
+        state.banners.is_empty(),
+        "expected no banner, got {:?}",
+        state.banners
+    );
 }

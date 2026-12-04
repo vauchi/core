@@ -128,3 +128,14 @@ fn with_display_context_preserves_contact_id() {
         "MobileContact id must be preserved from the underlying Contact"
     );
 }
+
+// @internal
+#[test]
+fn pending_contact_carries_no_reciprocity_status() {
+    let mut contact = make_contact("Bob");
+    contact.set_reciprocity(vauchi_core::exchange::Reciprocity::Pending);
+
+    let mc = MobileContact::from(&contact);
+
+    assert_eq!(format!("{:?}", mc.reciprocity), "Unknown");
+}

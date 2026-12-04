@@ -132,6 +132,46 @@ fn contact_detail_edit_navigates_to_edit_screen() {
     );
 }
 
+// @internal
+#[test]
+fn contact_detail_of_pending_contact_shows_no_exchange_status() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let mut contact = Contact::from_exchange(
+        [2u8; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    contact.set_reciprocity(vauchi_core::exchange::Reciprocity::Pending);
+    let bob_id = contact.id().to_string();
+    vauchi.add_contact(contact).unwrap();
+
+    let mut engine = AppEngine::new(vauchi);
+    let screen = engine.navigate_to(AppScreen::ContactDetail { contact_id: bob_id });
+
+    let json = serde_json::to_string(&screen).unwrap();
+    assert!(
+        !json.contains("exchange_status_label") && !json.contains("Awaiting confirmation"),
+        "pending contact must show no exchange status: {json}"
+    );
+    let info_rows: Vec<_> = screen
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            Component::InfoPanel { id, items, .. } if id == "contact_info" => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        info_rows
+            .iter()
+            .all(|i| i.icon.as_deref() != Some("arrow.left.arrow.right")),
+        "no exchange-status row expected, got {info_rows:?}"
+    );
+}
+
 // @scenario: contacts_management.feature :: Edit contact display name
 #[test]
 fn editing_contact_display_name_persists_through_completion() {

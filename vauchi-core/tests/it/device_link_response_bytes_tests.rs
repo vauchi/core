@@ -9,7 +9,7 @@
 //! too (vauchi/private#1500).
 
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::exchange::DeviceLinkResponse;
+use vauchi_core::exchange::{DeviceLinkResponse, ExchangeError};
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 
 const SEED: [u8; 32] = [9u8; 32];
@@ -46,7 +46,10 @@ fn a_sync_payload_cut_short_is_refused() {
 
     for cut in [1, 5] {
         assert!(
-            DeviceLinkResponse::from_bytes(&bytes[..bytes.len() - cut]).is_err(),
+            matches!(
+                DeviceLinkResponse::from_bytes(&bytes[..bytes.len() - cut]),
+                Err(ExchangeError::InvalidQRFormat)
+            ),
             "cut {cut} bytes"
         );
     }
@@ -61,7 +64,10 @@ fn every_prefix_is_refused_without_panicking() {
         let outcome = std::panic::catch_unwind(|| DeviceLinkResponse::from_bytes(&bytes[..n]));
         let decoded =
             outcome.unwrap_or_else(|_| panic!("from_bytes panicked on a {n}-byte prefix"));
-        assert!(decoded.is_err(), "a {n}-byte prefix is refused");
+        assert!(
+            matches!(decoded, Err(ExchangeError::InvalidQRFormat)),
+            "a {n}-byte prefix is refused"
+        );
     }
 }
 

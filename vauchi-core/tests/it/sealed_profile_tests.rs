@@ -330,6 +330,43 @@ fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
     );
 }
 
+/// A sealed poll announces nothing the activity log no longer retains: an
+/// alert logged and left unannounced for eight days is pruned before the
+/// poll claims, as the open collector prunes (critic r26120416102143929
+/// codex F6, r26120416103544471 codex F6, r26120416261757625 kimi F2).
+// @internal
+#[test]
+fn a_sealed_poll_announces_nothing_past_the_retention() {
+    let mut reopened = reopened();
+    let sealed = reopened.alice.sealed_engine_for_testing().unwrap();
+    sealed.dispatch_event(vauchi_core::api::VauchiEvent::EmergencyAlertReceived {
+        contact_id: reopened.bob_at_alice.clone(),
+        message: "help me".into(),
+        timestamp: reopened.relays.clock.unix_seconds(),
+        location: None,
+        alert_nonce: [5; 32],
+    });
+    sync(&mut reopened.alice);
+    let logged = reopened
+        .alice
+        .sealed_engine_for_testing()
+        .unwrap()
+        .activity_log_poll(0, reopened.relays.clock.unix_seconds())
+        .unwrap()
+        .len();
+    reopened
+        .relays
+        .clock
+        .advance(std::time::Duration::from_secs(8 * 24 * 3600));
+
+    let arrivals = reopened.alice.take_arrivals_while_sealed();
+
+    assert_eq!(
+        (logged, arrivals.something, arrivals.emergency_alert),
+        (1, false, false)
+    );
+}
+
 /// The host notes a scheduler run that found storage locked when it opens
 /// the engine, before any unlock (#1093); the note outlives the seal.
 // @internal

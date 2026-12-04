@@ -14,7 +14,7 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use common::assert_refuses_with;
 use vauchi_core::identity::Identity;
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, Vauchi};
-use vauchi_core_testkit::scenarios::full_backup::{AtomicImport, LegacyFullBackup, WeakPassword};
+use vauchi_core_testkit::scenarios::full_backup::{AtomicImport, WeakPassword};
 use vauchi_core_testkit::scenarios::identity_backup::{IdentityBackupFile, build_parameters};
 use vauchi_core_testkit::scenarios::restored_install::RestoredInstall;
 
@@ -223,44 +223,6 @@ fn install_with(contacts: bool, labels: bool) -> Vauchi {
         vauchi.add_contact_to_group(family.id(), &bob_id).unwrap();
     }
     vauchi
-}
-
-// @internal
-#[test]
-fn the_legacy_backup_assertions_refuse_what_the_backup_lacks() {
-    let full = LegacyFullBackup::export_from(&install_with(true, true));
-    full.assert_version(0x03);
-    full.assert_holds_identity_and_display_name();
-    full.assert_holds_own_card_and_labels();
-    full.assert_unreadable_without_the_password();
-    assert_refuses_with(|| full.assert_version(0x07), "the version byte differs");
-    assert_refuses_with(
-        || full.assert_holds_imported_and_exchanged_contacts(),
-        "no imported contact went in",
-    );
-
-    let no_labels = LegacyFullBackup::export_from(&install_with(true, false));
-    assert_refuses_with(
-        || no_labels.assert_holds_own_card_and_labels(),
-        "no label went in",
-    );
-    let no_contacts = LegacyFullBackup::export_from(&install_with(false, false));
-    assert_refuses_with(
-        || no_contacts.assert_holds_imported_and_exchanged_contacts(),
-        "no imported contact went in",
-    );
-}
-
-// @internal
-#[test]
-fn a_legacy_backup_with_a_readable_name_is_not_unreadable() {
-    let mut leaking = LegacyFullBackup::export_from(&install_with(true, true));
-    leaking.blob.extend_from_slice(b"TestUser");
-
-    assert_refuses_with(
-        || leaking.assert_unreadable_without_the_password(),
-        "is readable in the backup without the password",
-    );
 }
 
 // @internal

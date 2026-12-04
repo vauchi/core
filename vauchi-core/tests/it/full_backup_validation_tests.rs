@@ -50,7 +50,7 @@ fn fixture() -> Value {
         .save_contact_override(bob.id(), &field_id, false)
         .unwrap();
     let data = hex::decode(source.export_full_backup(PASSWORD).unwrap()).unwrap();
-    assert_eq!(data[0], 7);
+    assert_eq!(data[0], 8);
     let (header, payloads) = data.split_at(HEADER_LENGTH);
     let (first, second) = payloads.split_at(payloads.len() / 2);
     let framed = Zeroizing::new(
@@ -76,7 +76,7 @@ fn encode(value: &Value) -> String {
     framed.extend_from_slice(&compressed);
     framed.resize(bucket, 0);
     let salt = [0x24; 16];
-    let mut header = vec![7];
+    let mut header = vec![8];
     header.extend([0x11; 16]);
     header.extend(salt);
     header.extend([0x25; 16]);

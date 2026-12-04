@@ -30,7 +30,7 @@ mod reconcile;
 mod restored_index;
 use capability::append_device_capabilities;
 pub use linked_index::LINKED_DEVICE_INDEXES;
-pub use number::DeviceNumber;
+pub use number::{DeviceNumber, DeviceNumberField};
 pub use reconcile::Reconciled;
 pub use restored_index::{RESTORED_DEVICE_INDEXES, draw_restored_device_number};
 

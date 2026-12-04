@@ -161,7 +161,10 @@ impl ProfileEngine {
         let groups = snapshot.restore_groups();
         let seed = crate::backup::extract_master_seed(&snapshot.identity).map_err(backup_error)?;
         let now = self.clock.unix_seconds();
-        let backed_up_device = device_id_at(&seed, snapshot.identity.device_index);
+        let backed_up_device = device_id_at(
+            &seed,
+            snapshot.identity.device_number().map_err(backup_error)?,
+        );
         let backed_up_registry = registry_signed_by(&seed, snapshot.device_registry.clone());
         // The restored install is a new device of the identity: signing as
         // the backed-up one with a fresh key would make every contact that

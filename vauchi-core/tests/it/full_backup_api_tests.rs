@@ -279,8 +279,8 @@ fn guardian_backup_reseal_roundtrip() {
     assert!(!backup_hex.is_empty());
     assert_eq!(
         hex::decode(&backup_hex).unwrap()[0],
-        0x05,
-        "guardian backup must use v5 format byte"
+        0x09,
+        "guardian backup must use version 9"
     );
     let backup_bytes = hex::decode(&backup_hex).unwrap();
     assert_eq!(
@@ -344,7 +344,7 @@ fn guardian_backup_reseal_roundtrip() {
     let restored_identity = vauchi_core::Identity::from_device_link(
         *seed,
         envelope.sections.identity.display_name.clone(),
-        envelope.sections.identity.device_index,
+        envelope.sections.identity.device_number().unwrap(),
         envelope.sections.identity.device_name.clone(),
         0,
     );

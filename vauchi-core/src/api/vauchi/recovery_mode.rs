@@ -368,7 +368,11 @@ impl ProfileEngine {
         let master_seed = crate::backup::extract_master_seed(&envelope.sections.identity)
             .map_err(|_| refused())?;
         let now = self.clock.unix_seconds();
-        let lost_number = envelope.sections.identity.device_index;
+        let lost_number = envelope
+            .sections
+            .identity
+            .device_number()
+            .map_err(|_| refused())?;
         let identity = Identity::from_device_link(
             *master_seed,
             envelope.sections.identity.display_name.clone(),

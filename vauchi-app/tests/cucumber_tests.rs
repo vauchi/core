@@ -75,7 +75,6 @@ pub struct VauchiWorld {
     pub offline_backup: Option<Box<vauchi_core_testkit::scenarios::offline_backup::OfflineBackup>>,
     /// A fresh install a backup restore was tried on.
     pub restore_target: Option<Box<vauchi_core::Vauchi>>,
-    pub legacy_backup: Option<Box<vauchi_core_testkit::scenarios::full_backup::LegacyFullBackup>>,
     pub weak_password: Option<vauchi_core_testkit::scenarios::full_backup::WeakPassword>,
     pub atomic_import: Option<Box<vauchi_core_testkit::scenarios::full_backup::AtomicImport>>,
     pub restored_install:
@@ -148,7 +147,6 @@ impl VauchiWorld {
             guardians_who_returned: Vec::new(),
             offline_backup: None,
             restore_target: None,
-            legacy_backup: None,
             weak_password: None,
             atomic_import: None,
             restored_install: None,
@@ -344,7 +342,11 @@ fn main() {
     // format 0x06 where Core writes 0x07 (#1448).
     // 181 since 2026-12-02: the count the wired run passes on features main
     // after the Panic Button, backup, Security and duress bindings (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 181;
+    // 178 since 2026-12-04: three Backup Format Versioning scenarios name the
+    // backup versions vauchi/private#1500 replaced; they run in
+    // NOT_YET_PASSING, which fails if one stops failing or loses its binding,
+    // and return here with the features MR.
+    const MIN_WIRED_SCENARIOS: usize = 178;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \
@@ -386,6 +388,18 @@ const NOT_YET_PASSING: &[(&str, &str)] = &[
         // duress_real_worker_tests::the_cover_a_duress_edit_owes_leaves_with_the_workers_sync.
         "Duress mode sync is real but carries nothing real",
         "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map",
+    ),
+    (
+        "New backups use v2 format",
+        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
+    ),
+    (
+        "Version byte identifies backup format",
+        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
+    ),
+    (
+        "Full backup includes identity, contacts, own card, and labels",
+        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
     ),
 ];
 

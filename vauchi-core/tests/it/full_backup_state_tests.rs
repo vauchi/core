@@ -221,19 +221,6 @@ fn full_backup_state_preserves_blocked_ignored_archived_contacts() {
     assert!(target.list_contacts().unwrap().is_empty());
 }
 
-// @scenario: backup_format_versioning :: Password backup preserves sharing and contact state
-#[test]
-fn full_backup_state_old_reader_rejects_richer_password_backup() {
-    let (source, _, _, _) = setup();
-    let encoded = source.export_full_backup(PASSWORD).unwrap();
-    let error = vauchi_core::backup::import_full_backup(&hex::decode(encoded).unwrap(), PASSWORD)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        vauchi_core::backup::BackupError::UnsupportedVersion(7)
-    ));
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
     // @scenario: backup_format_versioning :: Password backup preserves sharing and contact state

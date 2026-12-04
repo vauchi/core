@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Private password-backup state. The public legacy v3 DTOs remain unchanged.
+//! Private password-backup state. Its identity section is the public
+//! `IdentitySection` a guardian backup carries too.
 
 mod codec;
 mod contacts;
@@ -18,7 +19,7 @@ use crate::contact::{Contact, Group};
 use crate::identity::{DeviceRegistry, Identity};
 use crate::sync::GroupSyncData;
 
-use super::{BackupError, FullBackupEnvelope, IdentitySection};
+use super::{BackupError, IdentitySection};
 use contacts::SnapshotContact;
 
 pub(crate) use codec::{Payload, SNAPSHOT_VERSION, decode, encode, encode_with_decoy};
@@ -75,7 +76,7 @@ impl BackupSnapshot {
             identity: IdentitySection {
                 display_name: identity.display_name().into(),
                 master_seed_b64: BASE64.encode(identity.master_seed()),
-                device_index: identity.device_number(),
+                device_number: identity.device_number().into(),
                 device_name: identity.device_info().device_name().into(),
             },
             own_card,
@@ -92,55 +93,8 @@ impl BackupSnapshot {
         Ok(snapshot)
     }
 
-    pub fn from_legacy(envelope: FullBackupEnvelope) -> Result<Self, BackupError> {
-        if envelope.version != 3 {
-            return Err(BackupError::Deserialization(
-                "Invalid legacy envelope version".into(),
-            ));
-        }
-        let groups = envelope
-            .sections
-            .labels
-            .into_iter()
-            .map(|label| GroupSyncData {
-                id: label.label_id,
-                name: label.name,
-                contact_ids: label.contacts,
-                visible_fields: Vec::new(),
-                display_name_override: None,
-                bio_override: None,
-                avatar_override: None,
-                created_at: envelope.created_at,
-                modified_at: envelope.created_at,
-            })
-            .collect();
-        let contacts = envelope
-            .sections
-            .contacts
-            .into_iter()
-            .map(|value| {
-                let entry = serde_json::from_value(value)
-                    .map_err(|_| BackupError::Deserialization("Invalid legacy contact".into()))?;
-                SnapshotContact::from_legacy(entry)
-            })
-            .collect::<Result<_, _>>()?;
-        let mut snapshot = Self {
-            version: 3,
-            created_at: envelope.created_at,
-            identity: envelope.sections.identity,
-            own_card: envelope.sections.own_card,
-            contacts,
-            groups,
-            overrides: Vec::new(),
-            duress: None,
-            device_registry: None,
-        };
-        snapshot.normalize_references()?;
-        Ok(snapshot)
-    }
-
-    // Deletions leave inert label rows (#64); normalize only local capture and
-    // legacy conversion. Authenticated v6 input must pass strict validation.
+    // Deletions leave inert label rows (#64); normalize only local capture.
+    // Authenticated input must pass strict validation.
     fn normalize_references(&mut self) -> Result<(), BackupError> {
         let contacts = self.restore_contacts()?;
         let ids: std::collections::HashSet<_> =

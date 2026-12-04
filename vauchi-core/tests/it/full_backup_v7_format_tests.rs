@@ -13,7 +13,7 @@ use vauchi_core::{ContactField, FieldType, Vauchi};
 
 const PASSWORD: &str = "correct-horse-battery-staple-v7";
 const OTHER_PASSWORD: &str = "a-different-strong-password-v7";
-const VERSION: u8 = 7;
+const VERSION: u8 = 8;
 const HEADER_LENGTH: usize = 1 + 16 + 16 + 16;
 const AEAD_OVERHEAD: usize = 1 + 24 + 16;
 const SMALLEST_BUCKET: usize = 4096;

@@ -47,23 +47,18 @@ use super::contact_backup::ContactBackupEntry;
 use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::crypto::hkdf::HKDF;
-use crate::crypto::{
-    SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id, encrypt, encrypt_with_ad,
-    random_bytes,
-};
-use crate::identity::DeviceNumber;
+use crate::crypto::{SymmetricKey, decrypt_with_ad, encrypt_with_ad, random_bytes};
+use crate::identity::{DeviceNumber, DeviceNumberField};
 
 use super::key_shard::{CEREMONY_ID_LENGTH, GuardianBackupMetadata};
 
-/// Backup format version byte for v3 (full backup).
-pub(crate) const FULL_BACKUP_VERSION: u8 = 0x03;
-
 /// Backup format version byte for guardian backups with an explicit random key.
 ///
-/// Format: `0x05 || threshold || count || ceremony_id (16) || salt (16)`
+/// Format: `0x09 || threshold || count || ceremony_id (16) || salt (16)`
 /// `|| key_confirmation (16) || ciphertext`. The complete clear header is
-/// AEAD associated data.
-pub(crate) const GUARDIAN_BACKUP_VERSION: u8 = 0x05;
+/// AEAD associated data. Version 0x09 carries the device number in its
+/// 16-byte field (vauchi/private#1500); 0x05 is refused.
+pub(crate) const GUARDIAN_BACKUP_VERSION: u8 = 0x09;
 
 const GUARDIAN_BACKUP_PREFIX_LENGTH: usize = 1 + 1 + 1 + CEREMONY_ID_LENGTH + 16;
 const KEY_CONFIRMATION_LENGTH: usize = 16;
@@ -86,9 +81,6 @@ pub use crate::limits::MAX_FULL_BACKUP_BYTES;
 
 /// Maximum decompressed JSON size for any full backup (64 MiB).
 pub(super) const MAX_DECOMPRESSED_BACKUP_BYTES: usize = 64 * 1024 * 1024;
-
-/// HKDF domain separation info for v3 backup key derivation.
-const HKDF_INFO: &[u8] = b"vauchi-backup-v3";
 
 /// HKDF domain separation info for v5 guardian backup key derivation.
 ///
@@ -191,8 +183,8 @@ impl std::fmt::Debug for BackupSections {
 pub struct IdentitySection {
     pub display_name: String,
     pub master_seed_b64: String,
-    /// The JSON key is the format's spelling, kept since v3.
-    pub device_index: DeviceNumber,
+    /// The backed-up device's number in its 16-byte field, as hex.
+    pub device_number: DeviceNumberField,
     pub device_name: String,
 }
 
@@ -201,9 +193,19 @@ impl std::fmt::Debug for IdentitySection {
         f.debug_struct("IdentitySection")
             .field("display_name", &self.display_name)
             .field("master_seed_b64", &"[REDACTED]")
-            .field("device_index", &self.device_index)
+            .field("device_number", &self.device_number)
             .field("device_name", &self.device_name)
             .finish()
+    }
+}
+
+impl IdentitySection {
+    /// The backed-up device's number; refused when it needs more than 32
+    /// bits, which this version cannot derive keys for.
+    pub fn device_number(&self) -> Result<DeviceNumber, BackupError> {
+        self.device_number
+            .number()
+            .ok_or(BackupError::UnsupportedDeviceNumber)
     }
 }
 
@@ -228,23 +230,6 @@ impl std::fmt::Debug for LabelSection {
             .field("visible_fields", &"[REDACTED]")
             .finish()
     }
-}
-
-/// Derives the v3 encryption key: Argon2id base key -> HKDF domain separation.
-fn derive_v3_key(password: &str, salt: &[u8; 16]) -> Result<SymmetricKey, BackupError> {
-    let base_key =
-        derive_key_argon2id(password.as_bytes(), salt).map_err(|_| BackupError::KeyDerivation)?;
-
-    let prk = HKDF::extract(None, base_key.as_bytes());
-    let okm = HKDF::expand(&prk, HKDF_INFO, 32).map_err(|_| BackupError::KeyDerivation)?;
-
-    let mut key_bytes: [u8; 32] = okm
-        .as_slice()
-        .try_into()
-        .map_err(|_| BackupError::KeyDerivation)?;
-    let key = SymmetricKey::try_from_bytes(key_bytes).map_err(|_| BackupError::KeyDerivation)?;
-    key_bytes.zeroize();
-    Ok(key)
 }
 
 /// Derives the v5 guardian backup encryption key from an explicit random key.
@@ -332,80 +317,6 @@ pub(crate) fn decode_backup_hex_with_limit(
     hex::decode(encoded).map_err(|_| BackupError::DecryptionFailed)
 }
 
-/// Exports a full v3 backup containing identity, contacts, own card, and labels.
-///
-/// ## Format
-///
-/// `FULL_BACKUP_VERSION (0x03) || salt (16 bytes) || ciphertext`
-///
-/// The ciphertext encrypts a JSON `FullBackupEnvelope`.
-pub fn export_full_backup(
-    identity_data: &FullBackupIdentityData,
-    contacts: &[Contact],
-    own_card: Option<&ContactCard>,
-    labels: &[(String, String, Vec<String>)],
-    password: &str,
-    now: u64,
-) -> Result<Vec<u8>, BackupError> {
-    let identity = IdentitySection {
-        display_name: identity_data.display_name.clone(),
-        master_seed_b64: BASE64.encode(identity_data.master_seed),
-        device_index: identity_data.device_number,
-        device_name: identity_data.device_name.clone(),
-    };
-
-    let contact_values: Vec<serde_json::Value> = contacts
-        .iter()
-        .map(|c| {
-            let entry = ContactBackupEntry::from_contact(c)?;
-            serde_json::to_value(&entry).map_err(|e| BackupError::Serialization(e.to_string()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let label_sections: Vec<LabelSection> = labels
-        .iter()
-        .map(|(id, name, contact_ids)| LabelSection {
-            label_id: id.clone(),
-            name: name.clone(),
-            contacts: contact_ids.clone(),
-            visible_fields: Vec::new(),
-        })
-        .collect();
-
-    let envelope = FullBackupEnvelope {
-        version: 3,
-        created_at: now,
-        sections: BackupSections {
-            identity,
-            contacts: contact_values,
-            own_card: own_card.cloned(),
-            labels: label_sections,
-        },
-    };
-
-    let plaintext = Zeroizing::new(
-        serde_json::to_vec(&envelope).map_err(|e| BackupError::Serialization(e.to_string()))?,
-    );
-    if plaintext.len() > MAX_DECOMPRESSED_BACKUP_BYTES {
-        return Err(BackupError::TooLarge);
-    }
-    let compressed = compress_backup(&plaintext)?;
-
-    let salt: [u8; 16] = random_bytes();
-    let key = derive_v3_key(password, &salt)?;
-    let ciphertext =
-        encrypt(&key, &compressed).map_err(|e| BackupError::EncryptionFailed(e.to_string()))?;
-
-    let mut out = Vec::with_capacity(capacity(&[1, 16, ciphertext.len()]));
-    out.push(FULL_BACKUP_VERSION);
-    out.extend_from_slice(&salt);
-    out.extend_from_slice(&ciphertext);
-    if out.len() > MAX_FULL_BACKUP_BYTES {
-        return Err(BackupError::TooLarge);
-    }
-    Ok(out)
-}
-
 /// Exports a full v5 guardian backup using an explicit random symmetric key.
 ///
 /// ## Format
@@ -430,7 +341,7 @@ pub fn export_guardian_backup(
     let identity = IdentitySection {
         display_name: identity_data.display_name.clone(),
         master_seed_b64: BASE64.encode(identity_data.master_seed),
-        device_index: identity_data.device_number,
+        device_number: identity_data.device_number.into(),
         device_name: identity_data.device_name.clone(),
     };
 
@@ -443,7 +354,7 @@ pub fn export_guardian_backup(
         .collect::<Result<Vec<_>, _>>()?;
 
     let envelope = FullBackupEnvelope {
-        version: 5,
+        version: u32::from(GUARDIAN_BACKUP_VERSION),
         created_at: now,
         sections: BackupSections {
             identity,
@@ -575,42 +486,6 @@ pub(crate) fn guardian_backup_key_matches(
     Ok(bool::from(expected.as_slice().ct_eq(actual)))
 }
 
-/// Imports a full v3 backup, returning the decrypted envelope.
-///
-/// The caller decides how to restore each section (identity, contacts, etc.).
-pub fn import_full_backup(data: &[u8], password: &str) -> Result<FullBackupEnvelope, BackupError> {
-    if data.len() > MAX_FULL_BACKUP_BYTES {
-        return Err(BackupError::TooLarge);
-    }
-    // Minimum: version (1) + salt (16) + nonce (24) + tag (16) + some ciphertext
-    if data.len() < 1 + 16 {
-        return Err(BackupError::TooShort);
-    }
-
-    let Some((&version, body)) = data.split_first() else {
-        return Err(BackupError::TooShort);
-    };
-    if version != FULL_BACKUP_VERSION {
-        return Err(BackupError::UnsupportedVersion(version));
-    }
-
-    let (salt, ciphertext) = body
-        .split_first_chunk::<16>()
-        .ok_or(BackupError::TooShort)?;
-    let salt = *salt;
-
-    let key = derive_v3_key(password, &salt)?;
-
-    let decrypted =
-        Zeroizing::new(decrypt(&key, ciphertext).map_err(|_| BackupError::DecryptionFailed)?);
-    let plaintext = decompress_backup(&decrypted)?;
-
-    let envelope: FullBackupEnvelope = serde_json::from_slice(&plaintext)
-        .map_err(|e| BackupError::Deserialization(e.to_string()))?;
-
-    Ok(envelope)
-}
-
 /// Imports a full v5 guardian backup using an explicit symmetric key.
 ///
 /// This is the companion to [`export_guardian_backup`]. The caller supplies the
@@ -631,11 +506,12 @@ pub fn import_guardian_backup(
 
     let envelope: FullBackupEnvelope = serde_json::from_slice(&plaintext)
         .map_err(|e| BackupError::Deserialization(e.to_string()))?;
+    envelope.sections.identity.device_number()?;
 
     Ok(envelope)
 }
 
-/// Restores contacts from a v3 backup envelope.
+/// Restores contacts from a guardian backup envelope.
 ///
 /// Deserializes each `serde_json::Value` back through `ContactBackupEntry`.
 pub fn restore_contacts_from_envelope(
@@ -653,7 +529,7 @@ pub fn restore_contacts_from_envelope(
         .collect()
 }
 
-/// Extracts the master seed from a v3 backup envelope's identity section.
+/// Extracts the master seed from a backup's identity section.
 ///
 /// The caller must zeroize the returned array when done.
 pub fn extract_master_seed(identity: &IdentitySection) -> Result<Zeroizing<[u8; 32]>, BackupError> {
@@ -736,17 +612,6 @@ mod tests {
 
         assert!(matches!(
             guardian_backup_metadata(&oversized),
-            Err(BackupError::TooLarge)
-        ));
-    }
-
-    // @internal
-    #[test]
-    fn full_backup_rejects_oversized_input_before_key_derivation() {
-        let oversized = vec![0u8; MAX_FULL_BACKUP_BYTES + 1];
-
-        assert!(matches!(
-            import_full_backup(&oversized, "password"),
             Err(BackupError::TooLarge)
         ));
     }

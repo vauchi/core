@@ -58,6 +58,11 @@ pub enum BackupError {
     #[error("Unsupported backup version: {0:#x}")]
     UnsupportedVersion(u8),
 
+    /// The backup names a device number wider than this version derives
+    /// keys for (vauchi/private#1500).
+    #[error("Device number not supported by this version")]
+    UnsupportedDeviceNumber,
+
     #[error("Backup data is too short")]
     TooShort,
 

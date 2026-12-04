@@ -23,7 +23,6 @@ use vauchi_core::identity::DeviceNumber;
 
 use serde::{Deserialize, Serialize};
 use vauchi_core::Vauchi;
-use vauchi_core::backup::{FullBackupIdentityData, export_full_backup, import_full_backup};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::ratchet::SerializedRatchetState;
 use vauchi_core::crypto::{
@@ -43,6 +42,7 @@ use vauchi_core::recovery::{
 use super::protocol_exchange_vectors_tests::{
     LinkExchangeVector, QrSymmetricVector, compute_link_exchange, compute_qr_symmetric,
 };
+use super::protocol_test_vectors_backup_v7_tests::assert_refused_before_the_password_hash;
 
 const FIXTURE: &str = "tests/fixtures/test-vectors/vauchi-protocol-vectors-v1.json";
 
@@ -72,7 +72,8 @@ pub(crate) struct Vectors {
     mailbox_tokens: MailboxVector,
     backup: BackupVector,
     backup_v6: BackupV6Vector,
-    pub(crate) backup_v7: crate::protocol_test_vectors_backup_v7_tests::BackupV7Vector,
+    pub(crate) backup_v7: crate::protocol_test_vectors_backup_v7_tests::SnapshotVector,
+    pub(crate) backup_v8: crate::protocol_test_vectors_backup_v7_tests::SnapshotVector,
     pub(crate) qr_symmetric: QrSymmetricVector,
     pub(crate) link_exchange: LinkExchangeVector,
     recovery_proof: RecoveryProofVector,
@@ -215,7 +216,7 @@ pub(crate) struct Argon2Params {
     pub(crate) output_bytes: u32,
 }
 
-fn fixture_path() -> PathBuf {
+pub(crate) fn fixture_path() -> PathBuf {
     PathBuf::from(
         std::env::var("CARGO_MANIFEST_DIR")
             .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest"),
@@ -660,42 +661,13 @@ fn mailbox_token_vectors_match_the_three_derivations() {
 
 // ── backup ────────────────────────────────────────────────────────────
 
-fn compute_backup() -> BackupVector {
-    let master_seed = seed(0xa0);
-    let password = "correct horse battery staple";
-    let identity = FullBackupIdentityData {
-        display_name: "Vector".to_string(),
-        master_seed,
-        device_number: DeviceNumber::first_device(),
-        device_name: "vector-device".to_string(),
-    };
-    let created_at = 1_793_000_000;
-    let backup =
-        export_full_backup(&identity, &[], None, &[], password, created_at).expect("export");
-    let salt: [u8; 16] = backup[1..17].try_into().expect("salt");
-    let base_key =
-        vauchi_core::crypto::derive_key_argon2id(password.as_bytes(), &salt).expect("argon2id");
-    let prk = HKDF::extract(None, base_key.as_bytes());
-    let key = HKDF::expand(&prk, BACKUP_INFO.as_bytes(), 32).expect("expand");
-    BackupVector {
-        password: password.to_string(),
-        argon2id: Argon2Params {
-            memory_kib: 65_536,
-            iterations: 3,
-            parallelism: 4,
-            output_bytes: 32,
-        },
-        hkdf_info: BACKUP_INFO.to_string(),
-        display_name: identity.display_name.clone(),
-        master_seed: hex::encode(master_seed),
-        device_index: identity.device_number.to_u32(),
-        device_name: identity.device_name.clone(),
-        created_at,
-        salt: hex::encode(salt),
-        argon2id_base_key: hex::encode(base_key.as_bytes()),
-        key: hex::encode(&key),
-        backup: hex::encode(&backup),
-    }
+/// The legacy v3 entry as the fixture holds it: Core neither writes nor
+/// reads v3 now, so a regeneration keeps the recorded file.
+#[cfg(not(feature = "test-kdf"))]
+fn recorded_backup() -> BackupVector {
+    let text = std::fs::read_to_string(fixture_path()).expect("vector fixture present");
+    let fixture: serde_json::Value = serde_json::from_str(&text).expect("vector fixture parses");
+    serde_json::from_value(fixture["backup"].clone()).expect("recorded backup")
 }
 
 /// Opens the recorded backup from the recorded Argon2id output, which
@@ -707,6 +679,7 @@ fn backup_vector_decrypts_from_the_recorded_argon2id_output() {
     let v = load().backup;
     let backup = hex::decode(&v.backup).expect("backup");
     assert_eq!(backup[0], 0x03, "v3 version byte");
+    assert_eq!(v.hkdf_info, BACKUP_INFO);
     assert_eq!(hex::encode(&backup[1..17]), v.salt);
 
     let prk = HKDF::extract(None, &hex32(&v.argon2id_base_key));
@@ -735,31 +708,13 @@ fn backup_vector_decrypts_from_the_recorded_argon2id_output() {
     );
 }
 
-/// The whole import, password in: only a build with production Argon2id
-/// parameters can reproduce the recorded base key.
-// @scenario: security :: Correct algorithms used
+/// The recorded v3 file is refused before the password hash runs.
+// @scenario: backup_format_versioning :: Unknown version byte is rejected
 // @internal
-#[cfg(not(feature = "test-kdf"))]
 #[test]
-fn backup_vector_imports_with_production_argon2id() {
+fn the_recorded_version_3_file_is_refused_before_the_password_hash() {
     let v = load().backup;
-    let backup = hex::decode(&v.backup).expect("backup");
-    let salt: [u8; 16] = backup[1..17].try_into().expect("salt");
-    let base_key =
-        vauchi_core::crypto::derive_key_argon2id(v.password.as_bytes(), &salt).expect("argon2id");
-    assert_eq!(hex::encode(base_key.as_bytes()), v.argon2id_base_key);
-
-    let envelope = import_full_backup(&backup, &v.password).expect("import");
-    assert_eq!(envelope.version, 3);
-    assert_eq!(envelope.created_at, v.created_at);
-    assert_eq!(envelope.sections.identity.display_name, v.display_name);
-    assert_eq!(
-        envelope.sections.identity.device_index.to_u32(),
-        v.device_index
-    );
-    let seed =
-        vauchi_core::backup::extract_master_seed(&envelope.sections.identity).expect("master seed");
-    assert_eq!(hex::encode(*seed), v.master_seed);
+    assert_refused_before_the_password_hash(&v.backup, &v.password, 3);
 }
 
 // ── backup v6 ─────────────────────────────────────────────────────────
@@ -770,21 +725,23 @@ pub(crate) const V6_CREATED_AT: u64 = 1_793_100_000;
 
 /// A `Vauchi` whose identity has a known seed and whose clock stands at
 /// `V6_CREATED_AT`: the only public way to a fixed seed is to restore one,
-/// so the v3 exporter seeds the v6 vector's identity.
+/// so an identity-only backup seeds the snapshot vector's identity.
 pub(crate) fn vauchi_with_vector_identity() -> Vauchi {
-    let identity = FullBackupIdentityData {
-        display_name: "Vector".to_string(),
-        master_seed: seed(V6_SEED_BYTE),
-        device_number: DeviceNumber::first_device(),
-        device_name: "vector-device".to_string(),
-    };
-    let legacy = export_full_backup(&identity, &[], None, &[], V6_PASSWORD, V6_CREATED_AT)
-        .expect("v3 export");
+    let identity = vauchi_core::Identity::from_device_link(
+        seed(V6_SEED_BYTE),
+        "Vector".to_string(),
+        DeviceNumber::first_device(),
+        "vector-device".to_string(),
+        V6_CREATED_AT,
+    );
+    let backup = identity
+        .export_backup(V6_PASSWORD)
+        .expect("identity backup");
     let clock = FakeClock::new(SystemTime::UNIX_EPOCH + Duration::from_secs(V6_CREATED_AT));
     let mut vauchi = Vauchi::in_memory_with_clock(clock.shared()).expect("in-memory vauchi");
     vauchi
-        .import_full_backup(&hex::encode(legacy), V6_PASSWORD)
-        .expect("v3 import");
+        .import_backup(&hex::encode(backup.as_bytes()), V6_PASSWORD)
+        .expect("identity restore");
     vauchi
 }
 
@@ -839,46 +796,17 @@ fn backup_v6_vector_decrypts_under_its_header_and_not_under_a_changed_one() {
     assert_eq!(hex::encode(seed_bytes), v.master_seed);
 }
 
-// @claim: S13
-/// The whole v6 import, password in, on a fresh installation; a wrong
-/// password restores nothing.
-// @scenario: security :: Correct algorithms used
+/// The recorded v6 file is refused before the password hash runs.
+// @scenario: backup_format_versioning :: Unknown version byte is rejected
 // @internal
-#[cfg(not(feature = "test-kdf"))]
 #[test]
-fn backup_v6_vector_imports_with_production_argon2id_and_refuses_a_wrong_password() {
+fn the_recorded_version_6_file_is_refused_before_the_password_hash() {
     let v = load().backup_v6;
-    let salt = hex::decode(&v.salt).expect("salt");
-    let base_key = vauchi_core::crypto::derive_key_argon2id(v.password.as_bytes(), salt.as_slice())
-        .expect("argon2id");
-    assert_eq!(hex::encode(base_key.as_bytes()), v.argon2id_base_key);
-
-    let mut wrong = Vauchi::in_memory().expect("in-memory vauchi");
-    assert!(
-        wrong
-            .import_full_backup(&v.backup, "incorrect horse battery staple")
-            .is_err(),
-        "a wrong password must not restore the identity"
-    );
-    assert!(wrong.identity().is_none());
-
-    let mut vauchi = Vauchi::in_memory().expect("in-memory vauchi");
-    vauchi
-        .import_full_backup(&v.backup, &v.password)
-        .expect("v6 import");
-    let identity = vauchi.identity().expect("restored identity");
-    assert_eq!(hex::encode(identity.master_seed()), v.master_seed);
-    assert_eq!(identity.display_name(), v.display_name);
-    assert_eq!(identity.device_info().device_name(), v.device_name);
-    super::protocol_test_vectors_backup_v7_tests::assert_restore_registered_a_fresh_device(
-        &vauchi,
-        DeviceNumber::from_u32(v.device_index),
-        false,
-    );
+    assert_refused_before_the_password_hash(&v.backup, &v.password, 6);
 }
 
-/// The v6 entry as the fixture holds it: the exporter writes v7 now, so a
-/// regeneration keeps the recorded v6 file instead of making a new one.
+/// The v6 entry as the fixture holds it: Core neither writes nor reads v6
+/// now, so a regeneration keeps the recorded file.
 #[cfg(not(feature = "test-kdf"))]
 fn recorded_backup_v6() -> BackupV6Vector {
     let text = std::fs::read_to_string(fixture_path()).expect("vector fixture present");
@@ -927,13 +855,13 @@ fn write_test_vectors_when_asked() {
                 .into(),
             "backup: 0x03 || salt(16) || XChaCha20-Poly1305(key, zlib(json)); key = \
              HKDF-expand(HKDF-extract(none, Argon2id(password, salt)), hkdf_info, 32). \
-             This is the legacy format the importer still accepts."
+             Recorded; the importer refuses it before the password hash."
                 .into(),
             "backup_v6: header = 0x06 || salt(16); file = header || \
              XChaCha20-Poly1305(key, zlib(json), associated data = header) in the \
              0x03 tagged format; key = HKDF-expand(HKDF-extract(none, \
-             Argon2id(password, salt)), hkdf_info, 32). The importer still accepts \
-             it; the exporter writes v7, so this entry is kept as recorded."
+             Argon2id(password, salt)), hkdf_info, 32). Recorded; the importer \
+             refuses it before the password hash."
                 .into(),
             "backup_v7: header = 0x07 || file_id(16) || salt_0(16) || salt_1(16); \
              file = header || payload_0 || payload_1, both the same length; \
@@ -943,7 +871,12 @@ fn write_test_vectors_when_asked() {
              HKDF-expand(HKDF-extract(none, Argon2id(password_i, salt_i)), \
              hkdf_info, 32). real_slot names the payload the password opens; the \
              other is sealed under a random key. The nonces, salts and slot are \
-             random, so only decryption is reproducible."
+             random, so only decryption is reproducible. Recorded; the importer \
+             refuses version 7 before the password hash."
+                .into(),
+            "backup_v8: as backup_v7 with version byte 0x08; the snapshot's \
+             identity names device_number, the device number's 16-byte field \
+             (its little-endian bytes, then zeros) as 32 lower-case hex digits."
                 .into(),
             "qr_symmetric: the mutual QR exchange. shared_key = HKDF(salt = none, ikm = \
              X25519(eph_a, eph_b), info_prefix || min(id_a, id_b) || max(id_a, id_b) || \
@@ -967,9 +900,10 @@ fn write_test_vectors_when_asked() {
         ratchet: compute_ratchet(&shared),
         x3dh,
         mailbox_tokens: compute_mailbox(),
-        backup: compute_backup(),
+        backup: recorded_backup(),
         backup_v6: recorded_backup_v6(),
-        backup_v7: crate::protocol_test_vectors_backup_v7_tests::compute_backup_v7(),
+        backup_v7: crate::protocol_test_vectors_backup_v7_tests::recorded_backup_v7(),
+        backup_v8: crate::protocol_test_vectors_backup_v7_tests::compute_backup_v8(),
         qr_symmetric: compute_qr_symmetric(),
         link_exchange: compute_link_exchange(),
         recovery_proof: compute_recovery_proof(),

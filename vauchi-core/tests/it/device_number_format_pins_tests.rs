@@ -9,12 +9,10 @@
 //! before are kept here as an input that is refused.
 
 use vauchi_core::backup::{
-    FullBackupIdentityData, GuardianBackupMetadata, IdentitySection, export_full_backup,
-    export_guardian_backup, import_full_backup, import_guardian_backup,
+    BackupError, FullBackupIdentityData, GuardianBackupMetadata, IdentitySection,
+    export_guardian_backup, import_guardian_backup,
 };
-use vauchi_core::crypto::{
-    HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id, encrypt,
-};
+use vauchi_core::crypto::{SigningKeyPair, SymmetricKey, decrypt, derive_key_argon2id, encrypt};
 use vauchi_core::exchange::{DeviceLinkResponse, ExchangeError};
 use vauchi_core::identity::{
     DeviceInfo, DeviceNumber, DeviceRegistry, IdentityBackup, IdentityError,
@@ -26,7 +24,8 @@ const SEED_B64: &str = "Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=";
 const NUMBER: DeviceNumber = DeviceNumber::from_u32(0x1234_5678);
 const NUMBER_LE: [u8; 4] = [0x78, 0x56, 0x34, 0x12];
 const PASSWORD: &str = "correct horse battery staple";
-const IDENTITY_SECTION_JSON: &str = r#"{"display_name":"Alice","master_seed_b64":"Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=","device_index":305419896,"device_name":"Phone"}"#;
+const NUMBER_HEX: &str = "78563412000000000000000000000000";
+const IDENTITY_SECTION_JSON: &str = r#"{"display_name":"Alice","master_seed_b64":"Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=","device_number":"78563412000000000000000000000000","device_name":"Phone"}"#;
 
 fn identity() -> Identity {
     Identity::from_device_link(SEED, "Alice".into(), NUMBER, "Phone".into(), 1_000)
@@ -175,11 +174,11 @@ fn a_link_response_as_version_1_wrote_it_is_refused_as_another_version() {
 
 // @internal
 #[test]
-fn a_backup_identity_section_carries_the_number_as_a_json_integer() {
+fn a_backup_identity_section_carries_the_number_field_as_hex() {
     let section = IdentitySection {
         display_name: "Alice".into(),
         master_seed_b64: SEED_B64.into(),
-        device_index: NUMBER,
+        device_number: NUMBER.into(),
         device_name: "Phone".into(),
     };
 
@@ -188,73 +187,110 @@ fn a_backup_identity_section_carries_the_number_as_a_json_integer() {
         IDENTITY_SECTION_JSON
     );
     let read: IdentitySection = serde_json::from_str(IDENTITY_SECTION_JSON).unwrap();
-    assert_eq!(read.device_index, NUMBER);
+    assert_eq!(read.device_number().unwrap(), NUMBER);
+}
+
+/// The section this file pinned before version 8 and 9: the number as a
+/// JSON integer under "device_index".
+// @internal
+#[test]
+fn a_backup_identity_section_as_version_7_wrote_it_is_refused() {
+    let version_7 = r#"{"display_name":"Alice","master_seed_b64":"Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4=","device_index":305419896,"device_name":"Phone"}"#;
+
+    let error = serde_json::from_str::<IdentitySection>(version_7).unwrap_err();
+
+    assert!(
+        error.to_string().contains("missing field `device_number`"),
+        "{error}"
+    );
+}
+
+/// CC-14 on the hex field: upper-case, short, long and non-hex text is not
+/// read, and a field needing more than 32 bits reads but is refused.
+// @internal
+#[test]
+fn a_number_field_of_another_shape_is_refused() {
+    let section = |field: &str| IDENTITY_SECTION_JSON.replace(NUMBER_HEX, field);
+    for field in [
+        String::from("785634120000000000000000000000AB"),
+        "7856341200000000000000000000000".into(),
+        "785634120000000000000000000000000".into(),
+        "7856341200000000000000000000000g".into(),
+    ] {
+        let error = serde_json::from_str::<IdentitySection>(&section(&field)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("a device number is 32 lower-case hex digits"),
+            "{field}: {error}"
+        );
+    }
+
+    let wider: IdentitySection =
+        serde_json::from_str(&section("78563412000000000000000000000001")).unwrap();
+    assert!(matches!(
+        wider.device_number(),
+        Err(BackupError::UnsupportedDeviceNumber)
+    ));
 }
 
 // @internal
 #[test]
-fn a_legacy_and_a_guardian_backup_carry_the_number_in_their_identity_section() {
-    let legacy = export_full_backup(&backup_identity(), &[], None, &[], PASSWORD, 1).unwrap();
+fn a_guardian_backup_carries_version_9_and_the_number_field() {
     let key = SymmetricKey::from_bytes([7; 32]);
     let metadata = GuardianBackupMetadata::new(2, 4, [0x24; 16]).unwrap();
     let guardian =
         export_guardian_backup(&backup_identity(), &[], None, &[], &key, metadata, 1).unwrap();
 
-    for envelope in [
-        import_full_backup(&legacy, PASSWORD).unwrap(),
-        import_guardian_backup(&guardian, &key).unwrap(),
-    ] {
-        assert_eq!(
-            serde_json::to_string(&envelope.sections.identity).unwrap(),
-            IDENTITY_SECTION_JSON
-        );
-    }
+    assert_eq!(guardian[0], 0x09);
+    let envelope = import_guardian_backup(&guardian, &key).unwrap();
+    assert_eq!(
+        serde_json::to_string(&envelope.sections.identity).unwrap(),
+        IDENTITY_SECTION_JSON
+    );
 }
 
-/// The JSON of the v7 snapshot whose payload opens under `PASSWORD`.
+/// A guardian backup whose header names version 5, as every guardian
+/// backup before version 9 did.
+// @internal
+#[test]
+fn a_guardian_backup_of_version_5_is_refused() {
+    let key = SymmetricKey::from_bytes([7; 32]);
+    let metadata = GuardianBackupMetadata::new(2, 4, [0x24; 16]).unwrap();
+    let mut guardian =
+        export_guardian_backup(&backup_identity(), &[], None, &[], &key, metadata, 1).unwrap();
+    guardian[0] = 0x05;
+
+    assert!(matches!(
+        import_guardian_backup(&guardian, &key),
+        Err(BackupError::UnsupportedVersion(0x05))
+    ));
+}
+
+/// The JSON of the snapshot whose payload opens under `PASSWORD`.
 pub(crate) fn opened_snapshot_json(backup: &[u8]) -> String {
-    let (header, payloads) = backup.split_at(49);
-    let (first, second) = payloads.split_at(payloads.len() / 2);
-    let framed = [(&header[17..33], first), (&header[33..49], second)]
-        .into_iter()
-        .find_map(|(salt, payload)| {
-            let base = derive_key_argon2id(PASSWORD.as_bytes(), salt).unwrap();
-            let prk = HKDF::extract(None, base.as_bytes());
-            let key = HKDF::expand(&prk, b"vauchi-backup-v7-payload", 32).unwrap();
-            decrypt_with_ad(
-                &SymmetricKey::from_bytes(key.try_into().unwrap()),
-                payload,
-                header,
-            )
-            .ok()
-        })
-        .expect("one payload opens under the password");
-    let length = u32::from_be_bytes(framed[..4].try_into().unwrap()) as usize;
-    let mut json = String::new();
-    std::io::Read::read_to_string(
-        &mut flate2::read::ZlibDecoder::new(&framed[4..4 + length]),
-        &mut json,
-    )
-    .unwrap();
-    json
+    vauchi_core_testkit::snapshot_file::snapshot_json(backup, PASSWORD)
 }
 
 // @internal
 #[test]
-fn a_full_backup_snapshot_carries_the_number_in_its_identity_section() {
-    // A restore is the only public way to a known seed; it draws the number.
-    let legacy = export_full_backup(&backup_identity(), &[], None, &[], PASSWORD, 1).unwrap();
+fn a_full_backup_snapshot_carries_the_number_field_in_its_identity_section() {
+    // A restore is the only public way to a known seed; it may draw the number.
     let mut vauchi = Vauchi::in_memory().unwrap();
     vauchi
-        .import_full_backup(&hex::encode(legacy), PASSWORD)
+        .import_backup(
+            &hex::encode(identity().export_backup(PASSWORD).unwrap().as_bytes()),
+            PASSWORD,
+        )
         .unwrap();
     let number = vauchi.identity().unwrap().device_number().to_u32();
 
     let backup = hex::decode(vauchi.export_full_backup(PASSWORD).unwrap()).unwrap();
 
-    assert_eq!(backup[0], 7);
+    assert_eq!(backup[0], 8);
+    let field = format!("{}{}", hex::encode(number.to_le_bytes()), "0".repeat(24));
     let section = format!(
-        r#""identity":{{"display_name":"Alice","master_seed_b64":"{SEED_B64}","device_index":{number},"device_name":"Phone"}}"#
+        r#""identity":{{"display_name":"Alice","master_seed_b64":"{SEED_B64}","device_number":"{field}","device_name":"Phone"}}"#
     );
     let json = opened_snapshot_json(&backup);
     assert!(json.contains(&section), "{json}");

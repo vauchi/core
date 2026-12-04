@@ -70,6 +70,7 @@ pub mod relay_installs;
 pub mod scenarios;
 #[allow(dead_code)]
 pub mod signed_gateway;
+pub mod snapshot_file;
 #[allow(dead_code)]
 pub mod strategies;
 #[allow(dead_code)]

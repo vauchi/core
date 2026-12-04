@@ -9,7 +9,7 @@ use vauchi_app::ui::{
 use vauchi_core::Vauchi;
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, ImportSource};
 use vauchi_core_testkit::scenarios::full_backup::{
-    AtomicImport, LegacyFullBackup, PASSWORD as FULL_BACKUP_PASSWORD, WeakPassword,
+    AtomicImport, PASSWORD as FULL_BACKUP_PASSWORD, WeakPassword,
 };
 use vauchi_core_testkit::scenarios::identity_backup::IdentityBackupFile;
 
@@ -167,41 +167,39 @@ fn identity_with_contacts(world: &mut VauchiWorld) {
     contacts_and_labels(world);
 }
 
-#[when("I create a legacy full backup with the low-level v3 API and a password")]
-fn create_legacy_full_backup(world: &mut VauchiWorld) {
-    world.legacy_backup = Some(Box::new(LegacyFullBackup::export_from(&world.vauchi)));
-}
+/// The low-level v3 writer and reader were removed with snapshot version 8
+/// (vauchi/private#1500): every step of this scenario fails until the
+/// feature file drops it.
+const V3_REMOVED: &str = "the low-level v3 full backup API was removed (vauchi/private#1500)";
 
-fn legacy(world: &VauchiWorld) -> &LegacyFullBackup {
-    world
-        .legacy_backup
-        .as_ref()
-        .expect("a legacy backup was made")
+#[when("I create a legacy full backup with the low-level v3 API and a password")]
+fn create_legacy_full_backup(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 #[then("the backup should use format version 0x03")]
-fn legacy_uses_version_three(world: &mut VauchiWorld) {
-    legacy(world).assert_version(0x03);
+fn legacy_uses_version_three(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 #[then("it should include my identity and display name")]
-fn legacy_holds_identity(world: &mut VauchiWorld) {
-    legacy(world).assert_holds_identity_and_display_name();
+fn legacy_holds_identity(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 #[then("it should include my contacts (imported and exchanged)")]
-fn legacy_holds_contacts(world: &mut VauchiWorld) {
-    legacy(world).assert_holds_imported_and_exchanged_contacts();
+fn legacy_holds_contacts(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 #[then("it should include my own contact card and labels")]
-fn legacy_holds_card_and_labels(world: &mut VauchiWorld) {
-    legacy(world).assert_holds_own_card_and_labels();
+fn legacy_holds_card_and_labels(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 #[then("nothing should be readable without the password")]
-fn legacy_unreadable_without_password(world: &mut VauchiWorld) {
-    legacy(world).assert_unreadable_without_the_password();
+fn legacy_unreadable_without_password(_world: &mut VauchiWorld) {
+    panic!("{V3_REMOVED}");
 }
 
 // ── Weak password ──────────────────────────────────────────────────────────

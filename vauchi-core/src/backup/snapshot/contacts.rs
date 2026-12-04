@@ -67,12 +67,6 @@ impl SnapshotContact {
         })
     }
 
-    pub fn from_legacy(entry: ContactBackupEntry) -> Result<Self, BackupError> {
-        let mut snapshot = Self::capture(&entry.to_contact()?)?;
-        snapshot.entry = entry;
-        Ok(snapshot)
-    }
-
     pub fn validate(&self, contact: &Contact) -> Result<(), BackupError> {
         if self.entry.id() != contact.id()
             || self.relationship.is_some() != contact.is_exchanged()

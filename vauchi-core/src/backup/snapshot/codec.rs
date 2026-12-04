@@ -2,9 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Version 7 is two payloads of one size, each under its own password and
+//! Version 8 is two payloads of one size, each under its own password and
 //! salt, both bound to a clear header with a random file id (ADR-080 point
-//! 7, spec D4). Version 6, one payload under one salt, still restores.
+//! 7, spec D4); its identity section carries the device number in its
+//! 16-byte field (vauchi/private#1500). Every other version, 7, 6 and the
+//! legacy 3 among them, is refused before the password hash runs.
 
 #![cfg_attr(
     not(test),
@@ -26,13 +28,12 @@ use crate::crypto::{
 use super::super::full_backup::{
     MAX_DECOMPRESSED_BACKUP_BYTES, compress_backup, decompress_backup,
 };
-use super::super::{BackupError, MAX_FULL_BACKUP_BYTES, import_full_backup};
+use super::super::{BackupError, MAX_FULL_BACKUP_BYTES};
 use super::BackupSnapshot;
 
-pub(crate) const SNAPSHOT_VERSION: u8 = 7;
-const V6_VERSION: u8 = 6;
-const V6_HEADER_LENGTH: usize = 17;
-const V6_HKDF_INFO: &[u8] = b"vauchi-backup-v6-state";
+pub(crate) const SNAPSHOT_VERSION: u8 = 8;
+/// The payload key's label, unchanged from version 7: the header, version
+/// byte included, is each payload's associated data.
 const HKDF_INFO: &[u8] = b"vauchi-backup-v7-payload";
 const FILE_ID_LENGTH: usize = 16;
 const SALT_LENGTH: usize = 16;
@@ -116,7 +117,7 @@ pub(crate) struct Payload<'a> {
     pub password: &'a str,
 }
 
-/// Writes a v7 file with the real payload and, when given, a decoy one.
+/// Writes a v8 file with the real payload and, when given, a decoy one.
 /// Without a decoy, the second payload is sealed under a random key. The
 /// real payload takes a random slot, so which slot a password opens says
 /// nothing about the file.
@@ -190,16 +191,15 @@ pub(crate) fn decode(data: &[u8], password: &str) -> Result<BackupSnapshot, Back
         return Err(BackupError::TooLarge);
     }
     match data.first() {
-        Some(&SNAPSHOT_VERSION) => decode_v7(data, password),
-        Some(&V6_VERSION) => decode_v6(data, password),
-        Some(_) => BackupSnapshot::from_legacy(import_full_backup(data, password)?),
+        Some(&SNAPSHOT_VERSION) => decode_payloads(data, password),
+        Some(&version) => Err(BackupError::UnsupportedVersion(version)),
         None => Err(BackupError::TooShort),
     }
 }
 
 /// Derives the key for both payloads before trying either, so a restore
 /// takes the same time whichever payload opens, or neither.
-fn decode_v7(data: &[u8], password: &str) -> Result<BackupSnapshot, BackupError> {
+fn decode_payloads(data: &[u8], password: &str) -> Result<BackupSnapshot, BackupError> {
     let (header, payloads) = data
         .split_first_chunk::<HEADER_LENGTH>()
         .ok_or(BackupError::TooShort)?;
@@ -230,32 +230,17 @@ fn decode_v7(data: &[u8], password: &str) -> Result<BackupSnapshot, BackupError>
         .ok_or(BackupError::DecryptionFailed)?;
     let compressed = unframe(&framed)?;
     let plaintext = Zeroizing::new(decompress_backup(compressed)?);
-    parse_snapshot(&plaintext, SNAPSHOT_VERSION)
+    parse_snapshot(&plaintext)
 }
 
-fn decode_v6(data: &[u8], password: &str) -> Result<BackupSnapshot, BackupError> {
-    let (header, ciphertext) = data
-        .split_first_chunk::<V6_HEADER_LENGTH>()
-        .ok_or(BackupError::TooShort)?;
-    let salt = header
-        .get(1..)
-        .and_then(|s| s.try_into().ok())
-        .ok_or(BackupError::TooShort)?;
-    let key = derive_key(password, &salt, V6_HKDF_INFO)?;
-    let decrypted = Zeroizing::new(
-        decrypt_with_ad(&key, ciphertext, header).map_err(|_| BackupError::DecryptionFailed)?,
-    );
-    let plaintext = Zeroizing::new(decompress_backup(&decrypted)?);
-    parse_snapshot(&plaintext, V6_VERSION)
-}
-
-fn parse_snapshot(plaintext: &[u8], version: u8) -> Result<BackupSnapshot, BackupError> {
+fn parse_snapshot(plaintext: &[u8]) -> Result<BackupSnapshot, BackupError> {
     let snapshot: BackupSnapshot = serde_json::from_slice(plaintext)
         .map_err(|_| BackupError::Deserialization("Invalid backup state".into()))?;
-    if snapshot.version != u32::from(version) {
+    if snapshot.version != u32::from(SNAPSHOT_VERSION) {
         return Err(BackupError::Deserialization(
             "Invalid backup state version".into(),
         ));
     }
+    snapshot.identity.device_number()?;
     Ok(snapshot)
 }

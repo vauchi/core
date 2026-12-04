@@ -44,6 +44,8 @@ pub(crate) const ARGON2_P_COST: u32 = 4;
 /// Parameters: m=64MB, t=3, p=4 per OWASP recommendations.
 #[tracing::instrument(level = "debug", skip_all, name = "crypto.argon2id_derive")]
 pub fn derive_key_argon2id(password: &[u8], salt: &[u8]) -> Result<SymmetricKey, PasswordKdfError> {
+    #[cfg(feature = "testing")]
+    ARGON2ID_RUNS.with(|runs| runs.set(runs.get().saturating_add(1)));
     let params = argon2::Params::new(ARGON2_M_COST, ARGON2_T_COST, ARGON2_P_COST, Some(32))
         .map_err(|e| PasswordKdfError::DerivationFailed(e.to_string()))?;
 
@@ -57,6 +59,20 @@ pub fn derive_key_argon2id(password: &[u8], salt: &[u8]) -> Result<SymmetricKey,
     let key = SymmetricKey::from_bytes(key_bytes);
     key_bytes.zeroize();
     Ok(key)
+}
+
+#[cfg(feature = "testing")]
+thread_local! {
+    static ARGON2ID_RUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many Argon2id derivations this thread has started, so a test can
+/// show that a refusal came before the password hash (vauchi/private#1500).
+/// Per thread, as the derivation runs on its caller's thread and tests run
+/// in parallel.
+#[cfg(feature = "testing")]
+pub fn argon2id_runs_on_this_thread() -> u64 {
+    ARGON2ID_RUNS.with(std::cell::Cell::get)
 }
 
 /// Password KDF error types.

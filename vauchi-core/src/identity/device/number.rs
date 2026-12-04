@@ -73,3 +73,53 @@ impl std::fmt::Debug for DeviceNumber {
         f.write_str("DeviceNumber([REDACTED])")
     }
 }
+
+/// A device number as a backup's JSON carries it: the 16 bytes of the
+/// device-link field ([`DeviceNumber`]'s little-endian bytes, then zeros),
+/// written as 32 lower-case hex digits, so every format holds the number in
+/// one byte order (vauchi/private#1500). It may hold more than this version
+/// derives keys for; [`Self::number`] says so.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DeviceNumberField([u8; 16]);
+
+impl DeviceNumberField {
+    /// The number the field holds; `None` when it needs more than 32 bits.
+    pub fn number(self) -> Option<DeviceNumber> {
+        DeviceNumber::from_link_field(self.0)
+    }
+}
+
+impl From<DeviceNumber> for DeviceNumberField {
+    fn from(number: DeviceNumber) -> Self {
+        Self(number.to_link_field())
+    }
+}
+
+impl std::fmt::Debug for DeviceNumberField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DeviceNumberField([REDACTED])")
+    }
+}
+
+impl Serialize for DeviceNumberField {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex::encode(self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for DeviceNumberField {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let lower_case_hex = text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        let mut field = [0u8; 16];
+        if text.len() != 32 || !lower_case_hex {
+            return Err(serde::de::Error::custom(
+                "a device number is 32 lower-case hex digits",
+            ));
+        }
+        hex::decode_to_slice(&text, &mut field).map_err(serde::de::Error::custom)?;
+        Ok(Self(field))
+    }
+}

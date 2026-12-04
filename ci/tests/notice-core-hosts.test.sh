@@ -20,11 +20,104 @@
 set -eu
 fixtures=ci/tests/fixtures/notice-core-hosts
 
+# The lines of top-level `job` in `config`, up to the next top-level key.
+job_block() { # config, job
+    awk -v job="$2" '
+        $0 == job ":" { in_job = 1; next }
+        in_job && /^[^[:space:]#]/ { exit }
+        in_job { print }
+    ' "$1"
+}
+
+# The uncommented lines of a job's `key:` section, up to its next key,
+# with what follows a ` #` dropped: what GitLab runs or reads of it.
+section() { # job lines, key
+    printf '%s\n' "$1" | awk -v key="$2" '
+        $0 ~ "^  " key ":" { inside = 1; next }
+        inside && /^  [^ #-]/ { exit }
+        inside && /^[[:space:]]*#/ { next }
+        inside { sub(/[[:space:]]+#.*$/, ""); print }
+    '
+}
+
+# build:tests' rules with every `!reference [.x, rules]` replaced by the
+# rules of `.x` in this file, as GitLab does, up to its 10 levels. Fails,
+# naming why, when GitLab would take rules this file does not show.
+resolved_rules() { # config
+    rr_text=$(section "$(job_block "$1" build:tests)" rules)
+    if [ -z "$rr_text" ]; then
+        echo "it has none of its own"
+        return 1
+    fi
+    rr_depth=0
+    while printf '%s\n' "$rr_text" | grep -q '!reference'; do
+        rr_depth=$((rr_depth + 1))
+        if [ "$rr_depth" -gt 10 ]; then
+            echo "its references nest deeper than GitLab follows"
+            return 1
+        fi
+        rr_next=""
+        while IFS= read -r rr_line; do
+            case "$rr_line" in
+            *'!reference'*)
+                rr_name=$(printf '%s\n' "$rr_line" |
+                    sed -n 's/^ *- *!reference *\[ *\([.A-Za-z0-9_:-]*\) *, *rules *\] *$/\1/p')
+                if [ -z "$rr_name" ]; then
+                    echo "a reference is not to a template's rules"
+                    return 1
+                fi
+                rr_rules=$(section "$(job_block "$1" "$rr_name")" rules)
+                if [ -z "$rr_rules" ]; then
+                    echo "$rr_name is not in this file"
+                    return 1
+                fi
+                rr_next="$rr_next
+$rr_rules"
+                ;;
+            *)
+                rr_next="$rr_next
+$rr_line"
+                ;;
+            esac
+        done <<RULES
+$rr_text
+RULES
+        rr_text=$rr_next
+    done
+    printf '%s\n' "$rr_text"
+}
+
+# The rules a tag pipeline can meet. A rule runs in none when it is
+# `when: never`, or its `if:` holds only in a merge request pipeline or on
+# a branch (CI_COMMIT_BRANCH is unset for a tag), with no `||` and no
+# CI_COMMIT_TAG.
+tag_rules() { # rules
+    printf '%s\n' "$1" | awk '
+        function judge() {
+            if (item == "") return
+            if (!never && (cond ~ /\|\|/ || cond ~ /CI_COMMIT_TAG/ ||
+                !(cond ~ /\$CI_PIPELINE_SOURCE == "merge_request_event"/ ||
+                  cond ~ /\$CI_COMMIT_BRANCH ==/)))
+                print item
+            item = ""
+        }
+        /^[[:space:]]*$/ { next }
+        {
+            match($0, /^ */)
+            if ($0 ~ /^ *- / && RLENGTH <= 4) { judge(); item = $0; never = 0; cond = "" }
+            if ($0 ~ /(^|[ -])if:/) { cond = $0; sub(/.*if:/, "", cond) }
+            if ($0 ~ /when: *never/) never = 1
+        }
+        END { judge() }
+    '
+}
+
 check() { # ci-config
     config=$1
     failed=0
-    expect() {
-        if grep -q -e "$1" "$config"; then
+    script=$(section "$(job_block "$config" build:tests)" script)
+    expect() { # command, what it shows
+        if printf '%s\n' "$script" | grep -q -F -e "$1"; then
             echo "ok: $2"
         else
             echo "FAIL: $2"
@@ -32,24 +125,17 @@ check() { # ci-config
         fi
     }
 
-    expect 'archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core ' \
+    expect 'cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core ' \
         'the cabi dev-logging archive builds notice-core'
-    expect 'archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core ' \
+    expect 'cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core ' \
         'the platform dev-logging archive builds notice-core'
 
-    # The rules block of build:tests: from its `rules:` to its next key.
-    rules=$(awk '
-        /^build:tests:/ { job = 1; next }
-        job && /^[^ #]/ { exit }
-        job && /^  rules:/ { inside = 1; next }
-        job && inside && /^  [a-z_]+:/ { exit }
-        job && inside { print }
-    ' "$config")
-    if [ -z "$rules" ]; then
-        echo "FAIL: build:tests has no rules"
+    if ! rules=$(resolved_rules "$config"); then
+        echo "FAIL: build:tests rules cannot be verified: $rules"
         failed=1
-    elif printf '%s\n' "$rules" | grep -q 'CI_COMMIT_TAG'; then
+    elif [ -n "$(tag_rules "$rules")" ]; then
         echo "FAIL: build:tests may run in a tag pipeline"
+        tag_rules "$rules"
         failed=1
     else
         echo "ok: build:tests runs in no tag pipeline"

@@ -320,7 +320,7 @@ fn device_id_at(seed: &[u8; 32], number: DeviceNumber) -> [u8; 32] {
 fn is_identity_only_backup(hex_encoded: &str) -> bool {
     hex_encoded
         .trim_start()
-        .starts_with(&format!("{:02x}", crate::identity::BACKUP_VERSION_V2))
+        .starts_with(&format!("{:02x}", crate::identity::IDENTITY_BACKUP_VERSION))
 }
 
 fn backup_error(error: crate::backup::BackupError) -> VauchiError {

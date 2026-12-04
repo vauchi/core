@@ -11,7 +11,7 @@ use vauchi_core::{Contact, ContactCard, ContactField, FieldType, ImportSource};
 use vauchi_core_testkit::scenarios::full_backup::{
     AtomicImport, LegacyFullBackup, PASSWORD as FULL_BACKUP_PASSWORD, WeakPassword,
 };
-use vauchi_core_testkit::scenarios::identity_backup::{IdentityBackupFile, VERSION};
+use vauchi_core_testkit::scenarios::identity_backup::IdentityBackupFile;
 
 use crate::VauchiWorld;
 
@@ -52,7 +52,10 @@ fn create_identity_backup(world: &mut VauchiWorld) {
 
 #[then("the backup should use format version 0x02")]
 fn backup_uses_version_two(world: &mut VauchiWorld) {
-    backup_file(world).assert_version(VERSION);
+    // The sentence names 0x02; since vauchi/private#1500 backups are
+    // identity_backup::VERSION, so this step fails until the feature file
+    // names it.
+    backup_file(world).assert_version(0x02);
 }
 
 #[then("the key should be derived using Argon2id")]

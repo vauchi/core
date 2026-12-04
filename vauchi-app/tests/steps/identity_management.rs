@@ -27,6 +27,7 @@ use cucumber::{given, then, when};
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::storage::{MemoryKeyStorage, SecureStorage};
 use vauchi_core::{Command, Event, Vauchi};
+use vauchi_core_testkit::scenarios::identity_backup::VERSION;
 use vauchi_core_testkit::scenarios::identity_restore::{IdentityRestore, PASSWORD};
 
 use super::app_flow::{engine, enter_text, press, tap_row};
@@ -236,7 +237,7 @@ fn identity_seed(world: &mut VauchiWorld) -> [u8; 32] {
 fn backup_generated(world: &mut VauchiWorld) {
     let backup = world.backup_data.as_ref().expect("no backup was made");
     assert!(!backup.is_empty(), "the backup file is empty");
-    backup_file(world).assert_version(0x02);
+    backup_file(world).assert_version(VERSION);
 }
 
 #[then("the backup should contain my master seed")]

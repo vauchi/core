@@ -11,7 +11,9 @@ use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use vauchi_core::crypto::{SigningKeyPair, derive_key_argon2id};
 use vauchi_core::identity::{Identity, IdentityBackup, IdentityError};
 
-pub const VERSION: u8 = 0x02;
+/// The identity-only backup's version byte: 0x04 since the device number
+/// took its 16-byte field (vauchi/private#1500).
+pub const VERSION: u8 = 0x04;
 const SALT: std::ops::Range<usize> = 1..17;
 const SEALED_START: usize = 17;
 const XCHACHA20_TAG: u8 = 0x02;

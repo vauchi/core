@@ -11,8 +11,8 @@ use vauchi_core::Identity;
 use vauchi_core::identity::{IdentityBackup, IdentityError};
 use vauchi_core_testkit::scenarios::identity_backup::IdentityBackupFile;
 
-/// Backup format version byte for v2 (Argon2id + XChaCha20).
-const BACKUP_VERSION_V2: u8 = 0x02;
+/// Identity-only backup version byte (Argon2id + XChaCha20, 16-byte number).
+const IDENTITY_BACKUP_VERSION: u8 = 0x04;
 
 // =============================================================================
 // =============================================================================
@@ -30,7 +30,7 @@ fn test_non_v2_format_rejected() {
     let v2_bytes = v2_backup.as_bytes();
 
     assert_eq!(
-        v2_bytes[0], BACKUP_VERSION_V2,
+        v2_bytes[0], IDENTITY_BACKUP_VERSION,
         "New backups should use v2 format"
     );
 
@@ -72,7 +72,7 @@ fn test_v2_parameter_validation() {
     );
 
     // V2 prefix but too short (missing salt + ciphertext)
-    let short_v2 = IdentityBackup::new(vec![BACKUP_VERSION_V2]);
+    let short_v2 = IdentityBackup::new(vec![IDENTITY_BACKUP_VERSION]);
     let result = Identity::import_backup(&short_v2, "password", 0);
     assert!(
         matches!(result, Err(IdentityError::RestoreFailed)),
@@ -80,7 +80,7 @@ fn test_v2_parameter_validation() {
     );
 
     // V2 prefix with partial salt (less than 16 bytes)
-    let mut partial_salt = vec![BACKUP_VERSION_V2];
+    let mut partial_salt = vec![IDENTITY_BACKUP_VERSION];
     partial_salt.extend_from_slice(&[0u8; 10]); // Only 10 bytes of salt
     let partial_backup = IdentityBackup::new(partial_salt);
     let result = Identity::import_backup(&partial_backup, "password", 0);
@@ -90,7 +90,7 @@ fn test_v2_parameter_validation() {
     );
 
     // V2 prefix with valid salt but no ciphertext
-    let mut salt_only = vec![BACKUP_VERSION_V2];
+    let mut salt_only = vec![IDENTITY_BACKUP_VERSION];
     salt_only.extend_from_slice(&[0u8; 16]); // Full 16-byte salt, no ciphertext
     let salt_only_backup = IdentityBackup::new(salt_only);
     let result = Identity::import_backup(&salt_only_backup, "password", 0);
@@ -100,7 +100,7 @@ fn test_v2_parameter_validation() {
     );
 
     // V2 prefix with salt and minimal junk (not valid ciphertext)
-    let mut invalid_ciphertext = vec![BACKUP_VERSION_V2];
+    let mut invalid_ciphertext = vec![IDENTITY_BACKUP_VERSION];
     invalid_ciphertext.extend_from_slice(&[0u8; 16]); // Salt
     invalid_ciphertext.extend_from_slice(&[0xFFu8; 50]); // Invalid ciphertext
     let invalid_backup = IdentityBackup::new(invalid_ciphertext);
@@ -201,8 +201,8 @@ fn test_version_upgrade_path() {
 
     assert_eq!(
         v2_backup.as_bytes()[0],
-        BACKUP_VERSION_V2,
-        "New backup should be v2"
+        IDENTITY_BACKUP_VERSION,
+        "New backup should be version 4"
     );
 
     let restored_identity = Identity::import_backup(&v2_backup, password, 0).unwrap();
@@ -210,8 +210,8 @@ fn test_version_upgrade_path() {
     let re_exported = restored_identity.export_backup(password).unwrap();
     assert_eq!(
         re_exported.as_bytes()[0],
-        BACKUP_VERSION_V2,
-        "Re-exported backup should be v2"
+        IDENTITY_BACKUP_VERSION,
+        "Re-exported backup should be version 4"
     );
 
     assert_eq!(
@@ -344,7 +344,10 @@ fn test_v2_format_structure() {
         "V2 backup should be at least 58 bytes (1+16+41 minimum ciphertext)"
     );
 
-    assert_eq!(bytes[0], BACKUP_VERSION_V2, "First byte should be version");
+    assert_eq!(
+        bytes[0], IDENTITY_BACKUP_VERSION,
+        "First byte should be version"
+    );
 
     // Next 16 bytes are salt (should be random, so check they're not all zeros)
     let salt = &bytes[1..17];
@@ -476,7 +479,7 @@ fn v2_backup_encrypts_the_seed_and_leaks_no_key_material() {
     let password = "SecureP@ssw0rd!2024";
     let backup = IdentityBackupFile::export(&identity, password);
 
-    backup.assert_version(BACKUP_VERSION_V2);
+    backup.assert_version(IDENTITY_BACKUP_VERSION);
     backup.assert_holds_no_plaintext_of(identity.master_seed());
     backup.assert_encrypted_with_xchacha20poly1305(password, identity.master_seed());
     backup.assert_key_derived_with_argon2id(password);

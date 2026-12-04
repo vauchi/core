@@ -9,33 +9,40 @@
 
 use vauchi_core::Identity;
 use vauchi_core::crypto::{derive_key_argon2id, encrypt};
-use vauchi_core::identity::{DeviceNumber, IdentityBackup};
+use vauchi_core::identity::{DeviceNumber, IdentityBackup, IdentityError};
 
 const PASSWORD: &str = "correct horse battery staple";
 const SEED: [u8; 32] = [0x5e; 32];
 
-/// A v2 backup sealing `plaintext` exactly as `export_backup` would.
+/// A version 4 backup sealing `plaintext` exactly as `export_backup` would.
 fn sealed(plaintext: &[u8]) -> IdentityBackup {
+    sealed_as(0x04, plaintext)
+}
+
+fn sealed_as(version: u8, plaintext: &[u8]) -> IdentityBackup {
     let salt = [0x11u8; 16];
     let key = derive_key_argon2id(PASSWORD.as_bytes(), &salt).unwrap();
-    let mut data = vec![0x02];
+    let mut data = vec![version];
     data.extend_from_slice(&salt);
     data.extend_from_slice(&encrypt(&key, plaintext).unwrap());
     IdentityBackup::new(data)
 }
 
-fn restore(plaintext: &[u8]) -> Option<Identity> {
-    Identity::import_backup(&sealed(plaintext), PASSWORD, 0).ok()
+fn restore(plaintext: &[u8]) -> Result<Identity, IdentityError> {
+    Identity::import_backup(&sealed(plaintext), PASSWORD, 0)
 }
 
 fn name_and_seed(name: &str) -> Vec<u8> {
     [&(name.len() as u32).to_le_bytes(), name.as_bytes(), &SEED].concat()
 }
 
-fn with_device(name: &str, index: u32, device_name: &str) -> Vec<u8> {
+/// The fields with the number's 16-byte field: its little-endian 32 bits,
+/// then zeros.
+fn with_device(name: &str, number: u32, device_name: &str) -> Vec<u8> {
     [
         name_and_seed(name).as_slice(),
-        &index.to_le_bytes(),
+        &number.to_le_bytes(),
+        &[0; 12],
         &(device_name.len() as u32).to_le_bytes(),
         device_name.as_bytes(),
     ]
@@ -44,14 +51,17 @@ fn with_device(name: &str, index: u32, device_name: &str) -> Vec<u8> {
 
 // @internal
 #[test]
-fn the_smallest_backup_is_101_bytes_and_restores() {
+fn the_smallest_backup_is_113_bytes_and_restores() {
     let smallest = sealed(&with_device("", 0, ""));
-    assert_eq!(smallest.as_bytes().len(), 1 + 101);
+    assert_eq!(smallest.as_bytes().len(), 1 + 113);
 
     let identity = Identity::import_backup(&smallest, PASSWORD, 0).expect("restores");
     assert_eq!(identity.display_name(), "");
     assert!(
-        restore(&name_and_seed("")).is_none(),
+        matches!(
+            restore(&name_and_seed("")),
+            Err(IdentityError::RestoreFailed)
+        ),
         "no device fields, no restore (#571)"
     );
 }
@@ -83,7 +93,10 @@ fn a_plaintext_whose_lengths_overrun_it_is_refused() {
         ("name longer than declared", name_too_long.as_slice()),
         ("device name cut short", device_name_cut),
     ] {
-        assert!(restore(plaintext).is_none(), "{case}");
+        assert!(
+            matches!(restore(plaintext), Err(IdentityError::RestoreFailed)),
+            "{case}"
+        );
     }
 }
 
@@ -126,4 +139,47 @@ fn an_identity_backup_leads_with_version_4_and_holds_a_16_byte_number() {
         ),
         (0x04, version_4_plaintext())
     );
+}
+
+/// CC-14 at the parse boundary: an empty backup, a version byte alone,
+/// version 2 and 3, a number needing more than 32 bits, and a plaintext
+/// followed by one more byte are each refused.
+// @internal
+#[test]
+fn an_identity_backup_of_another_shape_is_refused() {
+    let wide = [
+        name_and_seed("Alice").as_slice(),
+        &[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+        &[6, 0, 0, 0],
+        b"Laptop",
+    ]
+    .concat();
+    let longer = [with_device("Alice", 3, "Laptop"), vec![0]].concat();
+    let version_2_layout = [
+        name_and_seed("Alice").as_slice(),
+        &[3, 0, 0, 0],
+        &[6, 0, 0, 0],
+        b"Laptop",
+    ]
+    .concat();
+
+    for (case, backup) in [
+        ("empty", IdentityBackup::new(Vec::new())),
+        ("version byte alone", IdentityBackup::new(vec![0x04])),
+        ("version 2", sealed_as(0x02, &version_2_layout)),
+        (
+            "version 3",
+            sealed_as(0x03, &with_device("Alice", 3, "Laptop")),
+        ),
+        ("number wider than 32 bits", sealed(&wide)),
+        ("a byte after the device name", sealed(&longer)),
+    ] {
+        assert!(
+            matches!(
+                Identity::import_backup(&backup, PASSWORD, 0),
+                Err(IdentityError::RestoreFailed)
+            ),
+            "{case}"
+        );
+    }
 }

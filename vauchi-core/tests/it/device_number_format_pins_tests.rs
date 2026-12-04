@@ -13,10 +13,12 @@ use vauchi_core::backup::{
     export_guardian_backup, import_full_backup, import_guardian_backup,
 };
 use vauchi_core::crypto::{
-    HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id,
+    HKDF, SigningKeyPair, SymmetricKey, decrypt, decrypt_with_ad, derive_key_argon2id, encrypt,
 };
 use vauchi_core::exchange::{DeviceLinkResponse, ExchangeError};
-use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
+use vauchi_core::identity::{
+    DeviceInfo, DeviceNumber, DeviceRegistry, IdentityBackup, IdentityError,
+};
 use vauchi_core::{Identity, Storage, Vauchi};
 
 const SEED: [u8; 32] = [0x5e; 32];
@@ -64,14 +66,43 @@ fn the_stored_identity_carries_the_number_little_endian_after_the_seed() {
 
 // @internal
 #[test]
-fn an_identity_only_backup_seals_the_stored_identity_bytes() {
+fn an_identity_only_backup_seals_the_fields_with_a_16_byte_number() {
     let backup = identity().export_backup(PASSWORD).unwrap();
     let (version, sealed) = backup.as_bytes().split_first().unwrap();
     let (salt, ciphertext) = sealed.split_first_chunk::<16>().unwrap();
     let key = derive_key_argon2id(PASSWORD.as_bytes(), salt).unwrap();
+    let expected = [
+        &[5, 0, 0, 0][..],
+        b"Alice",
+        &SEED,
+        &NUMBER_LE,
+        &[0; 12],
+        &[5, 0, 0, 0],
+        b"Phone",
+    ]
+    .concat();
 
-    assert_eq!(*version, 0x02);
-    assert_eq!(decrypt(&key, ciphertext).unwrap(), identity_bytes());
+    assert_eq!(*version, 0x04);
+    assert_eq!(decrypt(&key, ciphertext).unwrap(), expected);
+}
+
+/// The backup this file pinned before version 4: version 0x02 sealing the
+/// stored identity bytes, a 4-byte number.
+// @internal
+#[test]
+fn an_identity_only_backup_as_version_2_wrote_it_is_refused() {
+    let salt = [0x11; 16];
+    let key = derive_key_argon2id(PASSWORD.as_bytes(), &salt).unwrap();
+    let version_2 = [
+        &[0x02u8][..],
+        &salt,
+        &encrypt(&key, &identity_bytes()).unwrap(),
+    ]
+    .concat();
+
+    let result = Identity::import_backup(&IdentityBackup::new(version_2), PASSWORD, 0);
+
+    assert!(matches!(result, Err(IdentityError::RestoreFailed)));
 }
 
 fn link_registry() -> DeviceRegistry {

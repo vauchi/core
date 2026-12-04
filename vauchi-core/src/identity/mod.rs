@@ -59,8 +59,10 @@ pub enum IdentityError {
     RestoreFailed,
 }
 
-/// Backup format version byte for Argon2id + XChaCha20.
-pub(crate) const BACKUP_VERSION_V2: u8 = 0x02;
+/// Identity-only backup version byte: Argon2id + XChaCha20-Poly1305, the
+/// device number in its 16-byte field (vauchi/private#1500). Version 0x02,
+/// with a 4-byte number, is refused.
+pub(crate) const IDENTITY_BACKUP_VERSION: u8 = 0x04;
 
 /// User identity containing cryptographic keys and metadata.
 pub struct Identity {
@@ -295,11 +297,17 @@ impl Identity {
     /// Format: same as backup plaintext — `name_len (4) || name || master_seed (32)
     /// || device_number (4) || device_name_len (4) || device_name`
     pub fn to_storage_bytes(&self) -> Zeroizing<Vec<u8>> {
+        self.fields_with_number(&self.device_info.device_number().to_le_bytes())
+    }
+
+    /// `name_len (4) || name || master_seed (32) || number || device_name_len
+    /// (4) || device_name`, with the number in whichever field the caller's
+    /// format carries.
+    fn fields_with_number(&self, number: &[u8]) -> Zeroizing<Vec<u8>> {
         let name_bytes = self.display_name.as_bytes();
         let name_len = (name_bytes.len() as u32).to_le_bytes();
         let device_name_bytes = self.device_info.device_name().as_bytes();
         let device_name_len = (device_name_bytes.len() as u32).to_le_bytes();
-        let device_number = self.device_info.device_number().to_le_bytes();
 
         // Sized exactly up front: a growing Vec would reallocate and leave
         // an unwiped copy of the master seed behind (vauchi/private#1216).
@@ -307,14 +315,14 @@ impl Identity {
             4,
             name_bytes.len(),
             32,
-            4,
+            number.len(),
             4,
             device_name_bytes.len(),
         ])));
         buf.extend_from_slice(&name_len);
         buf.extend_from_slice(name_bytes);
         buf.extend_from_slice(&self.master_seed);
-        buf.extend_from_slice(&device_number);
+        buf.extend_from_slice(number);
         buf.extend_from_slice(&device_name_len);
         buf.extend_from_slice(device_name_bytes);
         buf
@@ -322,7 +330,7 @@ impl Identity {
 
     /// Restores an identity from storage bytes (inverse of `to_storage_bytes`).
     pub fn from_storage_bytes(data: &[u8], now: u64) -> Result<Self, IdentityError> {
-        Self::parse_backup_plaintext(data, now)
+        Self::parse_fields(data, now, DeviceNumber::read_le)
     }
 
     /// Decode an identity from an on-disk storage blob, trying the
@@ -338,12 +346,14 @@ impl Identity {
         Self::from_storage_bytes(blob, now)
     }
 
-    /// Exports identity as encrypted backup (v2: Argon2id + XChaCha20-Poly1305).
+    /// Exports identity as an encrypted backup (Argon2id + XChaCha20-Poly1305).
     ///
     /// The backup contains the master seed encrypted with a key derived from the password.
     /// Requires a strong password (zxcvbn score >= 3).
     ///
-    /// Backup format: `version_byte (0x02) || salt (16 bytes) || ciphertext`
+    /// Backup format: `version_byte (0x04) || salt (16 bytes) || ciphertext`; the
+    /// plaintext is the storage layout with the device number in its 16-byte
+    /// field.
     pub fn export_backup(&self, password: &str) -> Result<IdentityBackup, IdentityError> {
         password::validate_password(password)?;
 
@@ -352,30 +362,7 @@ impl Identity {
         let encryption_key = derive_key_argon2id(password.as_bytes(), &salt)
             .map_err(|_| IdentityError::BackupFailed)?;
 
-        // Prepare backup data:
-        // display_name_len (4 bytes) || display_name || master_seed (32 bytes)
-        // || device_number (4 bytes) || device_name_len (4 bytes) || device_name
-        let name_bytes = self.display_name.as_bytes();
-        let name_len = (name_bytes.len() as u32).to_le_bytes();
-        let device_name_bytes = self.device_info.device_name().as_bytes();
-        let device_name_len = (device_name_bytes.len() as u32).to_le_bytes();
-        let device_number = self.device_info.device_number().to_le_bytes();
-
-        // Wrap in Zeroizing to ensure master_seed bytes are zeroized after encryption
-        let mut plaintext = Zeroizing::new(Vec::with_capacity(crate::capacity::capacity(&[
-            4,
-            name_bytes.len(),
-            32,
-            4,
-            4,
-            device_name_bytes.len(),
-        ])));
-        plaintext.extend_from_slice(&name_len);
-        plaintext.extend_from_slice(name_bytes);
-        plaintext.extend_from_slice(&self.master_seed);
-        plaintext.extend_from_slice(&device_number);
-        plaintext.extend_from_slice(&device_name_len);
-        plaintext.extend_from_slice(device_name_bytes);
+        let plaintext = self.fields_with_number(&self.device_info.device_number().to_link_field());
 
         let ciphertext =
             encrypt(&encryption_key, &plaintext).map_err(|_| IdentityError::BackupFailed)?;
@@ -383,14 +370,16 @@ impl Identity {
         // Backup format: version_byte || salt (16 bytes) || ciphertext
         let mut backup_data =
             Vec::with_capacity(crate::capacity::capacity(&[1, 16, ciphertext.len()]));
-        backup_data.push(BACKUP_VERSION_V2);
+        backup_data.push(IDENTITY_BACKUP_VERSION);
         backup_data.extend_from_slice(&salt);
         backup_data.extend_from_slice(&ciphertext);
 
         Ok(IdentityBackup::new(backup_data))
     }
 
-    /// Imports identity from encrypted v2 backup (Argon2id + XChaCha20-Poly1305).
+    /// Imports identity from an encrypted version 4 backup (Argon2id +
+    /// XChaCha20-Poly1305). Another version is refused before the password
+    /// hash runs.
     ///
     /// ## Security Note (Tracker #69)
     ///
@@ -408,17 +397,17 @@ impl Identity {
         let data = backup.as_bytes();
 
         match data.split_first() {
-            Some((&BACKUP_VERSION_V2, sealed)) => Self::import_backup_v2(sealed, password, now),
+            Some((&IDENTITY_BACKUP_VERSION, sealed)) => Self::import_sealed(sealed, password, now),
             _ => Err(IdentityError::RestoreFailed),
         }
     }
 
-    /// Imports v2 backup (Argon2id + XChaCha20-Poly1305).
+    /// Opens a version 4 backup after its version byte.
     ///
     /// Data format: `salt (16 bytes) || ciphertext`
-    fn import_backup_v2(data: &[u8], password: &str, now: u64) -> Result<Self, IdentityError> {
-        // salt (16) + at least some ciphertext
-        if data.len() < 16 + 1 + 24 + 16 + 4 + 32 + 8 {
+    fn import_sealed(data: &[u8], password: &str, now: u64) -> Result<Self, IdentityError> {
+        // salt, tag byte, nonce, tag, and the smallest plaintext
+        if data.len() < 16 + 1 + 24 + 16 + 4 + 32 + 16 + 4 {
             return Err(IdentityError::RestoreFailed);
         }
 
@@ -435,18 +424,25 @@ impl Identity {
             decrypt(&decryption_key, ciphertext).map_err(|_| IdentityError::RestoreFailed)?,
         );
 
-        Self::parse_backup_plaintext(&plaintext, now)
+        Self::parse_fields(&plaintext, now, |reader| {
+            DeviceNumber::from_link_field(reader.array()?)
+        })
     }
 
-    /// Parses the decrypted backup plaintext into an Identity.
-    fn parse_backup_plaintext(plaintext: &[u8], now: u64) -> Result<Self, IdentityError> {
+    /// Parses the fields [`Self::fields_with_number`] writes, reading the
+    /// number with `read_number`; a field that does not read refuses all.
+    fn parse_fields(
+        plaintext: &[u8],
+        now: u64,
+        read_number: impl FnOnce(&mut crate::byte_reader::ByteReader<'_>) -> Option<DeviceNumber>,
+    ) -> Result<Self, IdentityError> {
         let mut reader = crate::byte_reader::ByteReader::new(plaintext);
         let failed = || IdentityError::RestoreFailed;
 
         let display_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
         let master_seed: [u8; 32] = reader.array().ok_or_else(failed)?;
-        let device_number = DeviceNumber::read_le(&mut reader).ok_or_else(failed)?;
+        let device_number = read_number(&mut reader).ok_or_else(failed)?;
         let device_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
         if !reader.is_at_end() {

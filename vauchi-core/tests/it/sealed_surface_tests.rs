@@ -539,17 +539,33 @@ fn surface() -> Vec<(&'static str, Row)> {
 const ENGINES: [&str; 2] = ["ProfileEngine", "Vauchi"];
 
 /// The public methods of `ProfileEngine` and `Vauchi` in `vauchi-core/src`,
-/// as `Type::method`, and every trait either implements.
-fn scanned_surface() -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut methods = BTreeSet::new();
-    let mut traits = BTreeSet::new();
+/// as `Type::method`, every trait either implements, and the methods only a
+/// test build has.
+struct Scanned {
+    methods: BTreeSet<String>,
+    traits: BTreeSet<String>,
+    testing_only: BTreeSet<String>,
+}
+
+const TESTING_ONLY: [&str; 2] = [
+    "#[cfg(any(test, feature = \"testing\"))]",
+    "#[cfg(feature = \"testing\")]",
+];
+
+fn scanned_surface() -> Scanned {
+    let mut scanned = Scanned {
+        methods: BTreeSet::new(),
+        traits: BTreeSet::new(),
+        testing_only: BTreeSet::new(),
+    };
     for file in rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
         let mut inside = None;
+        let mut gated = false;
         for line in std::fs::read_to_string(&file).unwrap().lines() {
             if let Some(engine) = inherent_impl_of(line) {
                 inside = Some(engine);
             } else if let Some(implemented) = trait_impl_on(line) {
-                traits.insert(implemented);
+                scanned.traits.insert(implemented);
             } else if line.starts_with('}') {
                 inside = None;
             } else if let (Some(engine), Some(rest)) = (inside, line.strip_prefix("    pub fn ")) {
@@ -557,11 +573,21 @@ fn scanned_surface() -> (BTreeSet<String>, BTreeSet<String>) {
                     .chars()
                     .take_while(|c| c.is_alphanumeric() || *c == '_')
                     .collect();
-                methods.insert(format!("{engine}::{name}"));
+                let method = format!("{engine}::{name}");
+                if gated {
+                    scanned.testing_only.insert(method.clone());
+                }
+                scanned.methods.insert(method);
             }
+            let attribute = line.trim();
+            gated = if attribute.starts_with("#[") || attribute.starts_with("///") {
+                gated || TESTING_ONLY.contains(&attribute)
+            } else {
+                false
+            };
         }
     }
-    (methods, traits)
+    scanned
 }
 
 fn rust_files(directory: &Path) -> Vec<std::path::PathBuf> {
@@ -661,7 +687,9 @@ fn with_a_duress_pin(alice: &mut Vauchi) {
 // @internal
 #[test]
 fn every_public_method_reached_through_a_vauchi_has_a_row() {
-    let (methods, traits) = scanned_surface();
+    let Scanned {
+        methods, traits, ..
+    } = scanned_surface();
     let rows: BTreeSet<String> = surface()
         .into_iter()
         .map(|(name, _)| name.to_owned())
@@ -758,4 +786,31 @@ fn locking_again_after_a_duress_session_answers_every_row_as_before_any_unlock()
     reopened.alice.seal().unwrap();
 
     assert_eq!(read_answers(&mut reopened.alice), before);
+}
+
+/// The test oracle of the sealed engine exists only where `testing` or
+/// `cfg(test)` is on: no build Core ships has a handle to the sealed
+/// engine. `testing` is in no crate's default features; vauchi-platform
+/// names it only to forward it for its mutation build.
+// @internal
+#[test]
+fn a_build_without_testing_has_no_handle_to_the_sealed_engine() {
+    let oracles: BTreeSet<String> = surface()
+        .into_iter()
+        .filter(|(_, row)| matches!(row, TestOracle))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    let testing_only_on_vauchi: BTreeSet<String> = scanned_surface()
+        .testing_only
+        .into_iter()
+        .filter(|method| method.starts_with("Vauchi::"))
+        .collect();
+
+    assert_eq!(
+        (oracles, testing_only_on_vauchi),
+        (
+            BTreeSet::from(["Vauchi::sealed_engine_for_testing".to_owned()]),
+            BTreeSet::from(["Vauchi::sealed_engine_for_testing".to_owned()])
+        )
+    );
 }

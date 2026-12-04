@@ -66,3 +66,33 @@ fn a_refusal_in_a_sealed_sync_shows_nothing_until_the_unlock_meets_it() {
         )
     );
 }
+
+/// No event a sealed sync raises names a contact to a handler the app
+/// registered while sealed (critic finding F1, run r26120413023826060).
+/// Today an `IncomingUpdate` carries the contact's id: what a locked app
+/// may announce is generic text built with the typed answers.
+// @internal
+#[test]
+#[ignore = "vauchi/private#1503 slice 2: events raised while sealed become generic; slice 1 leaves them as they are"]
+fn no_event_a_sealed_sync_raises_names_a_contact() {
+    let mut world = warmed();
+    world.with_closed(ALICE, |_| {});
+    let raised = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = raised.clone();
+    world.clients[ALICE].add_event_handler(std::sync::Arc::new(move |event| {
+        sink.lock().unwrap().push(format!("{event:?}"));
+    }));
+    world.edit(BOB);
+    for _ in 0..ROUNDS {
+        let _ = world.round();
+    }
+    let contact = world.met.b_at_a.clone();
+    let naming: Vec<String> = raised
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.contains(&contact))
+        .cloned()
+        .collect();
+    assert_eq!(naming, Vec::<String>::new());
+}

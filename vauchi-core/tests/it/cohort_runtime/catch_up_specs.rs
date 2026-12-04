@@ -43,11 +43,13 @@ fn steps_for(periods: u64) -> usize {
 }
 
 /// Kept from the old requirement: a device offline catches up in bounded
-/// steps, oldest first, and every update of the absence arrives. Each step
-/// reads at most `STEP_CHUNKS` chunks; here, where most periods are empty,
-/// that is 65 periods a sync. 100 days is the same at length: 144,000
-/// periods, about 2,216 syncs (`a_device_offline_100_days_...`, ignored
-/// for its length); the range-read format is being built to cut that.
+/// steps, oldest first, and every update of the absence arrives, shown here
+/// for 1 hour, 9 hours and a day. Each step reads at most `STEP_CHUNKS`
+/// chunks; here, where most periods are empty, that is 65 periods a sync.
+/// After 100 days the requirement fails: the catch-up ends without a failed
+/// sync, but the edit of the absence's first minute is not applied
+/// (`a_device_offline_100_days_...`, ignored as failing,
+/// vauchi/private#1489).
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
 fn a_device_offline_catches_up_in_bounded_steps() {
@@ -128,8 +130,8 @@ fn a_rate_limited_pass_does_not_move_the_cursor() {
 /// Kept: R away longer than the relay keeps periods misses W's edit, which
 /// expired; the catch-up skips the expired periods without an error, and
 /// W's next edit, which brings W's whole visible card, converges R's copy.
-/// (W's weekly resend would bring it too, `notice/publish.rs`; asserting
-/// it needs a simulated week of both devices syncing.)
+/// Whether W's weekly resend (`notice/publish.rs`) brings it without an
+/// edit is not asserted here; `resend.rs` measures that.
 // @scenario: message_delivery :: Message expires after TTL
 #[test]
 #[ignore = "vauchi/private#1489: about 2,660 syncs over the 120 retained days; run with --run-ignored only"]
@@ -147,9 +149,10 @@ fn after_an_expiry_gap_the_senders_next_edit_converges_the_card() {
 }
 
 /// Was: a catch-up that started behind retention ends with a resync
-/// request W answers. Now (maintainer, 2026-12-03; healing deferred past
-/// the alpha): it ends without an error, R keeps what it held, and W's
-/// card is current after W's next edit or W's weekly resend.
+/// request W answers. Now required: it ends without an error, R keeps
+/// what it held, and W's edit made at R's return reaches R. The last part
+/// fails today (ignored as failing, vauchi/private#1489, the subject of
+/// heal on return).
 // @scenario: message_delivery :: A client away longer than retention asks its contacts for their cards
 #[test]
 #[ignore = "vauchi/private#1489: no failed sync, but \"assertion failed: cohort.reader_values().contains(&NEXT.to_owned())\": W's edit after the return is not applied"]

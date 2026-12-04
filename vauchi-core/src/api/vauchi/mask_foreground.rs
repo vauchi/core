@@ -15,46 +15,61 @@ use crate::storage::Storage;
 impl Vauchi {
     /// [`ProfileEngine::authenticate`] on the real engine, out of the seal
     /// while sealed. A duress unlock then puts the mask engine in the
-    /// foreground.
+    /// foreground. A failed merge of the cohort inbox is returned with the
+    /// profile left open, so it never locks out the right password.
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
-        self.opened_by(
+        let (mode, merged) = self.opened_by(
             |vauchi| vauchi.authenticate_the_real_engine(password),
             |_| true,
-        )
+        )?;
+        merged.map(|()| mode)
     }
 
-    fn authenticate_the_real_engine(&mut self, password: &str) -> VauchiResult<AuthMode> {
+    fn authenticate_the_real_engine(
+        &mut self,
+        password: &str,
+    ) -> VauchiResult<(AuthMode, VauchiResult<()>)> {
         self.real_engine_mut().refuse_an_untrusted_profile()?;
         self.bring_the_real_engine_back()?;
         let mode = self.foreground.authenticate(password)?;
         if mode == AuthMode::Duress {
             self.put_the_mask_in_front()?;
         }
-        #[cfg(all(feature = "notice-core", feature = "network-http"))]
-        if mode == AuthMode::Normal {
-            self.foreground.merge_cohort_inbox()?;
-        }
-        Ok(mode)
+        let merged = if mode == AuthMode::Normal {
+            self.merge_the_cohort_inbox()
+        } else {
+            Ok(())
+        };
+        Ok((mode, merged))
     }
 
     /// [`ProfileEngine::biometric_unlock_check`], decided by the real
     /// setup. An unlock brings the real engine back; a prompt for the PIN
     /// leaves the mask in front, or the profile sealed, until the PIN
-    /// decides.
+    /// decides. A failed merge is returned as for [`Self::authenticate`].
     pub fn biometric_unlock_check(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
-        self.opened_by(Self::biometric_unlock_of_the_real_engine, |outcome| {
-            *outcome == BiometricUnlockOutcome::Unlocked
-        })
+        let (outcome, merged) = self
+            .opened_by(Self::biometric_unlock_of_the_real_engine, |(outcome, _)| {
+                *outcome == BiometricUnlockOutcome::Unlocked
+            })?;
+        merged.map(|()| outcome)
     }
 
-    fn biometric_unlock_of_the_real_engine(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
+    fn biometric_unlock_of_the_real_engine(
+        &mut self,
+    ) -> VauchiResult<(BiometricUnlockOutcome, VauchiResult<()>)> {
         let outcome = self.real_engine_mut().biometric_unlock_check()?;
-        if outcome == BiometricUnlockOutcome::Unlocked {
-            self.bring_the_real_engine_back()?;
-            #[cfg(all(feature = "notice-core", feature = "network-http"))]
-            self.foreground.merge_cohort_inbox()?;
+        if outcome != BiometricUnlockOutcome::Unlocked {
+            return Ok((outcome, Ok(())));
         }
-        Ok(outcome)
+        self.bring_the_real_engine_back()?;
+        Ok((outcome, self.merge_the_cohort_inbox()))
+    }
+
+    fn merge_the_cohort_inbox(&mut self) -> VauchiResult<()> {
+        #[cfg(all(feature = "notice-core", feature = "network-http"))]
+        self.foreground.merge_cohort_inbox()?;
+        Ok(())
     }
 
     /// [`ProfileEngine::perform_emergency_wipe`] of every profile on this

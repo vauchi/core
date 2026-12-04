@@ -262,6 +262,17 @@ impl Storage {
         result
     }
 
+    /// Refuses every write from now on, to this database and its mask
+    /// profile, while reads go on: the stand-in in front of a sealed profile
+    /// answers nothing and keeps nothing (vauchi/private#1503).
+    pub(crate) fn refuse_writes(&self) -> Result<(), StorageError> {
+        self.conn.execute_batch("PRAGMA query_only = ON")?;
+        if let Some(mask) = &self.mask {
+            mask.refuse_writes()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn ensure_seal_usable(&self) -> Result<(), StorageError> {
         if self.seal_refused.get() {
             return Err(StorageError::InvalidData(

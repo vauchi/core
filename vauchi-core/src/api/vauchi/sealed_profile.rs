@@ -5,8 +5,9 @@
 //! A profile with an app password stays sealed until its real unlock
 //! (vauchi/private#1503). The real engine waits in `Vauchi`'s sealed slot;
 //! the foreground is a closed stand-in with no identity, an empty in-memory
-//! storage, no keychain, the configuration without its key, and the real
-//! engine's event dispatcher, so the app's handlers keep listening. Every
+//! storage that refuses every write, no keychain, the configuration without
+//! its key, and the real engine's event dispatcher, so the app's handlers
+//! keep listening. Every
 //! method reached through the foreground answers from the stand-in: the
 //! boundary is the object, not a check in each method (ADR-080). Only the
 //! methods here and the unlocks, wipes and syncs of `mask_foreground.rs`,
@@ -161,6 +162,7 @@ impl ProfileEngine {
         let mut config = self.config.clone();
         config.storage_key = None;
         let storage = Storage::in_memory(SymmetricKey::generate())?.with_clock(self.clock.clone());
+        storage.refuse_writes()?;
         Ok(ProfileEngine {
             events: self.events.clone(),
             stands_in_for_a_sealed_profile: true,

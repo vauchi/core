@@ -346,6 +346,9 @@ fn main() {
     // backup versions vauchi/private#1500 replaced; they run in
     // NOT_YET_PASSING, which fails if one stops failing or loses its binding,
     // and return here with the features MR.
+    // Still 178 once their steps take the reworded text: on the old features
+    // text the three bind to nothing and are skipped, so the floor rises
+    // only after the features MR has merged.
     const MIN_WIRED_SCENARIOS: usize = 178;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
@@ -388,18 +391,6 @@ const NOT_YET_PASSING: &[(&str, &str)] = &[
         // duress_real_worker_tests::the_cover_a_duress_edit_owes_leaves_with_the_workers_sync.
         "Duress mode sync is real but carries nothing real",
         "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map",
-    ),
-    (
-        "New backups use v2 format",
-        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
-    ),
-    (
-        "Version byte identifies backup format",
-        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
-    ),
-    (
-        "Full backup includes identity, contacts, own card, and labels",
-        "vauchi/private#1500: the feature text names the old backup versions; features MR follows",
     ),
 ];
 

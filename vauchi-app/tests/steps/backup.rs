@@ -158,13 +158,13 @@ fn have_backup_file(world: &mut VauchiWorld) {
 
 // ── Version-byte detection ────────────────────────────────────────────────
 
-#[when("the first byte is 0x02")]
-fn first_byte_is_v2(world: &mut VauchiWorld) {
-    backup_file(world).assert_version(0x02);
+#[when("the first byte is 0x04")]
+fn first_byte_is_version_four(world: &mut VauchiWorld) {
+    backup_file(world).assert_version(0x04);
 }
 
-#[then("the backup should be treated as v2 format")]
-fn backup_treated_as_v2(world: &mut VauchiWorld) {
+#[then("the backup should be treated as version 4 format")]
+fn backup_treated_as_version_four(world: &mut VauchiWorld) {
     let password = world.pending_password.as_deref().unwrap_or(BACKUP_TEST_PW);
     let file = backup_file(world);
     file.assert_restores_for(password);
@@ -172,8 +172,12 @@ fn backup_treated_as_v2(world: &mut VauchiWorld) {
 }
 
 /// Keeps valid hex encoding while replacing the format byte with an unknown version.
+///
+/// The first alternative is the sentence features main held before
+/// vauchi/private#1500; it binds until the reworded feature file merges, so
+/// the scenario keeps running on either side of that merge.
 #[when(
-    "the first byte is not a known version (0x02 identity, 0x03 legacy full, 0x06 password snapshot)"
+    regex = r"^the first byte is not a known version \((?:0x02 identity, 0x03 legacy full, 0x06 password snapshot|0x04 identity, 0x08 password snapshot)\)$"
 )]
 fn first_byte_unknown_version(world: &mut VauchiWorld) {
     let encoded = world.backup_data.as_ref().expect("no backup data");

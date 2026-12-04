@@ -290,18 +290,20 @@ fn an_emergency_wipe_of_a_sealed_profile_wipes_its_files_not_the_stand_in() {
 /// A wipe another of the identity's devices sends arrives in a sync
 /// (#916). No device carrier delivers one yet (private#1375), so the test
 /// hands the received item to the sealed engine, where a sync would apply
-/// it, and the sealed sync then acts on it.
+/// it, and the sealed sync then acts on it. What the seal heard before the
+/// wipe belonged to the wiped profile: the database in its place logs
+/// none of it (critic r26120416102143929 codex F2).
 // @internal
 #[test]
 fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
     let mut reopened = reopened();
-    reopened
-        .alice
-        .sealed_engine_for_testing()
-        .unwrap()
-        .apply_sync_items(vec![SyncItem::WipeThisDevice {
-            timestamp: reopened.relays.clock.unix_seconds(),
-        }])
+    let now = reopened.relays.clock.unix_seconds();
+    let sealed = reopened.alice.sealed_engine_for_testing().unwrap();
+    sealed.dispatch_event(vauchi_core::api::VauchiEvent::IncomingUpdate {
+        contact_id: "a-contact-of-the-wiped-profile".into(),
+    });
+    sealed
+        .apply_sync_items(vec![SyncItem::WipeThisDevice { timestamp: now }])
         .unwrap();
 
     sync(&mut reopened.alice);
@@ -311,6 +313,10 @@ fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
         alice.was_wiped_by_another_device(),
         alice.is_sealed(),
         alice.has_identity(),
+        alice
+            .activity_log_poll(0, reopened.relays.clock.unix_seconds())
+            .unwrap()
+            .len(),
     );
     let directory_left = reopened.install.dir.path().exists();
     drop(reopened.alice);
@@ -320,7 +326,7 @@ fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
             directory_left,
             reopened.install.open(&reopened.relays).has_identity()
         ),
-        ((true, false, false), false, false)
+        ((true, false, false, 0), false, false)
     );
 }
 

@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A reference to rules this file does not hold, such as an included
+# template's, cannot be verified here.
+build:tests:
+  rules:
+    - !reference [.from-an-include, rules]
+  script:
+    - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
+    - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"

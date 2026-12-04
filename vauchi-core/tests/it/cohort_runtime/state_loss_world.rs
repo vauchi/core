@@ -50,6 +50,9 @@ pub(super) struct World {
     /// Every record each side wrote, in order.
     pub(super) written: [Vec<Clear>; 2],
     edits: [u32; 2],
+    /// Each side's device id as last seen, so a sync that closes a refused
+    /// profile (vauchi/private#1503) is still scanned for its writes.
+    devices: [Option<String>; 2],
 }
 
 impl World {
@@ -84,6 +87,7 @@ impl World {
             met,
             written: [Vec::new(), Vec::new()],
             edits: [0, 0],
+            devices: [None, None],
         }
     }
 
@@ -232,19 +236,16 @@ impl World {
         side: usize,
     ) -> (Result<VauchiSyncOutcome, String>, usize) {
         let mark = self.relays.mark();
+        if let Some(identity) = self.engine(side).identity() {
+            self.devices[side] = Some(STANDARD.encode(identity.device_id()));
+        }
         let client = &mut self.clients[side];
         client.set_next_sync_allowed(Instant::now());
         let outcome = client.sync().map_err(|error| match error {
             VauchiError::Storage(StorageError::NoticeStateUntrusted) => REFUSED.to_owned(),
             other => other.to_string(),
         });
-        let device = STANDARD.encode(
-            client
-                .sealed_engine_for_testing()
-                .map_or(client.identity(), ProfileEngine::identity)
-                .unwrap()
-                .device_id(),
-        );
+        let device = self.devices[side].clone().unwrap();
         let wrote: Vec<Clear> = self.relays.outer.ohttp_inner_requests()[mark..]
             .iter()
             .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())

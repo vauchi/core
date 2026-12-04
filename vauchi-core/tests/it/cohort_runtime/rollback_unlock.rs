@@ -189,15 +189,45 @@ fn a_profile_refused_in_a_sync_round_is_marked_for_the_reset() {
     );
 }
 
-/// PINS TODAY'S BEHAVIOUR, accepted for vauchi/private#1492: a profile the
-/// guard refuses in a sync round while it is open stays readable through
-/// Core until the host shows the reset. Only what the unlocked person was
-/// already shown, and every later round refuses. The Core-level fix of
-/// vauchi/private#1503 is meant to turn the reads red; restate them then.
+/// A password profile the guard refuses in a sync round while it is open
+/// is closed there, as at its unlock (vauchi/private#1503; maintainer,
+/// 2026-12-04): nothing of it can be read, the host sees it marked for the
+/// reset, every later round and the real password are refused. This
+/// restates the reads vauchi/private#1492 pinned as readable.
 // @internal
 #[test]
-fn a_profile_refused_in_a_sync_round_stays_readable_until_the_host_resets() {
+fn a_password_profile_refused_in_a_sync_round_while_open_is_closed_as_at_its_unlock() {
     let mut world = warmed();
+    world.keychain(ALICE).forget(ANCHOR);
+    let [refused, _] = world.round();
+    let alice = &world.clients[ALICE];
+    let after = (
+        alice.has_identity(),
+        matches!(alice.own_card(), Ok(Some(_))),
+        alice.list_contacts().map_or(0, |contacts| contacts.len()),
+        alice.notice_state_untrusted(),
+    );
+    let [again, _] = world.round();
+    let unlocked = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+    assert_eq!(
+        (refused.map(|_| ()), after, again.map(|_| ()), unlocked),
+        (
+            Err(REFUSED.to_owned()),
+            (false, false, 0, true),
+            Err(REFUSED.to_owned()),
+            Err(REFUSED.to_owned())
+        )
+    );
+}
+
+/// A profile without an app password has no lock to keep it behind: one
+/// the guard refuses in a sync round while open stays readable through Core
+/// until the host shows the reset, as before vauchi/private#1503, and every
+/// later round refuses.
+// @internal
+#[test]
+fn a_profile_without_an_app_password_refused_in_a_sync_round_stays_readable() {
+    let mut world = warm(World::met_on([Install::new(), Install::new()]));
     world.keychain(ALICE).forget(ANCHOR);
     let [refused, _] = world.round();
     let alice = &world.clients[ALICE];

@@ -341,3 +341,54 @@ fn a_missed_background_run_noted_while_sealed_shows_after_the_unlock() {
         (None, Some(missed_at))
     );
 }
+
+/// The notice writer's lock file beside `install`'s database, held as a
+/// background sync in another process holds it.
+fn notice_writer_held_elsewhere(install: &Install) -> std::fs::File {
+    let database = install.dir.path().join("vauchi.db").canonicalize().unwrap();
+    let mut path = database.into_os_string();
+    path.push(".notice-writer");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .unwrap();
+    file.try_lock().unwrap();
+    file
+}
+
+/// The right password opens the profile even when merging the cohort inbox
+/// fails, here because a background sync holds the notice writer: the
+/// error is returned and the profile stays open, as before the seal.
+// @internal
+#[test]
+fn a_real_unlock_whose_inbox_merge_fails_leaves_the_profile_open() {
+    let mut reopened = reopened();
+    let _held = notice_writer_held_elsewhere(&reopened.install);
+
+    let unlocked = reopened
+        .alice
+        .authenticate(APP_PASSWORD)
+        .map_err(|error| error.to_string());
+
+    let alice = &reopened.alice;
+    assert_eq!(
+        (
+            unlocked,
+            alice.is_sealed(),
+            alice.auth_mode(),
+            alice
+                .own_card()
+                .unwrap()
+                .map(|card| card.display_name().to_owned())
+        ),
+        (
+            Err("storage error: Invalid data: cohort receiver is busy".to_owned()),
+            false,
+            AuthMode::Normal,
+            Some(ALICE.to_owned())
+        )
+    );
+}

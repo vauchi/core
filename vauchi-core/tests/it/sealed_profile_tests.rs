@@ -367,6 +367,73 @@ fn a_sealed_poll_announces_nothing_past_the_retention() {
     );
 }
 
+/// A write of what the seal heard that fails part way is tried again
+/// later; an update its first try logged is not logged a second time
+/// (critic r26120416102143929 codex F7, r26120416103544471 codex F5).
+// @internal
+#[test]
+fn a_retried_write_of_what_the_seal_heard_logs_each_arrival_once() {
+    let mut reopened = reopened();
+    let sealed = reopened.alice.sealed_engine_for_testing().unwrap();
+    let refuse_alerts = "CREATE TRIGGER refuse_alerts BEFORE INSERT ON activity_log
+         WHEN NEW.category = 'emergency_alert_received'
+         BEGIN SELECT RAISE(ABORT, 'refused'); END;";
+    sealed
+        .storage()
+        .connection()
+        .execute_batch(refuse_alerts)
+        .unwrap();
+    sealed.dispatch_event(vauchi_core::api::VauchiEvent::IncomingUpdate {
+        contact_id: reopened.bob_at_alice.clone(),
+    });
+    sealed.dispatch_event(vauchi_core::api::VauchiEvent::EmergencyAlertReceived {
+        contact_id: reopened.bob_at_alice.clone(),
+        message: "help me".into(),
+        timestamp: reopened.relays.clock.unix_seconds(),
+        location: None,
+        alert_nonce: [6; 32],
+    });
+    let refused = reopened.alice.take_arrivals_while_sealed();
+    reopened
+        .relays
+        .clock
+        .advance(std::time::Duration::from_secs(1));
+    let sealed = reopened.alice.sealed_engine_for_testing().unwrap();
+    sealed
+        .storage()
+        .connection()
+        .execute_batch("DROP TRIGGER refuse_alerts;")
+        .unwrap();
+
+    let retried = reopened.alice.take_arrivals_while_sealed();
+
+    let mut logged: Vec<String> = reopened
+        .alice
+        .sealed_engine_for_testing()
+        .unwrap()
+        .activity_log_poll(0, reopened.relays.clock.unix_seconds())
+        .unwrap()
+        .into_iter()
+        .map(|row| row.category)
+        .collect();
+    logged.sort();
+    assert_eq!(
+        (
+            (refused.something, refused.emergency_alert),
+            (retried.something, retried.emergency_alert),
+            logged
+        ),
+        (
+            (true, false),
+            (true, true),
+            vec![
+                "card_update_received".to_owned(),
+                "emergency_alert_received".to_owned()
+            ]
+        )
+    );
+}
+
 /// The host notes a scheduler run that found storage locked when it opens
 /// the engine, before any unlock (#1093); the note outlives the seal.
 // @internal

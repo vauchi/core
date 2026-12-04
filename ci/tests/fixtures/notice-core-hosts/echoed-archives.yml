@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Review F5, second pass: script lines that only print the archive
+# commands build neither.
+build:tests:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - echo "cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file x"
+    - 'echo cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file x'

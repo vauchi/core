@@ -176,5 +176,8 @@ caught tag-reference 'FAIL: build:tests may run in a tag pipeline'
 caught outside-reference 'FAIL: build:tests rules cannot be verified: .from-an-include is not in this file'
 caught inherited-rules 'FAIL: build:tests rules cannot be verified: it has none of its own'
 caught rule-without-if 'FAIL: build:tests may run in a tag pipeline'
+caught empty-branch 'FAIL: build:tests may run in a tag pipeline'
+caught echoed-archives 'FAIL: the cabi dev-logging archive builds notice-core'
+caught echoed-archives 'FAIL: the platform dev-logging archive builds notice-core'
 
 exit "$status"

@@ -392,3 +392,29 @@ fn a_real_unlock_whose_inbox_merge_fails_leaves_the_profile_open() {
         )
     );
 }
+
+/// The stand-in refuses every write (the design: a storage that refuses
+/// every statement), so nothing written while sealed is silently lost at
+/// the unlock.
+// @internal
+#[test]
+fn a_write_to_a_sealed_profile_is_refused_not_lost() {
+    let mut reopened = reopened();
+    let alice = &mut reopened.alice;
+
+    let card_refused = alice
+        .storage()
+        .contacts()
+        .save_own_card(&vauchi_core::ContactCard::new("Mallory"))
+        .is_err();
+    let written = (card_refused, alice.create_identity("Mallory").is_err());
+    alice.authenticate(APP_PASSWORD).unwrap();
+
+    assert_eq!(
+        (
+            written,
+            alice.own_card().unwrap().unwrap().display_name().to_owned()
+        ),
+        ((true, true), ALICE.to_owned())
+    );
+}

@@ -180,17 +180,30 @@ impl AppEngine {
     }
 
     /// Opens the session after the password or a biometric unlock without
-    /// a duress PIN; the only way `session_locked` is cleared.
+    /// a duress PIN; the only way `session_locked` is cleared. The start-up
+    /// work waits for the real profile: a duress session leaves it pending.
     pub(super) fn unlock_session(&mut self) {
         self.session_locked = false;
+        if self.start_up_work_pending
+            && self.vauchi.auth_mode() != vauchi_core::api::AuthMode::Duress
+        {
+            self.start_up_work_pending = false;
+            super::startup::run_start_up_work(&self.vauchi);
+        }
+    }
+
+    /// Locks the session; Core seals the profile until the next unlock.
+    fn lock_session(&mut self) {
+        self.session_locked = true;
+        self.cancel_file_pick();
+        super::startup::seal(&mut self.vauchi);
     }
 
     /// Navigate without pushing to history (used by back-navigation and completion routing).
     pub(super) fn navigate_to_internal(&mut self, screen: AppScreen) -> ScreenModel {
         self.end_sessions_from_another_auth_mode();
         if matches!(screen, AppScreen::Lock) {
-            self.session_locked = true;
-            self.cancel_file_pick();
+            self.lock_session();
         } else if self.session_locked {
             return self.engine.current_screen();
         }
@@ -332,8 +345,7 @@ impl AppEngine {
         }
         self.invalidate_file_pick_for_navigation(&screen);
         if matches!(screen, AppScreen::Lock) {
-            self.session_locked = true;
-            self.cancel_file_pick();
+            self.lock_session();
         }
         self.drop_pending_credential_change();
         let new_engine = self.engine_cache.remove(&screen).unwrap_or_else(|| {

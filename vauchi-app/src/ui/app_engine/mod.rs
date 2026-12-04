@@ -303,6 +303,11 @@ pub struct AppEngine {
     /// screen alone was escaped by tab navigation and then by Back, and
     /// data reads are not gated by the session (vauchi/private#639).
     session_locked: bool,
+    /// Work that reads the profile once it opens: pending safety alerts and
+    /// the demo tip. An engine that starts locked runs it at the first
+    /// unlock of the real profile, so a sealed profile shows nothing
+    /// before (vauchi/private#1503).
+    start_up_work_pending: bool,
     /// The auth mode the cached engines and sessions were built under.
     sessions_auth_mode: vauchi_core::api::AuthMode,
     /// A backup export is waiting on the opt-in OS check (ADR-080 point 7).
@@ -512,8 +517,12 @@ impl AppEngine {
         self.rebuild_screens();
     }
 
-    pub fn new(vauchi: Vauchi) -> Self {
+    pub fn new(mut vauchi: Vauchi) -> Self {
         let screen = startup::initial_screen(&vauchi);
+        let session_locked = matches!(screen, AppScreen::Lock);
+        if session_locked {
+            startup::seal(&mut vauchi);
+        }
         let caps = DeviceCapabilities::default();
         let mut initial_render_context = crate::ui::RenderContext::default();
         initial_render_context.apply_saved_appearance(&vauchi);
@@ -539,14 +548,9 @@ impl AppEngine {
         let (event_rx, event_handler_id) =
             presentation_invalidation.subscribe_to_domain_events(&vauchi);
 
-        // Surface safety alerts a previous session accepted but never
-        // surfaced (crash between receive-commit and dispatch). At-least-once
-        // from durable facts; consumers dedup by the alert nonce.
-        if let Err(error) = vauchi.surface_pending_safety_alerts() {
-            tracing::warn!("[AppEngine] Failed to surface pending safety alerts: {error:?}");
+        if !session_locked {
+            startup::run_start_up_work(&vauchi);
         }
-
-        overlays::advance_due_demo_tip(&vauchi);
 
         // Check if a backup reminder is due (only if identity exists and not on lock/onboarding).
         let pending_backup_reminder = matches!(screen, AppScreen::MyInfo | AppScreen::Contacts)
@@ -565,7 +569,6 @@ impl AppEngine {
                 .expect("AppScreen identifiers are valid presentation identifiers"),
         );
 
-        let session_locked = matches!(screen, AppScreen::Lock);
         let sessions_auth_mode = vauchi.auth_mode();
         Self {
             vauchi,
@@ -628,6 +631,7 @@ impl AppEngine {
             held_for_unlock: None,
             storage_shredded: false,
             session_locked,
+            start_up_work_pending: session_locked,
             sessions_auth_mode,
             pending_backup_presence: false,
             glance_display_nonce: None,

@@ -42,3 +42,23 @@ pub(super) fn initial_screen(vauchi: &Vauchi) -> AppScreen {
         AppScreen::MyInfo
     }
 }
+
+/// Seals the profile while the app is locked, so nothing reached through
+/// Core answers anything of it until the next unlock (vauchi/private#1503).
+/// A failed seal leaves the app's own lock in place.
+pub(super) fn seal(vauchi: &mut Vauchi) {
+    if let Err(error) = vauchi.seal() {
+        tracing::warn!("[AppEngine] Failed to seal the profile: {error:?}");
+    }
+}
+
+/// The work that reads the profile when it opens.
+pub(super) fn run_start_up_work(vauchi: &Vauchi) {
+    // Surface safety alerts a previous session accepted but never
+    // surfaced (crash between receive-commit and dispatch). At-least-once
+    // from durable facts; consumers dedup by the alert nonce.
+    if let Err(error) = vauchi.surface_pending_safety_alerts() {
+        tracing::warn!("[AppEngine] Failed to surface pending safety alerts: {error:?}");
+    }
+    super::overlays::advance_due_demo_tip(vauchi);
+}

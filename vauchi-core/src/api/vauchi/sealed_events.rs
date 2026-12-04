@@ -16,8 +16,9 @@ use crate::activity_log::{ActivityLogEntry, RETENTION_SECS};
 use crate::api::{ActivityLogWriter, EventDispatcher, VauchiEvent};
 use crate::exchange_types::EventOrigin;
 
-/// What the sealed engine raised and Core has not yet written.
-pub(super) type Heard = Arc<Mutex<Vec<VauchiEvent>>>;
+/// What the sealed engine raised and Core has not yet written, each with
+/// the second it was heard.
+pub(super) type Heard = Arc<Mutex<Vec<(VauchiEvent, u64)>>>;
 
 /// What arrived while the profile was sealed, as much as a locked app may
 /// announce: whether anything did, and whether an emergency alert did.
@@ -62,11 +63,12 @@ impl Vauchi {
     pub(super) fn dispatcher_for_the_seal(&self) -> Arc<EventDispatcher> {
         let dispatcher = Arc::new(EventDispatcher::new());
         let heard = self.heard_while_sealed.clone();
+        let clock = self.foreground.clock.clone();
         dispatcher.add_handler(Arc::new(move |event| {
             heard
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(event);
+                .push((event, clock.unix_seconds()));
         }));
         dispatcher
     }
@@ -86,17 +88,22 @@ impl Vauchi {
     }
 }
 
-/// Writes `heard` to `engine`'s activity log, unannounced. On a failed
-/// write the events stay for the next try.
+/// Writes `heard` to `engine`'s activity log, unannounced, each event at
+/// the second it was heard: a card update's key carries that second, so a
+/// retry logs nothing twice. An event whose write failed stays for the
+/// next try.
 pub(super) fn write_heard(heard: &Heard, engine: &ProfileEngine) {
-    let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
-    if heard.is_empty() {
-        return;
-    }
-    match ActivityLogWriter::write(&engine.storage, &heard, engine.clock.unix_seconds()) {
-        Ok(_) => heard.clear(),
-        Err(error) => tracing::warn!(%error, "[Seal] recording what arrived failed"),
-    }
+    heard
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .retain(|(event, heard_at)| {
+            let written =
+                ActivityLogWriter::write(&engine.storage, std::slice::from_ref(event), *heard_at);
+            if let Err(error) = &written {
+                tracing::warn!(%error, "[Seal] recording what arrived failed");
+            }
+            written.is_err()
+        });
 }
 
 impl ProfileEngine {

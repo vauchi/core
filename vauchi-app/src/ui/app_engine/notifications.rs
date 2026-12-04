@@ -51,6 +51,13 @@ impl AppEngine {
     }
 
     fn collect_notifications(&mut self) -> Vec<PendingNotification> {
+        if self.vauchi.is_sealed() {
+            let arrivals = self.vauchi.take_arrivals_while_sealed();
+            return NotificationEmitter::while_locked(
+                arrivals,
+                self.render_context.resolved_locale(),
+            );
+        }
         self.drain_events_to_log();
         let store = self.vauchi.storage().activity_log();
         let rows = match store

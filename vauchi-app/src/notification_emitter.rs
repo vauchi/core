@@ -40,6 +40,48 @@ impl NotificationEmitter {
         notifications
     }
 
+    /// What a locked app announces of `arrivals` (vauchi/private#1503; owner,
+    /// 2026-12-04): one notification that something arrived, or that an
+    /// emergency alert arrived, naming no one and opening nothing; the same
+    /// whether or not the profile has a duress PIN.
+    #[cfg(feature = "network-rustls")]
+    pub fn while_locked(
+        arrivals: vauchi_core::api::ArrivalsWhileSealed,
+        locale: Locale,
+    ) -> Vec<PendingNotification> {
+        let (event_key, category, title, body) = if arrivals.emergency_alert {
+            (
+                "locked_emergency_alert",
+                NotificationCategory::EmergencyAlert,
+                "notification.emergency_alert.title",
+                "notification.locked.emergency_alert.body",
+            )
+        } else if arrivals.something {
+            (
+                "locked_arrival",
+                NotificationCategory::CardUpdate,
+                "notification.app_name",
+                "notification.locked.body",
+            )
+        } else {
+            return Vec::new();
+        };
+        let (os_category_id, os_channel_id, priority, os_category_options) =
+            category_hints(category);
+        vec![PendingNotification {
+            event_key: event_key.to_string(),
+            category,
+            title: get_string(locale, title),
+            body: get_string(locale, body),
+            contact_id: String::new(),
+            deep_link_uri: None,
+            os_category_id,
+            os_channel_id,
+            priority,
+            os_category_options,
+        }]
+    }
+
     fn evaluate_entry<F>(
         event_key: &str,
         entry: &ActivityLogEntry,

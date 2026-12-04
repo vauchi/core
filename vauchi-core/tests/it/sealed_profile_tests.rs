@@ -323,3 +323,21 @@ fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
         ((true, false, false), false, false)
     );
 }
+
+/// The host notes a scheduler run that found storage locked when it opens
+/// the engine, before any unlock (#1093); the note outlives the seal.
+// @internal
+#[test]
+fn a_missed_background_run_noted_while_sealed_shows_after_the_unlock() {
+    let mut reopened = reopened();
+    let missed_at = reopened.relays.clock.unix_seconds();
+    reopened.alice.note_missed_background_run(missed_at);
+    let while_sealed = reopened.alice.missed_background_run();
+
+    reopened.alice.authenticate(APP_PASSWORD).unwrap();
+
+    assert_eq!(
+        (while_sealed, reopened.alice.missed_background_run()),
+        (None, Some(missed_at))
+    );
+}

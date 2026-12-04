@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{ProfileEngine, Vauchi};
-use crate::activity_log::ActivityLogEntry;
+use crate::activity_log::{ActivityLogEntry, RETENTION_SECS};
 use crate::api::{ActivityLogWriter, EventDispatcher, VauchiEvent};
 use crate::exchange_types::EventOrigin;
 
@@ -39,7 +39,11 @@ impl Vauchi {
             return ArrivalsWhileSealed::default();
         };
         write_heard(&self.heard_while_sealed, sealed);
-        let rows = match sealed.storage.activity_log().claim_notifications() {
+        let log = sealed.storage.activity_log();
+        let rows = match log
+            .activity_log_prune(sealed.clock.unix_seconds(), RETENTION_SECS)
+            .and_then(|_| log.claim_notifications())
+        {
             Ok(rows) => rows,
             Err(error) => {
                 tracing::warn!(%error, "[Seal] claiming what arrived failed");

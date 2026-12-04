@@ -484,6 +484,7 @@ fn a_refused_real_password_replaces_the_running_app_with_the_reset() {
 }
 
 /// What a C ABI string answer said; `null` where it returned none.
+#[cfg(feature = "notice-core")]
 fn said(ptr: *mut std::ffi::c_char) -> String {
     if ptr.is_null() {
         "null".to_owned()

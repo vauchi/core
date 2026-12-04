@@ -311,33 +311,43 @@ impl World {
                     .unwrap();
             }
             Loss::CheckpointVersion(version) => {
-                let device = *client.identity().unwrap().device_id();
-                let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
-                info.extend_from_slice(&device);
-                let key = SymmetricKey::from_bytes(*HKDF::derive_key(
-                    None,
-                    client.storage().key().as_bytes(),
-                    &info,
-                ));
-                let sealed: Vec<u8> = connection
-                    .query_row("SELECT state_encrypted FROM notice_runtime", [], |row| {
-                        row.get(0)
-                    })
-                    .unwrap();
-                let mut state = decrypt(&key, &sealed).unwrap();
-                assert_eq!(state[0], 8, "the runtime checkpoint's kind byte");
-                state[1] = version;
-                connection
-                    .execute(
-                        "UPDATE notice_runtime SET state_encrypted = ?1",
-                        [encrypt(&key, &state).unwrap()],
-                    )
-                    .unwrap();
+                rewrite_checkpoint(client, |state| {
+                    assert_eq!(state[0], 8, "the runtime checkpoint's kind byte");
+                    state[1] = version;
+                });
             }
+            Loss::CheckpointBytes(rewrite) => rewrite_checkpoint(client, rewrite),
         }
         let reopened = self.installs[side].open(&self.relays);
         self.clients[side] = reopened;
     }
+}
+
+/// `client`'s runtime checkpoint opened, rewritten by `rewrite` and sealed
+/// again under the same key.
+fn rewrite_checkpoint(client: &Vauchi, rewrite: impl FnOnce(&mut Vec<u8>)) {
+    let connection = client.storage().connection();
+    let device = *client.identity().unwrap().device_id();
+    let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
+    info.extend_from_slice(&device);
+    let key = SymmetricKey::from_bytes(*HKDF::derive_key(
+        None,
+        client.storage().key().as_bytes(),
+        &info,
+    ));
+    let sealed: Vec<u8> = connection
+        .query_row("SELECT state_encrypted FROM notice_runtime", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let mut state = decrypt(&key, &sealed).unwrap();
+    rewrite(&mut state);
+    connection
+        .execute(
+            "UPDATE notice_runtime SET state_encrypted = ?1",
+            [encrypt(&key, &state).unwrap()],
+        )
+        .unwrap();
 }
 
 #[derive(Clone, Copy)]
@@ -348,6 +358,8 @@ pub(super) enum Loss {
     Checkpoint,
     /// The checkpoint kept, under another format version byte.
     CheckpointVersion(u8),
+    /// The checkpoint's bytes, as the function given rewrites them.
+    CheckpointBytes(fn(&mut Vec<u8>)),
 }
 
 /// Copies the files of the profile directory `from` into `to`.

@@ -8,6 +8,13 @@ use crate::notice::session::{FAST, SessionWrite};
 use proptest::prelude::*;
 use vauchi_protocol::cohort::CohortTier;
 
+fn untrusted(decoded: VauchiResult<Checkpoint>) -> bool {
+    matches!(
+        decoded,
+        Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
+    )
+}
+
 fn checkpoint(contacts: usize) -> Checkpoint {
     let mut state = Checkpoint {
         scope: Some([5; 32]),
@@ -79,7 +86,7 @@ fn malformed_checkpoint_relations_are_refused_without_releasing_state() {
         }
         let invalid_bytes = save(Kind::Runtime, &wire).unwrap();
         assert!(
-            matches!(Checkpoint::decode(Some(&invalid_bytes)), Err(VauchiError::InvalidState(message)) if message == "cohort session state unavailable"),
+            untrusted(Checkpoint::decode(Some(&invalid_bytes))),
             "fixture {invalid}"
         );
     }
@@ -102,9 +109,7 @@ fn oversized_wrong_kind_trailing_and_unscoped_checkpoints_are_refused() {
         trailing,
         unscoped,
     ] {
-        assert!(
-            matches!(Checkpoint::decode(Some(&invalid)), Err(VauchiError::InvalidState(message)) if message == "cohort session state unavailable")
-        );
+        assert!(untrusted(Checkpoint::decode(Some(&invalid))));
     }
 }
 
@@ -118,6 +123,45 @@ proptest! {
         let saved_again = reloaded.encode().unwrap();
         prop_assert_eq!(saved_again.as_slice(), encoded.as_slice());
         let truncated = &encoded[..cut % encoded.len()];
-        prop_assert!(matches!(Checkpoint::decode(Some(truncated)), Err(VauchiError::InvalidState(_))));
+        prop_assert!(untrusted(Checkpoint::decode(Some(truncated))));
     }
+
+    // @internal
+    #[test]
+    fn random_bytes_are_an_untrusted_checkpoint(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
+        prop_assert!(untrusted(Checkpoint::decode(Some(&bytes))));
+    }
+}
+
+/// Every checkpoint this build cannot decode is notice state it cannot
+/// trust, which refuses the profile for a reset (maintainer, 2026-12-03,
+/// vauchi/private#1492): empty, cut short at every byte and so at every
+/// field, under any other kind byte, or under any later format version.
+// @internal
+#[test]
+fn every_checkpoint_this_build_cannot_decode_is_untrusted() {
+    let encoded = checkpoint(2).encode().unwrap();
+    let mut cases = vec![("empty".to_owned(), Vec::new())];
+    for cut in 1..encoded.len() {
+        cases.push((format!("cut at {cut}"), encoded[..cut].to_vec()));
+    }
+    for kind in (0..=u8::MAX).filter(|kind| *kind != Kind::Runtime as u8) {
+        let mut bytes = encoded.to_vec();
+        bytes[0] = kind;
+        cases.push((format!("kind {kind}"), bytes));
+    }
+    for version in encoded[1] + 1..=u8::MAX {
+        let mut bytes = encoded.to_vec();
+        bytes[1] = version;
+        cases.push((format!("version {version}"), bytes));
+    }
+    let not_refused: Vec<&str> = cases
+        .iter()
+        .filter(|(_, bytes)| !untrusted(Checkpoint::decode(Some(bytes))))
+        .map(|(case, _)| case.as_str())
+        .collect();
+    assert_eq!(
+        (not_refused, Checkpoint::decode(Some(&encoded)).is_ok()),
+        (Vec::<&str>::new(), true)
+    );
 }

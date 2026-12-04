@@ -23,6 +23,7 @@ pub struct Keychain {
     before_write: Mutex<BTreeMap<String, Hook>>,
     before_access: Mutex<BTreeMap<String, Hook>>,
     refusing_delete: Mutex<BTreeSet<String>>,
+    refusing_read: Mutex<BTreeSet<String>>,
 }
 
 impl Keychain {
@@ -75,6 +76,12 @@ impl Keychain {
         self.refusing_delete.lock().unwrap().insert(name.to_owned());
     }
 
+    /// The next read of `name` fails with the keychain unavailable, as a
+    /// locked or unreachable keychain answers.
+    pub fn refuse_next_read_of(&self, name: &str) {
+        self.refusing_read.lock().unwrap().insert(name.to_owned());
+    }
+
     fn accessed(&self, name: &str) {
         let hook = self.before_access.lock().unwrap().remove(name);
         if let Some(hook) = hook {
@@ -113,6 +120,9 @@ impl SecureStorage for Keychain {
 
     fn load_key(&self, name: &str) -> Result<Option<Vec<u8>>, StorageError> {
         self.accessed(name);
+        if self.refusing_read.lock().unwrap().remove(name) {
+            return Err(StorageError::SecureStorageUnavailable);
+        }
         Ok(self.entries.lock().unwrap().get(name).cloned())
     }
 

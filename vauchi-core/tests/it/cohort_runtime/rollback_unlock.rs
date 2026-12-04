@@ -178,3 +178,97 @@ fn a_profile_refused_in_a_sync_round_is_marked_for_the_reset() {
         (Err(REFUSED.to_owned()), Ok(()), true, false)
     );
 }
+
+/// A runtime checkpoint this build cannot decode is notice state it cannot
+/// trust: the real unlock is refused and the reset offered, never a
+/// profile opened whose every round then fails (maintainer, 2026-12-03;
+/// review F2, vauchi/private#1492).
+// @internal
+#[test]
+fn a_checkpoint_this_build_cannot_decode_is_refused_at_the_real_unlock() {
+    let cases: [(&str, Loss); 5] = [
+        ("later format", Loss::CheckpointVersion(7)),
+        ("other kind", Loss::CheckpointBytes(|state| state[0] = 2)),
+        ("empty", Loss::CheckpointBytes(Vec::clear)),
+        (
+            "cut short",
+            Loss::CheckpointBytes(|state| state.truncate(state.len() / 2)),
+        ),
+        (
+            "random",
+            Loss::CheckpointBytes(|state| {
+                *state = (0..state.len()).map(|at| (at * 131 % 251) as u8).collect()
+            }),
+        ),
+    ];
+    let seen: Vec<_> = cases
+        .iter()
+        .map(|(case, loss)| {
+            let mut world = warmed();
+            world.lose(ALICE, *loss);
+            let unlocked = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+            (
+                *case,
+                unlocked,
+                world.clients[ALICE].notice_state_untrusted(),
+                world.clients[ALICE].has_identity(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        cases
+            .iter()
+            .map(|(case, _)| (*case, Err(REFUSED.to_owned()), true, false))
+            .collect::<Vec<_>>()
+    );
+}
+
+/// What a reset would destroy a healthy profile for stays a retry: a
+/// keychain that does not answer, or a database read that fails, at the
+/// real unlock neither refuses the profile nor marks it, and once it
+/// answers again the unlock and the round go through (review F2).
+// @internal
+#[test]
+fn a_keychain_or_database_failure_at_the_real_unlock_is_retried_not_refused() {
+    let mut world = warmed();
+    world.keychain(ALICE).refuse_next_read_of(ANCHOR);
+    let keychain = (
+        named(world.clients[ALICE].authenticate(APP_PASSWORD)),
+        world.clients[ALICE].notice_state_untrusted(),
+    );
+    let [after_keychain, _] = world.round();
+    let rename = |world: &World, from: &str, to: &str| {
+        world.clients[ALICE]
+            .storage()
+            .connection()
+            .execute(&format!("ALTER TABLE {from} RENAME TO {to}"), [])
+            .unwrap();
+    };
+    rename(&world, "notice_runtime", "notice_runtime_away");
+    let database = (
+        named(world.clients[ALICE].authenticate(APP_PASSWORD)),
+        world.clients[ALICE].notice_state_untrusted(),
+    );
+    rename(&world, "notice_runtime_away", "notice_runtime");
+    let retried = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+    let [after_database, bob] = world.round();
+    assert_eq!(
+        (
+            keychain,
+            after_keychain.map(|_| ()),
+            database,
+            retried,
+            after_database.map(|_| ()),
+            bob.map(|_| ())
+        ),
+        (
+            (Ok(()), false),
+            Ok(()),
+            (Ok(()), false),
+            Ok(()),
+            Ok(()),
+            Ok(())
+        )
+    );
+}

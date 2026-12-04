@@ -13,10 +13,10 @@
 use std::time::{Duration, Instant};
 
 use vauchi_app::ui::{AppEngine, AppScreen, UserAction, WorkflowEngine};
+use vauchi_core::Event;
 use vauchi_core::api::{Vauchi, VauchiEvent};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
-use vauchi_core::{Command, Event};
 
 use vauchi_core_testkit::cohort_relay::cohort_meet;
 use vauchi_core_testkit::relay_installs::{Install, Relays, sync};
@@ -95,9 +95,9 @@ impl Pair {
     }
 
     /// Bob syncs, then Alice's app wakes; each side's writes are served in
-    /// the minute it wrote them. Returns the wakeup's notifications as the
+    /// the minute it wrote them. Returns every command of the wakeup as the
     /// JSON a shell receives.
-    fn round(&mut self) -> Vec<String> {
+    fn wakeup(&mut self) -> Vec<String> {
         let mark = self.relays.mark();
         sync(&mut self.bob);
         self.serve_since(mark);
@@ -108,9 +108,16 @@ impl Pair {
         let commands = self.alice.dispatch(Event::WakeupFired).unwrap();
         self.serve_since(mark);
         commands
+            .iter()
+            .map(|command| serde_json::to_string(command).unwrap())
+            .collect()
+    }
+
+    /// [`Self::wakeup`]'s notifications.
+    fn round(&mut self) -> Vec<String> {
+        self.wakeup()
             .into_iter()
-            .filter(|command| matches!(command, Command::PostNotification { .. }))
-            .map(|command| serde_json::to_string(&command).unwrap())
+            .filter(|command| command.starts_with("{\"PostNotification\""))
             .collect()
     }
 
@@ -262,18 +269,24 @@ fn a_locked_app_whose_profile_is_not_sealed_names_no_one() {
 // @internal
 #[test]
 fn a_locked_app_posts_the_same_with_and_without_a_duress_pin() {
-    let posted = |secure: fn(&mut Vauchi)| {
+    let received = |secure: fn(&mut Vauchi)| {
         let mut pair = pair(secure);
-        let mut posted = pair.bob_edits_and_syncs(ROUNDS);
+        pair.bob_edits();
+        let mut wakeups: Vec<_> = (0..ROUNDS).map(|_| pair.wakeup()).collect();
         pair.bob_sends_an_emergency_alert();
-        posted.extend(pair.round());
-        posted
+        wakeups.push(pair.wakeup());
+        wakeups
     };
 
-    let without = posted(with_a_password);
-    let with = posted(with_a_duress_pin);
+    let without = received(with_a_password);
+    let with = received(with_a_duress_pin);
 
-    assert_eq!((with.len(), with), (2, without));
+    let posted = with
+        .iter()
+        .flatten()
+        .filter(|command| command.starts_with("{\"PostNotification\""))
+        .count();
+    assert_eq!((posted, with), (2, without));
 }
 
 /// What arrived while locked and was announced is logged once and not

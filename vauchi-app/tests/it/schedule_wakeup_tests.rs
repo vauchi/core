@@ -840,3 +840,31 @@ fn an_out_of_range_budget_is_refused() {
     let delays: Vec<u64> = (0..20).map(|_| next_tick_delay_ms(&mut engine)).collect();
     assert!(delays.iter().all(|ms| *ms <= 3_600_000), "{delays:?}");
 }
+
+/// Critic finding F4 (run r26120413023826060): a budget the shell reports
+/// while the app is locked moves the sync deadline of the sealed profile
+/// (vauchi/private#1503), which the next wakeup reads.
+// @internal
+#[test]
+#[cfg(all(feature = "testing", feature = "network-http"))]
+fn a_budget_reported_while_locked_moves_the_sealed_profile_s_deadline() {
+    let two_days = 2 * 86_400;
+    let mut engine = engine_with_a_contact_and_sync_due_in(two_days);
+    engine
+        .vauchi_mut()
+        .setup_app_password("correct-horse-wake-9")
+        .unwrap();
+    engine.vauchi_mut().seal().unwrap();
+
+    engine.dispatch(budget_event(3_600, 1)).expect("budget");
+
+    let until = engine.vauchi().time_until_sync_due().expect("identity");
+    assert_eq!(
+        (
+            engine.vauchi().is_sealed(),
+            until < std::time::Duration::from_secs(two_days - 3_600)
+        ),
+        (true, true),
+        "{until:?}"
+    );
+}

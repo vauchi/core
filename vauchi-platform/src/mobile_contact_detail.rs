@@ -136,8 +136,8 @@ pub(crate) fn build_view_state(
 ) -> MobileContactDetailViewState {
     use vauchi_app::i18n::get_string;
     use vauchi_app::ui::{
-        ReciprocityBannerKind, reciprocity_banner, show_recovery_trusted_indicator,
-        show_verified_badge, verify_button_visible,
+        ReciprocityBannerKind, displayed_reciprocity, reciprocity_banner,
+        show_recovery_trusted_indicator, show_verified_badge, verify_button_visible,
     };
 
     let mut badges = Vec::new();
@@ -149,7 +149,7 @@ pub(crate) fn build_view_state(
     }
 
     let mut banners = Vec::new();
-    if let Some(kind) = reciprocity_banner(contact.reciprocity(now)) {
+    if let Some(kind) = reciprocity_banner(displayed_reciprocity(contact.reciprocity(now))) {
         banners.push(match kind {
             ReciprocityBannerKind::Pending => MobileContactDetailBanner::ReciprocityPending {
                 label: get_string(locale, "contact_detail.reciprocity_pending"),

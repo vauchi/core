@@ -189,6 +189,16 @@ pub fn reciprocity_banner(reciprocity: Reciprocity) -> Option<ReciprocityBannerK
     }
 }
 
+/// The reciprocity every surface shows for a contact whose actual state is `actual`.
+///
+/// A contact not confirmed during the exchange itself can only be
+/// confirmed by a later message, and that message does not travel since
+/// the move to cohorts (vauchi/private#1509). Until it does, no status is
+/// shown: a pending one would never resolve.
+pub fn displayed_reciprocity(_actual: Reciprocity) -> Reciprocity {
+    Reciprocity::Unknown
+}
+
 /// A contact's recorded exchange place (ADR-051), reduced to what the
 /// renderer needs. `name` is the linked named place, or `None` when the
 /// location is recorded but unnamed. The engine holds `Option<ContactPlace>`;
@@ -376,5 +386,19 @@ mod g4_visibility_helpers_tests {
         );
         assert_eq!(reciprocity_banner(Reciprocity::Confirmed), None);
         assert_eq!(reciprocity_banner(Reciprocity::Unknown), None);
+    }
+
+    // @internal
+    #[test]
+    fn displayed_reciprocity_renders_no_banner_for_any_state() {
+        for actual in [
+            Reciprocity::Pending,
+            Reciprocity::Unreciprocated,
+            Reciprocity::Confirmed,
+            Reciprocity::Unknown,
+        ] {
+            assert_eq!(reciprocity_banner(displayed_reciprocity(actual)), None);
+            assert_eq!(displayed_reciprocity(actual), Reciprocity::Unknown);
+        }
     }
 }

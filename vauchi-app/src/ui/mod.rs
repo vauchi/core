@@ -119,7 +119,7 @@ pub(crate) use contact_detail_guardian_group::{
     GUARDIAN_GROUP_CANCEL_LIST, guardian_group_components,
 };
 pub use contact_detail_rules::{
-    ContactPlace, ContactTag, ReciprocityBannerKind,
+    ContactPlace, ContactTag, ReciprocityBannerKind, displayed_reciprocity,
     footer_action_id as contact_detail_footer_action_id, place_components, reciprocity_banner,
     show_recovery_trusted_indicator, show_verified_badge, tag_components, verify_button_visible,
 };

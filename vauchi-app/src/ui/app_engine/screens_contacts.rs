@@ -159,8 +159,9 @@ impl AppEngine {
                     let is_recovery_trusted = contact.is_recovery_trusted();
 
                     // Reciprocity status (design spec §6.3)
+                    use crate::ui::contact_detail_rules::displayed_reciprocity;
                     use vauchi_core::exchange::reciprocity::Reciprocity;
-                    let reciprocity_status = match contact.reciprocity(0) {
+                    let reciprocity_status = match displayed_reciprocity(contact.reciprocity(0)) {
                         Reciprocity::Pending => "Awaiting confirmation".to_string(),
                         Reciprocity::Unreciprocated => "May not have your card".to_string(),
                         _ => String::new(),

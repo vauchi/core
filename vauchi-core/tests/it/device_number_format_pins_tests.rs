@@ -212,7 +212,7 @@ fn a_legacy_and_a_guardian_backup_carry_the_number_in_their_identity_section() {
 }
 
 /// The JSON of the v7 snapshot whose payload opens under `PASSWORD`.
-fn opened_snapshot_json(backup: &[u8]) -> String {
+pub(crate) fn opened_snapshot_json(backup: &[u8]) -> String {
     let (header, payloads) = backup.split_at(49);
     let (first, second) = payloads.split_at(payloads.len() / 2);
     let framed = [(&header[17..33], first), (&header[33..49], second)]

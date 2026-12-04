@@ -14,6 +14,18 @@
 # ci/tests/fixtures/notice-core-hosts/ fails for the reason its case
 # names. `--check <ci-config>` checks one file.
 #
+# What it cannot see, by design (it reads one YAML file as text, it does
+# not run GitLab):
+# - a job renamed from build:tests: the check then fails as missing, but
+#   whether test:dev-logging still runs those archives is not checked
+# - rules or script from an included file or an extends: template: rules
+#   are refused as unverifiable, a script there is not read and fails the
+#   archive check
+# - a variable expanded into the command or its features, and shell in the
+#   script that skips the command (an if, an exit before it)
+# - workflow: rules and a rule's changes: or exists:, which only narrow
+#   when a job runs
+#
 # Usage: ci/tests/notice-core-hosts.test.sh [--check ci-config]
 #        (from the core repo root)
 
@@ -89,15 +101,16 @@ RULES
 
 # The rules a tag pipeline can meet. A rule runs in none when it is
 # `when: never`, or its `if:` holds only in a merge request pipeline or on
-# a branch (CI_COMMIT_BRANCH is unset for a tag), with no `||` and no
-# CI_COMMIT_TAG.
+# a named branch, with no `||` and no CI_COMMIT_TAG. CI_COMMIT_BRANCH is
+# empty in a tag pipeline, so it names a branch only when compared with
+# $CI_DEFAULT_BRANCH or a non-empty double-quoted literal.
 tag_rules() { # rules
     printf '%s\n' "$1" | awk '
         function judge() {
             if (item == "") return
             if (!never && (cond ~ /\|\|/ || cond ~ /CI_COMMIT_TAG/ ||
                 !(cond ~ /\$CI_PIPELINE_SOURCE == "merge_request_event"/ ||
-                  cond ~ /\$CI_COMMIT_BRANCH ==/)))
+                  cond ~ /\$CI_COMMIT_BRANCH == (\$CI_DEFAULT_BRANCH([^A-Za-z0-9_]|$)|"[^"]+")/)))
                 print item
             item = ""
         }
@@ -112,12 +125,27 @@ tag_rules() { # rules
     '
 }
 
+# Whether a script line is `command` itself: after the list dash and an
+# opening quote, it begins with it, so an echo of its text does not count.
+runs() { # script lines, command
+    printf '%s\n' "$1" | awk -v cmd="$2" -v q="'" '
+        {
+            line = $0
+            sub(/^[[:space:]]*/, "", line)
+            if (substr(line, 1, 1) == "-") { line = substr(line, 2); sub(/^[[:space:]]*/, "", line) }
+            if (substr(line, 1, 1) == "\"" || substr(line, 1, 1) == q) line = substr(line, 2)
+            if (index(line, cmd) == 1) found = 1
+        }
+        END { exit !found }
+    '
+}
+
 check() { # ci-config
     config=$1
     failed=0
     script=$(section "$(job_block "$config" build:tests)" script)
     expect() { # command, what it shows
-        if printf '%s\n' "$script" | grep -q -F -e "$1"; then
+        if runs "$script" "$1"; then
             echo "ok: $2"
         else
             echo "FAIL: $2"

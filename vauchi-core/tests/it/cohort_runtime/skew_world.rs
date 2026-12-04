@@ -18,15 +18,12 @@ use vauchi_core::clock::{Clock as _, FakeClock};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::monotonic::FakeMonotonicClock;
 use vauchi_core::network::OhttpClient;
-use vauchi_core::notice::session::FAST;
 use vauchi_core::rng::DeterministicRng;
 use vauchi_core::sleeper::FakeSleeper;
-use vauchi_core::storage::SecureStorage;
 use vauchi_protocol::cohort::CHUNK_BYTES;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{Met, accept_cohort_writes, cohort_meet};
-use crate::common::keychain::Keychain;
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
@@ -80,8 +77,6 @@ pub(super) struct World {
     /// Each batch a sync that returned `Ok` asked for: what was applied.
     read: Vec<(Who, String)>,
     _dirs: [tempfile::TempDir; 2],
-    /// Each device's keychain, writer's first, when the world is guarded.
-    keychains: Option<[Arc<Keychain>; 2]>,
 }
 
 fn slot(who: Who) -> usize {
@@ -97,23 +92,16 @@ fn client(
     (clock, monotonic): (&Arc<FakeClock>, &Arc<FakeMonotonicClock>),
     seed: u64,
     name: &str,
-    keychain: Option<Arc<Keychain>>,
 ) -> (Vauchi, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
         .with_ohttp_relay_url(outer.url());
-    let keychain = keychain.map(|keychain| keychain as Arc<dyn SecureStorage>);
-    let mut client = Vauchi::new_with(
-        config,
-        clock.clone(),
-        DeterministicRng::shared(seed),
-        keychain,
-    )
-    .unwrap()
-    .with_monotonic(monotonic.clone())
-    .with_sleeper(Arc::new(FakeSleeper::new()));
+    let mut client = Vauchi::new_with(config, clock.clone(), DeterministicRng::shared(seed), None)
+        .unwrap()
+        .with_monotonic(monotonic.clone())
+        .with_sleeper(Arc::new(FakeSleeper::new()));
     client.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).unwrap());
     client.create_identity(name).unwrap();
     (client, dir)
@@ -128,51 +116,13 @@ impl World {
     /// `older`: that device was created the given seconds before the
     /// other, which is created at `NOW` and meets it at once.
     pub(super) fn with_older(publication_skew: Option<i64>, older: Option<(Who, u64)>) -> Self {
-        Self::build(publication_skew, older, true, None)
+        Self::build(publication_skew, older, true)
     }
 
     /// W and R not met yet: R is enrolled in the cohort, so it can sync
     /// with no contact, and meets W at [`Self::meet`].
     pub(super) fn unmet(publication_skew: i64) -> Self {
-        Self::build(Some(publication_skew), None, false, None)
-    }
-
-    /// [`Self::new`] with a keychain on each device, so the notice rollback
-    /// guard runs on every round (vauchi/private#1492).
-    pub(super) fn guarded(publication_skew: Option<i64>) -> Self {
-        Self::build(
-            publication_skew,
-            None,
-            true,
-            Some([Arc::new(Keychain::new()), Arc::new(Keychain::new())]),
-        )
-    }
-
-    /// How many times `who`'s keychain named a state, the genesis id with it.
-    pub(super) fn anchor_writes(&self, who: Who) -> usize {
-        self.keychains
-            .as_ref()
-            .map_or(0, |keychains| keychains[slot(who)].writes("notice_anchor"))
-    }
-
-    /// How many sessions of fast slots `who` wrote, a committed plan each.
-    pub(super) fn plans_sent(&self, who: Who) -> usize {
-        let device = STANDARD.encode(self.client_ref(who).identity().unwrap().device_id());
-        let writes = self
-            .outer
-            .ohttp_inner_requests()
-            .iter()
-            .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
-            .filter(|request| request["action"] == "cohort_write" && request["device"] == device)
-            .count();
-        writes / (FAST.notices + FAST.contents)
-    }
-
-    fn client_ref(&self, who: Who) -> &Vauchi {
-        match who {
-            Who::Writer => &self.writer,
-            Who::Reader => &self.reader,
-        }
+        Self::build(Some(publication_skew), None, false)
     }
 
     /// W and R meet now.
@@ -180,12 +130,7 @@ impl World {
         self.met = cohort_meet(&self.writer, &self.reader, self.now());
     }
 
-    fn build(
-        publication_skew: Option<i64>,
-        older: Option<(Who, u64)>,
-        meet: bool,
-        keychains: Option<[Arc<Keychain>; 2]>,
-    ) -> Self {
+    fn build(publication_skew: Option<i64>, older: Option<(Who, u64)>, meet: bool) -> Self {
         let outer = MockRelay::start();
         outer.enable_ohttp_gateway(&SignedGateway::new(0x78), window_of(NOW));
         accept_cohort_writes(&outer);
@@ -199,22 +144,8 @@ impl World {
         let monotonic = Arc::new(FakeMonotonicClock::new());
         let clocks = (&clock, &monotonic);
         let make = |who: Who| match who {
-            Who::Writer => client(
-                &outer,
-                &application,
-                clocks,
-                0x1478_0001,
-                "W",
-                keychains.as_ref().map(|keys| keys[0].clone()),
-            ),
-            Who::Reader => client(
-                &outer,
-                &application,
-                clocks,
-                0x1478_0002,
-                "R",
-                keychains.as_ref().map(|keys| keys[1].clone()),
-            ),
+            Who::Writer => client(&outer, &application, clocks, 0x1478_0001, "W"),
+            Who::Reader => client(&outer, &application, clocks, 0x1478_0002, "R"),
         };
         let first = older.map_or(Who::Writer, |(who, _)| who);
         let made_first = make(first);
@@ -255,7 +186,6 @@ impl World {
             received: [0, 0],
             read: Vec::new(),
             _dirs: [writer_dir, reader_dir],
-            keychains,
         }
     }
 

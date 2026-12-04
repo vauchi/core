@@ -7,8 +7,13 @@
 //! When the app goes to the background and a password is set,
 //! the next foreground event should require re-authentication.
 
+use std::sync::{Arc, Mutex};
+
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
-use vauchi_core::api::Vauchi;
+use vauchi_core::api::{Vauchi, VauchiEvent};
+use vauchi_core::sync::delta::VersionedPayload;
+use vauchi_core::sync::safety_alert::{AlertKind, SafetyAlertPayload};
+use vauchi_core_testkit::helpers::setup_alice_bob_exchange;
 
 /// Helper: enter PIN and submit on the lock screen.
 fn unlock(engine: &mut AppEngine, pin: &str) {
@@ -120,5 +125,100 @@ fn backgrounding_during_onboarding_does_not_lock() {
     assert!(
         lock_screen.is_none(),
         "should not lock during onboarding (no identity yet)"
+    );
+}
+
+/// Whether Core holds the profile sealed, and whether the own card can be
+/// read through it.
+fn sealed_and_readable(engine: &AppEngine) -> (bool, bool) {
+    let vauchi = engine.vauchi();
+    (vauchi.is_sealed(), vauchi.own_card().unwrap().is_some())
+}
+
+// @internal
+#[test]
+fn locking_the_app_seals_the_profile_until_the_unlock() {
+    let mut engine = unlocked_engine_with_password();
+    let open = sealed_and_readable(&engine);
+
+    engine.navigate_to(AppScreen::Settings);
+    engine.handle_app_backgrounded();
+    let locked = sealed_and_readable(&engine);
+    unlock(&mut engine, "123456");
+
+    assert_eq!(
+        (open, locked, sealed_and_readable(&engine)),
+        ((false, true), (true, false), (false, true))
+    );
+}
+
+// @internal
+#[test]
+fn an_app_that_starts_on_the_lock_screen_starts_sealed() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    vauchi.setup_app_password("123456").unwrap();
+
+    let engine = AppEngine::new(vauchi);
+
+    assert_eq!(
+        (engine.current_app_screen(), sealed_and_readable(&engine)),
+        (&AppScreen::Lock, (true, false))
+    );
+}
+
+/// Alice holds a safety alert from Bob that a previous session accepted but
+/// never surfaced; `password` sets an app password first.
+fn alice_with_an_unsurfaced_alert(password: Option<&str>) -> (Vauchi, Arc<Mutex<Vec<String>>>) {
+    let (mut alice, bob, _, bob_id, _) = setup_alice_bob_exchange();
+    let nonce = [7u8; 32];
+    let alert = SafetyAlertPayload::new(
+        AlertKind::Emergency,
+        "help".into(),
+        1_720_000_000,
+        None,
+        nonce,
+        bob.identity().unwrap(),
+        alice.identity().unwrap().signing_public_key(),
+    )
+    .unwrap();
+    alice
+        .storage()
+        .safety_alerts()
+        .insert_fact_if_absent(&bob_id, &nonce, &VersionedPayload::encode_alert(&alert), 80)
+        .unwrap();
+    if let Some(password) = password {
+        alice.setup_app_password(password).unwrap();
+    }
+    let alerts = Arc::new(Mutex::new(Vec::new()));
+    let sink = alerts.clone();
+    alice.add_event_handler(Arc::new(move |event| {
+        if let VauchiEvent::EmergencyAlertReceived { contact_id, .. } = event {
+            sink.lock().unwrap().push(contact_id);
+        }
+    }));
+    (alice, alerts)
+}
+
+/// Start-up work reads the profile, so a locked app does it after the
+/// unlock (vauchi/private#1503); an app without a password does it at once.
+// @internal
+#[test]
+fn a_pending_safety_alert_surfaces_after_the_unlock_not_before() {
+    let (locked_alice, locked_alerts) = alice_with_an_unsurfaced_alert(Some("123456"));
+    let (open_alice, open_alerts) = alice_with_an_unsurfaced_alert(None);
+
+    let mut locked = AppEngine::new(locked_alice);
+    let before_unlock = locked_alerts.lock().unwrap().len();
+    unlock(&mut locked, "123456");
+    let _open = AppEngine::new(open_alice);
+
+    assert_eq!(
+        (
+            before_unlock,
+            locked_alerts.lock().unwrap().len(),
+            open_alerts.lock().unwrap().len()
+        ),
+        (0, 1, 1)
     );
 }

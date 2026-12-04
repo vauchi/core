@@ -390,3 +390,6 @@ mod resend;
 
 #[path = "cohort_runtime/rollback_unlock.rs"]
 mod rollback_unlock;
+
+#[path = "cohort_runtime/sealed.rs"]
+mod sealed;

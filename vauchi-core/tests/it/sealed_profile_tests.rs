@@ -9,37 +9,44 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
-use vauchi_core::api::Vauchi;
-
+use vauchi_core::api::{AuthMode, Vauchi};
 use vauchi_core::clock::Clock as _;
+use vauchi_core::sync::SyncItem;
 
 use crate::common::cohort_relay::cohort_meet;
-use crate::common::relay_installs::{Install, Relays};
+use crate::common::relay_installs::{Install, Relays, sync};
 
-const APP_PASSWORD: &str = "correct-horse-battery-staple-seal";
-const ALICE: &str = "Alice Sealmarker";
+pub(crate) const APP_PASSWORD: &str = "correct-horse-battery-staple-seal";
+pub(crate) const ALICE: &str = "Alice Sealmarker";
+pub(crate) const BOB: &str = "Bob Sealcontact";
+pub(crate) const DURESS_PIN: &str = "481516";
 
 /// Alice on a file-backed install, met with Bob, with an app password,
 /// opened again as the app opens her after a restart.
-struct Reopened {
-    relays: Relays,
-    install: Install,
-    alice: Vauchi,
-    public_id: String,
-    bob_at_alice: String,
+pub(crate) struct Reopened {
+    pub(crate) relays: Relays,
+    pub(crate) install: Install,
+    pub(crate) alice: Vauchi,
+    pub(crate) public_id: String,
+    pub(crate) bob_at_alice: String,
     _bob_install: Install,
 }
 
-fn reopened() -> Reopened {
+pub(crate) fn reopened() -> Reopened {
+    reopened_after(|alice| alice.setup_app_password(APP_PASSWORD).unwrap())
+}
+
+/// As [`reopened`], with `secure` setting the credentials before the restart.
+pub(crate) fn reopened_after(secure: impl FnOnce(&mut Vauchi)) -> Reopened {
     let relays = Relays::start();
     let install = Install::new();
     let bob_install = Install::new();
     let mut alice = install.open(&relays);
     alice.create_identity(ALICE).unwrap();
     let mut bob = bob_install.open(&relays);
-    bob.create_identity("Bob").unwrap();
+    bob.create_identity(BOB).unwrap();
     let bob_at_alice = cohort_meet(&alice, &bob, relays.clock.unix_seconds()).b_at_a;
-    alice.setup_app_password(APP_PASSWORD).unwrap();
+    secure(&mut alice);
     let public_id = alice.public_id().unwrap();
     drop(alice);
     Reopened {
@@ -110,5 +117,209 @@ fn the_real_unlock_opens_the_raw_handles_to_the_profile() {
             reopened.public_id,
             true
         )
+    );
+}
+
+/// What a sealed profile answers of itself: that it is sealed, has an
+/// identity and an app password, is not unlocked, and nothing else.
+fn answers(alice: &Vauchi) -> String {
+    format!(
+        "{:?}",
+        (
+            alice.is_sealed(),
+            alice.has_identity(),
+            alice.is_password_enabled(),
+            alice.auth_mode(),
+            alice.is_duress_enabled(),
+            alice.duress_unlock(),
+            alice.own_card(),
+            alice.list_contacts().map(|contacts| contacts.len()),
+            alice.public_id(),
+            raw_handles(alice),
+        )
+    )
+}
+
+// @internal
+#[test]
+fn a_sealed_profile_answers_only_that_it_exists_and_is_locked() {
+    let reopened = reopened();
+    let alice = &reopened.alice;
+
+    assert_eq!(
+        (
+            alice.is_sealed(),
+            alice.has_identity(),
+            alice.is_password_enabled().unwrap(),
+            alice.auth_mode(),
+            alice.is_duress_enabled().unwrap(),
+            alice.own_card().unwrap().is_none(),
+            alice.list_contacts().unwrap().len(),
+            alice.public_id().map_err(|error| error.to_string()),
+        ),
+        (
+            true,
+            true,
+            true,
+            AuthMode::Unauthenticated,
+            false,
+            true,
+            0,
+            Err("identity not initialized".to_owned())
+        )
+    );
+}
+
+// @internal
+#[test]
+fn a_wrong_password_leaves_the_profile_sealed() {
+    let mut reopened = reopened();
+    let before = answers(&reopened.alice);
+
+    let wrong = reopened.alice.authenticate("not-the-app-password-at-all");
+
+    assert_eq!(
+        (wrong.is_err(), answers(&reopened.alice)),
+        (true, before),
+        "{wrong:?}"
+    );
+}
+
+// @internal
+#[test]
+fn locking_again_after_a_duress_session_answers_as_before_any_unlock() {
+    let mut reopened = reopened_after(|alice| {
+        alice.setup_app_password(APP_PASSWORD).unwrap();
+        alice
+            .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+            .unwrap();
+    });
+    let alice = &mut reopened.alice;
+    let before = answers(alice);
+
+    let duress = alice.authenticate(DURESS_PIN).unwrap();
+    let in_the_session = (alice.is_sealed(), alice.list_contacts().unwrap().len());
+    alice.seal().unwrap();
+    let locked_again = answers(alice);
+    let real = alice.authenticate(APP_PASSWORD).unwrap();
+
+    assert_eq!(
+        (
+            duress,
+            in_the_session,
+            locked_again == before,
+            real,
+            alice.get_contact(&reopened.bob_at_alice).unwrap().is_some()
+        ),
+        (AuthMode::Duress, (false, 0), true, AuthMode::Normal, true),
+        "before: {before}\nlocked again: {locked_again}"
+    );
+}
+
+// @internal
+#[test]
+fn sealing_after_the_real_unlock_closes_the_raw_handles_again() {
+    let mut reopened = reopened();
+    let alice = &mut reopened.alice;
+    alice.authenticate(APP_PASSWORD).unwrap();
+
+    alice.seal().unwrap();
+
+    assert_eq!(
+        (alice.is_sealed(), raw_handles(alice)),
+        (true, (None, false, false, 0, false, false, false, false))
+    );
+}
+
+// @internal
+#[test]
+fn a_profile_without_an_app_password_is_not_sealed() {
+    let mut reopened = reopened_after(|_| {});
+    let alice = &mut reopened.alice;
+
+    alice.seal().unwrap();
+
+    assert_eq!(
+        (
+            alice.is_sealed(),
+            raw_handles(alice),
+            alice.public_id().unwrap()
+        ),
+        (
+            false,
+            (
+                Some(ALICE.to_owned()),
+                true,
+                true,
+                1,
+                false,
+                true,
+                true,
+                true
+            ),
+            reopened.public_id
+        )
+    );
+}
+
+// @internal
+#[test]
+fn an_emergency_wipe_of_a_sealed_profile_wipes_its_files_not_the_stand_in() {
+    let mut reopened = reopened();
+    let refused = reopened.alice.perform_emergency_wipe(false).is_err();
+    let sealed_after_refusal = reopened.alice.is_sealed();
+
+    reopened.alice.perform_emergency_wipe(true).unwrap();
+
+    let alice = &reopened.alice;
+    let after = (alice.is_sealed(), alice.has_identity());
+    let directory_left = reopened.install.dir.path().exists();
+    drop(reopened.alice);
+    assert_eq!(
+        (
+            refused,
+            sealed_after_refusal,
+            after,
+            directory_left,
+            reopened.install.open(&reopened.relays).has_identity()
+        ),
+        (true, true, (false, false), false, false)
+    );
+}
+
+/// A wipe another of the identity's devices sends arrives in a sync
+/// (#916). No device carrier delivers one yet (private#1375), so the test
+/// hands the received item to the sealed engine, where a sync would apply
+/// it, and the sealed sync then acts on it.
+// @internal
+#[test]
+fn a_wipe_from_another_device_in_a_sealed_sync_wipes_the_real_profile() {
+    let mut reopened = reopened();
+    reopened
+        .alice
+        .sealed_engine_for_testing()
+        .unwrap()
+        .apply_sync_items(vec![SyncItem::WipeThisDevice {
+            timestamp: reopened.relays.clock.unix_seconds(),
+        }])
+        .unwrap();
+
+    sync(&mut reopened.alice);
+
+    let alice = &reopened.alice;
+    let after = (
+        alice.was_wiped_by_another_device(),
+        alice.is_sealed(),
+        alice.has_identity(),
+    );
+    let directory_left = reopened.install.dir.path().exists();
+    drop(reopened.alice);
+    assert_eq!(
+        (
+            after,
+            directory_left,
+            reopened.install.open(&reopened.relays).has_identity()
+        ),
+        ((true, false, false), false, false)
     );
 }

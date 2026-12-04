@@ -884,6 +884,42 @@ impl ProfileEngine {
             notice_state_untrusted: false,
         })
     }
+
+    /// An engine for another profile on this device, over `storage`: it
+    /// shares the device's clock, RNG, sleeper, monotonic clock, relay
+    /// transport and last sync time (ADR-080 point 2), and has its own event
+    /// dispatcher, no secure storage and no session.
+    pub(super) fn beside(
+        &self,
+        config: VauchiConfig,
+        storage: Storage,
+        identity: Option<Identity>,
+    ) -> ProfileEngine {
+        ProfileEngine {
+            config,
+            identity,
+            shown: None,
+            session_password: None,
+            storage,
+            pending_wipe_database: None,
+            events: Arc::new(EventDispatcher::new()),
+            secure_storage: None,
+            auth_mode: AuthMode::Unauthenticated,
+            concealed_duress: Default::default(),
+            clock: self.clock.clone(),
+            rng: self.rng.clone(),
+            sleeper: self.sleeper.clone(),
+            monotonic: self.monotonic.clone(),
+            #[cfg(feature = "network-http")]
+            relay: self.relay.clone(),
+            wipe_requested: std::sync::atomic::AtomicBool::new(false),
+            wiped_by_another_device: false,
+            last_sync_unix_seconds: self.last_sync_unix_seconds,
+            missed_background_run_unix_seconds: None,
+            last_emergency_broadcast_unix_seconds: None,
+            notice_state_untrusted: false,
+        }
+    }
 }
 
 fn validate_relay_urls(relay: &crate::api::RelayConfig) -> VauchiResult<()> {

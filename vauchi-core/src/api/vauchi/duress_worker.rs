@@ -196,27 +196,9 @@ impl ProfileEngine {
             .load_identity()?
             .and_then(|bytes| Identity::from_storage_bytes(&bytes, self.clock.unix_seconds()).ok());
         Ok(Some(ProfileEngine {
-            config: self.config.clone(),
-            identity,
-            shown: None,
-            session_password: None,
-            storage,
-            pending_wipe_database: None,
-            events: Arc::new(EventDispatcher::new()),
             secure_storage: self.secure_storage.clone(),
             auth_mode: AuthMode::Duress,
-            concealed_duress: Default::default(),
-            clock: self.clock.clone(),
-            rng: self.rng.clone(),
-            sleeper: self.sleeper.clone(),
-            monotonic: self.monotonic.clone(),
-            relay: self.relay.clone(),
-            wipe_requested: std::sync::atomic::AtomicBool::new(false),
-            wiped_by_another_device: false,
-            last_sync_unix_seconds: self.last_sync_unix_seconds,
-            missed_background_run_unix_seconds: None,
-            last_emergency_broadcast_unix_seconds: None,
-            notice_state_untrusted: false,
+            ..self.beside(self.config.clone(), storage, identity)
         }))
     }
 

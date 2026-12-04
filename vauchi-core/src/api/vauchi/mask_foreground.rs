@@ -8,10 +8,8 @@
 //! meanwhile, and an unlock that is not duress puts it back (ADR-080 point 4;
 //! owner, 2026-11-08).
 
-use std::sync::Arc;
-
 use super::{AuthMode, BiometricUnlockOutcome, DeviceRemoval, ProfileEngine, Vauchi};
-use crate::api::{AppPasswordConfig, EventDispatcher, VauchiError, VauchiResult};
+use crate::api::{AppPasswordConfig, VauchiError, VauchiResult};
 use crate::storage::Storage;
 
 impl Vauchi {
@@ -154,28 +152,10 @@ impl ProfileEngine {
         let mut config = self.config.clone();
         config.storage_key = None;
         Ok(ProfileEngine {
-            config,
-            identity: Some(identity),
             shown: Some(shown),
             session_password: Some(session_password),
-            storage: mask,
-            pending_wipe_database: None,
-            events: Arc::new(EventDispatcher::new()),
-            secure_storage: None,
             auth_mode: AuthMode::Duress,
-            concealed_duress: Default::default(),
-            clock: self.clock.clone(),
-            rng: self.rng.clone(),
-            sleeper: self.sleeper.clone(),
-            monotonic: self.monotonic.clone(),
-            #[cfg(feature = "network-http")]
-            relay: self.relay.clone(),
-            wipe_requested: std::sync::atomic::AtomicBool::new(false),
-            wiped_by_another_device: false,
-            last_sync_unix_seconds: self.last_sync_unix_seconds,
-            missed_background_run_unix_seconds: None,
-            last_emergency_broadcast_unix_seconds: None,
-            notice_state_untrusted: false,
+            ..self.beside(config, mask, Some(identity))
         })
     }
 

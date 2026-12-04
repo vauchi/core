@@ -129,6 +129,7 @@ impl ProfileEngine {
     /// - `Duress` if the duress PIN matches
     /// - Returns an error if neither matches
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
+        self.refuse_an_untrusted_profile()?;
         let config = self
             .password_config()?
             .ok_or_else(|| VauchiError::InvalidState("no password configured".into()))?;
@@ -136,6 +137,7 @@ impl ProfileEngine {
         match config.verify(password) {
             AuthResult::Normal => {
                 self.enter_auth_mode(AuthMode::Normal);
+                self.check_notice_state_at_real_unlock()?;
                 Ok(AuthMode::Normal)
             }
             AuthResult::Duress => {
@@ -172,6 +174,7 @@ impl ProfileEngine {
     /// floor (audit item
     /// `2026-04-28-lifecycle-session-residue-umbrella` P2-B).
     pub fn biometric_unlock_check(&mut self) -> VauchiResult<BiometricUnlockOutcome> {
+        self.refuse_an_untrusted_profile()?;
         let start = self.monotonic.now();
         let outcome = self.biometric_unlock_decision()?;
         pad_to_minimum(
@@ -180,7 +183,30 @@ impl ProfileEngine {
             start,
             BIOMETRIC_UNLOCK_MIN_DURATION,
         );
+        if outcome == BiometricUnlockOutcome::Unlocked {
+            self.check_notice_state_at_real_unlock()?;
+        }
         Ok(outcome)
+    }
+
+    /// A profile the rollback guard refused stays refused: its closed
+    /// engine would otherwise take any unlock as a new profile's
+    /// (vauchi/private#1492).
+    pub(super) fn refuse_an_untrusted_profile(&self) -> VauchiResult<()> {
+        if self.notice_state_untrusted {
+            return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
+        }
+        Ok(())
+    }
+
+    /// The rollback guard's read-only check, run by the two public ways a
+    /// real unlock reaches `Normal`, so that no caller, `Vauchi` or one on
+    /// this engine through its `DerefMut`, goes around it (red-team F1,
+    /// second pass). A duress unlock never runs it.
+    fn check_notice_state_at_real_unlock(&mut self) -> VauchiResult<()> {
+        #[cfg(feature = "notice-core")]
+        self.check_notice_state_at_unlock()?;
+        Ok(())
     }
 
     /// Inner decision logic for [`Self::biometric_unlock_check`] without

@@ -335,10 +335,11 @@ impl ExchangeEngine {
 
     /// The contact to persist, with its reciprocity stamped from the resolved
     /// confirmation outcome. An unconfirmed exchange (`Pending`) is recorded as
-    /// such — not silently `Unknown` — so the reciprocity banner surfaces it and
-    /// later in-person / relay resolution can flip it to `Confirmed` /
-    /// `Unreciprocated` (2026-06-04-exchange-terminal-screens). `None` until the
-    /// session reaches `Complete`.
+    /// such — not silently `Unknown` — so a later in-person or relay resolution
+    /// can flip it to `Confirmed` / `Unreciprocated`
+    /// (2026-06-04-exchange-terminal-screens). It is stored, not shown, while
+    /// that resolution cannot arrive (`displayed_reciprocity`,
+    /// vauchi/private#1509). `None` until the session reaches `Complete`.
     pub fn reciprocity_stamped_contact(&self) -> Option<vauchi_core::contact::Contact> {
         let session = self.session()?;
         if let vauchi_core::exchange::ExchangeState::Complete { contact } = session.state() {

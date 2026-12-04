@@ -189,14 +189,18 @@ pub fn reciprocity_banner(reciprocity: Reciprocity) -> Option<ReciprocityBannerK
     }
 }
 
-/// The reciprocity every surface shows for a contact whose actual state is `actual`.
+/// The reciprocity every surface shows for a contact whose stored state is
+/// `actual`.
 ///
 /// A contact not confirmed during the exchange itself can only be
 /// confirmed by a later message, and that message does not travel since
-/// the move to cohorts (vauchi/private#1509). Until it does, no status is
-/// shown: a pending one would never resolve.
-pub fn displayed_reciprocity(_actual: Reciprocity) -> Reciprocity {
-    Reciprocity::Unknown
+/// the move to cohorts (vauchi/private#1509). Until it does, a pending or
+/// unreciprocated state is not shown: it would never resolve.
+pub fn displayed_reciprocity(actual: Reciprocity) -> Reciprocity {
+    match actual {
+        Reciprocity::Pending | Reciprocity::Unreciprocated => Reciprocity::Unknown,
+        shown => shown,
+    }
 }
 
 /// A contact's recorded exchange place (ADR-051), reduced to what the
@@ -398,7 +402,18 @@ mod g4_visibility_helpers_tests {
             Reciprocity::Unknown,
         ] {
             assert_eq!(reciprocity_banner(displayed_reciprocity(actual)), None);
-            assert_eq!(displayed_reciprocity(actual), Reciprocity::Unknown);
         }
+        assert_eq!(
+            displayed_reciprocity(Reciprocity::Pending),
+            Reciprocity::Unknown
+        );
+        assert_eq!(
+            displayed_reciprocity(Reciprocity::Unreciprocated),
+            Reciprocity::Unknown
+        );
+        assert_eq!(
+            displayed_reciprocity(Reciprocity::Confirmed),
+            Reciprocity::Confirmed
+        );
     }
 }

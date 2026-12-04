@@ -360,6 +360,7 @@ mod imported_contact_storage_tests;
 mod imported_contact_sync_tests;
 mod imports_never_override_exchanged_tests;
 mod install_id_tests;
+mod kit_engines_offline_tests;
 mod leave_vauchi_tests;
 mod length_prefix_parsing_tests;
 mod link_card_payload_tests;

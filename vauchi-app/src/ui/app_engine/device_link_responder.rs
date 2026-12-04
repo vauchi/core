@@ -480,6 +480,29 @@ mod tests {
         }
     }
 
+    /// The host confirms the claim the joiner deposited on `fake` and puts
+    /// its encrypted response on the joiner's return channel.
+    fn deliver_host_response(fake: &FakeBroker, initiator: &DeviceLinkInitiator, now: u64) {
+        let claims = fake.claims();
+        let (_, claim_b64) = claims.into_iter().next().expect("responder posted a claim");
+        let claim: ClaimPayload = {
+            let bytes = BASE64.decode(&claim_b64).expect("claim is valid base64");
+            serde_json::from_slice(&bytes).expect("claim parses")
+        };
+        let (confirmation, request) = initiator
+            .prepare_confirmation(&claim.request)
+            .expect("prepare confirmation");
+        let proof = ProximityProof::manual_confirmation(
+            initiator.qr().link_key(),
+            &confirmation.confirmation_code,
+            now,
+        );
+        let (encrypted_response, _registry, _new_device) = initiator
+            .confirm_link(&request, &proof, now)
+            .expect("confirm link");
+        fake.push_complete(Ok(Some(BASE64.encode(&encrypted_response))));
+    }
+
     // @internal
     #[test]
     fn advance_posts_request_and_updates_engine() {
@@ -554,27 +577,8 @@ mod tests {
             "device_link_join_confirm"
         );
 
-        // Recover the claim the responder deposited and build the initiator's response.
-        let claims = fake.claims();
-        let (_, claim_b64) = claims.into_iter().next().expect("responder posted a claim");
-        let claim: ClaimPayload = {
-            let bytes = BASE64.decode(&claim_b64).expect("claim is valid base64");
-            serde_json::from_slice(&bytes).expect("claim parses")
-        };
-        let (confirmation, request) = initiator
-            .prepare_confirmation(&claim.request)
-            .expect("prepare confirmation");
-        let proof = ProximityProof::manual_confirmation(
-            initiator.qr().link_key(),
-            &confirmation.confirmation_code,
-            now,
-        );
-        let (encrypted_response, _registry, _new_device) = initiator
-            .confirm_link(&request, &proof, now)
-            .expect("confirm link");
-
-        // Deliver the response on the responder's return channel.
-        fake.push_complete(Ok(Some(BASE64.encode(&encrypted_response))));
+        // The host answers the claim the responder deposited, on its return channel.
+        deliver_host_response(&fake, &initiator, now);
 
         // Second advance decrypts the response, adopts the identity, and navigates home.
         assert!(app.advance_device_link_responder_session());
@@ -589,6 +593,49 @@ mod tests {
         assert!(
             app.device_link_responder.is_none(),
             "responder must be dropped after adoption"
+        );
+    }
+    /// A joiner whose app restarts after the host's response reached the
+    /// relay and before the joiner read it. The responder (QR, link key and
+    /// this device's signing seed) lives only in memory, so the restarted
+    /// app has nothing to read the response with, and the host's registry
+    /// keeps an entry no device holds. Observed: after the rebuild
+    /// `device_link_responder` is `None`, advancing returns `false`, and the
+    /// app holds no identity (vauchi/private#1502).
+    // @internal
+    #[test]
+    #[ignore = "vauchi/private#1502: a joiner restarted between the response and its adoption cannot adopt, and the host's entry is orphaned"]
+    fn a_joiner_restarted_after_the_response_arrived_still_adopts_it() {
+        use vauchi_core::api::VauchiConfig;
+        use vauchi_core::crypto::SymmetricKey;
+
+        let dir = tempfile::tempdir().expect("profile directory");
+        let key = SymmetricKey::generate();
+        let open = || {
+            let config =
+                VauchiConfig::with_profile_directory(dir.path()).with_storage_key(key.clone());
+            AppEngine::new(Vauchi::new(config).expect("vauchi on disk"))
+        };
+        let mut app = open();
+        let now = app.vauchi.clock().unix_seconds();
+        let (url, initiator) = sample_invitation_and_initiator(now);
+        app.open_device_link_invitation(&url)
+            .expect("invitation accepted");
+        app.start_device_link_responder(&url, "Tablet".to_string())
+            .expect("responder starts");
+        let fake = FakeBroker::new();
+        app.device_link_responder.as_mut().unwrap().broker = Box::new(fake.clone());
+        assert!(app.advance_device_link_responder_session());
+        deliver_host_response(&fake, &initiator, now);
+        drop(app);
+
+        let mut app = open();
+        let advanced = app.advance_device_link_responder_session();
+
+        assert!(
+            app.vauchi().has_identity(),
+            "the restarted joiner adopts the response (advanced: {advanced}, responder held: {})",
+            app.device_link_responder.is_some()
         );
     }
 }

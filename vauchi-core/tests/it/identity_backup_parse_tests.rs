@@ -86,3 +86,44 @@ fn a_plaintext_whose_lengths_overrun_it_is_refused() {
         assert!(restore(plaintext).is_none(), "{case}");
     }
 }
+
+/// `name_len || name || seed || number (16) || device_name_len ||
+/// device_name`: the number's 16-byte field holds 0x0102_0304 zero-extended.
+fn version_4_plaintext() -> Vec<u8> {
+    [
+        &[5, 0, 0, 0][..],
+        b"Alice",
+        &SEED,
+        &[4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        &[6, 0, 0, 0],
+        b"Laptop",
+    ]
+    .concat()
+}
+
+/// An identity backup names version 4 and carries the device number in the
+/// 16-byte field a device link carries (vauchi/private#1500).
+// @internal
+#[test]
+fn an_identity_backup_leads_with_version_4_and_holds_a_16_byte_number() {
+    let identity = Identity::from_device_link(
+        SEED,
+        "Alice".into(),
+        DeviceNumber::from_u32(0x0102_0304),
+        "Laptop".into(),
+        0,
+    );
+
+    let backup = identity.export_backup(PASSWORD).unwrap();
+
+    let (version, sealed) = backup.as_bytes().split_first().unwrap();
+    let (salt, ciphertext) = sealed.split_first_chunk::<16>().unwrap();
+    let key = derive_key_argon2id(PASSWORD.as_bytes(), salt).unwrap();
+    assert_eq!(
+        (
+            *version,
+            vauchi_core::crypto::decrypt(&key, ciphertext).unwrap()
+        ),
+        (0x04, version_4_plaintext())
+    );
+}

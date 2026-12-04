@@ -60,7 +60,9 @@ impl AppEngine {
     /// chrome action and the `AppForegrounded` lifecycle event so core owns the
     /// "sync on resume" decision exactly once (ADR-021).
     pub(super) fn sync_and_rerender(&mut self) -> ActionResult {
-        let had_identity = self.vauchi.identity().is_some();
+        // Asked of the profile behind the seal, so a wipe applied while
+        // the app is locked still returns it to setup (vauchi/private#1503).
+        let had_identity = self.vauchi.has_identity();
         self.sync_with_relay();
         // A sibling's Leave Vauchi told this device to wipe; core wiped it
         // during the sync (or now), so the app returns to setup (#916).

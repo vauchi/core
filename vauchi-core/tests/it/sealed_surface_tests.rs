@@ -503,6 +503,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::verify_recovery_proof, StandIn),
         row!(ProfileEngine::vouch_for_claim, StandIn),
         row!(ProfileEngine::was_wiped_by_another_device, read),
+        row!(Vauchi::apply_pending_wipe, Sealed),
         row!(Vauchi::authenticate, Sealed),
         row!(Vauchi::authenticate_at_lock, Sealed),
         row!(Vauchi::background_sync_tick, Sealed),

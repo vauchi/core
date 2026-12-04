@@ -135,9 +135,22 @@ impl Vauchi {
         result
     }
 
+    /// [`ProfileEngine::apply_pending_wipe`] on the engine that syncs: a
+    /// wipe another device sent reaches the sealed profile, and ends the
+    /// seal once it ran.
+    pub fn apply_pending_wipe(&mut self) -> VauchiResult<bool> {
+        let Some(sealed) = self.sealed.as_mut() else {
+            return self.foreground.apply_pending_wipe();
+        };
+        let wiped = sealed.apply_pending_wipe()?;
+        if wiped {
+            self.end_the_seal_wiped();
+        }
+        Ok(wiped)
+    }
+
     /// The sealed engine leaves the seal for good: another device wiped
     /// it in a sync, and the app returns to setup as after any wipe.
-    #[cfg(feature = "network-http")]
     pub(super) fn end_the_seal_wiped(&mut self) {
         if let Some(wiped) = self.sealed.take() {
             self.foreground = wiped;

@@ -20,9 +20,11 @@ use crate::crypto::X25519KeyPair;
 /// 10 and 11); 3: openings keep when they were queued (gate review 12);
 /// 4: one opening a direction and alternating control turns (owner,
 /// 2026-11-23); 5: no highest refresh number kept (gate review 14); 6: the
-/// runtime checkpoint keeps its state id and parent (vauchi/private#1492).
+/// runtime checkpoint keeps its state id and parent (vauchi/private#1492);
+/// 7: a publisher keeps its last publication once completed, for a re-send
+/// to a contact back from an absence (vauchi/private#1489).
 /// State saved under an earlier version is refused, not misread.
-const FORMAT_VERSION: u8 = 6;
+const FORMAT_VERSION: u8 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedError;

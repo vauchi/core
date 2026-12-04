@@ -109,6 +109,19 @@ pub(super) fn apply(
                 .note(&update.update_key, &update.commitment, now);
         }
         pair.sender.read(&window.notices, now);
+        // WHY: a contact back from an absence holds the key again once this
+        // device follows its refresh, but the body only comes weekly; the
+        // body goes again now (maintainer, 2026-12-03, heal on return,
+        // vauchi/private#1489). Saved with the checkpoint, so a read that
+        // commits no plan keeps it for the next plan.
+        if pair.sender.take_returned() {
+            let groups: Vec<_> = pair.sender.groups().collect();
+            for publisher in state.groups.publications_mut() {
+                if groups.contains(&publisher.group()) {
+                    publisher.resend(now);
+                }
+            }
+        }
         let newest = pair
             .pending
             .read(&window.contents, now, |body| {

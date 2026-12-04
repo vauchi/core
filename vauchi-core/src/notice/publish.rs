@@ -75,6 +75,10 @@ pub struct Publisher {
     /// slots go to the one waiting longest (owner, 2026-11-23, gate review
     /// 10).
     waiting_since: Option<u64>,
+    /// The last publication once completed: its week and the next
+    /// transmission of each record, which a re-send continues from
+    /// (vauchi/private#1489).
+    completed: Option<Publication>,
 }
 
 impl Publisher {
@@ -103,6 +107,7 @@ impl Publisher {
             current: None,
             queued: true,
             completed_at: None,
+            completed: None,
         }
     }
 
@@ -159,6 +164,41 @@ impl Publisher {
         {
             self.queued = true;
             self.waiting_since = Some(completed_at.saturating_add(PERIOD_SECONDS).min(now));
+        }
+    }
+
+    /// A member of this group came back after missing at least one weekly
+    /// refresh (heal on return, vauchi/private#1489): the body goes again,
+    /// as the next transmission of the last publication when its week is
+    /// this one or the one before (a reader looks back two weeks) and a
+    /// transmission is left, else as a new publication when this week is
+    /// later than the last one's, else not at all: the weekly publication
+    /// covers it. Nothing is added while a publication is queued or open,
+    /// so a group's returning members share one re-send.
+    pub fn resend(&mut self, now: u64) {
+        if self.queued || self.current.is_some() {
+            return;
+        }
+        let this_week = week(now);
+        if let Some(mut last) = self.completed.take() {
+            let recent = last.week <= this_week && this_week <= last.week.saturating_add(1);
+            if recent
+                && last
+                    .next_transmission
+                    .iter()
+                    .any(|next| *next < TRANSMISSIONS)
+            {
+                last.acknowledged.fill(false);
+                last.written_unacknowledged.clear();
+                self.current = Some(last);
+                self.waiting_since = Some(now);
+                return;
+            }
+            self.completed = Some(last);
+        }
+        if self.last_week.is_none_or(|last| this_week > last) {
+            self.queued = true;
+            self.waiting_since = Some(now);
         }
     }
 
@@ -252,7 +292,7 @@ impl Publisher {
 
     fn complete_if_done(&mut self, now: u64) {
         if self.current.as_ref().is_some_and(Publication::done) {
-            self.current = None;
+            self.completed = self.current.take();
             self.completed_at = Some(now);
             self.waiting_since = None;
         }

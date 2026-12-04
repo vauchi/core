@@ -173,4 +173,4 @@ mod receiver;
 mod sender;
 
 pub use receiver::Receiver;
-pub use sender::Sender;
+pub use sender::{RETURN_GAP_SECONDS, Sender};

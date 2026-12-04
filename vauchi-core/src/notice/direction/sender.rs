@@ -127,7 +127,18 @@ pub struct Sender {
     highest_opened_this_session: Option<u32>,
     first_records: FirstRecords,
     alarms: Vec<Alarm>,
+    /// The last read followed a refresh whose predecessor was read more
+    /// than [`RETURN_GAP_SECONDS`] before: the receiver was away. Taken by
+    /// the caller after the read, so it is never saved.
+    #[serde(skip)]
+    returned: bool,
 }
+
+/// One period and three days: a receiver whose refreshes arrive further
+/// apart missed at least one weekly refresh, and so may have missed a body
+/// (maintainer, 2026-12-03, heal on return, vauchi/private#1489). An
+/// ordinary weekly refresh stays inside it, so it re-sends nothing.
+pub const RETURN_GAP_SECONDS: u64 = PERIOD_SECONDS + 3 * 86_400;
 
 #[cfg(feature = "testing")]
 impl Clone for Sender {
@@ -151,6 +162,7 @@ impl Clone for Sender {
             highest_opened_this_session: self.highest_opened_this_session,
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
+            returned: self.returned,
         }
     }
 }
@@ -183,7 +195,21 @@ impl Sender {
             highest_opened_this_session: None,
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
+            returned: false,
         }
+    }
+
+    /// Whether the last read followed the receiver's refresh after a gap of
+    /// more than [`RETURN_GAP_SECONDS`]; asking clears it. A first refresh
+    /// ever, an ordinary weekly one and a refresh read before are not a
+    /// return.
+    pub fn take_returned(&mut self) -> bool {
+        std::mem::take(&mut self.returned)
+    }
+
+    /// The groups this direction carries updates for.
+    pub fn groups(&self) -> impl Iterator<Item = GroupId> + '_ {
+        self.groups.keys().copied()
     }
 
     pub fn alarms(&self) -> &[Alarm] {
@@ -443,6 +469,7 @@ impl Sender {
             .filter(under_number)
             .any(|read| read.public == refresh.public && read.opened);
 
+        let previous = self.refreshes.iter().map(|read| read.read_at).max();
         match named {
             Some(id) => {
                 if let Some(epoch) = self.epochs.iter_mut().find(|e| e.keys.id() == id) {
@@ -451,6 +478,8 @@ impl Sender {
                     self.writes_in = id;
                     self.view_is_due();
                     self.openings.retain(|opening| opening.epoch != id);
+                    self.returned |=
+                        previous.is_some_and(|at| now.saturating_sub(at) > RETURN_GAP_SECONDS);
                 }
             }
             None => {

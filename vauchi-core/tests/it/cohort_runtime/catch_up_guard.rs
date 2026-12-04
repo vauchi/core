@@ -67,13 +67,20 @@ struct Steps {
 /// R syncs from `from` as the app does until it has read the newest fast
 /// period: what each kind of sync did to the anchor.
 fn guarded_catch_up(cohort: &mut Cohort, from: u64) -> Steps {
+    catch_up_of(cohort, true, from)
+}
+
+/// [`guarded_catch_up`] for R (`reader`) or W.
+fn catch_up_of(cohort: &mut Cohort, reader: bool, from: u64) -> Steps {
+    let keychain = cohort.keychain(reader).unwrap().clone();
+    let anchor = || (keychain.load_key(ANCHOR).unwrap(), keychain.writes(ANCHOR));
     let mut steps = Steps::default();
     let mut at = from;
     for _ in 0..10_000 {
         cohort.advance_to(at);
-        let (before, writes) = anchor(cohort);
-        let cost = cohort.sync(true);
-        let (after, written) = anchor(cohort);
+        let (before, writes) = anchor();
+        let cost = cohort.sync(reader);
+        let (after, written) = anchor();
         match &cost.outcome {
             Ok(VauchiSyncOutcome::Ok { .. }) if sent_a_tick(&cost) => {
                 steps.plans += 1;
@@ -90,7 +97,12 @@ fn guarded_catch_up(cohort: &mut Cohort, from: u64) -> Steps {
         if matches!(cost.outcome, Ok(VauchiSyncOutcome::Ok { .. })) && cost.reached(at) {
             return steps;
         }
-        let due = cohort.reader.time_until_sync_due().unwrap_or_default();
+        let client = if reader {
+            &cohort.reader
+        } else {
+            &cohort.writer
+        };
+        let due = client.time_until_sync_due().unwrap_or_default();
         at += due.as_secs().max(1);
     }
     steps.wrong.push("not caught up".to_owned());
@@ -294,5 +306,57 @@ fn a_profile_closed_at_the_real_unlock_mid_catch_up_reads_on_no_further() {
         ),
         "{:?}",
         cost.outcome
+    );
+}
+
+/// Heal on return under the rollback guard (vauchi/private#1489): R read W,
+/// was away 21 days, and W changed its value the day before R's return. R's
+/// catch-up alone does not bring the new value; W's next sync follows R's
+/// refresh and re-sends the body as an ordinary plan commit (its anchor
+/// written once, no sync refused), and R's sync in the next minute holds it.
+// @internal
+#[test]
+#[ignore = "vauchi/private#1489, about a minute: run with `cargo test -- --ignored catch_up_guard`"]
+fn healing_on_guarded_installs_is_an_ordinary_plan_commit() {
+    const NEXT: &str = "w-next@example.invalid";
+    let mut cohort = guarded_then_away();
+    cohort.advance_to(NOW + 120);
+    assert!(cohort.sync(true).ok());
+    assert!(cohort.reader_holds_the_edit());
+    let back = NOW + 21 * DAY;
+    cohort.advance_to(back - DAY);
+    cohort.change(super::read_cost::EDIT, NEXT);
+    assert!(cohort.sync(false).ok());
+    let steps = guarded_catch_up(&mut cohort, back);
+    let after_catch_up = cohort.reader_values();
+    let minute = cohort.now() / 60 * 60 + 60;
+    let mut follow = catch_up_of(&mut cohort, false, minute);
+    let tick = cohort.now() / 60 * 60 + 60;
+    let ticked = catch_up_of(&mut cohort, false, tick);
+    follow.plans += ticked.plans;
+    follow.plan_anchor_writes += ticked.plan_anchor_writes;
+    follow.wrong.extend(ticked.wrong);
+    cohort.advance_to(tick + 60);
+    let read = cohort.sync(true);
+    assert_eq!(
+        (
+            steps.wrong.clone(),
+            after_catch_up.contains(&NEXT.to_owned()),
+            follow.wrong.clone(),
+            follow.plans > 0 && follow.plan_anchor_writes == follow.plans,
+            read.ok(),
+            cohort.reader_values(),
+            addresses_written_twice(&cohort),
+        ),
+        (
+            Vec::<String>::new(),
+            false,
+            Vec::<String>::new(),
+            true,
+            true,
+            vec![NEXT.to_owned()],
+            Vec::<String>::new()
+        ),
+        "{steps:?}"
     );
 }

@@ -482,3 +482,111 @@ fn a_refused_real_password_replaces_the_running_app_with_the_reset() {
     );
     destroy(app);
 }
+
+/// What a C ABI string answer said; `null` where it returned none.
+fn said(ptr: *mut std::ffi::c_char) -> String {
+    if ptr.is_null() {
+        "null".to_owned()
+    } else {
+        take_string(ptr)
+    }
+}
+
+/// Every C ABI entry point that reaches the app, called between the refused
+/// real password and the reset, answers with nothing of the profile:
+/// neither its name nor its public id, and no identity (red-team F1,
+/// vauchi/private#1492).
+#[cfg(feature = "notice-core")]
+// @internal
+#[test]
+fn no_c_abi_entry_point_reads_a_profile_refused_at_the_unlock() {
+    const PASSWORD: &str = "correct-horse-battery-staple-app";
+    let dir = tempfile::tempdir().unwrap();
+    let keyring = SwitchableKeyring::new();
+    let app = open(&dir, keyring.clone());
+    // SAFETY: `app` is a live handle owned by the test.
+    let running = unsafe { &*app };
+    let mut marks = vec!["Alice".to_owned()];
+    {
+        let mut slot = running.lock_engine().unwrap();
+        let vauchi = slot.as_mut().expect("the app is open").vauchi_mut();
+        vauchi.create_identity("Alice").unwrap();
+        vauchi.setup_app_password(PASSWORD).unwrap();
+        marks.push(vauchi.public_id().unwrap());
+    }
+    keyring
+        .save_key(
+            "notice_anchor",
+            &vauchi_core::notice::rollback_guard::Anchor::State([9; 16]).to_bytes(),
+        )
+        .unwrap();
+    let unlocked = {
+        let mut slot = running.lock_engine().unwrap();
+        let vauchi = slot.as_mut().expect("the app is open").vauchi_mut();
+        vauchi.authenticate(PASSWORD).is_ok()
+    };
+
+    let locale = CString::new("en").unwrap();
+    let screen = CString::new("contacts").unwrap();
+    // SAFETY: `app` is live; every pointer passed is NUL-terminated and
+    // every string returned is freed once by `said`.
+    let answers = unsafe {
+        [
+            (
+                "has_identity",
+                crate::vauchi_app_has_identity(app).to_string(),
+            ),
+            (
+                "available_screens",
+                said(crate::vauchi_app_available_screens(app)),
+            ),
+            (
+                "default_screen",
+                said(crate::vauchi_app_default_screen(app)),
+            ),
+            (
+                "current_tab_id",
+                said(crate::vauchi_app_current_tab_id(app, 0)),
+            ),
+            (
+                "tab_info",
+                said(crate::vauchi_app_tab_info(app, locale.as_ptr())),
+            ),
+            (
+                "sidebar_items",
+                said(crate::vauchi_app_sidebar_items(app, locale.as_ptr())),
+            ),
+            (
+                "navigate_to",
+                said(crate::vauchi_app_navigate_to(app, screen.as_ptr())),
+            ),
+            ("navigate_back", said(crate::vauchi_app_navigate_back(app))),
+            (
+                "poll_notifications",
+                said(crate::vauchi_app_poll_notifications(app)),
+            ),
+            (
+                "drain_notifications",
+                said(crate::vauchi_app_drain_notifications(app)),
+            ),
+            ("on_wakeup", said(crate::vauchi_app_on_wakeup(app))),
+            (
+                "handle_app_backgrounded",
+                said(crate::vauchi_app_handle_app_backgrounded(app)),
+            ),
+            ("initial_commands", said(vauchi_app_initial_commands(app))),
+        ]
+    };
+    let reading: Vec<&str> = answers
+        .iter()
+        .filter(|(_, answer)| marks.iter().any(|mark| answer.contains(mark.as_str())))
+        .map(|(entry, _)| *entry)
+        .collect();
+
+    assert_eq!(
+        (unlocked, reading, answers[0].1.as_str()),
+        (false, Vec::<&str>::new(), "0"),
+        "{answers:#?}"
+    );
+    destroy(app);
+}

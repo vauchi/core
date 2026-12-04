@@ -121,6 +121,79 @@ fn a_profile_without_an_app_password_opens_to_the_reset_and_starts_over() {
     );
 }
 
+fn answer<T: std::fmt::Debug>(result: T) -> String {
+    format!("{result:?}")
+}
+
+/// Every platform entry point that reaches the engine, called between the
+/// refused real password and the reset, answers with nothing of the
+/// profile: neither its name nor its public id, and no identity
+/// (red-team F1, vauchi/private#1492).
+// @internal
+#[test]
+fn no_platform_entry_point_reads_a_profile_refused_at_the_unlock() {
+    let dir = tempfile::tempdir().unwrap();
+    let keychain = SharedKeychain::new();
+    let engine = opened(&dir, &keychain);
+    drive_onboarding(&engine);
+    engine
+        .dispatch_domain_command(DomainCommand::SetupAppPassword {
+            password: PASSWORD.into(),
+        })
+        .unwrap();
+    let public_id = answer(engine.dispatch_domain_command(DomainCommand::GetPublicId));
+    let marks = [
+        "Alice".to_owned(),
+        public_id.split('"').nth(1).unwrap().to_owned(),
+    ];
+    name_a_later_state(&keychain);
+    let unlock = engine.dispatch_domain_command(DomainCommand::Authenticate {
+        password: PASSWORD.into(),
+    });
+
+    let answers = [
+        (
+            "GetOwnCard",
+            answer(engine.dispatch_domain_command(DomainCommand::GetOwnCard)),
+        ),
+        (
+            "GetPublicId",
+            answer(engine.dispatch_domain_command(DomainCommand::GetPublicId)),
+        ),
+        (
+            "GetDisplayName",
+            answer(engine.dispatch_domain_command(DomainCommand::GetDisplayName)),
+        ),
+        (
+            "GetOwnFingerprint",
+            answer(engine.dispatch_domain_command(DomainCommand::GetOwnFingerprint)),
+        ),
+        (
+            "ListContacts",
+            answer(engine.dispatch_domain_command(DomainCommand::ListContacts)),
+        ),
+        ("has_identity", answer(engine.has_identity())),
+        ("poll_notifications", answer(engine.poll_notifications())),
+        ("periodic_sync_tick", answer(engine.periodic_sync_tick())),
+        ("on_wakeup", answer(engine.on_wakeup())),
+        (
+            "initial_commands_json",
+            answer(engine.initial_commands_json()),
+        ),
+    ];
+    let reading: Vec<&str> = answers
+        .iter()
+        .filter(|(_, said)| marks.iter().any(|mark| said.contains(mark.as_str())))
+        .map(|(entry, _)| *entry)
+        .collect();
+
+    assert_eq!(
+        (unlock.is_err(), reading, answers[5].1.as_str()),
+        (true, Vec::<&str>::new(), "Ok(false)"),
+        "{answers:#?}"
+    );
+}
+
 /// The real password refused by the guard while the engine runs: no
 /// domain read gets the profile in between, and the next batch is the
 /// reset, not the app's screens.

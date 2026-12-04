@@ -58,8 +58,9 @@ fn a_put_back_profile_with_an_app_password_opens_and_is_refused_at_the_real_unlo
 }
 
 /// The refused real password opens nothing, for any caller of Core: no
-/// identity, card or contact can be read after it, the real password is
-/// refused again, and an emergency wipe still shreds the files (red-team
+/// identity, card or contact can be read after it, the real password and a
+/// biometric unlock are refused again, and an emergency wipe still shreds
+/// the files (red-team
 /// F1 of slice 3, vauchi/private#1492).
 // @internal
 #[test]
@@ -76,7 +77,11 @@ fn a_profile_refused_at_the_real_unlock_stays_closed_to_every_caller() {
         matches!(alice.own_card(), Ok(Some(_))),
         alice.list_contacts().map_or(0, |contacts| contacts.len()),
     );
-    let again = named(alice.authenticate(APP_PASSWORD));
+    let again = (
+        named(alice.authenticate(APP_PASSWORD)),
+        named(alice.biometric_unlock_check()),
+        alice.auth_mode(),
+    );
     let wiped = named(alice.perform_emergency_wipe(true));
     assert_eq!(
         (
@@ -91,7 +96,11 @@ fn a_profile_refused_at_the_real_unlock_stays_closed_to_every_caller() {
             true,
             Err(REFUSED.to_owned()),
             (AuthMode::Unauthenticated, false, false, false, 0),
-            Err(REFUSED.to_owned()),
+            (
+                Err(REFUSED.to_owned()),
+                Err(REFUSED.to_owned()),
+                AuthMode::Unauthenticated
+            ),
             Ok(()),
             Vec::<String>::new()
         )

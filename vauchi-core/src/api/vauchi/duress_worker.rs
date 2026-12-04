@@ -53,6 +53,9 @@ impl Vauchi {
             return outcome;
         }
         if self.held.is_none() {
+            // What the unlock failed to write waits here, not for the next
+            // seal: the open profile in front is the one that heard it.
+            self.write_what_the_seal_heard_to(&self.foreground);
             return self.foreground.sync_closing_a_refused_password_profile(run);
         }
         match self.sync_the_real_profile_as_worker(run) {

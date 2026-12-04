@@ -528,6 +528,22 @@ mod tests {
 
     // @internal
     #[test]
+    fn app_navigate_to_does_not_offer_the_emergency_broadcast_screen() {
+        // SAFETY: Calling FFI with valid inputs from this test scope.
+        unsafe {
+            let handle = vauchi_app_create();
+            let screen = CString::new("emergency_broadcast").unwrap();
+            let json_ptr = vauchi_app_navigate_to(handle, screen.as_ptr());
+            assert!(!json_ptr.is_null());
+            let json = CStr::from_ptr(json_ptr).to_str().unwrap();
+            assert_eq!(json, r#"{"error":"unknown screen: emergency_broadcast"}"#);
+            vauchi_string_free(json_ptr);
+            vauchi_app_destroy(handle);
+        }
+    }
+
+    // @internal
+    #[test]
     fn app_link_opened_device_link_navigates_to_join_screen() {
         // SAFETY: Calling FFI with valid inputs from this test scope.
         unsafe {

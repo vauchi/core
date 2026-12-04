@@ -216,3 +216,30 @@ fn navigate_to_tab_routes_every_sidebar_item_to_canonical_screen() {
         }
     }
 }
+
+/// The emergency broadcast is not offered while its alerts are not delivered
+/// (private#1509): a shell forwarding its screen id stays where it is, as for
+/// any id core did not mint, while an offered id still navigates.
+// @internal
+#[test]
+fn navigate_to_tab_does_not_offer_the_emergency_broadcast_screen() {
+    let mut engine = engine_with_identity();
+    engine.navigate_to(AppScreen::SettingsAdvanced);
+    assert_eq!(engine.current_screen().screen_id, "settings_advanced");
+
+    let refused = engine.handle_action(UserAction::NavigateToTab {
+        action_id: "emergency_broadcast".into(),
+    });
+
+    assert!(
+        !matches!(refused, ActionResult::NavigateTo(_)),
+        "emergency_broadcast must not navigate"
+    );
+    assert_eq!(engine.current_screen().screen_id, "settings_advanced");
+
+    let offered = engine.handle_action(UserAction::NavigateToTab {
+        action_id: "contacts".into(),
+    });
+    assert!(matches!(offered, ActionResult::NavigateTo(_)));
+    assert_eq!(engine.current_screen().screen_id, "contacts");
+}

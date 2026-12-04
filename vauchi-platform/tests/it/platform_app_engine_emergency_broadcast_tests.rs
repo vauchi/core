@@ -239,9 +239,13 @@ fn sending_an_emergency_broadcast_is_refused_even_when_one_is_configured() {
         false,
     );
 
-    let result = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
+    let first = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
+    let second = engine.dispatch_domain_command(DomainCommand::SendEmergencyBroadcast);
 
-    assert_refused_as_invalid_input("SendEmergencyBroadcast", result);
+    assert_refused_as_invalid_input("SendEmergencyBroadcast", first);
+    // A send that ran before the refusal would leave the cooldown active, and
+    // the second attempt would fail on the cooldown instead of the refusal.
+    assert_refused_as_invalid_input("SendEmergencyBroadcast again", second);
     let config = get_config(&engine).expect("the configuration is kept");
     assert_eq!(config.message, "Help me");
 }

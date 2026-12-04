@@ -161,10 +161,13 @@ fn new_fails_on_invalid_qr_data() {
 }
 
 /// A host still on version 1 shows a QR this joiner refuses as another
-/// version, before it posts a request (vauchi/private#1500).
+/// version (vauchi/private#1500). `new` takes no broker, so it cannot post;
+/// a request is posted only by `advance`, which needs the machine a version
+/// 1 QR does not build. The app-level check that nothing is posted is
+/// `a_version_1_invitation_starts_no_responder_and_advancing_posts_nothing`.
 // @internal
 #[test]
-fn a_version_1_qr_is_refused_before_any_request() {
+fn a_version_1_qr_builds_no_machine() {
     let identity = Identity::from_device_link(
         [0x11; 32],
         "Alice".into(),
@@ -172,23 +175,7 @@ fn a_version_1_qr_is_refused_before_any_request() {
         "Primary Device".into(),
         0,
     );
-    let signed = [
-        &[1u8][..],
-        identity.signing_public_key(),
-        &[0x77; 32],
-        &NOW.to_be_bytes(),
-    ]
-    .concat();
-    let qr_data = base64::engine::general_purpose::STANDARD.encode(
-        [
-            b"WBDL".as_slice(),
-            &signed,
-            identity.sign(&signed).as_bytes(),
-        ]
-        .concat(),
-    );
-    let broker = FakeBroker::new();
-
+    let qr_data = vauchi_core_testkit::link_qr::version_1_link_qr(&identity, [0x77; 32], NOW);
     let result = DeviceLinkResponderMachine::new(
         DeviceLinkJoinInvitation {
             qr_data,
@@ -210,7 +197,6 @@ fn a_version_1_qr_is_refused_before_any_request() {
         "{:?}",
         result.err()
     );
-    assert!(broker.claims.borrow().is_empty());
 }
 
 // @internal

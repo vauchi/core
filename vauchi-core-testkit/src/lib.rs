@@ -52,6 +52,7 @@ pub mod fixtures;
 pub mod helpers;
 #[allow(dead_code)]
 pub mod keychain;
+pub mod link_qr;
 pub mod linked_peer;
 #[allow(dead_code)]
 pub mod lost_phone;

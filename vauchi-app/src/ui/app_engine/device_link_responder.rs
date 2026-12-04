@@ -503,6 +503,41 @@ mod tests {
         fake.push_complete(Ok(Some(BASE64.encode(&encrypted_response))));
     }
 
+    /// A version 1 QR never reaches the one call that takes a broker. The
+    /// holder of machine and broker is built only after the machine parsed
+    /// the QR, and advancing with no holder returns before a broker is used
+    /// (vauchi/private#1500).
+    // @internal
+    #[test]
+    fn a_version_1_invitation_starts_no_responder_and_advancing_posts_nothing() {
+        let mut app = fresh_app_engine();
+        let host = Identity::from_device_link(
+            [0x11u8; 32],
+            "Alice".into(),
+            DeviceNumber::first_device(),
+            "Primary Device".into(),
+            0,
+        );
+        let url = DeviceLinkJoinInvitation {
+            qr_data: vauchi_core_testkit::link_qr::version_1_link_qr(&host, [0x77; 32], NOW),
+            broker_code: "BROKER42".to_string(),
+            relay_url: None,
+            local_rendezvous: None,
+        }
+        .to_url();
+
+        let error = app
+            .start_device_link_responder(&url, "Tablet".to_string())
+            .expect_err("a version 1 QR starts no responder");
+
+        assert_eq!(
+            error,
+            "cannot start responder: invalid QR: Invalid protocol version"
+        );
+        assert!(app.device_link_responder.is_none());
+        assert!(!app.advance_device_link_responder_session());
+    }
+
     // @internal
     #[test]
     fn advance_posts_request_and_updates_engine() {

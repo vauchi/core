@@ -15,6 +15,7 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkQR, DeviceLinkRequest, DeviceLinkResponse, ExchangeError,
 };
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
+use vauchi_core_testkit::link_qr::version_1_link_qr;
 
 const SEED: [u8; 32] = [0x5e; 32];
 const NOW: u64 = 1_700_000_000;
@@ -27,20 +28,6 @@ fn alice() -> Identity {
         "Phone".into(),
         0,
     )
-}
-
-/// A link QR as version 1 wrote it, signed by Alice's identity key.
-fn version_1_qr() -> String {
-    let identity = alice();
-    let signed = [
-        &[1u8][..],
-        identity.signing_public_key(),
-        &[0x77; 32],
-        &NOW.to_be_bytes(),
-    ]
-    .concat();
-    let signature = identity.sign(&signed);
-    BASE64.encode([b"WBDL".as_slice(), &signed, signature.as_bytes()].concat())
 }
 
 fn request() -> DeviceLinkRequest {
@@ -103,7 +90,7 @@ fn a_link_qr_names_version_2() {
 // @internal
 #[test]
 fn a_version_1_link_qr_is_refused_as_another_version() {
-    let result = DeviceLinkQR::from_data_string(&version_1_qr());
+    let result = DeviceLinkQR::from_data_string(&version_1_link_qr(&alice(), [0x77; 32], NOW));
 
     assert!(
         matches!(result, Err(ExchangeError::InvalidProtocolVersion)),

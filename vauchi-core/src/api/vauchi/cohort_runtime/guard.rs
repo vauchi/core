@@ -58,8 +58,11 @@ impl ProfileEngine {
     /// biometric opens the profile, or at open for one without an app
     /// password: a refusal shows the reset before anything of the profile
     /// (maintainer, 2026-12-03). A new profile or a gap needs nothing here,
-    /// as the round writes the genesis id or closes the gap. Another failure
-    /// does not block the unlock: the round meets it again.
+    /// as the round writes the genesis id or closes the gap. A checkpoint
+    /// this build cannot decode is refused (`Checkpoint::decode`). A keychain
+    /// that does not answer, or a database read that fails, does not block
+    /// the unlock: a reset would destroy a healthy profile, and the round
+    /// meets the failure again.
     ///
     /// A refused profile is closed, so no caller of Core reads it before
     /// the host shows the reset (red-team F1); its files stay for the reset

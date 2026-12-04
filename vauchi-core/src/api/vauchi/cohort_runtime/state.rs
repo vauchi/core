@@ -110,10 +110,18 @@ impl Checkpoint {
         Ok(bytes)
     }
 
+    /// A checkpoint that is present but that this build cannot decode, of an
+    /// earlier or later format, another kind, cut short or corrupt, is
+    /// notice state it cannot trust: the profile is refused for a full
+    /// reset, never rebuilt (maintainer, 2026-12-03, vauchi/private#1492).
     pub(super) fn decode(bytes: Option<&[u8]>) -> VauchiResult<Self> {
         let Some(bytes) = bytes else {
             return Ok(Self::default());
         };
+        Self::decode_present(bytes).map_err(|_| StorageError::NoticeStateUntrusted.into())
+    }
+
+    fn decode_present(bytes: &[u8]) -> VauchiResult<Self> {
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(unavailable());
         }

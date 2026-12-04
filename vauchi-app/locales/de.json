@@ -1503,7 +1503,7 @@
   "info.backup_password.title": "Backup-Passwort",
   "info.contact_info_optional.body": "Alle Kontaktfelder sind optional. Du entscheidest, was du mit wem teilst. Felder, die du leer lässt, werden nie an deine Kontakte gesendet.",
   "info.contact_info_optional.title": "Optionale Kontaktinformationen",
-  "info.duress_pin.body": "Eine Zwangs-PIN öffnet Vauchi mit deinen Tarnkontakten statt deiner echten. Sie alarmiert niemanden; dafür gibt es die Notfallmeldung. Nutze sie, wenn du gezwungen wirst, dein Gerät zu entsperren. Die Tarnung ist, was du hineinlegst: ein paar Kontakte überzeugen vielleicht niemanden, der genau hinsieht.",
+  "info.duress_pin.body": "Eine Zwangs-PIN öffnet Vauchi mit deinen Tarnkontakten statt deiner echten. Sie alarmiert niemanden. Nutze sie, wenn du gezwungen wirst, dein Gerät zu entsperren. Die Tarnung ist, was du hineinlegst: ein paar Kontakte überzeugen vielleicht niemanden, der genau hinsieht.",
   "info.duress_pin.title": "Zwangs-PIN",
   "info.group_entry.body": "Ein heißt: Die Personen in dieser Gruppe sehen diesen Eintrag deiner Karte; aus heißt: Sie sehen ihn nicht. Einen Eintrag, den alle deine Kontakte sehen, sieht diese Gruppe unabhängig vom Schalter. Schaltest du den Schalter ein, sehen den Eintrag von da an nur noch Gruppen mit eingeschaltetem Schalter. Würden andere Kontakte ihn dadurch nicht mehr sehen, fragt Vauchi dich zuerst.",
   "info.group_entry.title": "Wer diesen Eintrag sieht",

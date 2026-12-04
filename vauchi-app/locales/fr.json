@@ -1503,7 +1503,7 @@
   "info.backup_password.title": "Mot de passe de sauvegarde",
   "info.contact_info_optional.body": "Tous les champs de contact sont facultatifs. Vous choisissez ce que vous partagez et avec qui. Les champs vides ne sont jamais envoyés à vos contacts.",
   "info.contact_info_optional.title": "Informations de contact facultatives",
-  "info.duress_pin.body": "Un code de contrainte ouvre Vauchi avec vos contacts leurres au lieu des vrais. Il n'alerte personne ; c'est le rôle de l'alerte d'urgence. Utilisez-le si vous êtes forcé de déverrouiller votre appareil. Le leurre est ce que vous y mettez : quelques contacts peuvent ne pas convaincre quelqu'un qui regarde de près.",
+  "info.duress_pin.body": "Un code de contrainte ouvre Vauchi avec vos contacts leurres au lieu des vrais. Il n'alerte personne. Utilisez-le si vous êtes forcé de déverrouiller votre appareil. Le leurre est ce que vous y mettez : quelques contacts peuvent ne pas convaincre quelqu'un qui regarde de près.",
   "info.duress_pin.title": "Code de contrainte",
   "info.group_entry.body": "Activé, les personnes de ce groupe voient cette entrée de votre carte ; désactivé, elles ne la voient pas. Une entrée que tous vos contacts voient est montrée à ce groupe quelle que soit la position de l'interrupteur. Activez l'interrupteur, et dès lors seuls les groupes dont l'interrupteur est activé voient l'entrée. Si d'autres contacts cessaient de la voir, Vauchi vous demande d'abord.",
   "info.group_entry.title": "Qui voit cette entrée",

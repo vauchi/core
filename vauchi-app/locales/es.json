@@ -1503,7 +1503,7 @@
   "info.backup_password.title": "Contraseña de respaldo",
   "info.contact_info_optional.body": "Todos los campos de contacto son opcionales. Tú eliges qué compartir y con quién. Los campos vacíos nunca se envían a tus contactos.",
   "info.contact_info_optional.title": "Información de contacto opcional",
-  "info.duress_pin.body": "Un PIN de coacción abre Vauchi con tus contactos señuelo en lugar de los reales. No avisa a nadie; para eso está la transmisión de emergencia. Úsalo si te obligan a desbloquear tu dispositivo. El señuelo es lo que pongas en él: unos pocos contactos pueden no convencer a quien mire de cerca.",
+  "info.duress_pin.body": "Un PIN de coacción abre Vauchi con tus contactos señuelo en lugar de los reales. No avisa a nadie. Úsalo si te obligan a desbloquear tu dispositivo. El señuelo es lo que pongas en él: unos pocos contactos pueden no convencer a quien mire de cerca.",
   "info.duress_pin.title": "PIN de coacción",
   "info.group_entry.body": "Activado significa que las personas de este grupo ven esta entrada de tu tarjeta; desactivado, que no la ven. Una entrada que ven todos tus contactos se muestra a este grupo diga lo que diga el interruptor. Actívalo y, desde entonces, solo los grupos con el interruptor activado ven la entrada. Si otros contactos dejaran de verla, Vauchi te pregunta antes.",
   "info.group_entry.title": "Quién ve esta entrada",

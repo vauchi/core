@@ -1503,7 +1503,7 @@
   "info.backup_password.title": "Password di backup",
   "info.contact_info_optional.body": "Tutti i campi di contatto sono opzionali. Tu scegli cosa condividere e con chi. I campi vuoti non vengono mai inviati ai tuoi contatti.",
   "info.contact_info_optional.title": "Informazioni di contatto opzionali",
-  "info.duress_pin.body": "Un PIN di coercizione apre Vauchi con i tuoi contatti esca invece di quelli veri. Non avvisa nessuno; a questo serve la trasmissione di emergenza. Usalo se sei costretto a sbloccare il tuo dispositivo. L'esca è ciò che ci metti: pochi contatti potrebbero non convincere chi guarda da vicino.",
+  "info.duress_pin.body": "Un PIN di coercizione apre Vauchi con i tuoi contatti esca invece di quelli veri. Non avvisa nessuno. Usalo se sei costretto a sbloccare il tuo dispositivo. L'esca è ciò che ci metti: pochi contatti potrebbero non convincere chi guarda da vicino.",
   "info.duress_pin.title": "PIN di coercizione",
   "info.group_entry.body": "Acceso significa che le persone di questo gruppo vedono questa voce della tua scheda; spento, che non la vedono. Una voce che tutti i tuoi contatti vedono viene mostrata a questo gruppo qualunque sia la posizione dell'interruttore. Accendi l'interruttore e, da quel momento, solo i gruppi con l'interruttore acceso vedono la voce. Se altri contatti smettessero di vederla, Vauchi te lo chiede prima.",
   "info.group_entry.title": "Chi vede questa voce",

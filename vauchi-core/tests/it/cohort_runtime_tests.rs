@@ -379,6 +379,12 @@ mod long_absence_heal;
 #[path = "cohort_runtime/catch_up_guard.rs"]
 mod catch_up_guard;
 
+#[path = "cohort_runtime/heal_groups.rs"]
+mod heal_groups;
+
+#[path = "cohort_runtime/heal_unblock.rs"]
+mod heal_unblock;
+
 #[path = "cohort_runtime/resend.rs"]
 mod resend;
 

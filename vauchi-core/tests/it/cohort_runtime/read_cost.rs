@@ -76,6 +76,9 @@ pub(super) struct Cohort {
     dirs: Vec<tempfile::TempDir>,
     /// R's and W's secure storage when guarded, kept apart from the files.
     keychains: Option<[Arc<Keychain>; 2]>,
+    /// R2, a second reader W has met, shown what R is shown, so that it
+    /// shares R's group (vauchi/private#1489, heal on return).
+    second: Option<(Vauchi, Met)>,
 }
 
 /// What one sync of one client cost.
@@ -240,6 +243,11 @@ impl Cohort {
         &self.met.a_at_b
     }
 
+    /// R as W holds it.
+    pub(super) fn reader_at_writer(&self) -> &str {
+        &self.met.b_at_a
+    }
+
     /// [`Self::new`], R and W meeting with `exchanged_at` recorded as the
     /// exchange time, on a relay whose clock runs `behind_secs` behind the
     /// clients' (negative: ahead).
@@ -345,6 +353,7 @@ impl Cohort {
             shown: Vec::new(),
             dirs,
             keychains,
+            second: None,
         }
     }
 
@@ -496,8 +505,38 @@ impl Cohort {
         self.writer
             .set_contact_visibility_override(&self.met.b_at_a, &id, true)
             .unwrap();
+        if let Some((_, met)) = &self.second {
+            self.writer
+                .set_contact_visibility_override(&met.b_at_a, &id, true)
+                .unwrap();
+        }
         self.writer.update_own_card(&card).unwrap();
         self.shown.push((value.to_owned(), id));
+    }
+
+    /// W meets R2 now: a second reader, shown from then on what R is shown.
+    pub(super) fn meet_second_reader(&mut self) {
+        let (second, _) = client(
+            (&self.outer, &self.application),
+            (&self.clock, &self.monotonic),
+            &mut self.dirs,
+            (0x1489_3001, "R2"),
+            (Arc::new(FakeSleeper::new()), None),
+        );
+        let met = cohort_meet(&self.writer, &second, self.now());
+        self.second = Some((second, met));
+    }
+
+    /// Runs `f` with R2 in R's place, so every reader helper serves R2.
+    pub(super) fn with_second<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let (mut second, mut met) = self.second.take().expect("R2 was met");
+        std::mem::swap(&mut self.reader, &mut second);
+        std::mem::swap(&mut self.met, &mut met);
+        let value = f(self);
+        std::mem::swap(&mut self.reader, &mut second);
+        std::mem::swap(&mut self.met, &mut met);
+        self.second = Some((second, met));
+        value
     }
 
     /// W stops showing R the field holding `value`.

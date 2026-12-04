@@ -609,6 +609,7 @@ mod save_exchanged_card_keeps_contact_tests;
 mod schema_compat_tests;
 mod sealed_box_tests;
 mod sealed_profile_tests;
+mod sealed_surface_tests;
 mod secure_storage_failure_tests;
 mod security_hardening_tests;
 mod security_tests;

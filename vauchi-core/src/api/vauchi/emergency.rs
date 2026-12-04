@@ -260,16 +260,8 @@ impl ProfileEngine {
 
         match self.files_an_emergency_wipe_shreds()? {
             Some((data_dir, database)) => {
-                let empty = Storage::in_memory(crate::crypto::SymmetricKey::generate())?
-                    .with_clock(self.clock.clone());
+                self.close_the_profile()?;
                 self.pending_wipe_database = Some(database.clone());
-                // #1178: Windows cannot overwrite/unlink SQLite files with our handle open.
-                drop(std::mem::replace(&mut self.storage, empty));
-                self.identity = None;
-                self.config.storage_key = None;
-                self.shown = None;
-                self.session_password = None;
-                self.auth_mode = AuthMode::Unauthenticated;
                 self.shred_data_directory(&data_dir, &database)?;
                 self.pending_wipe_database = None;
             }
@@ -278,6 +270,25 @@ impl ProfileEngine {
             None => self.clear_in_memory_data()?,
         }
         self.identity = None;
+        Ok(())
+    }
+
+    /// Lets go of the profile: its storage, identity, key and session. An
+    /// empty in-memory database stands in, and the profile's database path
+    /// stays known, so a wipe after this still finds the files.
+    pub(super) fn close_the_profile(&mut self) -> VauchiResult<()> {
+        let empty = Storage::in_memory(crate::crypto::SymmetricKey::generate())?
+            .with_clock(self.clock.clone());
+        if let Some(database) = self.storage.db_path() {
+            self.pending_wipe_database = Some(database.to_path_buf());
+        }
+        // #1178: Windows cannot overwrite/unlink SQLite files with our handle open.
+        drop(std::mem::replace(&mut self.storage, empty));
+        self.identity = None;
+        self.config.storage_key = None;
+        self.shown = None;
+        self.session_password = None;
+        self.auth_mode = AuthMode::Unauthenticated;
         Ok(())
     }
 

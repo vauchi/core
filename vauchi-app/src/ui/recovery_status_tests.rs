@@ -47,7 +47,7 @@ fn type_old_key(engine: &mut RecoveryEngine, value: &str) {
 // @internal
 #[test]
 fn starts_on_intro_screen() {
-    let engine = engine();
+    let engine = engine().with_guardian_designation_offered(true);
     let screen = engine.build_screen();
     assert_eq!(screen.title, "Social Recovery");
     assert!(

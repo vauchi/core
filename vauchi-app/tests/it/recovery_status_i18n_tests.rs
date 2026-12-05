@@ -12,7 +12,7 @@ use super::i18n_support::{assert_translated, load_german};
 use vauchi_app::i18n::Locale;
 use vauchi_app::ui::{Component, RecoveryEngine, WorkflowEngine};
 
-/// `(title, intro text, Start recovery label)` for the intro screen.
+/// `(title, trusted-recovery notice, Start recovery label)` for the intro screen.
 fn intro_copy(locale: Locale) -> (String, String, String) {
     let engine = RecoveryEngine::new(vec![], 3).with_locale(locale);
     let screen = engine.current_screen();
@@ -20,10 +20,12 @@ fn intro_copy(locale: Locale) -> (String, String, String) {
         .components
         .iter()
         .find_map(|c| match c {
-            Component::Text { id, content, .. } if id == "intro" => Some(content.clone()),
+            Component::Text { id, content, .. } if id == "recovery_trusted_unavailable" => {
+                Some(content.clone())
+            }
             _ => None,
         })
-        .expect("intro text");
+        .expect("trusted-recovery notice");
     let start = screen
         .components
         .iter()
@@ -47,7 +49,7 @@ fn recovery_intro_screen_renders_the_active_locale() {
     let (en_title, en_intro, en_start) = intro_copy(Locale::ENGLISH);
 
     assert_translated("recovery intro title", &de_title, &en_title);
-    assert_translated("recovery intro text", &de_intro, &en_intro);
+    assert_translated("recovery trusted notice", &de_intro, &en_intro);
     assert_translated("start-recovery button", &de_start, &en_start);
 }
 

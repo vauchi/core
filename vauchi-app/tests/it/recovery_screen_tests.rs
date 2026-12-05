@@ -87,29 +87,29 @@ fn six_trusted() -> RecoveryEngine {
 // @internal
 #[test]
 fn it_names_who_you_trust_and_how_many_are_needed() {
-    let screen = six_trusted().current_screen();
+    let names = ["Amira", "Priya", "Tomás", "Jonas", "Léa", "Kofi"];
+    let screen = offered_screen(trusting(&names));
+    let threshold = 3;
     let texts = texts(&screen);
-    assert!(
-        texts.contains(
-            &"If you lose every device, the contacts you trust can vouch for you in person. \
-          3 of 6 are needed."
-                .to_string()
-        )
-    );
+    assert!(texts.contains(&format!(
+        "If you lose every device, the contacts you trust can vouch for you in person. \
+         {threshold} of 6 are needed."
+    )));
     assert!(texts.contains(&"Trusted for recovery · 6".to_string()));
-    assert_eq!(
-        trusted_rows(&screen),
-        ["Amira", "Priya", "Tomás", "Jonas", "Léa", "Kofi"]
-    );
+    let mut rows = trusted_rows(&screen);
+    rows.sort();
+    let mut expected = names.map(String::from);
+    expected.sort();
+    assert_eq!(rows, expected);
     assert!(screen.contextual_actions.is_empty());
 }
 
 // @internal
 #[test]
 fn guardians_are_never_told_and_the_screen_says_so() {
-    for engine in [six_trusted(), RecoveryEngine::new(vec![], 3)] {
+    for names in [&["Amira", "Priya"][..], &[]] {
         assert!(
-            texts(&engine.current_screen()).contains(&NOT_TOLD.to_string()),
+            texts(&offered_screen(trusting(names))).contains(&NOT_TOLD.to_string()),
             "the guardian text shows whatever the setup"
         );
     }
@@ -118,7 +118,7 @@ fn guardians_are_never_told_and_the_screen_says_so() {
 // @internal
 #[test]
 fn too_few_trusted_says_how_far_along() {
-    let screen = RecoveryEngine::new(vec![person("c-1", "Amira")], 3).current_screen();
+    let screen = offered_screen(trusting(&["Amira"]));
     assert!(
         texts(&screen).contains(
             &"If you lose every device, the contacts you trust can vouch for you in person. \
@@ -189,6 +189,25 @@ fn contact(vauchi: &Vauchi, name: &str) -> String {
     id
 }
 
+/// An offline profile that marks each named contact trusted for recovery.
+fn trusting(names: &[&str]) -> Vauchi {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.config_mut().offline = true;
+    vauchi.create_identity("Ada").unwrap();
+    for name in names {
+        let id = contact(&vauchi, name);
+        vauchi.verify_contact_fingerprint(&id).unwrap();
+        vauchi.toggle_recovery_trust(&id).unwrap();
+    }
+    vauchi
+}
+
+fn offered_screen(vauchi: Vauchi) -> ScreenModel {
+    let mut engine = AppEngine::new(vauchi);
+    engine.set_guardian_designation_offered_for_testing(true);
+    engine.navigate_to(AppScreen::Recovery)
+}
+
 // @internal
 #[test]
 fn the_screen_counts_only_contacts_marked_trusted_against_the_real_threshold() {
@@ -202,6 +221,7 @@ fn the_screen_counts_only_contacts_marked_trusted_against_the_real_threshold() {
     let threshold = vauchi.get_recovery_readiness().unwrap().threshold;
 
     let mut engine = AppEngine::new(vauchi);
+    engine.set_guardian_designation_offered_for_testing(true);
     let screen = engine.navigate_to(AppScreen::Recovery);
 
     assert_eq!(
@@ -283,6 +303,61 @@ fn offered_through_the_seam_the_screen_explains_how_to_add_and_manage_guardians(
         (
             (vec![], true, false, false),
             (vec!["Amira".to_string()], false, true, false)
+        )
+    );
+}
+
+const TRUSTED_UNAVAILABLE: &str = "Recovery through contacts you trust is not available in this \
+version. Keep a backup so you can restore your identity.";
+
+fn text_with_id(screen: &ScreenModel, wanted: &str) -> Option<String> {
+    screen.components.iter().find_map(|c| match c {
+        Component::Text { id, content, .. } if id == wanted => Some(content.clone()),
+        _ => None,
+    })
+}
+
+// While nobody can be designated (vauchi/private#1509) the screen must not
+// promise vouching by trusted contacts nor tell how to reach them.
+// @internal
+#[test]
+fn while_designation_is_hidden_the_screen_promises_no_vouching() {
+    for amira_trusted in [false, true] {
+        let screen = recovery_screen(ada(amira_trusted), false);
+        assert_eq!(
+            (
+                text_with_id(&screen, "intro"),
+                text_with_id(&screen, "guardians_not_told"),
+                text_with_id(&screen, "recovery_trusted_unavailable"),
+            ),
+            (None, None, Some(TRUSTED_UNAVAILABLE.to_string())),
+            "amira_trusted = {amira_trusted}"
+        );
+        assert!(
+            text_with_id(&screen, "recovery_trusted_label").is_some(),
+            "the trusted label stays"
+        );
+    }
+}
+
+// @internal
+#[test]
+fn offered_through_the_seam_the_screen_shows_the_intro_and_the_guardians_text() {
+    let short = recovery_screen(ada(false), true);
+    let ready_threshold = 3;
+    assert_eq!(
+        (
+            text_with_id(&short, "intro"),
+            text_with_id(&short, "guardians_not_told"),
+            text_with_id(&short, "recovery_trusted_unavailable"),
+        ),
+        (
+            Some(format!(
+                "If you lose every device, the contacts you trust can vouch for you in person. \
+                 {ready_threshold} are needed; you trust 0 so far."
+            )),
+            Some(NOT_TOLD.to_string()),
+            None,
         )
     );
 }

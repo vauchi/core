@@ -42,7 +42,7 @@ fn renamed_install_with_duress() -> Vauchi {
     vauchi
 }
 
-// @scenario: identity_management :: App password setup
+// @scenario: contact_card_management :: Update display name
 #[test]
 fn a_rename_leaves_the_app_password_set() {
     let vauchi = renamed_install_with_app_password();
@@ -50,7 +50,7 @@ fn a_rename_leaves_the_app_password_set() {
     assert!(vauchi.is_password_enabled().expect("password state loads"));
 }
 
-// @scenario: identity_management :: App password setup
+// @scenario: contact_card_management :: Update display name
 #[test]
 fn the_app_password_still_opens_the_profile_after_a_rename() {
     let mut vauchi = renamed_install_with_app_password();
@@ -63,7 +63,7 @@ fn the_app_password_still_opens_the_profile_after_a_rename() {
     );
 }
 
-// @scenario: duress_mode :: Enable duress PIN in settings
+// @scenario: contact_card_management :: Update display name
 #[test]
 fn a_rename_leaves_the_duress_credential_set() {
     let vauchi = renamed_install_with_duress();
@@ -77,7 +77,7 @@ fn a_rename_leaves_the_duress_credential_set() {
     );
 }
 
-// @scenario: duress_mode :: Enable duress PIN in settings
+// @scenario: contact_card_management :: Update display name
 #[test]
 fn the_duress_password_still_opens_the_mask_after_a_rename() {
     let mut vauchi = renamed_install_with_duress();
@@ -128,7 +128,7 @@ fn locked_install_with_another_identity_imported() -> Vauchi {
     vauchi
 }
 
-// @scenario: identity_management :: App password setup
+// @internal
 #[test]
 fn a_backup_of_another_identity_opens_behind_the_installs_app_password() {
     let mut vauchi = locked_install_with_another_identity_imported();
@@ -148,7 +148,7 @@ fn a_backup_of_another_identity_opens_behind_the_installs_app_password() {
     );
 }
 
-// @scenario: duress_mode :: Enable duress PIN in settings
+// @internal
 #[test]
 fn a_backup_of_another_identity_leaves_the_installs_duress_credential_set() {
     let vauchi = locked_install_with_another_identity_imported();

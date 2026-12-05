@@ -606,9 +606,15 @@ fn a_healing_sync_cut_short_writes_its_refresh_once() {
 
 /// What the relay can tell of one sync of R: every request, in the order it
 /// came, with each record by its size and each device key by the order it
-/// first came in, since keys are drawn afresh for every run; and the sizes
-/// of what it served. Of W's sync instead when `reader` is false.
-fn relay_visible(cohort: &mut Cohort, at: u64, reader: bool) -> Vec<String> {
+/// first came in over the whole trace (`devices`), since keys are drawn
+/// afresh for every run; and the sizes of what it served. Of W's sync
+/// instead when `reader` is false.
+fn relay_visible(
+    cohort: &mut Cohort,
+    at: u64,
+    reader: bool,
+    devices: &mut Vec<String>,
+) -> Vec<String> {
     cohort.advance_to(at);
     let mark = cohort.relay().ohttp_inner_requests().len();
     let cost = cohort.sync(reader);
@@ -617,7 +623,6 @@ fn relay_visible(cohort: &mut Cohort, at: u64, reader: bool) -> Vec<String> {
         "{:?}",
         cost.outcome
     );
-    let mut devices: Vec<String> = Vec::new();
     let mut seen: Vec<String> = cohort.relay().ohttp_inner_requests()[mark..]
         .iter()
         .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
@@ -673,7 +678,8 @@ fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool, Vec<String>) {
         .unwrap();
     let at = NOW + 240;
     let pins = (session != Session::Normal).then(|| leave_out(&cohort, Filter::AwaitingRekey));
-    let mut seen = vec![relay_visible(&mut cohort, at, true)];
+    let devices = &mut Vec::new();
+    let mut seen = vec![relay_visible(&mut cohort, at, true, devices)];
     if session == Session::BlockedAndUnblocked {
         let id = cohort.writer_at_reader().to_owned();
         cohort.reader.block_contact(&id).unwrap();
@@ -688,15 +694,15 @@ fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool, Vec<String>) {
             AuthMode::Duress
         );
     }
-    seen.push(relay_visible(&mut cohort, at + 60, true));
+    seen.push(relay_visible(&mut cohort, at + 60, true, devices));
     if session == Session::Duress {
         assert_eq!(
             cohort.reader.authenticate(APP_PASSWORD).unwrap(),
             AuthMode::Normal
         );
     }
-    seen.push(relay_visible(&mut cohort, at + 120, false));
-    seen.push(relay_visible(&mut cohort, at + 180, true));
+    seen.push(relay_visible(&mut cohort, at + 120, false, devices));
+    seen.push(relay_visible(&mut cohort, at + 180, true, devices));
     let opened = cohort.writer_sender().kept_numbers().contains(&2);
     (seen, opened, cohort.reader_values())
 }

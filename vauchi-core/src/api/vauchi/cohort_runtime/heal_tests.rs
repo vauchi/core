@@ -92,3 +92,44 @@ fn a_saved_checkpoint_keeps_the_interval_and_the_block_seen() {
         .collect();
     assert_eq!(kept, [(Some(AT), true), (Some(AT + 60), false)]);
 }
+
+/// An unblock marks every pair of the contact a sync passed over, one per
+/// device of theirs, and no loaded pair or other contact's pair.
+// @internal
+#[test]
+fn an_unblock_marks_every_passed_over_pair_of_the_contact() {
+    let device = |contact: &str, peer: u8, passed_over: bool| {
+        let mut pair = known();
+        pair.id.contact = contact.into();
+        pair.id.peer = [peer; 32];
+        if passed_over {
+            pair.passed_over(false, AT);
+        }
+        pair
+    };
+    let mut state = Checkpoint {
+        known: vec![
+            device("contact", 1, true),
+            device("contact", 2, true),
+            device("contact", 3, false),
+            device("other", 4, true),
+        ],
+        ..Checkpoint::default()
+    };
+    assert!(mark_blocked(&mut state, "contact"));
+    let marked: Vec<_> = state
+        .known
+        .iter()
+        .map(|pair| (pair.id.peer[0], pair.blocked_seen, pair.returned()))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            (1, true, false),
+            (2, true, false),
+            (3, false, false),
+            (4, false, true)
+        ]
+    );
+    assert!(!mark_blocked(&mut state, "nobody"));
+}

@@ -40,7 +40,8 @@ pub(super) struct KnownPair {
     /// When the first sync since the pair was last loaded passed it over;
     /// `None` while it is loaded (heal on return, vauchi/private#1489).
     pub(super) unreadable_since: Option<u64>,
-    /// Whether the contact was blocked on any sync of that interval.
+    /// Whether the contact was blocked on any sync of that interval, or
+    /// unblocked while the interval was open.
     pub(super) blocked_seen: bool,
 }
 

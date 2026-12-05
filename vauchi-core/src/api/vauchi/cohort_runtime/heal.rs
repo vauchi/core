@@ -6,12 +6,15 @@
 //! the one cursor moves on for every contact. When the pair is loaded
 //! again, its receiver makes a refresh that asks the writer to send its
 //! bodies again (owner, 2026-12-05), unless the contact was blocked on any
-//! of those syncs: an unblock asks for nothing (ADR-056).
+//! of those syncs or between them: an unblock asks for nothing (ADR-056).
 
 use std::collections::BTreeSet;
 
+use super::super::ProfileEngine;
 use super::pairs::ObservedPair;
-use super::state::{Checkpoint, KnownPair};
+use super::state::{Checkpoint, KnownPair, unavailable};
+use crate::api::VauchiResult;
+use crate::storage::NoticeRuntimeDraft;
 
 impl KnownPair {
     /// A sync left this pair unloaded at `now`, with its contact blocked or
@@ -62,6 +65,63 @@ pub(super) fn mark_passed_over(
             let contact_blocked = blocked.contains(&known.id.contact);
             known.passed_over(contact_blocked, now);
         }
+    }
+}
+
+/// At an unblock (maintainer, 2026-12-05): every pair of `contact` a sync
+/// passed over is in an interval the contact was blocked in, also when no
+/// sync saw the block. Whether any pair was marked.
+pub(super) fn mark_blocked(state: &mut Checkpoint, contact: &str) -> bool {
+    let mut marked = false;
+    for known in &mut state.known {
+        if known.id.contact == contact && known.unreadable_since.is_some() {
+            known.blocked_seen = true;
+            marked = true;
+        }
+    }
+    marked
+}
+
+impl ProfileEngine {
+    /// Marks the passed-over pairs of a blocked `contact` before its
+    /// unblock is recorded: an unblock saved without its mark could ask. A
+    /// mark saved without its unblock leaves the contact blocked, which the
+    /// next sync marks anyway. The checkpoint is written under the notice
+    /// writer, since a sync holding it re-checks the checkpoint when it
+    /// commits its receipts; while another process holds it, the unblock is
+    /// refused. A block takes no mark and no lock.
+    pub(in crate::api::vauchi) fn mark_passed_over_pairs_before_unblock(
+        &self,
+        contact: &str,
+    ) -> VauchiResult<()> {
+        let Some(identity) = self.identity.as_ref() else {
+            return Ok(());
+        };
+        let device = identity.device_id();
+        let observed = self.storage.notices().runtime_snapshot(device)?;
+        // WHY: a checkpoint that does not decode is refused for a full
+        // reset and never read again (vauchi/private#1492): nothing it
+        // holds can ask.
+        let Ok(mut saved) = Checkpoint::decode(observed.state()) else {
+            return Ok(());
+        };
+        if !mark_blocked(&mut saved, contact) {
+            return Ok(());
+        }
+        let Some(_writer) = self.storage.try_notice_writer()? else {
+            return Err(unavailable());
+        };
+        self.storage
+            .notices()
+            .prepare_runtime(device, |current| -> VauchiResult<_> {
+                let mut state = Checkpoint::decode(current.state())?;
+                mark_blocked(&mut state, contact);
+                Ok(NoticeRuntimeDraft {
+                    state: state.encode()?,
+                    writes: Vec::new(),
+                    value: (),
+                })
+            })
     }
 }
 

@@ -75,6 +75,7 @@ impl ProfileEngine {
             .contacts()
             .load_contact(id)?
             .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
+        self.mark_before_unblock(&contact)?;
         contact.unblock();
         self.storage.contacts().save_contact(&contact)?;
         self.events.dispatch(VauchiEvent::ContactUnblocked {
@@ -84,6 +85,18 @@ impl ProfileEngine {
             contact_id: id.to_string(),
             timestamp: self.now_timestamp(),
         });
+        Ok(())
+    }
+
+    /// Heal on return (vauchi/private#1489): an unblock asks nothing of the
+    /// contact's pairs that were passed over while it was blocked, also
+    /// when no sync saw the block. Nothing for a contact not blocked.
+    pub(super) fn mark_before_unblock(&self, contact: &Contact) -> VauchiResult<()> {
+        if !contact.is_blocked() {
+            return Ok(());
+        }
+        #[cfg(all(feature = "notice-core", feature = "network-http"))]
+        self.mark_passed_over_pairs_before_unblock(contact.id())?;
         Ok(())
     }
 

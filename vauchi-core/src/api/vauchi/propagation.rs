@@ -892,10 +892,13 @@ impl ProfileEngine {
                         c.block()
                     })
                     .and_then(|()| self.remove_from_emergency_contacts(contact_id).map(drop)),
-                SyncItem::ContactUnblocked { ref contact_id, .. } => self
-                    .save_if_present(self.storage.contacts().load_contact(contact_id)?, |c| {
-                        c.unblock()
-                    }),
+                SyncItem::ContactUnblocked { ref contact_id, .. } => {
+                    let contact = self.storage.contacts().load_contact(contact_id)?;
+                    contact
+                        .as_ref()
+                        .map_or(Ok(()), |stored| self.mark_before_unblock(stored))
+                        .and_then(|()| self.save_if_present(contact, |c| c.unblock()))
+                }
             };
 
             if result.is_ok() {

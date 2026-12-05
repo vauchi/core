@@ -11,7 +11,7 @@
 pub const MAX_FULL_BACKUP_BYTES: usize = 32 * 1024 * 1024;
 
 /// Most characters a personal note on a contact may hold.
-pub const MAX_PERSONAL_NOTE_CHARS: usize = 10_000;
+pub const MAX_PERSONAL_NOTE_CHARS: usize = 1_000;
 /// Most characters a note on one of a contact's fields may hold.
 pub const MAX_FIELD_NOTE_CHARS: usize = 1_000;
 /// Most characters a tag name may hold.

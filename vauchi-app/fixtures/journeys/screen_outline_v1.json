@@ -5591,7 +5591,7 @@
                 "enabled": true,
                 "input_kind": "len:4",
                 "label": "len:13",
-                "max_length": 10000,
+                "max_length": 1000,
                 "placeholder": "len:22",
                 "validation_error": null,
                 "value": "len:0"

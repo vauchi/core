@@ -3522,7 +3522,7 @@
                     "value": "",
                     "placeholder": "Only you see this note",
                     "input_kind": "text",
-                    "max_length": 10000,
+                    "max_length": 1000,
                     "validation_error": null,
                     "enabled": true,
                     "accessibility": {

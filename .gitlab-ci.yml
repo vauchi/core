@@ -861,6 +861,10 @@ build:tests:
     # this job runs in no tag pipeline (ci/tests/notice-core-hosts.test.sh).
     - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
     - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
+    # The app's cohort arms build only with notice-core (vauchi/private#1375):
+    # test:app's features plus it. vauchi-core's `testing` already turns on
+    # vauchi-core/notice-core, so only vauchi-app recompiles (vauchi/private#1473).
+    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app-notice-core.tar.zst"
     # Cucumber is harness=false, which nextest cannot archive: build the
     # binary and keep it as is.
     - |
@@ -1558,6 +1562,30 @@ test:app:
     reports:
       junit: target/nextest/ci/junit.xml
     expire_in: 1 week
+
+# test:app's suite with the dev-only notice-core on, so the cohort arms of
+# the multi-stage exchange and reconnect are tested (vauchi/private#1375,
+# #1473). Like test:app it runs in merge train cars only: not on main,
+# where build:tests still builds its archive, and in no tag pipeline,
+# whose dev-build guard refuses the feature (ci/tests/train-lane-once.test.sh
+# pins where it runs, ci/tests/notice-core-hosts.test.sh its archive).
+test:app-notice-core:
+  extends: [.run-archive, .validation-rust]
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - !reference [.validation-rust, rules]
+  artifacts:
+    when: always
+    reports:
+      junit: target/nextest/ci/junit.xml
+    expire_in: 1 week
+  before_script:
+    - !reference [.self-hosted, before_script]
+    - !reference [.clone-locales, before_script]
+    - !reference [.clone-themes, before_script]
+  script:
+    - !reference [.archive-setup, script]
+    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app-notice-core.tar.zst
 
 # Exercises the `dev-logging` feature ON path (the native tracing
 # subscriber the mobile/desktop bridge installs). Every other test job runs

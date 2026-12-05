@@ -4,26 +4,35 @@
 
 //! Two-DH key agreement
 //!
-//! The key agreement of a contact card exchange: two DH operations per
-//! side provide both forward secrecy (via the ephemeral key) and identity
-//! binding (via static keys). It is not Signal's X3DH: there are no
-//! prekeys and no third DH.
+//! A key agreement of two DH operations, both with the responder's static
+//! key. It is not Signal's X3DH: there are no prekeys and no third DH.
+//! The relay exchange uses it, as does `EncryptedExchangeMessage`. In the
+//! relay exchange the side that claims the offer initiates, and the
+//! offer's key, generated fresh for that offer, is the responder's static
+//! key.
 //!
 //! ## DH Operations
 //!
-//! | Operation | Initiator side             | Responder side            | Purpose          |
-//! |-----------|----------------------------|---------------------------|------------------|
-//! | DH1       | our_static × their_static  | our_static × their_static | Identity binding |
-//! | DH2       | ephemeral × their_static   | our_static × their_ephemeral | Forward secrecy |
+//! | Operation | Initiator side             | Responder side               |
+//! |-----------|----------------------------|------------------------------|
+//! | DH1       | our_static × their_static  | our_static × their_static    |
+//! | DH2       | ephemeral × their_static   | our_static × their_ephemeral |
 //!
 //! The shared secret is derived as `HKDF(DH1 ‖ DH2, info="vauchi-x3dh-key-v2")`.
 //!
-//! ## Security Properties
+//! ## What a later key compromise reveals
 //!
-//! - **Forward secrecy**: Compromising long-term keys does not reveal past sessions
-//!   (ephemeral key is destroyed after use).
-//! - **Identity binding**: The shared secret is cryptographically tied to both
-//!   parties' long-term X25519 keys, preventing key-compromise impersonation.
+//! - **The responder's static key** reveals every session it responded to:
+//!   both DH terms use it, and the initiator's static and ephemeral public
+//!   keys are the only other inputs.
+//! - **The initiator's static key alone** does not: it gives DH1, but DH2
+//!   needs the ephemeral secret, which `initiate` consumes, or the
+//!   responder's static key.
+//! - **Identity binding**: DH1 ties the secret to both static keys, so an
+//!   initiator that does not hold the static key it claims cannot compute
+//!   the secret. This does not prevent key-compromise impersonation of the
+//!   responder: whoever holds the responder's static key computes both
+//!   terms for any initiator it claims to be.
 
 use x25519_dalek::{EphemeralSecret, PublicKey};
 use zeroize::Zeroize;
@@ -47,11 +56,11 @@ const KEY_AGREEMENT_INFO: &[u8] = b"vauchi-x3dh-key-v2";
 pub struct TwoDhKeyAgreement;
 
 impl TwoDhKeyAgreement {
-    /// Initiates key agreement as the initiator (scanner).
+    /// Initiates key agreement as the initiator.
     ///
     /// Performs two DH operations:
     /// - DH1: our_static × their_static (identity binding)
-    /// - DH2: ephemeral × their_static (forward secrecy)
+    /// - DH2: ephemeral × their_static
     ///
     /// Returns: (shared_secret, ephemeral_public_key_to_send)
     pub fn initiate(
@@ -66,7 +75,7 @@ impl TwoDhKeyAgreement {
         // DH1: our_static × their_static (identity binding)
         let dh1 = our_keys.diffie_hellman(their_public)?;
 
-        // DH2: ephemeral × their_static (forward secrecy)
+        // DH2: ephemeral × their_static
         let dh2_shared = ephemeral_secret.diffie_hellman(&their_public_key);
         if !dh2_shared.was_contributory() {
             return Err(ExchangeError::InvalidDhOutput(crate::crypto::DhError));
@@ -84,11 +93,11 @@ impl TwoDhKeyAgreement {
         Ok((key, *ephemeral_public.as_bytes()))
     }
 
-    /// Responds to key agreement as the responder (QR displayer).
+    /// Responds to key agreement as the responder.
     ///
     /// Performs two DH operations (mirrors initiator):
     /// - DH1: our_static × their_static (identity binding)
-    /// - DH2: our_static × their_ephemeral (forward secrecy)
+    /// - DH2: our_static × their_ephemeral
     pub fn respond(
         our_keys: &X25519KeyPair,
         their_identity_public: &[u8; 32],
@@ -99,7 +108,7 @@ impl TwoDhKeyAgreement {
         // DH1: our_static × their_static (identity binding — mirrors initiator)
         let dh1 = our_keys.diffie_hellman(their_identity_public)?;
 
-        // DH2: our_static × their_ephemeral (forward secrecy)
+        // DH2: our_static × their_ephemeral
         let dh2 = our_keys.diffie_hellman_raw(&their_ephemeral)?;
 
         // Concatenate DH1 ‖ DH2 and derive via HKDF

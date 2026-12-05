@@ -4,8 +4,9 @@
 //! Heal on return, slice 2 (maintainer, 2026-12-03, vauchi/private#1489): a
 //! sync that leaves a known pair unloaded passes its records over, since
 //! the one cursor moves on for every contact. When the pair is loaded
-//! again, its receiver makes one early refresh, unless the contact was
-//! blocked on any of those syncs: an unblock asks for nothing (ADR-056).
+//! again, its receiver makes a refresh that asks the writer to send its
+//! bodies again (owner, 2026-12-05), unless the contact was blocked on any
+//! of those syncs: an unblock asks for nothing (ADR-056).
 
 use std::collections::BTreeSet;
 
@@ -32,9 +33,10 @@ fn same_pair(known: &KnownPair, observed: &ObservedPair) -> bool {
 }
 
 /// Before the session's write: each loaded pair that returned asks its
-/// receiver for an early refresh, which the receiver makes at most once a
-/// period and never once its weekly one is due. The group reconcile then
-/// records every loaded pair afresh, which ends its interval either way.
+/// receiver for a refresh that asks to send again, early or the weekly one
+/// when it is due, which the receiver makes at most once a period. The
+/// group reconcile then records every loaded pair afresh, which ends its
+/// interval either way.
 pub(super) fn refresh_returned(state: &Checkpoint, pairs: &mut [ObservedPair], now: u64) {
     for observed in pairs {
         if state

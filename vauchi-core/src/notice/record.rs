@@ -12,6 +12,10 @@ const KIND_UPDATE_KEY: u8 = 0x00;
 const KIND_REFRESH: u8 = 0x01;
 const KIND_OPENING: u8 = 0x02;
 
+/// A refresh's flags byte: only bit 0 is defined; any other bit set makes
+/// the record malformed.
+const FLAG_SEND_AGAIN: u8 = 0x01;
+
 /// A plaintext that is no record: an unknown kind, or nonzero bytes
 /// where a record has none. A reader ignores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +31,8 @@ pub enum Record {
     /// The receiver's next ratchet key, with the proof that binds it to
     /// the epoch the receiver is in. `send_again` asks the sender to send
     /// the body of each group again: the receiver passed its records over
-    /// (heal on return, vauchi/private#1489).
+    /// (heal on return, vauchi/private#1489). It is bit 0 of the first
+    /// padding byte, and in the proof tag's input.
     Refresh {
         refresh_public: [u8; 32],
         number: u32,
@@ -172,12 +177,13 @@ impl Record {
                 refresh_public,
                 number,
                 proof_tag,
-                send_again: _,
+                send_again,
             } => {
                 let mut writer = Writer::new(KIND_REFRESH);
                 writer.put(refresh_public);
                 writer.put(&number.to_be_bytes());
                 writer.put(proof_tag);
+                writer.put(&[u8::from(*send_again)]);
                 writer.bytes
             }
             Record::Opening {
@@ -213,12 +219,16 @@ impl Record {
                 let refresh_public = reader.take::<32>()?;
                 let number = u32::from_be_bytes(reader.take::<4>()?);
                 let proof_tag = reader.take::<16>()?;
+                let [flags] = reader.take::<1>()?;
+                if flags & !FLAG_SEND_AGAIN != 0 {
+                    return Err(Malformed);
+                }
                 reader.end_in_zeros()?;
                 Ok(Record::Refresh {
                     refresh_public,
                     number,
                     proof_tag,
-                    send_again: false,
+                    send_again: flags == FLAG_SEND_AGAIN,
                 })
             }
             KIND_OPENING => {

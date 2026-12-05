@@ -28,6 +28,9 @@ struct Issued {
     name: EpochId,
     made_at: u64,
     accepted: Option<[u8; 32]>,
+    /// Every copy asks the sender to send the bodies again (heal on
+    /// return, vauchi/private#1489).
+    send_again: bool,
 }
 
 #[cfg_attr(feature = "testing", derive(Clone))]
@@ -85,9 +88,9 @@ pub struct Receiver {
     written_in: Vec<EpochId>,
     copies_left_after_write: bool,
     alarm_epoch: Option<(EpochId, u64)>,
-    /// When the last early refresh was made: one a period (heal on return,
-    /// vauchi/private#1489).
-    last_early_at: Option<u64>,
+    /// When the last refresh asking to send again was made: one a period
+    /// (heal on return, vauchi/private#1489).
+    last_flagged_at: Option<u64>,
     first_records: FirstRecords,
     alarms: Vec<Alarm>,
 }
@@ -103,6 +106,7 @@ impl Clone for Issued {
             name: self.name,
             made_at: self.made_at,
             accepted: self.accepted,
+            send_again: self.send_again,
         }
     }
 }
@@ -123,7 +127,7 @@ impl Clone for Receiver {
             written_in: self.written_in.clone(),
             copies_left_after_write: self.copies_left_after_write,
             alarm_epoch: self.alarm_epoch,
-            last_early_at: self.last_early_at,
+            last_flagged_at: self.last_flagged_at,
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
         }
@@ -151,7 +155,7 @@ impl Receiver {
             written_in: Vec::new(),
             copies_left_after_write: false,
             alarm_epoch: None,
-            last_early_at: None,
+            last_flagged_at: None,
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
         }
@@ -473,7 +477,7 @@ impl Receiver {
             Some(newest) => age(now, &mut newest.made_at) >= REFRESH_EVERY_SECONDS,
         };
         if due {
-            self.make_refresh(now);
+            self.make_refresh(now, false);
         }
         if !self.refresh_queued {
             return Vec::new();
@@ -481,7 +485,8 @@ impl Receiver {
         let Some(newest) = self.issued.last() else {
             return Vec::new();
         };
-        let (number, public, name) = (newest.number, newest.public, newest.name);
+        let (number, public, name, send_again) =
+            (newest.number, newest.public, newest.name, newest.send_again);
 
         let this_week = week(now);
         let required = self.refresh_targets(&self.sealed_in);
@@ -507,8 +512,8 @@ impl Receiver {
             let record = Record::Refresh {
                 refresh_public: public,
                 number,
-                proof_tag: proof_tag(epoch.keys.proof_key(), number, &public, &name, false),
-                send_again: false,
+                proof_tag: proof_tag(epoch.keys.proof_key(), number, &public, &name, send_again),
+                send_again,
             };
             written.push(seal(&at, &record.to_plaintext()));
             epoch.last_sealed_at = Some(now);
@@ -518,7 +523,7 @@ impl Receiver {
         written
     }
 
-    fn make_refresh(&mut self, now: u64) -> bool {
+    fn make_refresh(&mut self, now: u64, send_again: bool) -> bool {
         let Some(number) = self.newest_number().checked_add(1) else {
             return false;
         };
@@ -532,6 +537,7 @@ impl Receiver {
             name: self.current_epoch(),
             made_at: now,
             accepted: None,
+            send_again,
         });
         self.refresh_queued = true;
         self.sealed_in.clear();
@@ -550,32 +556,29 @@ impl Receiver {
         true
     }
 
-    /// Makes a refresh now, before the weekly one is due, for a contact
-    /// readable again after an interval in which it was not loaded and was
-    /// never blocked (maintainer, 2026-12-03, heal on return,
-    /// vauchi/private#1489): at most one such a period, so with the weekly
-    /// one at most two in any period of the receiver's clock; a clock set
-    /// back and corrected brings both up to the set-back early. Its copies
-    /// share the week's addresses with every other copy. Whether it made
-    /// one: not before a first refresh, nor once the weekly one is due,
-    /// which serves instead.
+    /// Makes a refresh now that asks the sender to send its bodies again,
+    /// for a contact readable again after an interval in which it was not
+    /// loaded and was never blocked (owner, 2026-12-05, heal on return,
+    /// vauchi/private#1489): early, or the weekly one when it is due. At
+    /// most one such a period, so with the weekly one at most two refreshes
+    /// in any period of the receiver's clock; a clock set back and corrected
+    /// brings both up to the set-back early. Its copies share the week's
+    /// addresses with every other copy. Whether it made one: not before a
+    /// first refresh, nor past the last refresh number.
     pub fn refresh_for_return(&mut self, now: u64) -> bool {
         self.expire(now);
-        let Some(newest) = self.issued.last_mut() else {
-            return false;
-        };
-        if age(now, &mut newest.made_at) >= REFRESH_EVERY_SECONDS {
+        if self.issued.is_empty() {
             return false;
         }
-        if let Some(early) = self.last_early_at.as_mut()
-            && age(now, early) < REFRESH_EVERY_SECONDS
+        if let Some(flagged) = self.last_flagged_at.as_mut()
+            && age(now, flagged) < REFRESH_EVERY_SECONDS
         {
             return false;
         }
-        if !self.make_refresh(now) {
+        if !self.make_refresh(now, true) {
             return false;
         }
-        self.last_early_at = Some(now);
+        self.last_flagged_at = Some(now);
         true
     }
 
@@ -597,8 +600,8 @@ impl Receiver {
         if alarm_is_old {
             self.alarm_epoch = None;
         }
-        if let Some(early) = self.last_early_at.as_mut() {
-            age(now, early);
+        if let Some(flagged) = self.last_flagged_at.as_mut() {
+            age(now, flagged);
         }
         let alarmed = self.alarm_epoch.map(|(id, _)| id);
         let current = self.epochs.len().saturating_sub(1);

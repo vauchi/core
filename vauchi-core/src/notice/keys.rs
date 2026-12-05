@@ -349,7 +349,7 @@ pub fn proof_tag(
     number: u32,
     refresh_public: &[u8; 32],
     named_epoch_id: &[u8; TAG_BYTES],
-    _send_again: bool,
+    send_again: bool,
 ) -> [u8; TAG_BYTES] {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(proof_key)
         .unwrap_or_else(|_| unreachable!("HMAC-SHA256 takes a key of any length"));
@@ -357,6 +357,12 @@ pub fn proof_tag(
     mac.update(&number.to_be_bytes());
     mac.update(refresh_public);
     mac.update(named_epoch_id);
+    // Only a flagged refresh adds the byte: the fields before it have fixed
+    // lengths, so the input's length tells the two apart, and an unflagged
+    // tag stays what it was before the flag existed (the recorded vectors).
+    if send_again {
+        mac.update(&[1]);
+    }
     let digest = mac.finalize().into_bytes();
     let mut tag = [0u8; TAG_BYTES];
     for (to, from) in tag.iter_mut().zip(digest.iter()) {

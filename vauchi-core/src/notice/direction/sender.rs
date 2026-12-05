@@ -73,6 +73,8 @@ struct RefreshRead {
     named: Option<EpochId>,
     opened: bool,
     read_at: u64,
+    /// The refresh asked to send the bodies again (heal on return).
+    send_again: bool,
 }
 
 #[cfg_attr(feature = "testing", derive(Clone))]
@@ -96,6 +98,7 @@ struct RefreshFound {
     tag: [u8; TAG_BYTES],
     notice: Notice,
     address_week: u32,
+    send_again: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -128,8 +131,10 @@ pub struct Sender {
     first_records: FirstRecords,
     alarms: Vec<Alarm>,
     /// The last read followed a refresh whose predecessor was read more
-    /// than [`RETURN_GAP_SECONDS`] before: the receiver was away. Taken by
-    /// the caller after the read, so it is never saved.
+    /// than [`RETURN_GAP_SECONDS`] before: the receiver was away; or a
+    /// refresh with a number above every one read that asks to send again:
+    /// the receiver passed the bodies over. Taken by the caller after the
+    /// read, so it is never saved.
     #[serde(skip)]
     returned: bool,
 }
@@ -202,9 +207,9 @@ impl Sender {
     }
 
     /// Whether the last read followed the receiver's refresh after a gap of
-    /// more than [`RETURN_GAP_SECONDS`]; asking clears it. A first refresh
-    /// ever, an ordinary weekly one and a refresh read before are not a
-    /// return.
+    /// more than [`RETURN_GAP_SECONDS`], or a refresh with a number above
+    /// every one read that asks to send again; asking clears it. An
+    /// ordinary weekly refresh and a refresh read before are not a return.
     pub fn take_returned(&mut self) -> bool {
         std::mem::take(&mut self.returned)
     }
@@ -358,7 +363,10 @@ impl Sender {
         };
         let named = self.named_by(refresh, &proof_key);
         self.refreshes.iter().any(|read| {
-            read.number == refresh.number && read.public == refresh.public && read.named == named
+            read.number == refresh.number
+                && read.public == refresh.public
+                && read.named == named
+                && read.send_again == refresh.send_again
         })
     }
 
@@ -405,7 +413,7 @@ impl Sender {
                 refresh_public,
                 number,
                 proof_tag,
-                ..
+                send_again,
             }) = Record::from_plaintext(&plaintext)
             else {
                 self.first_records
@@ -420,6 +428,7 @@ impl Sender {
                 tag,
                 notice: *notice,
                 address_week,
+                send_again,
             });
         }
         found
@@ -432,7 +441,13 @@ impl Sender {
             .map(|epoch| epoch.keys.id())
             .chain(self.erased.iter().copied())
             .find(|id| {
-                let expected = proof_tag(proof_key, refresh.number, &refresh.public, id, false);
+                let expected = proof_tag(
+                    proof_key,
+                    refresh.number,
+                    &refresh.public,
+                    id,
+                    refresh.send_again,
+                );
                 bool::from(expected.ct_eq(&refresh.proof))
             })
     }
@@ -455,12 +470,11 @@ impl Sender {
         let named = self.named_by(refresh, &proof_key);
 
         let under_number = |read: &&RefreshRead| read.number == refresh.number;
-        if self
-            .refreshes
-            .iter()
-            .filter(under_number)
-            .any(|read| read.public == refresh.public && read.named == named)
-        {
+        if self.refreshes.iter().filter(under_number).any(|read| {
+            read.public == refresh.public
+                && read.named == named
+                && read.send_again == refresh.send_again
+        }) {
             return;
         }
         if self.refreshes.iter().any(|read| under_number(&read)) {
@@ -473,6 +487,10 @@ impl Sender {
             .any(|read| read.public == refresh.public && read.opened);
 
         let previous = self.refreshes.iter().map(|read| read.read_at).max();
+        let newer = self
+            .refreshes
+            .iter()
+            .all(|read| read.number < refresh.number);
         match named {
             Some(id) => {
                 if let Some(epoch) = self.epochs.iter_mut().find(|e| e.keys.id() == id) {
@@ -481,8 +499,8 @@ impl Sender {
                     self.writes_in = id;
                     self.view_is_due();
                     self.openings.retain(|opening| opening.epoch != id);
-                    self.returned |=
-                        previous.is_some_and(|at| now.saturating_sub(at) > RETURN_GAP_SECONDS);
+                    self.returned |= (refresh.send_again && newer)
+                        || previous.is_some_and(|at| now.saturating_sub(at) > RETURN_GAP_SECONDS);
                 }
             }
             None => {
@@ -509,6 +527,7 @@ impl Sender {
             named,
             opened: true,
             read_at: now,
+            send_again: refresh.send_again,
         });
     }
 

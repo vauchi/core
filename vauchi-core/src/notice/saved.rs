@@ -23,9 +23,10 @@ use crate::crypto::X25519KeyPair;
 /// runtime checkpoint keeps its state id and parent (vauchi/private#1492);
 /// 7: a publisher keeps its last publication once completed, for a re-send
 /// to a contact back from an absence; 8: a receiver keeps when it made its
-/// last early refresh (vauchi/private#1489).
+/// last early refresh (vauchi/private#1489); 9: a refresh made or read keeps
+/// whether it asks the sender to send again (vauchi/private#1489).
 /// State saved under an earlier version is refused, not misread.
-const FORMAT_VERSION: u8 = 8;
+const FORMAT_VERSION: u8 = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedError;

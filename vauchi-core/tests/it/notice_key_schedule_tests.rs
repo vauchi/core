@@ -220,6 +220,43 @@ fn a_refresh_asking_to_send_again_has_the_flag_in_its_proof_tag_input() {
     assert_ne!(expected, bytes::<16>(&v["proof_tag"]));
 }
 
+/// The recorded refresh that asks to send again (vauchi/private#1489),
+/// computed in Python from the protocol text: its proof tag, its plaintext
+/// with the flags byte at 0x01, and the notice it seals to at the recorded
+/// refresh address, which opens to the same record.
+// @internal
+#[test]
+fn a_refresh_asking_to_send_again_matches_the_recorded_vector() {
+    use vauchi_core::notice::record::Record;
+    use vauchi_core::notice::seal::{NOTICE_BYTES, open, seal};
+    let v = vectors();
+    let r = recorded(&v);
+    let flagged = &v["refresh_send_again"];
+    let week = u32::try_from(v["inputs"]["week"].as_u64().expect("week")).expect("u32");
+    let attempt = u8::try_from(v["inputs"]["attempt"].as_u64().expect("attempt")).expect("u8");
+    let tag = proof_tag(
+        r.seed.proof_key(),
+        1,
+        r.refresh.public_key(),
+        &r.seed.id(),
+        true,
+    );
+    assert_eq!(tag, bytes::<16>(&flagged["proof_tag"]));
+    let record = Record::Refresh {
+        refresh_public: *r.refresh.public_key(),
+        number: 1,
+        proof_tag: tag,
+        send_again: true,
+    };
+    let plaintext = record.to_plaintext();
+    assert_eq!(*plaintext, bytes::<64>(&flagged["plaintext"]));
+    let at = refresh_address(r.seed.control_key(), week, attempt);
+    let notice = bytes::<NOTICE_BYTES>(&flagged["notice"]);
+    assert_eq!(seal(&at, &plaintext), notice);
+    let opened = open(&at, &notice).expect("opens at the refresh address");
+    assert_eq!(Record::from_plaintext(&opened), Ok(record));
+}
+
 // @internal
 #[test]
 fn an_address_differs_by_week_number_attempt_and_kind() {

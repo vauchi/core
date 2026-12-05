@@ -517,9 +517,9 @@ impl Receiver {
         written
     }
 
-    fn make_refresh(&mut self, now: u64) {
+    fn make_refresh(&mut self, now: u64) -> bool {
         let Some(number) = self.newest_number().checked_add(1) else {
-            return;
+            return false;
         };
         let private = X25519KeyPair::generate();
         let public = *private.public_key();
@@ -546,6 +546,7 @@ impl Receiver {
                 issued.private = None;
             }
         }
+        true
     }
 
     /// Makes a refresh now, before the weekly one is due, for a contact
@@ -568,7 +569,9 @@ impl Receiver {
         {
             return false;
         }
-        self.make_refresh(now);
+        if !self.make_refresh(now) {
+            return false;
+        }
         self.last_early_at = Some(now);
         true
     }

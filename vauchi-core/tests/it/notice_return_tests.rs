@@ -732,3 +732,26 @@ fn a_direction_saved_before_refreshes_asked_to_send_again_is_refused() {
         ((true, true), Some(SavedError), Some(SavedError))
     );
 }
+
+/// Red-team F5 of vauchi/private#1489: a refresh that asks to send again,
+/// of which no copy was written before the weekly one is due, is replaced
+/// by the weekly one, which asks in its place.
+// @internal
+#[test]
+fn the_weekly_refresh_asks_in_place_of_one_that_asked_and_was_never_written() {
+    let mut p = pair();
+    let first = p.receiver_session(&[], START);
+    let opening = p.sender_session(&first, START + 3_600);
+    p.receiver_session(&opening, START + 7_200);
+    assert!(p.receiver.refresh_for_return(START + DAY));
+    assert_eq!(
+        p.receiver.write_within(START + DAY, 0),
+        Vec::<Notice>::new()
+    );
+    let weekly = p.receiver.write(START + DAY + WEEK);
+    p.sender_session(&weekly, START + DAY + WEEK);
+    assert_eq!(
+        (p.receiver.newest_number(), p.sender.take_returned()),
+        (3, true)
+    );
+}

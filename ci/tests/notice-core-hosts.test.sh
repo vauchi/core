@@ -58,11 +58,30 @@ section() { # job lines, key
     '
 }
 
+# A job's rules with their items moved to four spaces, where tag_rules
+# reads them: YAML takes them at any indent deeper than `rules:`, or at
+# its own, and the shallowest list item of the section is a rule.
+rules_of() { # config, job
+    section "$(job_block "$1" "$2")" rules | awk '
+        { line[NR] = $0 }
+        /^ *- / { match($0, /^ */); if (min == "" || RLENGTH < min) min = RLENGTH }
+        END {
+            shift = (min == "" ? 0 : 4 - min)
+            for (i = 1; i <= NR; i++) {
+                l = line[i]
+                for (k = 0; k < shift; k++) l = " " l
+                for (k = 0; k < -shift && substr(l, 1, 1) == " "; k++) l = substr(l, 2)
+                print l
+            }
+        }
+    '
+}
+
 # build:tests' rules with every `!reference [.x, rules]` replaced by the
 # rules of `.x` in this file, as GitLab does, up to its 10 levels. Fails,
 # naming why, when GitLab would take rules this file does not show.
 resolved_rules() { # config
-    rr_text=$(section "$(job_block "$1" build:tests)" rules)
+    rr_text=$(rules_of "$1" build:tests)
     if [ -z "$rr_text" ]; then
         echo "it has none of its own"
         return 1
@@ -84,7 +103,7 @@ resolved_rules() { # config
                     echo "a reference is not to a template's rules"
                     return 1
                 fi
-                rr_rules=$(section "$(job_block "$1" "$rr_name")" rules)
+                rr_rules=$(rules_of "$1" "$rr_name")
                 if [ -z "$rr_rules" ]; then
                     echo "$rr_name is not in this file"
                     return 1

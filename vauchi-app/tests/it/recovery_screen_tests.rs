@@ -9,6 +9,7 @@
 //! is always reachable, because it is used from a new device that has no
 //! contacts yet.
 
+use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, Component, Item, RecoveryEngine, ScreenModel, UserAction,
     WorkflowEngine,
@@ -129,20 +130,6 @@ fn too_few_trusted_says_how_far_along() {
 
 // @internal
 #[test]
-fn nobody_trusted_explains_how_to_add_someone() {
-    let screen = RecoveryEngine::new(vec![], 3).current_screen();
-    assert!(
-        texts(&screen).contains(
-            &"No one yet. Turn on Trust for recovery on the page of a contact you have met in \
-          person."
-                .to_string()
-        )
-    );
-    assert!(trusted_rows(&screen).is_empty());
-}
-
-// @internal
-#[test]
 fn start_recovery_works_on_a_new_device_with_no_contacts() {
     let mut engine = RecoveryEngine::new(vec![], 3);
     assert_eq!(
@@ -226,4 +213,76 @@ fn the_screen_counts_only_contacts_marked_trusted_against_the_real_threshold() {
         "If you lose every device, the contacts you trust can vouch for you in person. \
          {threshold} are needed; you trust 1 so far."
     )));
+}
+
+/// Ada, offline, with Amira marked trusted for recovery when `amira_trusted`.
+fn ada(amira_trusted: bool) -> Vauchi {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.config_mut().offline = true;
+    vauchi.create_identity("Ada").unwrap();
+    let amira = contact(&vauchi, "Amira");
+    if amira_trusted {
+        vauchi.verify_contact_fingerprint(&amira).unwrap();
+        vauchi.toggle_recovery_trust(&amira).unwrap();
+    }
+    vauchi
+}
+
+fn recovery_screen(vauchi: Vauchi, designation_offered: bool) -> ScreenModel {
+    let mut engine = AppEngine::new(vauchi);
+    engine.set_guardian_designation_offered_for_testing(designation_offered);
+    engine.navigate_to(AppScreen::Recovery)
+}
+
+/// What the screen says of the trusted list: its rows, then whether it
+/// shows the empty-list instruction, the manage hint and the notice that
+/// recovery through trusted contacts is not available.
+fn trusted_section(screen: &ScreenModel) -> (Vec<String>, bool, bool, bool) {
+    let texts = texts(screen);
+    let shows = |key: &str| texts.contains(&get_string(Locale::ENGLISH, key));
+    (
+        trusted_rows(screen),
+        shows("recovery.trusted_empty"),
+        shows("recovery.trusted_manage_hint"),
+        shows("recovery.trusted_unavailable"),
+    )
+}
+
+// While designation is hidden for the alpha (vauchi/private#1509) no
+// contact page can add or remove a guardian, so the screen says recovery
+// through trusted contacts is not available instead of sending the user
+// there.
+// @internal
+#[test]
+fn while_designation_is_hidden_nobody_trusted_says_trusted_recovery_is_unavailable() {
+    assert_eq!(
+        trusted_section(&recovery_screen(ada(false), false)),
+        (vec![], false, false, true)
+    );
+}
+
+// A mark from before designation was hidden is still listed, as the
+// profile holds it, but nothing says it can be managed from the contact.
+// @internal
+#[test]
+fn while_designation_is_hidden_a_trusted_mark_is_listed_without_a_manage_hint() {
+    assert_eq!(
+        trusted_section(&recovery_screen(ada(true), false)),
+        (vec!["Amira".to_string()], false, false, true)
+    );
+}
+
+// @internal
+#[test]
+fn offered_through_the_seam_the_screen_explains_how_to_add_and_manage_guardians() {
+    assert_eq!(
+        (
+            trusted_section(&recovery_screen(ada(false), true)),
+            trusted_section(&recovery_screen(ada(true), true)),
+        ),
+        (
+            (vec![], true, false, false),
+            (vec!["Amira".to_string()], false, true, false)
+        )
+    );
 }

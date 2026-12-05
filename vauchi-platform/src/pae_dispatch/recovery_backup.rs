@@ -121,6 +121,14 @@ impl PlatformAppEngine {
 
             // ── Recovery-trust toggle + count (slice 32g-B) ──
             DomainCommand::TrustContactForRecovery { contact_id } => {
+                if !engine.offers_guardian_designation() {
+                    return Err(MobileError::InvalidInput {
+                        field: String::new(),
+                        detail: "guardians cannot be designated: guardian backups are not \
+                                 delivered yet"
+                            .into(),
+                    });
+                }
                 let storage = engine.vauchi().storage();
                 let mut contact = storage
                     .contacts()

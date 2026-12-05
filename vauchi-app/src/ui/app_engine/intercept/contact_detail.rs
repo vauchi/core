@@ -26,6 +26,17 @@ fn picked_group(row_id: &str) -> Option<Option<u8>> {
         .map(Some)
 }
 
+/// The refusal of a designation the screen does not offer
+/// (vauchi/private#1509). Its message is never shown, so it needs no copy:
+/// `ScreenModel::with_validation_error` marks only a text input, a PIN
+/// input or an editable text, and the toggle and the group list are none.
+fn designation_refused(component_id: &str) -> ActionResult {
+    ActionResult::ValidationError {
+        component_id: component_id.to_string(),
+        message: "guardians cannot be designated: guardian backups are not delivered yet".into(),
+    }
+}
+
 impl AppEngine {
     /// Intercept proposal_trusted toggle on ContactDetail and persist to storage.
     ///
@@ -87,6 +98,9 @@ impl AppEngine {
         };
         if component_id != "recovery_permissions" || item_id != "recovery_trusted" {
             return None;
+        }
+        if !self.offers_guardian_designation() {
+            return Some(designation_refused(component_id));
         }
 
         if let Some(groups) = self.guardian_groups_to_ask(contact_id) {
@@ -161,6 +175,9 @@ impl AppEngine {
         };
         if component_id != GUARDIAN_GROUP_LIST {
             return None;
+        }
+        if !self.offers_guardian_designation() {
+            return Some(designation_refused(component_id));
         }
         let refused = |message: String| {
             Some(ActionResult::ValidationError {

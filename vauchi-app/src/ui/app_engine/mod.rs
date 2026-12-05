@@ -546,7 +546,7 @@ impl AppEngine {
         let mut initial_render_context = crate::ui::RenderContext::default();
         initial_render_context.apply_saved_appearance(&vauchi);
         let ble_attempt_token = vauchi_core::exchange::fresh_attempt_token();
-        let guardian_designation_offered = true;
+        let guardian_designation_offered = vauchi_core::api::guardian_backups_are_delivered();
         let engine = Self::create_engine(
             &vauchi,
             &screen,

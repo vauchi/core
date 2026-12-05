@@ -275,7 +275,7 @@ impl BleHandshakeSession {
 
     /// Internal constructor shared by initiator and responder.
     fn new(identity: &Identity, card: BleCardPayload, now: u64) -> Self {
-        let identity_x3dh = identity.x3dh_keypair();
+        let identity_x3dh = identity.exchange_keypair();
         let exchange_key = *identity_x3dh.public_key();
         Self::new_from_keys(
             *identity.signing_public_key(),

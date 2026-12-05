@@ -37,8 +37,8 @@ fn both_initiator_setup_cannot_decrypt_card_update() {
 
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let bob_pk = *bob.identity().unwrap().signing_public_key();
-    let alice_x3dh_pub = *alice.identity().unwrap().x3dh_keypair().public_key();
-    let bob_x3dh_pub = *bob.identity().unwrap().x3dh_keypair().public_key();
+    let alice_x3dh_pub = *alice.identity().unwrap().exchange_keypair().public_key();
+    let bob_x3dh_pub = *bob.identity().unwrap().exchange_keypair().public_key();
     let alice_card = alice.own_card().unwrap().unwrap();
     let bob_card = bob.own_card().unwrap().unwrap();
 

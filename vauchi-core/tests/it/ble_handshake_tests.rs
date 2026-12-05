@@ -22,7 +22,7 @@ fn make_test_identity() -> Identity {
 }
 
 fn make_test_card(identity: &Identity, name: &str) -> BleCardPayload {
-    let exchange_keys = identity.x3dh_keypair();
+    let exchange_keys = identity.exchange_keypair();
     BleCardPayload::new(
         *identity.signing_public_key(),
         name.to_string(),
@@ -1041,7 +1041,7 @@ fn test_pinned_initiator_rejects_key_ack_with_wrong_exchange_key() {
     // Alice scanned Bob's QR: it authenticates BOTH his identity AND his
     // exchange key. She pins both.
     alice.expect_peer(*bob_id.signing_public_key());
-    alice.expect_exchange_key(*bob_id.x3dh_keypair().public_key());
+    alice.expect_exchange_key(*bob_id.exchange_keypair().public_key());
     let mut bob =
         BleHandshakeSession::new_responder(&bob_id, make_test_card(&bob_id, "Bob"), now());
 
@@ -1069,7 +1069,7 @@ fn test_pinned_initiator_accepts_expected_exchange_key() {
     let mut alice =
         BleHandshakeSession::new_initiator(&alice_id, make_test_card(&alice_id, "Alice"), now());
     alice.expect_peer(*bob_id.signing_public_key());
-    alice.expect_exchange_key(*bob_id.x3dh_keypair().public_key());
+    alice.expect_exchange_key(*bob_id.exchange_keypair().public_key());
     let mut bob =
         BleHandshakeSession::new_responder(&bob_id, make_test_card(&bob_id, "Bob"), now());
 
@@ -1094,7 +1094,7 @@ fn test_pinned_responder_rejects_offer_with_wrong_exchange_key() {
     let mut bob =
         BleHandshakeSession::new_responder(&bob_id, make_test_card(&bob_id, "Bob"), now());
     bob.expect_peer(*alice_id.signing_public_key());
-    bob.expect_exchange_key(*alice_id.x3dh_keypair().public_key());
+    bob.expect_exchange_key(*alice_id.exchange_keypair().public_key());
 
     let mut offer = alice.create_key_offer().expect("key offer");
     // Keep Alice's identity but substitute a foreign exchange key (bytes 33..65).

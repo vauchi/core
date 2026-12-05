@@ -200,7 +200,7 @@ impl ProfileEngine {
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
 
-        let our_x3dh = identity.x3dh_keypair();
+        let our_x3dh = identity.exchange_keypair();
         let our_identity_key = *identity.signing_public_key();
 
         // The claim API is a single round-trip: we send our response AND

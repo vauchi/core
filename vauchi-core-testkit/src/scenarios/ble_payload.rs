@@ -21,7 +21,7 @@ impl BlePayloadScenario {
             vauchi_core::clock::SystemClock::shared().unix_seconds(),
         );
         Self {
-            identity_exchange_key: *identity.x3dh_keypair().public_key(),
+            identity_exchange_key: *identity.exchange_keypair().public_key(),
             ephemeral,
             payload,
             roundtrip: None,

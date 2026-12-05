@@ -17,7 +17,7 @@ fn card(identity: &Identity, name: &str) -> BleCardPayload {
     BleCardPayload::new(
         *identity.signing_public_key(),
         name.to_string(),
-        *identity.x3dh_keypair().public_key(),
+        *identity.exchange_keypair().public_key(),
         vec![("email".into(), "test@example.com".into())],
         None,
     )
@@ -149,19 +149,19 @@ fn ble_card_with_a_foreign_identity_key_is_refused(
     let honest_card = BleCardPayload::new(
         *honest.signing_public_key(),
         "Honest".into(),
-        *honest.x3dh_keypair().public_key(),
+        *honest.exchange_keypair().public_key(),
         vec![],
         None,
     );
     let (claimed_identity, claimed_exchange) = if substitute_identity {
         (
             *unrelated.signing_public_key(),
-            *malicious.x3dh_keypair().public_key(),
+            *malicious.exchange_keypair().public_key(),
         )
     } else {
         (
             *malicious.signing_public_key(),
-            *unrelated.x3dh_keypair().public_key(),
+            *unrelated.exchange_keypair().public_key(),
         )
     };
     let malicious_card = BleCardPayload::new(

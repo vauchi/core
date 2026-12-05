@@ -45,7 +45,7 @@ fn contact_with_registry_and_legacy_ratchet(wb: &Vauchi) -> SeededPeer {
         .find(|candidate| candidate.public_key().as_bytes() > alice_identity.signing_public_key())
         .expect("a lexicographically larger test identity");
 
-    let alice_x3dh = alice_identity.x3dh_keypair();
+    let alice_x3dh = alice_identity.exchange_keypair();
     let bob_x3dh = X25519KeyPair::generate();
     let (shared_secret, _) =
         TwoDhKeyAgreement::initiate(&alice_x3dh, bob_x3dh.public_key()).unwrap();

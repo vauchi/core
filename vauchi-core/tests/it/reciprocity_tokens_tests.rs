@@ -17,7 +17,7 @@ fn make_test_identity() -> Identity {
 }
 
 fn make_test_card(identity: &Identity, name: &str) -> BleCardPayload {
-    let exchange_keys = identity.x3dh_keypair();
+    let exchange_keys = identity.exchange_keypair();
     BleCardPayload::new(
         *identity.signing_public_key(),
         name.to_string(),

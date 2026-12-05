@@ -41,7 +41,7 @@ impl AppEngine {
         let now = self.vauchi.clock().unix_seconds();
         let qr = {
             let identity = self.vauchi.identity()?;
-            let ephemeral = identity.x3dh_keypair();
+            let ephemeral = identity.exchange_keypair();
             vauchi_core::exchange::oob_bootstrap::OobBootstrapQr::generate(
                 identity, &ephemeral, now,
             )

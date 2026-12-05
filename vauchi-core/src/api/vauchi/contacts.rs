@@ -110,7 +110,7 @@ impl ProfileEngine {
         }
 
         // X3DH key agreement as responder
-        let our_x3dh = identity.x3dh_keypair();
+        let our_x3dh = identity.exchange_keypair();
         let shared_secret = TwoDhKeyAgreement::respond(&our_x3dh, identity_key, ephemeral_key)
             .map_err(|e| {
                 VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
@@ -161,7 +161,7 @@ impl ProfileEngine {
         let encrypted_msg = EncryptedExchangeMessage::from_bytes(message_bytes)
             .map_err(|e| VauchiError::Serialization(format!("exchange message: {:?}", e)))?;
 
-        let our_x3dh = identity.x3dh_keypair();
+        let our_x3dh = identity.exchange_keypair();
         let (payload, _shared_secret) = encrypted_msg
             .decrypt(&our_x3dh)
             .map_err(|e| VauchiError::Crypto(format!("exchange decrypt: {:?}", e)))?;
@@ -191,7 +191,7 @@ impl ProfileEngine {
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
 
-        let our_x3dh = identity.x3dh_keypair();
+        let our_x3dh = identity.exchange_keypair();
         let (encrypted_msg, _) = EncryptedExchangeMessage::create(
             &our_x3dh,
             recipient_exchange_key,

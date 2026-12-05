@@ -17,8 +17,8 @@ fn bob_exchange_for(alice: &Vauchi) -> Vec<u8> {
     let mut bob = Vauchi::in_memory().unwrap();
     bob.create_identity("Bob").unwrap();
     let bob_identity = bob.identity().unwrap();
-    let bob_x3dh = bob_identity.x3dh_keypair();
-    let alice_x3dh_pub = *alice.identity().unwrap().x3dh_keypair().public_key();
+    let bob_x3dh = bob_identity.exchange_keypair();
+    let alice_x3dh_pub = *alice.identity().unwrap().exchange_keypair().public_key();
 
     let (encrypted_msg, _) = EncryptedExchangeMessage::create(
         &bob_x3dh,

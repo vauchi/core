@@ -44,7 +44,7 @@ fn activate_contact(wb: &Vauchi, contact_id: &str) {
 /// responder who must receive before sending.
 fn exchange_as_initiator(wb: &Vauchi) -> String {
     let alice_identity = wb.identity().unwrap();
-    let alice_x3dh = alice_identity.x3dh_keypair();
+    let alice_x3dh = alice_identity.exchange_keypair();
 
     // Bob's keys (simulated remote peer)
     let bob_identity = X25519KeyPair::generate();

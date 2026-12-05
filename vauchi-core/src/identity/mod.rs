@@ -209,11 +209,11 @@ impl Identity {
         &self.exchange_public_key
     }
 
-    /// Returns the X3DH keypair for key agreement.
+    /// Returns the identity's exchange keypair for key agreement.
     ///
     /// The keypair is derived from the master seed using HKDF with domain
     /// separation, ensuring consistency with exchange_public_key.
-    pub fn x3dh_keypair(&self) -> X25519KeyPair {
+    pub fn exchange_keypair(&self) -> X25519KeyPair {
         // Uses same derivation as exchange_public_key for consistency
         let x25519_secret = HKDF::derive_key(None, &self.master_seed, b"Vauchi_Exchange_Seed_v2");
         X25519KeyPair::from_bytes(*x25519_secret)

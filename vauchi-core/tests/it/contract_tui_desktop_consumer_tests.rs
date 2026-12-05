@@ -123,7 +123,7 @@ fn provider_contract_identity_set_display_name() {
 #[test]
 fn provider_contract_identity_x3dh_keypair() {
     let identity = Identity::create("X3dhTest", 0);
-    let keypair = identity.x3dh_keypair();
+    let keypair = identity.exchange_keypair();
     assert!(!keypair.public_key().iter().all(|&b| b == 0));
 }
 

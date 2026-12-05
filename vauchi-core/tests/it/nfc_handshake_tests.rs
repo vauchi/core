@@ -534,7 +534,7 @@ fn payload_binding_nfc_rejects_card_keys_that_disagree_with_the_signed_offer(
     let claimed_exchange = if substitute_identity {
         *peer.our_exchange_key()
     } else {
-        *unrelated.x3dh_keypair().public_key()
+        *unrelated.exchange_keypair().public_key()
     };
     let payload = NfcCardPayload::new(claimed_identity, "Forged card".into(), claimed_exchange);
     let aad = [

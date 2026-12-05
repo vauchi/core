@@ -792,7 +792,7 @@ fn valid_glance_code() -> String {
     let identity = vauchi_core::identity::Identity::create("Peer", now);
     vauchi_core::exchange::oob_bootstrap::OobBootstrapQr::generate(
         &identity,
-        &identity.x3dh_keypair(),
+        &identity.exchange_keypair(),
         now,
     )
     .to_data_string()

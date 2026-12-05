@@ -294,14 +294,14 @@ impl AppEngine {
     /// payload)`. `None` when there is no identity yet (the caller skips
     /// session creation). The card's `exchange_key` must equal the
     /// returned keypair's public key, so both come from
-    /// `identity.x3dh_keypair()` — documented to agree with
+    /// `identity.exchange_keypair()` — documented to agree with
     /// `exchange_public_key`.
     pub(super) fn build_ble_session_inputs(
         &self,
     ) -> Option<([u8; 32], X25519KeyPair, BleCardPayload)> {
         let identity = self.vauchi.identity()?;
         let identity_key = *identity.signing_public_key();
-        let x3dh = identity.x3dh_keypair();
+        let x3dh = identity.exchange_keypair();
         let exchange_pub = *x3dh.public_key();
         let display_name = self
             .pending_exchange_display_name
@@ -523,7 +523,7 @@ impl AppEngine {
         };
         let identity = self.vauchi.identity()?;
         let our_identity = *identity.signing_public_key();
-        let our_x3dh = identity.x3dh_keypair();
+        let our_x3dh = identity.exchange_keypair();
         let their_identity = result.remote_card.identity_key;
         let their_exchange_key = result.remote_card.exchange_key;
         let now = self.vauchi.clock().unix_seconds();

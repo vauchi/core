@@ -83,7 +83,7 @@ fn ble_card(identity: &Identity, name: &str) -> BleCardPayload {
     BleCardPayload::new(
         *identity.signing_public_key(),
         name.to_string(),
-        *identity.x3dh_keypair().public_key(),
+        *identity.exchange_keypair().public_key(),
         vec![("email".into(), "test@example.com".into())],
         None,
     )

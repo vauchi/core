@@ -339,6 +339,7 @@ mod guardian_backup_tag_tests;
 mod guardian_backup_user_state_tests;
 mod guardian_hand_back_share_tests;
 mod guardian_identity_key_contract_tests;
+mod guardian_pieces_withheld_tests;
 mod guardian_token_proptest;
 mod guardian_token_tests;
 mod heirloom_tests;

@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The hand-back follows the meeting's exchange by itself (vauchi/private#796
-//! step 2c, D14): an exchange with the new key of a claim this guardian
-//! vouched for queues it, and a guardian that cannot send yet (the
-//! exchange's responder) owes it until the next sync after the new phone's
-//! first message. It is sent once, and an ordinary exchange sends nothing.
+//! The hand-back a guardian owes after the meeting's exchange
+//! (vauchi/private#796 step 2c, D14): an exchange with the new key of a
+//! claim this guardian vouched for makes it owed, and a guardian that cannot
+//! send yet (the exchange's responder) can send it once the new phone's
+//! first message arrived. It is sent once, and an ordinary exchange owes
+//! nothing. While guardian pieces do not travel, neither the exchange nor a
+//! sync sends it (vauchi/private#1509), so these tests ask Core directly.
 
 use vauchi_core::Vauchi;
 use vauchi_core::api::ReceiveOutcome;
@@ -52,11 +54,12 @@ fn vouched_meeting() -> (Vec<Recipient>, Vauchi) {
 
 // @internal
 #[test]
-fn an_initiating_guardian_hands_back_as_the_exchange_completes() {
+fn an_initiating_guardian_can_hand_back_as_soon_as_the_exchange_completes() {
     let (guardians, phone) = vouched_meeting();
     let g = guardians[0].vauchi();
 
     let (phone_at_g, g_at_phone) = meet(g, &phone, true);
+    g.hand_back_owed().unwrap();
 
     assert!(returned_pieces(&deliver(g, &phone_at_g, &phone, &g_at_phone)) > 0);
     assert!(

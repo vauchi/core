@@ -493,6 +493,7 @@ mod own_card_repropagate_tests;
 mod own_device_arrival_order_tests;
 mod own_device_carriage_tests;
 mod own_device_contact_routing_tests;
+mod own_device_item_size_tests;
 mod own_device_queue_tests;
 mod own_device_removal_told_tests;
 mod own_device_revocation_tests;

@@ -458,7 +458,7 @@
   "contact_detail.not_found_title": "Contatto non trovato",
   "contact_detail.nothing_waiting_detail": "Niente in attesa di invio",
   "contact_detail.personal_note_a11y": "Nota personale, modificabile",
-  "contact_detail.personal_note_too_long": "Una nota può contenere al massimo 10.000 caratteri.",
+  "contact_detail.personal_note_too_long": "Una nota può contenere al massimo 1.000 caratteri.",
   "contact_detail.perspective_label": "Prospettiva",
   "contact_detail.perspective_options_a11y": "Opzioni prospettiva",
   "contact_detail.place_name_a11y_label": "Assegna un nome a questo luogo di scambio",

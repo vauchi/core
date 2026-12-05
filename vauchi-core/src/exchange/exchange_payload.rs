@@ -15,7 +15,7 @@ use super::ExchangeError;
 use crate::crypto::{PublicKey, Signature};
 use crate::identity::Identity;
 
-use super::x3dh::X25519KeyPair;
+use super::key_agreement::X25519KeyPair;
 
 /// Common payload size for NFC and BLE exchange payloads.
 pub const EXCHANGE_PAYLOAD_SIZE: usize = 174;

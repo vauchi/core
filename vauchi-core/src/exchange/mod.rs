@@ -43,6 +43,10 @@ mod exchange_payload;
 #[cfg(kani)]
 mod exchange_payload_proofs;
 #[cfg(feature = "testing")]
+pub mod key_agreement;
+#[cfg(not(feature = "testing"))]
+mod key_agreement;
+#[cfg(feature = "testing")]
 pub mod multistage;
 #[cfg(not(feature = "testing"))]
 mod multistage;
@@ -78,10 +82,6 @@ mod session;
 pub mod trust_metrics;
 #[cfg(not(feature = "testing"))]
 mod trust_metrics;
-#[cfg(feature = "testing")]
-pub mod x3dh;
-#[cfg(not(feature = "testing"))]
-mod x3dh;
 
 #[cfg(feature = "testing")]
 pub mod ble;
@@ -147,6 +147,7 @@ pub use direct_transport::{ProximityLevel, UsbRole};
 pub use encrypted_message::{DecryptedExchangePayload, EncryptedExchangeMessage};
 pub use error::ExchangeError;
 pub mod nfc_apdu;
+pub use key_agreement::{X3DH, X25519KeyPair};
 pub use nfc_active::{ExchangeNfc, NFC_PAYLOAD_SIZE};
 pub use nfc_apdu_chaining::{
     MAX_APDU_DATA, extract_data, is_chained, reassemble_chain, split_into_chain,
@@ -165,7 +166,6 @@ pub use session::{
     ExchangeSession, ExchangeState, ExchangeTransport,
 };
 pub use trust_metrics::{TransportProximity, TrustMetrics};
-pub use x3dh::{X3DH, X25519KeyPair};
 
 pub use multistage::confirmation::{Ending, Holding};
 pub use multistage::payload::PeerPayload;

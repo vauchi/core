@@ -18,9 +18,9 @@
 use std::collections::HashMap;
 
 use super::error::ExchangeError;
+use super::key_agreement::X25519KeyPair;
 use super::nfc_active::ExchangeNfc;
 use super::nfc_card_payload::NfcCardPayload;
-use super::x3dh::X25519KeyPair;
 use crate::crypto::encryption::{self, SymmetricKey};
 use crate::crypto::hkdf::HKDF;
 use crate::identity::Identity;

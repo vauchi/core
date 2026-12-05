@@ -24,7 +24,7 @@ use super::exchange_payload::{
     EXCHANGE_PAYLOAD_SIZE, ParsedPayload, build_exchange_payload, is_payload_expired,
     parse_exchange_payload, verify_payload_signature,
 };
-use super::x3dh::X25519KeyPair;
+use super::key_agreement::X25519KeyPair;
 use crate::crypto::{PublicKey, SigningKeyPair};
 use crate::identity::Identity;
 use crate::monotonic::{MonotonicClock, SystemMonotonicClock};

@@ -29,7 +29,7 @@ use super::exchange_payload::{
 };
 use crate::identity::Identity;
 
-use super::x3dh::X25519KeyPair;
+use super::key_agreement::X25519KeyPair;
 
 /// NFC payload magic bytes.
 const NFC_MAGIC: &[u8; 4] = b"VNFC";

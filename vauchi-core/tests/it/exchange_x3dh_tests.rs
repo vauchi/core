@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Tests for exchange::x3dh
-//! Extracted from x3dh.rs
+//! Tests for exchange::key_agreement
+//! Extracted from key_agreement.rs
 
 use vauchi_core::exchange::*;
 

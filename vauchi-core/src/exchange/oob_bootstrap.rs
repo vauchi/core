@@ -33,8 +33,8 @@ use super::exchange_payload::{
     EXCHANGE_PAYLOAD_SIZE, ParsedPayload, build_exchange_payload, is_payload_expired,
     parse_exchange_payload, verify_payload_signature,
 };
+use super::key_agreement::X25519KeyPair;
 use super::qr_url::{decode_scanned_qr, encode_qr_url};
-use super::x3dh::X25519KeyPair;
 use crate::crypto::hkdf::HKDF;
 use crate::identity::Identity;
 

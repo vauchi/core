@@ -83,7 +83,7 @@ Protocols for exchanging keys with new contacts.
 
 | File | Purpose |
 |------|---------|
-| `x3dh.rs` | X3DH key agreement on `crypto::X25519KeyPair` |
+| `key_agreement.rs` | Two-DH key agreement on `crypto::X25519KeyPair` |
 | `qr.rs` | QR code generation and parsing |
 | `ble.rs` | Bluetooth LE exchange (placeholder) |
 | `proximity.rs` | Proximity detection helpers |

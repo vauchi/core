@@ -33,8 +33,8 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
 use super::ExchangeError;
+use super::key_agreement::X25519KeyPair;
 use super::qr_url::{decode_scanned_qr, encode_qr_url};
-use super::x3dh::X25519KeyPair;
 use crate::byte_reader::ByteReader;
 use crate::card::MAX_DISPLAY_NAME_LENGTH;
 use crate::crypto::{PublicKey, Signature};

@@ -5,7 +5,7 @@
 //! X25519 key pair and Diffie-Hellman.
 //!
 //! A pure primitive, used by the exchange, identity and storage modules.
-//! The X3DH protocol built on it is `exchange::x3dh`.
+//! The key agreement built on it is `exchange::key_agreement`.
 
 #![cfg_attr(
     not(test),

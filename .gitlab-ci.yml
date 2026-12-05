@@ -1179,7 +1179,7 @@ test:vectors:
           - "vauchi-core/src/crypto/**"
           - "vauchi-core/src/backup/**"
           - "vauchi-core/src/identity/**"
-          - vauchi-core/src/exchange/x3dh.rs
+          - vauchi-core/src/exchange/key_agreement.rs
           - vauchi-core/src/network/mailbox_token.rs
           - .gitlab-ci.yml
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

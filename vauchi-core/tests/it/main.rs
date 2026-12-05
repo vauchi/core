@@ -490,6 +490,7 @@ mod oob_bootstrap_tests;
 mod own_card_device_sync_tests;
 mod own_card_field_tests;
 mod own_card_repropagate_tests;
+mod own_device_arrival_order_tests;
 mod own_device_revocation_tests;
 mod own_field_label_resolution_tests;
 mod own_registry_broadcast_tests;

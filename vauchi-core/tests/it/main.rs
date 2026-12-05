@@ -355,6 +355,7 @@ mod identity_backup_parse_tests;
 mod identity_device_tests;
 mod identity_password_coverage_tests;
 mod identity_password_tests;
+mod identity_save_keeps_lock_tests;
 mod identity_shred_tests;
 mod identity_signing_key_seed_tests;
 mod identity_tests;

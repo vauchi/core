@@ -10,13 +10,14 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use vauchi_app::ui::{AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::Event;
 use vauchi_core::api::{Vauchi, VauchiEvent};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
+use vauchi_core::monotonic::FakeMonotonicClock;
 
 use vauchi_core_testkit::cohort_relay::cohort_meet;
 use vauchi_core_testkit::relay_installs::{Install, Relays, sync};
@@ -37,7 +38,9 @@ struct Pair {
 }
 
 /// Alice and Bob met; Alice's profile secured by `secure`, then opened by
-/// the app as after a restart.
+/// the app as after a restart. Alice's sync deadlines run on a clock that
+/// stands still, so a wakeup's delay is the gap her app drew and not that
+/// gap less the milliseconds the sync took (vauchi/private#1518).
 fn pair(secure: impl FnOnce(&mut Vauchi)) -> Pair {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new()];
@@ -48,7 +51,11 @@ fn pair(secure: impl FnOnce(&mut Vauchi)) -> Pair {
     let met = cohort_meet(&alice, &bob, relays.clock.unix_seconds());
     secure(&mut alice);
     drop(alice);
-    let alice = AppEngine::new(installs[0].open(&relays));
+    let alice = AppEngine::new(
+        installs[0]
+            .open(&relays)
+            .with_monotonic(FakeMonotonicClock::new().shared()),
+    );
     Pair {
         relays,
         _installs: installs,
@@ -101,9 +108,8 @@ impl Pair {
         let mark = self.relays.mark();
         sync(&mut self.bob);
         self.serve_since(mark);
-        self.alice
-            .vauchi_mut()
-            .set_next_sync_allowed(Instant::now());
+        let now = self.alice.vauchi().monotonic().now();
+        self.alice.vauchi_mut().set_next_sync_allowed(now);
         let mark = self.relays.mark();
         let commands = self.alice.dispatch(Event::WakeupFired).unwrap();
         self.serve_since(mark);
@@ -265,7 +271,8 @@ fn a_locked_app_whose_profile_is_not_sealed_names_no_one() {
 }
 
 /// The commands a shell receives while locked are the same, byte for byte,
-/// whether or not the profile has a duress PIN.
+/// whether or not the profile has a duress PIN, the next wakeup's delay
+/// among them: [`pair`]'s still clock keeps the time a sync takes out of it.
 // @internal
 #[test]
 fn a_locked_app_posts_the_same_with_and_without_a_duress_pin() {

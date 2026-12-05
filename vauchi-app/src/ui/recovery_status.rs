@@ -295,12 +295,17 @@ impl RecoveryEngine {
             "recovery.intro_short"
         };
 
-        let mut components = vec![Component::Text {
-            id: "intro".into(),
-            content: get_string_with_args(self.locale, intro_key, &args),
-            style: TextStyle::Body,
-            a11y: None,
-        }];
+        // Nobody can be designated while designation is hidden, so the
+        // screen promises no vouching by trusted contacts (#1509).
+        let mut components = Vec::new();
+        if self.guardian_designation_offered {
+            components.push(Component::Text {
+                id: "intro".into(),
+                content: get_string_with_args(self.locale, intro_key, &args),
+                style: TextStyle::Body,
+                a11y: None,
+            });
+        }
 
         components.push(Component::Text {
             id: "recovery_trusted_label".into(),
@@ -326,12 +331,14 @@ impl RecoveryEngine {
 
         // Owner decision 2026-10-01 (#459): guardians are never told; the
         // owner reaches them personally, one at a time, only when needed.
-        components.push(Component::Text {
-            id: "guardians_not_told".into(),
-            content: self.t("recovery.guardians_not_told"),
-            style: TextStyle::Body,
-            a11y: None,
-        });
+        if self.guardian_designation_offered {
+            components.push(Component::Text {
+                id: "guardians_not_told".into(),
+                content: self.t("recovery.guardians_not_told"),
+                style: TextStyle::Body,
+                a11y: None,
+            });
+        }
 
         // Always enabled: recovery starts on a new device with a fresh
         // identity and no contacts; the lost identity's guardians are the

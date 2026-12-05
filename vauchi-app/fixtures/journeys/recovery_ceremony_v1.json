@@ -163,17 +163,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -189,17 +178,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -682,17 +660,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -708,17 +675,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -1124,17 +1080,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -1150,17 +1095,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -1582,17 +1516,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -1608,17 +1531,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -2073,17 +1985,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -2099,17 +2000,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -3617,17 +3507,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -3643,17 +3522,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -4063,17 +3931,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -4089,17 +3946,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -4500,17 +4346,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -4526,17 +4361,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -5130,17 +4954,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -5156,17 +4969,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -5763,17 +5565,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -5789,17 +5580,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -6396,17 +6176,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -6422,17 +6191,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -6855,17 +6613,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -6881,17 +6628,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -7374,17 +7110,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -7400,17 +7125,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -7816,17 +7530,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -7842,17 +7545,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -8274,17 +7966,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -8300,17 +7981,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -8765,17 +8435,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -8791,17 +8450,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -9913,17 +9561,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -9939,17 +9576,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -10432,17 +10058,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -10458,17 +10073,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -10874,17 +10478,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -10900,17 +10493,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -11332,17 +10914,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -11358,17 +10929,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -11823,17 +11383,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -11849,17 +11398,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -13371,17 +12909,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -13397,17 +12924,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -13890,17 +13406,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -13916,17 +13421,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -14332,17 +13826,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -14358,17 +13841,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -14790,17 +14262,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -14816,17 +14277,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -15281,17 +14731,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -15307,17 +14746,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -16825,17 +16253,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -16851,17 +16268,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -17271,17 +16677,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -17297,17 +16692,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -17708,17 +17092,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -17734,17 +17107,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -18338,17 +17700,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -18364,17 +17715,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -18971,17 +18311,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -18997,17 +18326,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -19604,17 +18922,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -19630,17 +18937,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -20215,17 +19511,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -20241,17 +19526,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -20734,17 +20008,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -20760,17 +20023,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -21176,17 +20428,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -21202,17 +20443,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -21634,17 +20864,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -21660,17 +20879,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -22125,17 +21333,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -22151,17 +21348,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -23669,17 +22855,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -23695,17 +22870,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -24115,17 +23279,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -24141,17 +23294,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -24552,17 +23694,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -24578,17 +23709,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -25182,17 +24302,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -25208,17 +24317,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -25638,17 +24736,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -25664,17 +24751,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -26235,17 +25311,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -26261,17 +25326,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -26754,17 +25808,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -26780,17 +25823,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -27196,17 +26228,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -27222,17 +26243,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -27654,17 +26664,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -27680,17 +26679,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -28145,17 +27133,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -28171,17 +27148,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -29689,17 +28655,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -29715,17 +28670,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -30135,17 +29079,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -30161,17 +29094,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -30572,17 +29494,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -30598,17 +29509,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -31202,17 +30102,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -31228,17 +30117,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -31805,17 +30683,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -31831,17 +30698,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -32324,17 +31180,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -32350,17 +31195,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -32766,17 +31600,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -32792,17 +31615,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -33224,17 +32036,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -33250,17 +32051,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -33715,17 +32505,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -33741,17 +32520,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -35259,17 +34027,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -35285,17 +34042,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -35705,17 +34451,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -35731,17 +34466,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -36142,17 +34866,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -36168,17 +34881,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -36772,17 +35474,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -36798,17 +35489,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -37405,17 +36085,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -37431,17 +36100,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -38038,17 +36696,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -38064,17 +36711,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -38497,17 +37133,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -38523,17 +37148,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -39016,17 +37630,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -39042,17 +37645,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -39458,17 +38050,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -39484,17 +38065,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -39916,17 +38486,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -39942,17 +38501,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -40407,17 +38955,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -40433,17 +38970,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -41663,17 +40189,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -41689,17 +40204,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -42182,17 +40686,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -42208,17 +40701,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -42624,17 +41106,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -42650,17 +41121,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -43082,17 +41542,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -43108,17 +41557,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -43573,17 +42011,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -43599,17 +42026,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -45117,17 +43533,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -45143,17 +43548,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -45563,17 +43957,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -45589,17 +43972,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },
@@ -46000,17 +44372,6 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far."
-                        },
-                        "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                        "id": "intro",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
                           "label": "Trusted for recovery · 0"
                         },
                         "content": "Trusted for recovery · 0",
@@ -46026,17 +44387,6 @@
                         },
                         "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
                         "id": "recovery_trusted_unavailable",
-                        "style": "body"
-                      }
-                    },
-                    {
-                      "Text": {
-                        "accessibility": {
-                          "description": null,
-                          "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you."
-                        },
-                        "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                        "id": "guardians_not_told",
                         "style": "body"
                       }
                     },

@@ -2491,7 +2491,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_47c66ea51d19fa67",
+                    "id": "field_9e4c7f28f4d593a3",
                     "label": "Contact fields",
                     "rows": [
                       {
@@ -2529,13 +2529,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:47c66ea51d19fa67",
+                    "id": "field_note:9e4c7f28f4d593a3",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:47c66ea51d19fa67",
+                          "id": "field_note:9e4c7f28f4d593a3",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -2575,7 +2575,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_e5cea2d802410fd0",
+                    "id": "field_aca22f05b0c73401",
                     "label": null,
                     "rows": [
                       {
@@ -2613,13 +2613,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:e5cea2d802410fd0",
+                    "id": "field_note:aca22f05b0c73401",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:e5cea2d802410fd0",
+                          "id": "field_note:aca22f05b0c73401",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -2659,7 +2659,7 @@
                 },
                 {
                   "List": {
-                    "id": "field_3a3bed4e4c78787b",
+                    "id": "field_84fa035eb2fd7a70",
                     "label": null,
                     "rows": [
                       {
@@ -2697,13 +2697,13 @@
                 },
                 {
                   "Group": {
-                    "id": "field_note:3a3bed4e4c78787b",
+                    "id": "field_note:84fa035eb2fd7a70",
                     "label": "Private note for this field",
                     "axis": "vertical",
                     "children": [
                       {
                         "Text": {
-                          "id": "field_note:3a3bed4e4c78787b",
+                          "id": "field_note:84fa035eb2fd7a70",
                           "content": "",
                           "style": "body",
                           "accessibility": {
@@ -5022,10 +5022,10 @@
                 {
                   "Text": {
                     "id": "their_fingerprint",
-                    "content": "5C4D EC4F 8601 1F56 3E82 AD86 EAC4 49BC A309 0342 DB93 2909 A5A7 1C04 1FFD 33FE",
+                    "content": "9918 BA06 A949 8D27 9724 B1AD AA88 78A5 23B5 904A 9589 4B3D 9EF3 6557 7ABE 218E",
                     "style": "body",
                     "accessibility": {
-                      "label": "5C4D EC4F 8601 1F56 3E82 AD86 EAC4 49BC A309 0342 DB93 2909 A5A7 1C04 1FFD 33FE",
+                      "label": "9918 BA06 A949 8D27 9724 B1AD AA88 78A5 23B5 904A 9589 4B3D 9EF3 6557 7ABE 218E",
                       "description": null
                     }
                   }
@@ -5044,10 +5044,10 @@
                 {
                   "Text": {
                     "id": "our_fingerprint",
-                    "content": "E9FC A353 70CB E43B EEBB 0E6F E999 0BD4 74B3 FFA7 0F89 4CBE 8D22 B11B 6735 C4D3",
+                    "content": "508C 139A C32E 5CCC 383C B895 E1A6 0E25 AC25 0AE6 B894 F0D2 76E1 923D 58B9 62F7",
                     "style": "body",
                     "accessibility": {
-                      "label": "E9FC A353 70CB E43B EEBB 0E6F E999 0BD4 74B3 FFA7 0F89 4CBE 8D22 B11B 6735 C4D3",
+                      "label": "508C 139A C32E 5CCC 383C B895 E1A6 0E25 AC25 0AE6 B894 F0D2 76E1 923D 58B9 62F7",
                       "description": null
                     }
                   }
@@ -11804,17 +11804,6 @@
                 },
                 {
                   "Text": {
-                    "id": "intro",
-                    "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
                     "id": "recovery_trusted_label",
                     "content": "Trusted for recovery · 0",
                     "style": "muted",
@@ -11831,17 +11820,6 @@
                     "style": "body",
                     "accessibility": {
                       "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
-                    "id": "guardians_not_told",
-                    "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
                       "description": null
                     }
                   }
@@ -12068,17 +12046,6 @@
               "nodes": [
                 {
                   "Text": {
-                    "id": "intro",
-                    "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
                     "id": "recovery_trusted_label",
                     "content": "Trusted for recovery · 0",
                     "style": "muted",
@@ -12095,17 +12062,6 @@
                     "style": "body",
                     "accessibility": {
                       "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
-                    "id": "guardians_not_told",
-                    "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
                       "description": null
                     }
                   }
@@ -18082,17 +18038,6 @@
               "nodes": [
                 {
                   "Text": {
-                    "id": "intro",
-                    "content": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "If you lose every device, the contacts you trust can vouch for you in person. 3 are needed; you trust 0 so far.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
                     "id": "recovery_trusted_label",
                     "content": "Trusted for recovery · 0",
                     "style": "muted",
@@ -18109,17 +18054,6 @@
                     "style": "body",
                     "accessibility": {
                       "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
-                      "description": null
-                    }
-                  }
-                },
-                {
-                  "Text": {
-                    "id": "guardians_not_told",
-                    "content": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
-                    "style": "body",
-                    "accessibility": {
-                      "label": "Vauchi does not tell them they are trusted, and it is safest if you do not either. Only if you lose every device, reach them yourself, one at a time, by phone or in person and never in a shared group, and ask each to vouch for you.",
                       "description": null
                     }
                   }
@@ -18559,7 +18493,7 @@
                 {
                   "Text": {
                     "id": "link_url",
-                    "content": "https://vauchi.app/x#pk=kpYUxOCYN_-GEOTIGBH5ntYDAMzsbUd1xB_Yz604OBk&n=5tuxKbOWhejtdJk57uhOHq1kdixHJW3BjLC_xW8-HBc&v=2&nm=QWRhIExvdmVsYWNl",
+                    "content": "https://vauchi.app/x#pk=EPuhwEiK530NtxW3k9v6EexVaxhLPk5qy3WvnJv2l1M&n=Y1TXnw2U571miJFMMS-p325mmoUUT9vGaNZlUM9uqEY&v=2&nm=QWRhIExvdmVsYWNl",
                     "style": "body",
                     "accessibility": {
                       "label": "Exchange link",
@@ -18570,7 +18504,7 @@
                 {
                   "Text": {
                     "id": "link_code",
-                    "content": "051 079",
+                    "content": "278 761",
                     "style": "heading",
                     "accessibility": {
                       "label": "Confirmation code",
@@ -19147,7 +19081,7 @@
         },
         {
           "DirectSend": {
-            "payload": [86,48,74,70,87,65,80,112,47,75,78,84,99,77,118,107,79,43,54,55,68,109,47,112,109,81,118,85,100,76,80,47,112,119,43,74,84,76,54,78,73,114,69,98,90,122,88,69,48,121,75,75,78,53,79,88,115,119,70,47,75,43,121,101,43,78,113,99,72,78,112,99,117,90,71,104,104,71,72,86,90,104,117,105,113,108,107,79,119,97,70,103,78,112,122,49,116,107,110,78,75,109,117,54,113,49,109,116,77,118,79,108,80,78,87,89,100,65,112,76,109,53,108,119,122,88,97,84,88,69,106,51,88,111,74,81,47,108,90,57,90,73,90,116,74,113,65,113,90,73,117,53,54,48,73,76,65,65,65,65,65,71,115,84,110,100,107,65,68,69,70,107,89,83,66,77,98,51,90,108,98,71,70,106,90,81,65,51,110,76,87,56,55,100,114,77,109,55,77,57,120,43,70,101,73,73,48,88,70,108,47,50,69,82,114,78,69,111,87,100,98,89,118,47,48,98,43,57,67,122,90,65,111,100,56,87,85,74,84,90,97,48,115,86,114,48,72,50,76,75,72,57,107,107,112,65,43,55,65,114,74,102,106,114,75,114,118,52,65,104,111,71],
+            "payload": [86,48,74,70,87,65,78,81,106,66,79,97,119,121,53,99,122,68,103,56,117,74,88,104,112,103,52,108,114,67,85,75,53,114,105,85,56,78,74,50,52,90,73,57,87,76,108,105,57,119,47,112,74,104,70,116,104,89,84,53,52,79,56,77,67,47,47,43,121,68,86,106,83,111,115,106,120,120,73,103,110,72,121,85,68,69,116,73,75,105,99,106,84,77,106,68,77,82,109,50,104,70,82,71,84,72,77,57,119,52,112,103,117,120,43,116,102,117,115,114,98,105,105,114,112,98,54,50,89,108,56,113,117,90,50,109,108,80,77,86,79,78,68,108,89,109,43,90,110,69,110,88,80,49,43,78,65,65,65,65,65,71,115,84,49,107,119,65,68,69,70,107,89,83,66,77,98,51,90,108,98,71,70,106,90,81,67,55,99,70,52,106,76,116,82,79,70,83,88,55,81,114,50,88,100,99,52,71,121,108,85,66,65,67,90,47,105,51,111,116,89,104,84,80,106,76,50,105,100,119,69,50,111,121,90,109,106,66,54,87,118,112,108,106,52,84,116,89,89,97,48,108,83,115,99,73,121,111,49,104,70,53,85,71,102,51,48,102,108,112,119,71],
             "is_initiator": true,
             "endpoint": {
               "service_type": "_vauchi-exchange._tcp.local.",
@@ -19235,7 +19169,7 @@
                   "Qr": {
                     "id": "surface.1.own_qr",
                     "payloads": [
-                      "INI30:0:0:00W+73B2H%H:BI/0ULGQKA4Z85%NLEHQYWVEHSG2D:GR7 H3J97NO4SQ6K90PM658GE2XE6D3262AZ87 4R 9KVMQ.UIHA8VOI139FKSO/KM-9AOJYF175QMZA11Vauchi User00"
+                      "INI30:0:0:00HH5CMQ0UD%ML8LQQFVTNNW*DCA8MEF+5TLXU6/OSVVA GNYQO66UABW2WGDRGMTV/OXN2 E39ETN0NJAEVCL8IKDG639JULB3/G-UUBTJTKROGD4ZUUV9K.K11Vauchi User00"
                     ],
                     "purpose": "display",
                     "label": null,
@@ -19443,8 +19377,8 @@
             "earliest_secs": 1,
             "deadline_secs": 1,
             "min_interval_secs": 1,
-            "earliest_millis": 100,
-            "delay_millis": 100
+            "earliest_millis": 95,
+            "delay_millis": 95
           }
         }
       ]
@@ -20726,7 +20660,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [24,24,15,103,4,0,156,197,210,174,81,167,24,215,202,91,46,193,223,64,104,61,88,22,130,0,56,45,118,175,219,25],
+            "payload": [224,249,127,103,80,116,18,120,57,110,232,210,148,34,18,90,55,232,180,129,150,81,22,184,55,160,240,220,179,83,50,249],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -20734,7 +20668,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [24,24]
+                    "Uuid16": [224,249]
                   }
                 ],
                 "parameters": {
@@ -20762,7 +20696,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [24,24,15,103,4,0,156,197,210,174,81,167,24,215,202,91,46,193,223,64,104,61,88,22,130,0,56,45,118,175,219,25],
+                    "initial_value": [224,249,127,103,80,116,18,120,57,110,232,210,148,34,18,90,55,232,180,129,150,81,22,184,55,160,240,220,179,83,50,249],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -21120,7 +21054,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [82,237,10,89,103,132,56,156,163,139,250,239,67,122,161,70,88,223,115,78,124,85,50,235,110,110,202,157,178,225,175,224],
+            "payload": [116,38,73,143,195,122,36,100,60,155,180,212,55,159,98,57,3,179,61,76,99,181,49,52,171,103,53,137,47,110,158,51],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -21128,7 +21062,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [82,237]
+                    "Uuid16": [116,38]
                   }
                 ],
                 "parameters": {
@@ -21156,7 +21090,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [82,237,10,89,103,132,56,156,163,139,250,239,67,122,161,70,88,223,115,78,124,85,50,235,110,110,202,157,178,225,175,224],
+                    "initial_value": [116,38,73,143,195,122,36,100,60,155,180,212,55,159,98,57,3,179,61,76,99,181,49,52,171,103,53,137,47,110,158,51],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -21514,7 +21448,7 @@
         {
           "BleStartAdvertising": {
             "service_uuid": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-            "payload": [52,87,129,217,37,76,29,87,205,55,200,53,97,4,101,250,123,28,181,149,165,180,102,202,182,78,69,130,196,221,90,155],
+            "payload": [21,146,14,83,142,130,150,218,44,177,109,90,41,13,159,217,78,132,177,58,193,174,128,197,237,110,84,51,33,112,136,22],
             "prepared": {
               "advertisement": {
                 "service_uuids": [
@@ -21522,7 +21456,7 @@
                     "Uuid128": [161,178,195,212,229,246,120,144,171,205,239,18,52,86,120,144]
                   },
                   {
-                    "Uuid16": [52,87]
+                    "Uuid16": [21,146]
                   }
                 ],
                 "parameters": {
@@ -21550,7 +21484,7 @@
                       "read": true,
                       "write": false
                     },
-                    "initial_value": [52,87,129,217,37,76,29,87,205,55,200,53,97,4,101,250,123,28,181,149,165,180,102,202,182,78,69,130,196,221,90,155],
+                    "initial_value": [21,146,14,83,142,130,150,218,44,177,109,90,41,13,159,217,78,132,177,58,193,174,128,197,237,110,84,51,33,112,136,22],
                     "descriptors": [
                       {
                         "uuid": [0,0,41,2,0,0,16,0,128,0,0,128,95,155,52,251],
@@ -25693,7 +25627,7 @@
                   "Qr": {
                     "id": "surface.1.claim_qr",
                     "payloads": [
-                      "Abv0IoHmdzHWXCpToYaii0kAbsGwMLZd02eZ1aYMIVInRHuvXgoLykprRrYjR84VKeyzpbmw+hfMzAVrxSbX7zcA8VNlAAAAAA=="
+                      "AeJMzz5yFt1oxRMoQ1aAImGaZdC6ehyBxuQ8nb/xvC6fkad/tGs2dK2DYTD8AJrsc411HM5MW5i0pgnwP6OS5BUA8VNlAAAAAA=="
                     ],
                     "purpose": "display",
                     "label": "Recovery claim — scan to vouch",
@@ -25721,10 +25655,10 @@
                 {
                   "Text": {
                     "id": "claim_data",
-                    "content": "Abv0IoHmdzHWXCpToYaii0kAbsGwMLZd02eZ1aYMIVInRHuvXgoLykprRrYjR84VKeyzpbmw+hfMzAVrxSbX7zcA8VNlAAAAAA==",
+                    "content": "AeJMzz5yFt1oxRMoQ1aAImGaZdC6ehyBxuQ8nb/xvC6fkad/tGs2dK2DYTD8AJrsc411HM5MW5i0pgnwP6OS5BUA8VNlAAAAAA==",
                     "style": "caption",
                     "accessibility": {
-                      "label": "Abv0IoHmdzHWXCpToYaii0kAbsGwMLZd02eZ1aYMIVInRHuvXgoLykprRrYjR84VKeyzpbmw+hfMzAVrxSbX7zcA8VNlAAAAAA==",
+                      "label": "AeJMzz5yFt1oxRMoQ1aAImGaZdC6ehyBxuQ8nb/xvC6fkad/tGs2dK2DYTD8AJrsc411HM5MW5i0pgnwP6OS5BUA8VNlAAAAAA==",
                       "description": null
                     }
                   }

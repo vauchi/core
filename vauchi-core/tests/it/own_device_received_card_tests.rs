@@ -17,7 +17,7 @@ use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{Contact, Vauchi};
 use vauchi_core_testkit::scenarios::duress_mode::worker::{
-    APP_PIN, DURESS_PIN, link_tablet, link_tablet_with_the_phone_s_state,
+    APP_PIN, DURESS_PIN, link_tablet_with_the_phone_s_state,
 };
 
 use crate::common::cohort_relay::cohort_meet;
@@ -103,10 +103,30 @@ fn a_card_the_phone_received_reaches_the_tablet_the_contact_does_not_write_to() 
     );
 }
 
-/// What the phone keeps for the tablet after it received Bob's edit,
-/// unlocked with `credential`: the kind and serialized size of each item.
-fn kept_after_a_reception(credential: &str, mode: AuthMode) -> Vec<(String, usize)> {
-    let mut alice = met_then_linked(link_tablet);
+/// The cohort records written from the first `mark` inner requests on:
+/// each one's class and length, in order.
+fn records_since(relays: &Relays, mark: usize) -> Vec<(String, usize)> {
+    let mut records: Vec<_> = relays.outer.ohttp_inner_requests()[mark..]
+        .iter()
+        .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+        .filter(|request| request["action"] == "cohort_write")
+        .map(|request| {
+            (
+                request["class"].as_str().unwrap_or_default().to_string(),
+                request["record"].as_str().map_or(0, str::len),
+            )
+        })
+        .collect();
+    records.sort();
+    records
+}
+
+/// The phone, unlocked with `credential`, receives Bob's edit, then syncs
+/// twice, the tablet reading after each: what the phone wrote in those two
+/// syncs, and whether the tablet, which holds Bob from the link, then shows
+/// the edit.
+fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Vec<(String, usize)>, Option<bool>) {
+    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
     alice
         .phone
         .setup_app_password(APP_PIN)
@@ -115,9 +135,6 @@ fn kept_after_a_reception(credential: &str, mode: AuthMode) -> Vec<(String, usiz
         .phone
         .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
         .expect("duress PIN");
-    let before = orchestrator(&alice.phone)
-        .pending_for_device(&device_id(&alice.tablet))
-        .len();
     assert_eq!(alice.phone.authenticate(credential).expect("unlock"), mode);
     shows_alice(
         &mut alice.bob,
@@ -125,44 +142,42 @@ fn kept_after_a_reception(credential: &str, mode: AuthMode) -> Vec<(String, usiz
         &alice.relays,
         "3@bob.invalid",
     );
-    sync(&mut alice.phone);
-    // The real journal is out of a duress session's reach; the real
-    // profile comes back and is read.
-    assert_eq!(
-        alice.phone.authenticate(APP_PIN).expect("unlock"),
-        AuthMode::Normal
-    );
-    orchestrator(&alice.phone).pending_for_device(&device_id(&alice.tablet))[before..]
-        .iter()
-        .map(|item| {
-            let json = serde_json::to_vec(item).expect("json");
-            let kind = format!("{item:?}")
-                .split(' ')
-                .next()
-                .unwrap_or_default()
-                .into();
-            (kind, json.len())
-        })
-        .collect()
+    let mut written = Vec::new();
+    for _ in 0..2 {
+        let mark = alice.relays.mark();
+        sync(&mut alice.phone);
+        written.extend(records_since(&alice.relays, mark));
+        alice.relays.deliver_since(mark);
+        sync(&mut alice.tablet);
+    }
+    written.sort();
+    let shown = on_card(&alice.tablet, &alice.met.b_at_a, "3@bob.invalid");
+    (written, shown)
 }
 
-// T17, under duress: the same reception keeps a cover of the same size for
-// the tablet. The real reception is the control: it keeps the card.
+// T17, under duress: the same reception writes records of the same classes
+// and sizes as the real one, and the tablet learns nothing real from them.
+// The real reception is the control: its tablet shows the edit.
 // @scenario: duress_mode :: Duress mode sync is real but carries nothing real
 #[test]
-#[ignore = "private#1486: nothing records a received card for the other devices, so neither mode keeps anything; slice 5b passes it on, as cover under duress"]
+#[ignore = "private#1486: nothing passes a received card on to the other devices, so not even the real reception reaches the tablet; slice 5b passes it on, as cover under duress"]
 fn a_card_received_under_duress_is_passed_on_as_cover_of_the_same_size() {
-    let real = kept_after_a_reception(APP_PIN, AuthMode::Normal);
-    let duress = kept_after_a_reception(DURESS_PIN, AuthMode::Duress);
+    let (real, real_tablet) = a_reception_passed_on(APP_PIN, AuthMode::Normal);
+    let (duress, duress_tablet) = a_reception_passed_on(DURESS_PIN, AuthMode::Duress);
 
-    let sizes = |kept: &[(String, usize)]| kept.iter().map(|(_, size)| *size).collect::<Vec<_>>();
+    let counted = |records: &[(String, usize)]| {
+        let mut counts = std::collections::BTreeMap::new();
+        for record in records {
+            *counts.entry(record.clone()).or_insert(0) += 1;
+        }
+        counts
+    };
     assert_eq!(
-        (
-            real.iter().any(|(kind, _)| kind == "ContactCardUpdated"),
-            sizes(&duress)
-        ),
-        (true, sizes(&real)),
-        "real: {real:?}, under duress: {duress:?}"
+        (real_tablet, duress_tablet, duress == real),
+        (Some(true), Some(false), true),
+        "records (class, length): count, for the real reception {:?}, under duress {:?}",
+        counted(&real),
+        counted(&duress)
     );
 }
 

@@ -14,6 +14,7 @@ use vauchi_core::contact::Group;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::identity::DeviceNumber;
+use vauchi_core::sync::device_sync::{PlaceSyncData, TagSyncData};
 use vauchi_core::sync::*;
 use vauchi_core::*;
 
@@ -301,6 +302,91 @@ fn test_orchestrator_syncs_places_and_exchange_locations() {
         .expect("exchange location synced");
     assert_eq!(synced_loc.place_id.as_deref(), Some(place.id.as_str()));
     assert!((synced_loc.latitude - 52.52).abs() < 1e-9);
+}
+
+/// A first sync from a device holding Bob and a tag name at its limit of
+/// 50 characters, each a three-byte character (vauchi/private#1514).
+fn first_sync_with_a_tag_at_the_limit() -> (DeviceSyncPayload, String) {
+    let master_seed = [0x42u8; 32];
+    let storage = create_test_storage();
+    let device = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
+    let registry = create_test_registry(&master_seed, &device);
+    let contact = create_test_contact("Bob");
+    storage.contacts().save_contact(&contact).unwrap();
+    let tag = storage.tags().create_tag(&"日".repeat(50)).unwrap();
+    storage.tags().add_to_tag(&tag.id, contact.id()).unwrap();
+    let payload = DeviceSyncOrchestrator::new(&storage, device, registry)
+        .create_full_sync_payload(DeviceLinkIntent::AddDevice)
+        .unwrap();
+    (payload, contact.id().to_string())
+}
+
+fn applied_on_a_new_device(payload: DeviceSyncPayload) -> (Storage, Result<(), DeviceSyncError>) {
+    let master_seed = [0x42u8; 32];
+    let storage = create_test_storage();
+    let device = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
+    let registry = create_test_registry(&master_seed, &device);
+    let result = DeviceSyncOrchestrator::new(&storage, device, registry).apply_full_sync(payload);
+    (storage, result)
+}
+
+// @internal
+#[test]
+fn a_first_sync_keeps_a_tag_name_at_its_limit() {
+    let (payload, bob) = first_sync_with_a_tag_at_the_limit();
+
+    let (storage, result) = applied_on_a_new_device(payload);
+
+    result.unwrap();
+    let tags = storage.tags().list_tags().unwrap();
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].name, "日".repeat(50));
+    assert!(storage.contacts().load_contact(&bob).unwrap().is_some());
+}
+
+// One item over a limit refuses the whole first sync: it applies in one
+// transaction, so the contacts saved before the item are rolled back too.
+// @internal
+#[test]
+fn a_first_sync_with_one_name_over_its_limit_stores_nothing() {
+    for (label, over) in [
+        (
+            "TagName",
+            Box::new(|payload: &mut DeviceSyncPayload, bob: &str| {
+                payload.tags.push(TagSyncData {
+                    id: "tag-long".into(),
+                    name: "日".repeat(51),
+                    contact_ids: vec![bob.to_string()],
+                    created_at: 1,
+                });
+            }) as Box<dyn Fn(&mut DeviceSyncPayload, &str)>,
+        ),
+        (
+            "PlaceName",
+            Box::new(|payload: &mut DeviceSyncPayload, _: &str| {
+                payload.places.push(PlaceSyncData {
+                    id: "place-long".into(),
+                    name: "日".repeat(101),
+                    latitude: 52.52,
+                    longitude: 13.405,
+                    created_at: 1,
+                });
+            }),
+        ),
+    ] {
+        let (mut payload, bob) = first_sync_with_a_tag_at_the_limit();
+        over(&mut payload, &bob);
+
+        let (storage, result) = applied_on_a_new_device(payload);
+
+        assert!(
+            matches!(&result, Err(DeviceSyncError::Serialization(message)) if message.contains(label)),
+            "{label}: refused as too long, got {result:?}"
+        );
+        assert!(storage.contacts().load_contact(&bob).unwrap().is_none());
+        assert!(storage.tags().list_tags().unwrap().is_empty());
+        assert!(storage.places().list_places().unwrap().is_empty());
+    }
 }
 
 /// Test marking items as synced clears pending queue

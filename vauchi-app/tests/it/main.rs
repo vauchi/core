@@ -346,6 +346,7 @@ mod onboarding_welcome_entry_points_tests;
 mod overlay_across_heartbeat_tests;
 mod own_field_cancel_tests;
 mod own_field_note_tests;
+mod owner_text_refusal_tests;
 mod readable_text_tests;
 mod reciprocity_confirmer_tests;
 #[cfg(feature = "testing")]

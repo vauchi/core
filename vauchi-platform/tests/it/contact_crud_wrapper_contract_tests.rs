@@ -617,3 +617,51 @@ fn test_mobile_contact_field_note_none_when_absent() {
         "field without note should have note = None"
     );
 }
+
+// === Notes over their limit (vauchi/private#1514) ===
+
+fn assert_prepared_refusal(refused: MobileError, key: &str) {
+    let sentence = vauchi_app::i18n::get_string(vauchi_app::i18n::Locale::ENGLISH, key);
+    match refused {
+        MobileError::InvalidInput { field, detail } => {
+            assert_eq!(field, "note");
+            assert_eq!(detail, sentence);
+        }
+        other => panic!("expected the prepared refusal, got {other:?}"),
+    }
+}
+
+// @internal
+#[test]
+fn a_note_over_its_limit_is_refused_with_the_prepared_sentence() {
+    let (engine, _dir) = setup();
+    let contact = make_test_contact();
+    let contact_id = contact.id().to_string();
+    engine.save_test_contact(&contact).unwrap();
+
+    let note = engine
+        .dispatch_domain_command(DomainCommand::SetContactNote {
+            contact_id: contact_id.clone(),
+            note: "日".repeat(10_001),
+        })
+        .unwrap_err();
+    let field_note = set_contact_field_note(
+        &engine,
+        contact_id.clone(),
+        "f1".to_string(),
+        "日".repeat(1_001),
+    )
+    .unwrap_err();
+
+    assert_prepared_refusal(note, "contact_detail.personal_note_too_long");
+    assert_prepared_refusal(field_note, "contact_detail.field_note_too_long");
+    assert!(matches!(
+        engine
+            .dispatch_domain_command(DomainCommand::GetContactNote {
+                contact_id: contact_id.clone(),
+            })
+            .unwrap(),
+        DomainCommandResult::StringOpt { value: None }
+    ));
+    assert!(get_contact_field_notes(&engine, contact_id).is_empty());
+}

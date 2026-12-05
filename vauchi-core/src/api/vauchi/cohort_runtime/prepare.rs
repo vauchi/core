@@ -4,6 +4,7 @@
 use super::super::ProfileEngine;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
+use super::heal;
 use super::pairs::{ObservedPair, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, unavailable};
@@ -75,7 +76,9 @@ pub(super) fn draft(
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;
     let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
+    heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
+    heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
     let roster: Vec<_> = pairs
         .iter()
         .map(|pair| (pair.pair.id.clone(), true))
@@ -263,6 +266,8 @@ fn reconcile_groups(
         state.known.push(KnownPair {
             id: pair.id.clone(),
             group: Some(current),
+            unreadable_since: None,
+            blocked_seen: false,
         });
     }
     state.known.sort_by(|left, right| left.id.cmp(&right.id));

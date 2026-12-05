@@ -6,6 +6,7 @@
 mod context;
 mod fetch;
 mod guard;
+mod heal;
 mod inbox;
 mod lease;
 mod locked;

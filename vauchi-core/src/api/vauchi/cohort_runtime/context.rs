@@ -34,6 +34,8 @@ pub(super) struct Context {
     pub(super) created_at: u64,
     pub(super) views: Vec<View>,
     pub(super) contacts: std::collections::BTreeSet<String>,
+    /// The contacts blocked now.
+    pub(super) blocked: std::collections::BTreeSet<String>,
     pub(super) projection: [u8; 32],
     pub(super) digest: [u8; 32],
     pub(super) scope: [u8; 32],
@@ -83,6 +85,11 @@ impl Context {
         contacts.sort_by(|left, right| left.id().cmp(right.id()));
         let ids = contacts
             .iter()
+            .map(|contact| contact.id().to_owned())
+            .collect();
+        let blocked = contacts
+            .iter()
+            .filter(|contact| contact.is_blocked())
             .map(|contact| contact.id().to_owned())
             .collect();
         let mut views = Vec::new();
@@ -151,6 +158,7 @@ impl Context {
             created_at: own.created_at,
             views,
             contacts: ids,
+            blocked,
             projection,
             digest,
             scope,

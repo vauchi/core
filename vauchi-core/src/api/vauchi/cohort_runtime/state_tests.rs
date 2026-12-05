@@ -32,7 +32,12 @@ fn checkpoint(contacts: usize) -> Checkpoint {
         state.roster.push((id.clone(), true));
         state.roster.push((id.clone(), false));
         state.planned_updates.insert(id.contact.clone());
-        state.known.push(KnownPair { id, group: None });
+        state.known.push(KnownPair {
+            id,
+            group: None,
+            unreadable_since: None,
+            blocked_seen: false,
+        });
     }
     state
         .session

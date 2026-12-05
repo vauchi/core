@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A known pair's interval of syncs that passed it over: who sets each
+//! field and how a saved checkpoint keeps it. Who clears it, the group
+//! reconcile of a sync that loads the pair, is tested through the runtime
+//! (`tests/it/cohort_runtime/heal_readable.rs`).
+
+use super::super::state::{Checkpoint, PairId};
+use super::*;
+
+const AT: u64 = 1_800_000_000;
+const DAY: u64 = 86_400;
+
+fn known() -> KnownPair {
+    KnownPair {
+        id: PairId {
+            contact: "contact".into(),
+            peer: [1; 32],
+            outgoing: [2; 16],
+            incoming: [3; 16],
+        },
+        group: None,
+        unreadable_since: None,
+        blocked_seen: false,
+    }
+}
+
+// @internal
+#[test]
+fn a_pair_never_passed_over_has_not_returned() {
+    assert!(!known().returned());
+}
+
+// @internal
+#[test]
+fn the_interval_starts_at_the_first_sync_that_passes_the_pair_over() {
+    let mut pair = known();
+    pair.passed_over(false, AT);
+    pair.passed_over(false, AT + 60);
+    assert_eq!(pair.unreadable_since, Some(AT));
+    assert!(pair.returned());
+}
+
+// @internal
+#[test]
+fn a_clock_set_back_pulls_the_start_of_the_interval_back_to_it() {
+    let mut pair = known();
+    pair.passed_over(false, AT);
+    pair.passed_over(false, AT - 3 * DAY);
+    assert_eq!(pair.unreadable_since, Some(AT - 3 * DAY));
+}
+
+// @internal
+#[test]
+fn a_block_on_any_sync_of_the_interval_makes_the_return_silent() {
+    for blocked_at in 0..3 {
+        let mut pair = known();
+        for sync in 0..3u64 {
+            pair.passed_over(sync == blocked_at, AT + sync * 60);
+        }
+        assert!(pair.blocked_seen, "blocked on sync {blocked_at}");
+        assert!(!pair.returned(), "blocked on sync {blocked_at}");
+    }
+}
+
+// @internal
+#[test]
+fn a_saved_checkpoint_keeps_the_interval_and_the_block_seen() {
+    let mut blocked = known();
+    blocked.passed_over(true, AT);
+    let mut unreadable = known();
+    unreadable.id.contact = "other".into();
+    unreadable.id.outgoing = [4; 16];
+    unreadable.id.incoming = [5; 16];
+    unreadable.passed_over(false, AT + 60);
+    let mut state = Checkpoint {
+        scope: Some([6; 32]),
+        ..Checkpoint::default()
+    };
+    for pair in [&blocked, &unreadable] {
+        state.spent.insert(pair.id.outgoing);
+        state.spent.insert(pair.id.incoming);
+        state.known.push(pair.clone());
+    }
+    let encoded = state.encode().unwrap();
+    let decoded = Checkpoint::decode(Some(&encoded)).unwrap();
+    let kept: Vec<_> = decoded
+        .known
+        .iter()
+        .map(|pair| (pair.unreadable_since, pair.blocked_seen))
+        .collect();
+    assert_eq!(kept, [(Some(AT), true), (Some(AT + 60), false)]);
+}

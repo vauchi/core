@@ -48,8 +48,12 @@ impl IdentityStore<'_> {
 
         let now = self.now_secs();
 
+        // An upsert, not `INSERT OR REPLACE`: a replace deletes the row, and
+        // with it the app password and the duress credential that live in
+        // the row's other columns (vauchi/private#1456).
         self.conn.execute(
-            "INSERT OR REPLACE INTO identity (id, backup_data_encrypted, created_at) VALUES (1, ?1, ?2)",
+            "INSERT INTO identity (id, backup_data_encrypted, created_at) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET backup_data_encrypted = excluded.backup_data_encrypted",
             params![encrypted, now as i64],
         )?;
 

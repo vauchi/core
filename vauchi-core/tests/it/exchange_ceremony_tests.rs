@@ -4,7 +4,7 @@
 
 //! Exchange Crypto Ceremony Tests (Item 198)
 //!
-//! Tests the full X3DH key agreement ceremony at the application layer,
+//! Tests the full key agreement ceremony at the application layer,
 //! not just serialization or state machine transitions. Each test exercises
 //! real crypto operations and verifies shared secret properties.
 //!
@@ -343,9 +343,9 @@ fn test_independent_sessions_produce_different_secrets() {
 // EncryptedExchangeMessage ceremony: create + decrypt consistency
 // ============================================================
 
-/// Verify EncryptedExchangeMessage shared secret matches raw X3DH.
+/// Verify EncryptedExchangeMessage shared secret matches the raw key agreement.
 ///
-/// This cross-checks that the message layer uses X3DH internally
+/// This cross-checks that the message layer uses the key agreement internally
 /// and produces the same key as calling TwoDhKeyAgreement::initiate/respond directly.
 // @scenario: contact_exchange :: X3DH key agreement during exchange
 // @internal
@@ -396,7 +396,7 @@ fn test_transcript_binding_includes_identity_keys() {
     let identity_b = Identity::create("Alice-B", 0);
     let bob_identity = Identity::create("Bob", 0);
 
-    // Use the same ephemeral X3DH keypair for both sessions
+    // Use the same ephemeral exchange keypair for both sessions
     let fixed_exchange_seed = [0x42u8; 32];
     let fixed_exchange_a = X25519KeyPair::from_bytes(fixed_exchange_seed);
     let fixed_exchange_b = X25519KeyPair::from_bytes(fixed_exchange_seed);

@@ -62,7 +62,7 @@ fn test_crypto_hardening_x25519_rfc7748_vector() {
 }
 
 // === HKDF Derivation Tests (Item 68) ===
-// Verifies that X3DH applies HKDF to the raw DH output rather than
+// Verifies that the key agreement applies HKDF to the raw DH output rather than
 // using it directly. Raw DH output has non-uniform distribution;
 // HKDF produces a proper pseudorandom key.
 
@@ -92,7 +92,7 @@ fn test_key_agreement_respond_key_differs_from_raw_dh() {
     assert_ne!(
         responder_key.as_bytes(),
         &*raw_dh,
-        "X3DH respond key must be HKDF-derived, not raw DH output"
+        "Key agreement respond key must be HKDF-derived, not raw DH output"
     );
 
     // Both sides must still agree on the same key
@@ -103,13 +103,13 @@ fn test_key_agreement_respond_key_differs_from_raw_dh() {
     );
 }
 
-// === Identity Binding Tests (Item #29 — Full X3DH) ===
+// === Identity Binding Tests (Item #29) ===
 // Verifies that the shared secret is cryptographically tied to both
 // parties' long-term X25519 keys via DH1 (our_static × their_static).
 
 // @claim: S6
 /// Wrong identity key must produce a different shared secret.
-/// With full X3DH, DH1 binds the secret to both parties' identity keys.
+/// With the two-DH agreement, DH1 binds the secret to both parties' identity keys.
 // @scenario: security :: Shared key derivation via X3DH
 // @scenario: contact_exchange :: Identity mismatch detection
 // @internal
@@ -157,7 +157,7 @@ fn test_key_agreement_zero_identity_rejected() {
     );
 }
 
-/// X3DH respond with zero identity key must fail.
+/// Key agreement respond with zero identity key must fail.
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
@@ -172,7 +172,7 @@ fn test_key_agreement_respond_zero_identity_rejected() {
     let result = TwoDhKeyAgreement::respond(&bob_keys, &[0u8; 32], &ephemeral);
     assert!(
         result.is_err(),
-        "X3DH respond with zero identity key must be rejected"
+        "Key agreement respond with zero identity key must be rejected"
     );
 }
 
@@ -195,17 +195,17 @@ fn test_key_agreement_full_bidirectional_agreement() {
     assert_eq!(
         alice_secret.as_bytes(),
         bob_secret.as_bytes(),
-        "Full X3DH bidirectional agreement must produce same secret"
+        "Full bidirectional agreement must produce same secret"
     );
 }
 
 // === Ephemeral Key Uniqueness Tests (Tracker #43) ===
-// Verifies that each X3DH initiation generates a fresh ephemeral key.
+// Verifies that each key agreement initiation generates a fresh ephemeral key.
 // The `EphemeralSecret` type in x25519_dalek is consumed on use (affine type),
 // enforcing single-use at the type level. These tests additionally verify
 // that the RNG produces unique ephemeral public keys across calls.
 
-/// Tracker #43: Each X3DH initiation must produce a unique ephemeral public key.
+/// Tracker #43: Each key agreement initiation must produce a unique ephemeral public key.
 ///
 /// Two initiations with the same static keys and same peer must produce
 /// different ephemeral public keys, proving the ephemeral secret is freshly
@@ -239,7 +239,7 @@ fn test_key_agreement_ephemeral_key_uniqueness() {
 
 /// Tracker #43: Ephemeral keys produce different shared secrets per session.
 ///
-/// Even with the same identity keys and peer, each X3DH session must derive
+/// Even with the same identity keys and peer, each key agreement session must derive
 /// a unique shared secret (forward secrecy property). Compromising one
 /// session's key must not reveal others.
 // @scenario: security :: Forward secrecy via Double Ratchet

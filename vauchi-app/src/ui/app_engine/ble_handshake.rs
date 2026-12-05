@@ -298,7 +298,7 @@ impl AppEngine {
     }
 
     /// Derive this device's BLE handshake inputs from the live identity
-    /// and own card: `(identity signing key, X3DH keypair, card
+    /// and own card: `(identity signing key, exchange keypair, card
     /// payload)`. `None` when there is no identity yet (the caller skips
     /// session creation). The card's `exchange_key` must equal the
     /// returned keypair's public key, so both come from

@@ -29,7 +29,7 @@ use crate::exchange::link_pake::{LINK_PAKE_MESSAGE_LEN, LinkCode, LinkPake, Link
 use crate::platform::Command;
 
 /// Payload version for the symmetric, updatable exchange (ADR-050): the
-/// depositor's identity key, card, fresh X3DH exchange key and relay
+/// depositor's identity key, card, fresh exchange key and relay
 /// routing, signed by the identity key for this exchange — so both sides
 /// derive the same `shared_key` and establish a live update channel, not a
 /// frozen import. v2 signed only the exchange key and relay URL, so a
@@ -618,13 +618,13 @@ pub struct LinkExchangeBinding {
 }
 
 /// A parsed link-mode card payload: the symmetric-exchange bootstrap
-/// (ADR-050), carrying the peer's X3DH exchange key and relay routing for a
+/// (ADR-050), carrying the peer's exchange key and relay routing for a
 /// live update channel. Its identity signature is verified on parse.
 #[derive(Debug, Clone)]
 pub struct LinkCardPayload {
     /// The peer's identity signing key.
     pub identity_pubkey: [u8; 32],
-    /// The peer's X3DH exchange key.
+    /// The peer's exchange key.
     pub exchange_pubkey: [u8; 32],
     /// The peer's relay.
     pub relay_url: String,
@@ -657,7 +657,7 @@ fn bootstrap_signing_message(binding: &LinkExchangeBinding, body: &[u8]) -> Vec<
 }
 
 /// Serialize a link-mode card payload (ADR-050): identity key + card, plus
-/// the depositor's fresh X3DH exchange key and relay routing, signed by the
+/// the depositor's fresh exchange key and relay routing, signed by the
 /// identity key for `binding` so the peer can verify the bootstrap.
 ///
 /// Format: `[3][signature: 64][json of CardPayloadBody]`.
@@ -724,9 +724,9 @@ pub fn parse_link_card_payload(
 }
 
 /// Derive the persistent shared communication key for a link-mode exchange
-/// (ADR-050) from our fresh X3DH keypair and the peer's X3DH public key
+/// (ADR-050) from our fresh exchange keypair and the peer's exchange public key
 /// (carried in the bootstrap). A single authenticated DH —
-/// *authenticated* because the peer's X3DH key is signed by their identity
+/// *authenticated* because the peer's exchange key is signed by their identity
 /// in the payload, *forward-secure* because both keys are per-exchange.
 /// Both sides derive the **same** key (X25519 DH is commutative), so the
 /// resulting `ExchangedData.shared_key` is symmetric.

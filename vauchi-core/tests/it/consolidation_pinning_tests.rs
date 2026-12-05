@@ -95,7 +95,7 @@ proptest! {
         // The exact recipe hand-rolled by the BLE persist path
         // (ble_handshake.rs: `is_initiator = our_identity < their_identity`,
         // initiator keys off the peer's exchange key, responder off our
-        // own X3DH keypair) and by Link completion (import.rs, same shape).
+        // own exchange keypair) and by Link completion (import.rs, same shape).
         let manual_is_initiator = our_id < their_id;
         let manual = if manual_is_initiator {
             DoubleRatchetState::initialize_initiator(&shared, *their_exchange_keypair.public_key())

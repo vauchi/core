@@ -114,7 +114,7 @@ fn test_hkdf_derive_convenience() {
 // @internal
 #[test]
 fn test_hkdf_derive_key() {
-    let ikm = b"shared secret from X3DH";
+    let ikm = b"shared secret from key agreement";
     let info = b"Vauchi_Chain_Key";
 
     let key = HKDF::derive_key(None, ikm, info);

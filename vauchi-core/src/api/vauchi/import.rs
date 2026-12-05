@@ -170,7 +170,7 @@ impl ProfileEngine {
     /// side took part in (#942). This establishes a *live, updatable*
     /// `Exchanged` contact: it derives the symmetric link
     /// shared key from `our_exchange_keypair` (the retained per-exchange keypair whose
-    /// public half we deposited) and the peer's signed X3DH key, saves the
+    /// public half we deposited) and the peer's signed exchange key, saves the
     /// contact with `ExchangeTransport::Link` + the peer's relay routing,
     /// and initializes the Double Ratchet with a deterministic role. A
     /// retired payload version (v1, vauchi/private#574; v2, #942) is
@@ -179,7 +179,7 @@ impl ProfileEngine {
     /// **Ratchet role:** the smaller identity key is the initiator — the
     /// same rule as in-person exchange
     /// (`ExchangeSession::build_exchange_ratchet`), so link contacts share
-    /// one role convention. The initiator keys off the peer's X3DH public;
+    /// one role convention. The initiator keys off the peer's exchange public key;
     /// the responder off our retained keypair (it learns the initiator's DH
     /// from the first message). Both sides hold both keys, so the role can
     /// be derived from identity ordering alone — no flow-role plumbing.

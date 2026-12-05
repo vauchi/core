@@ -132,6 +132,8 @@ fn establishing_a_connection(world: &mut VauchiWorld) {
     world.introduction = Some(Introduction::alice_and_bob());
 }
 
+// The step text is features/security.feature's, which keeps the old name
+// until that file changes (private#1525).
 #[when("X3DH key exchange completes")]
 fn key_agreement_completes(world: &mut VauchiWorld) {
     let introduction = world

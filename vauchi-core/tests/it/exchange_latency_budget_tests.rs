@@ -22,7 +22,7 @@
 //!    other's bitmap to recover the payload string
 //! 4. `ExchangeQR::from_data_string()` reconstructs the peer's QR
 //! 5. State machine: `ProcessQR` → `TheyScannedOurQR` →
-//!    `PerformKeyAgreement` → `CompleteExchange` (includes X3DH + HKDF)
+//!    `PerformKeyAgreement` → `CompleteExchange` (includes key agreement + HKDF)
 //!
 //! Budget: **1000 ms** on the bench host. This leaves ~2 s for
 //! camera focus + network + UI render to hit the 3 s user-perceived
@@ -146,7 +146,7 @@ fn d5_exchange_latency_algorithmic_core_under_budget() {
     let bob_scanned_alice = ExchangeQR::from_data_string(&bob_decoded)
         .expect("alice's payload should parse back into ExchangeQR");
 
-    // Phase 5: drive the state machine through to Complete (X3DH + HKDF)
+    // Phase 5: drive the state machine through to Complete (key agreement + HKDF)
     alice_session
         .apply(ExchangeEvent::ProcessQR(alice_scanned_bob))
         .unwrap();

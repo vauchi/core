@@ -42,7 +42,7 @@ fn both_initiator_setup_cannot_decrypt_card_update() {
     let alice_card = alice.own_card().unwrap().unwrap();
     let bob_card = bob.own_card().unwrap().unwrap();
 
-    // One shared X3DH secret, as both sides derive in a real exchange.
+    // One shared secret, as both sides derive in a real exchange.
     let shared = SymmetricKey::generate();
 
     let bob_at_alice = Contact::from_exchange(bob_pk, bob_card, shared.clone(), 0);

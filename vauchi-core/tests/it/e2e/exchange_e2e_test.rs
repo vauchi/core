@@ -17,7 +17,7 @@ use vauchi_core::{
 /// Steps:
 /// 1. Alice generates exchange QR code with public key and challenge
 /// 2. Bob scans QR code and initiates exchange
-/// 3. Both parties perform X3DH key agreement
+/// 3. Both parties perform key agreement
 /// 4. Contact cards are exchanged and verified
 /// 5. Double Ratchet is initialized for future communication
 // @internal
@@ -65,7 +65,7 @@ fn test_contact_exchange_happy_path() {
     let bob_public_key = *bob_identity.signing_public_key();
     let bob_card = bob_wb.own_card().unwrap().unwrap();
 
-    // Step 3: Simulate X3DH key exchange
+    // Step 3: Simulate key agreement
     let shared_secret = SymmetricKey::generate();
 
     // Step 4: Create contacts from exchange

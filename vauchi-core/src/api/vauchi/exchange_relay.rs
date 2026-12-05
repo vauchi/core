@@ -6,7 +6,7 @@
 //!
 //! Provides `start_relay_exchange`, `claim_relay_exchange`, and
 //! `complete_relay_exchange` on [`Vauchi`]. These orchestrate the full
-//! protocol: X3DH key agreement, contact creation, Double Ratchet
+//! protocol: key agreement, contact creation, Double Ratchet
 //! initialization, and SAS verification code derivation.
 //!
 //! ## Protocol flow
@@ -18,10 +18,10 @@
 //!    returns `Some(RelayExchangeResult)` with a matching SAS code.
 //! 4. Both sides verbally compare SAS codes to confirm the exchange.
 //!
-//! ## X3DH roles
+//! ## Key agreement roles
 //!
-//! The **responder** (claim side) acts as the X3DH *initiator* — it generates
-//! the ephemeral key. The **offer initiator** (complete side) acts as the X3DH
+//! The **responder** (claim side) acts as the key-agreement *initiator* — it generates
+//! the ephemeral key. The **offer initiator** (complete side) acts as the key-agreement
 //! *responder*.
 //!
 //! ## Payload format
@@ -56,7 +56,7 @@ use crate::network::HttpTransport;
 pub struct RelayExchangeOffer {
     /// The short numeric code the responder enters.
     pub code: String,
-    /// Our X3DH keypair secret bytes — needed for TwoDhKeyAgreement::respond in
+    /// Our exchange keypair secret bytes — needed for TwoDhKeyAgreement::respond in
     /// `complete_relay_exchange`. Stored as raw bytes so this struct
     /// doesn't carry the full keypair across the API boundary.
     sas_key_material: [u8; 32],
@@ -75,7 +75,7 @@ impl std::fmt::Debug for RelayExchangeOffer {
 }
 
 impl RelayExchangeOffer {
-    /// Returns the X3DH key material for completing the exchange.
+    /// Returns the exchange key material for completing the exchange.
     ///
     /// Only exposed for testing — production callers pass the whole
     /// `RelayExchangeOffer` to `complete_relay_exchange`.
@@ -188,8 +188,8 @@ impl ProfileEngine {
 
     /// Claims a relay exchange as the responder.
     ///
-    /// Fetches the initiator's offer, performs X3DH key agreement (as the
-    /// X3DH *initiator*), creates the contact, initializes the Double
+    /// Fetches the initiator's offer, performs key agreement (as the
+    /// key-agreement *initiator*), creates the contact, initializes the Double
     /// Ratchet, and derives a SAS verification code.
     ///
     /// The response payload includes an ephemeral key so the offer
@@ -206,7 +206,7 @@ impl ProfileEngine {
         // The claim API is a single round-trip: we send our response AND
         // receive the initiator's offer atomically. We pre-generate the
         // ephemeral key independently (it doesn't depend on the peer's
-        // key), include it in our response, then compute the X3DH shared
+        // key), include it in our response, then compute the shared
         // secret after learning the initiator's exchange key.
 
         use crate::crypto::hkdf::HKDF;
@@ -249,7 +249,7 @@ impl ProfileEngine {
             )));
         }
 
-        // 6. Compute X3DH shared secret (we are X3DH initiator)
+        // 6. Compute shared secret (we are key-agreement initiator)
         //    DH1: our_static × their_static (identity binding)
         //    DH2: ephemeral × their_static (forward secrecy)
         let their_static = PublicKey::from(their_exchange_key);
@@ -273,6 +273,8 @@ impl ProfileEngine {
         let mut ikm = [0u8; 64];
         ikm[..32].copy_from_slice(&*dh1);
         ikm[32..].copy_from_slice(&dh2);
+        // The same label as TwoDhKeyAgreement's, kept under the protocol's old
+        // name: it is a derivation input (private#1525).
         let derived = HKDF::derive_key(None, &ikm, b"vauchi-x3dh-key-v2");
         ikm.zeroize();
         let shared_secret = crate::crypto::SymmetricKey::from_bytes(*derived);
@@ -290,7 +292,7 @@ impl ProfileEngine {
         let manager = ContactManager::new(&self.storage, self.events.clone());
         manager.add_contact(contact)?;
 
-        // 8. Initialize Double Ratchet as X3DH initiator
+        // 8. Initialize Double Ratchet as key-agreement initiator
         self.create_ratchet_as_initiator(&contact_id, &shared_secret, their_exchange_key)?;
 
         // 9. Derive SAS
@@ -348,7 +350,7 @@ impl ProfileEngine {
             )));
         }
 
-        // X3DH as responder: we are the "displayer" in X3DH terms.
+        // Key agreement as responder: we are the "displayer" in its terms.
         // DH1: our_static × their_static (their_exchange_key is identity for DH1)
         // DH2: our_static × their_ephemeral
         let our_exchange_keypair = X25519KeyPair::from_bytes(offer.sas_key_material);
@@ -359,7 +361,7 @@ impl ProfileEngine {
         )
         .map_err(|e| {
             VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
-                "X3DH respond failed: {e:?}"
+                "respond: {e:?}"
             )))
         })?;
 
@@ -376,7 +378,7 @@ impl ProfileEngine {
         let manager = ContactManager::new(&self.storage, self.events.clone());
         manager.add_contact(contact)?;
 
-        // Initialize Double Ratchet as X3DH responder
+        // Initialize Double Ratchet as key-agreement responder
         let ratchet_dh = X25519KeyPair::from_bytes(*our_exchange_keypair.secret_bytes());
         self.create_ratchet_as_responder(&contact_id, &shared_secret, ratchet_dh)?;
 

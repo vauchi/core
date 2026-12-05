@@ -6,7 +6,7 @@
 //! Vauchi::create_encrypted_exchange_response().
 //!
 //! These APIs encapsulate all exchange crypto in core, keeping
-//! frontends free of X3DH, ratchet, and EncryptedExchangeMessage
+//! frontends free of the key agreement, ratchet, and EncryptedExchangeMessage
 //! operations (ADR-021).
 
 use vauchi_core::Vauchi;

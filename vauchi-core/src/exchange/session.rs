@@ -147,11 +147,11 @@ pub struct ExchangeSession {
     identity: Identity,
     /// Our contact card to share
     our_card: ContactCard,
-    /// Our X3DH keypair for this session (fresh ephemeral)
+    /// Our exchange keypair for this session (fresh ephemeral)
     our_exchange_keypair: X25519KeyPair,
     /// The peer's X25519 exchange (DH) public key, captured at key agreement.
     /// Retained past `AwaitingCardExchange` so the post-`Complete` save sites
-    /// can initialize the Double Ratchet against the *exchange* key the X3DH
+    /// can initialize the Double Ratchet against the *exchange* key the shared
     /// secret was derived from — not the Ed25519 identity key. `None` until key
     /// agreement runs. See `build_exchange_ratchet`.
     their_exchange_key: Option<[u8; 32]>,
@@ -228,7 +228,7 @@ impl ExchangeSession {
     ///
     /// Both parties display QR codes with fresh ephemeral X25519 keys and
     /// scan each other's. This gives bidirectional identity verification
-    /// and full forward secrecy (no identity-derived X3DH keys used).
+    /// and full forward secrecy (no identity-derived exchange keys used).
     ///
     /// The `proximity` parameter accepts any `ProximityVerifier` implementation.
     /// The `'static` bound is required because the verifier is stored as a trait
@@ -320,7 +320,7 @@ impl ExchangeSession {
         Ok(session)
     }
 
-    /// Test-only constructor that accepts a specific X3DH keypair for deterministic testing.
+    /// Test-only constructor that accepts a specific exchange keypair for deterministic testing.
     #[cfg(any(test, feature = "testing"))]
     pub fn new_qr_with_exchange_keypair(
         identity: Identity,
@@ -486,7 +486,7 @@ impl ExchangeSession {
     /// Builds the role-correct Double Ratchet for a completed exchange.
     ///
     /// This is the single seam every in-person (non-relay) save site must use
-    /// to initialize the ratchet. The relay flow assigns the X3DH role by which
+    /// to initialize the ratchet. The relay flow assigns the key-agreement role by which
     /// method runs (claim = initiator, complete = responder); symmetric
     /// in-person exchange (QR/BLE/NFC) has no such split, so the role is derived
     /// deterministically from the two identity keys -- smaller = initiator --
@@ -1131,7 +1131,7 @@ impl ExchangeSession {
         };
 
         // Retain the peer's X25519 exchange key for post-Complete ratchet
-        // setup. The X3DH secret below is derived against this key, so the
+        // setup. The shared secret below is derived against this key, so the
         // Double Ratchet must be too (initiator side) — not the identity key.
         self.their_exchange_key = Some(their_exchange_key);
 
@@ -1149,6 +1149,8 @@ impl ExchangeSession {
             super::key_order::sorted_pair(our_id.as_slice(), their_public_key.as_slice());
         let (eph_lo, eph_hi) =
             super::key_order::sorted_pair(our_eph.as_slice(), their_exchange_key.as_slice());
+        // The label keeps the protocol's old name: it is a derivation input
+        // (private#1525).
         let mut info = b"vauchi-x3dh-symmetric-v2".to_vec();
         info.extend_from_slice(id_lo);
         info.extend_from_slice(id_hi);
@@ -1520,7 +1522,7 @@ impl ExchangeSession {
         self.identity.signing_public_key()
     }
 
-    /// Returns our X3DH public key (for generating transport payloads).
+    /// Returns our exchange public key (for generating transport payloads).
     pub fn our_exchange_public_key(&self) -> &[u8; 32] {
         self.our_exchange_keypair.public_key()
     }

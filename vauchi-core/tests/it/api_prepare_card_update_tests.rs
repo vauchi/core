@@ -50,7 +50,7 @@ fn exchange_as_initiator(wb: &Vauchi) -> String {
     let bob_identity = X25519KeyPair::generate();
     let bob_exchange_keypair = X25519KeyPair::generate();
 
-    // Alice initiates X3DH toward Bob
+    // Alice initiates the key agreement toward Bob
     let (shared_secret, _) =
         TwoDhKeyAgreement::initiate(&alice_exchange_keypair, bob_exchange_keypair.public_key())
             .unwrap();

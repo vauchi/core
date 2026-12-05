@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Alice and Bob keyed by X3DH over their static keys, and ratcheting from
-//! the secret it gives: what each side derives, what a relay in the middle
-//! is handed, and what a thief of a side's state can still open.
+//! Alice and Bob keyed by the two-DH key agreement over their static keys,
+//! and ratcheting from the secret it gives: what each side derives, what a
+//! relay in the middle is handed, and what a thief of a side's state can
+//! still open.
 
 use vauchi_core::ContactCard;
 use vauchi_core::contact_card::{ContactField, FieldType};

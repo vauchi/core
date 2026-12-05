@@ -5,7 +5,7 @@
 //! NFC Handshake Session
 //!
 //! Three-phase state machine for bidirectional encrypted NFC exchange.
-//! Manages ephemeral key generation, X3DH symmetric key agreement,
+//! Manages ephemeral key generation, symmetric key agreement,
 //! encryption/decryption of card payloads, CRC16 validation, and
 //! idempotency caching.
 //!
@@ -98,7 +98,7 @@ impl NfcHandshakeSession {
         &self.state
     }
 
-    /// Returns our X3DH public key for relay fallback message creation.
+    /// Returns our exchange public key for relay fallback message creation.
     pub fn our_exchange_key(&self) -> &[u8; 32] {
         self.our_exchange_keypair.public_key()
     }

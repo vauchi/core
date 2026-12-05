@@ -5,7 +5,7 @@
 //! Tests for Vauchi::accept_relay_exchange() API
 //!
 //! Verifies that the high-level exchange API correctly performs
-//! X3DH key agreement, creates the contact, and initializes
+//! key agreement, creates the contact, and initializes
 //! the Double Ratchet — all within core (ADR-021 compliance).
 
 use vauchi_core::Vauchi;
@@ -32,7 +32,7 @@ fn test_accept_relay_exchange_creates_contact() {
     let alice_identity = wb.identity().unwrap();
     let alice_exchange_keypair = alice_identity.exchange_keypair();
 
-    // Bob initiates X3DH toward Alice
+    // Bob initiates the key agreement toward Alice
     let (_, bob_ephemeral_pub) =
         TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_exchange_keypair.public_key()).unwrap();
 

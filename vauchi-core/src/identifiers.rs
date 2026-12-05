@@ -15,7 +15,7 @@
 //!
 //! Five distinct kinds today:
 //! - [`IdentityKey`]: Ed25519 identity public key.
-//! - [`DhPublicKey`]: X25519 Diffie–Hellman / X3DH public key.
+//! - [`DhPublicKey`]: X25519 Diffie–Hellman public key (key agreement, ratchet).
 //! - [`MailboxToken`]: 32-byte HMAC-derived mailbox routing token.
 //! - [`ContactId`]: hex-fingerprint / UUID wire identifier on
 //!   `sender_id` / `recipient_id` fields.
@@ -140,7 +140,7 @@ impl fmt::Display for IdentityKey {
 /// A 32-byte X25519 Diffie–Hellman public key, opaque at the type
 /// level.
 ///
-/// Tags X3DH / Double-Ratchet public keys (`dh_public` on
+/// Tags key agreement and Double Ratchet public keys (`dh_public` on
 /// `RatchetHeader`; `sender_exchange_key`, `ephemeral_public_key`,
 /// and the inner `exchange_key` on the encrypted exchange message).
 /// Distinct from [`IdentityKey`] so an Ed25519 ↔ X25519 mix-up at

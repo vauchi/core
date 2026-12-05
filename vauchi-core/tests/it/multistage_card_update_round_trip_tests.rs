@@ -16,7 +16,7 @@
 //!
 //! The mobile QR exchange routes through `MultiStageSession::build_exchange_ratchet`
 //! (`multi_stage_exchange.rs:373`), keyed off the multistage `transport_key`
-//! (HKDF `vauchi-multistage-v1`), NOT the X3DH `ExchangeSession` path.
+//! (HKDF `vauchi-multistage-v1`), NOT the two-DH `ExchangeSession` path.
 //!
 //! The positive test PASSES — core's pipeline is sound. The negative test pins
 //! the device-bug MECHANISM: when the mobile completion's `build_exchange_ratchet`

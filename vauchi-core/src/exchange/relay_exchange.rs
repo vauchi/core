@@ -10,7 +10,7 @@ use sha2::Sha256;
 type HmacSha256 = Hmac<Sha256>;
 
 // @claim: S9
-/// Derive a full authentication fingerprint from the shared X3DH secret
+/// Derive a full authentication fingerprint from the shared secret
 /// and both identity keys. The public function name is retained for callers.
 ///
 /// The relay can select both transcripts adaptively, so truncation to a

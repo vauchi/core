@@ -5,7 +5,7 @@
 //! Contact Exchange Module
 //!
 //! Handles peer-to-peer contact exchange via QR codes, audio proximity,
-//! and X3DH key agreement.
+//! and key agreement.
 
 // These modules are `pub` under `feature = "testing"` (for integration and
 // downstream test crates) and private otherwise. Each is declared on its

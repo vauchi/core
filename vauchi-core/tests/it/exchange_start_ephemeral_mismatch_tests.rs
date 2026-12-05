@@ -8,7 +8,7 @@
 //! `cli/src/commands/exchange.rs::start` generates a QR (an ephemeral) and
 //! RETURNS without persisting the session — the ephemeral is discarded. A later
 //! `complete` on the same identity runs its OWN `StartQR` (a fresh ephemeral)
-//! and processes the PEER's *start* QR. The X3DH secret combines BOTH parties'
+//! and processes the PEER's *start* QR. The shared secret combines BOTH parties'
 //! ephemerals, so each side ends up keyed off a different ephemeral pair:
 //! Alice = (E_A', E_B), Bob = (E_B', E_A) — no shared ephemeral.
 //!

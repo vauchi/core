@@ -194,7 +194,7 @@ pub struct LatencySummary {
     pub session_to_qr_generated_ms: Option<i64>,
     /// QrGenerated → QrScanned (camera focus + QR decode + signature verify).
     pub qr_generated_to_scanned_ms: Option<i64>,
-    /// QrScanned → KeyAgreementCompleted (X3DH / HKDF derivation).
+    /// QrScanned → KeyAgreementCompleted (key agreement / HKDF derivation).
     pub qr_scanned_to_key_agreement_ms: Option<i64>,
     /// KeyAgreementCompleted → ExchangeCompleted (card exchange + relay).
     pub key_agreement_to_completed_ms: Option<i64>,

@@ -33,7 +33,7 @@ const EXCHANGE: LinkExchangeBinding = LinkExchangeBinding {
 };
 
 /// Build the bootstrap a side would deposit for [`EXCHANGE`], returning the
-/// payload, the retained X3DH keypair (kept for completion), and the side's
+/// payload, the retained exchange keypair (kept for completion), and the side's
 /// identity key.
 fn build_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32]) {
     let identity = v.identity().expect("identity exists");

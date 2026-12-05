@@ -5,7 +5,7 @@
 //! Encrypted Exchange Message
 //!
 //! Provides end-to-end encrypted exchange messages for contact exchange.
-//! Uses X3DH to derive a shared secret, then encrypts the identity key
+//! Uses the key agreement to derive a shared secret, then encrypts the identity key
 //! and display name so the relay cannot read them.
 
 #![cfg_attr(
@@ -28,8 +28,8 @@ use crate::identifiers::{DhPublicKey, IdentityKey};
 /// An encrypted exchange message for secure contact card exchange.
 ///
 /// The ephemeral public key and sender's exchange key are sent in plaintext
-/// (required for X3DH key agreement), while the identity key and display
-/// name are encrypted with the X3DH-derived shared secret.
+/// (required for key agreement), while the identity key and display
+/// name are encrypted with the agreed shared secret.
 ///
 /// Wire format:
 /// - sender_exchange_key: 32 bytes (plaintext, needed for DH1 identity binding)
@@ -41,12 +41,12 @@ use crate::identifiers::{DhPublicKey, IdentityKey};
 /// unlinkable 32-byte keys + opaque ciphertext.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EncryptedExchangeMessage {
-    /// Sender's X3DH exchange public key (plaintext, 32 bytes).
+    /// Sender's exchange public key (plaintext, 32 bytes).
     /// The recipient uses this for DH1 (identity binding).
     #[serde(with = "crate::identifiers::wire_dh_public_key_base64")]
     pub sender_exchange_key: DhPublicKey,
 
-    /// Ephemeral public key for X3DH (plaintext, 32 bytes).
+    /// Ephemeral public key for the key agreement (plaintext, 32 bytes).
     /// The recipient uses this for DH2 (forward secrecy).
     #[serde(with = "crate::identifiers::wire_dh_public_key_base64")]
     pub ephemeral_public_key: DhPublicKey,
@@ -62,7 +62,7 @@ struct ExchangePayload {
     /// Sender's signing/identity public key (32 bytes).
     #[serde(with = "crate::identifiers::wire_identity_key_base64")]
     identity_key: IdentityKey,
-    /// Sender's X3DH public key (for recipient to send encrypted responses).
+    /// Sender's exchange public key (for recipient to send encrypted responses).
     #[serde(with = "crate::identifiers::wire_dh_public_key_base64")]
     exchange_key: DhPublicKey,
     /// Sender's display name.
@@ -74,7 +74,7 @@ struct ExchangePayload {
 pub struct DecryptedExchangePayload {
     /// Sender's signing/identity public key.
     pub identity_key: [u8; 32],
-    /// Sender's X3DH public key (for sending encrypted responses).
+    /// Sender's exchange public key (for sending encrypted responses).
     pub exchange_key: [u8; 32],
     /// Sender's display name.
     pub display_name: String,
@@ -83,12 +83,12 @@ pub struct DecryptedExchangePayload {
 impl EncryptedExchangeMessage {
     /// Creates an encrypted exchange message.
     ///
-    /// Uses X3DH to derive a shared secret with the recipient's public key,
+    /// Uses the key agreement to derive a shared secret with the recipient's public key,
     /// then encrypts the sender's identity key, exchange key, and display name.
     ///
     /// # Arguments
-    /// * `our_keys` - Our X3DH keypair (used to generate ephemeral and included in payload)
-    /// * `their_public` - Recipient's X3DH public key
+    /// * `our_keys` - Our exchange keypair (used to generate ephemeral and included in payload)
+    /// * `their_public` - Recipient's exchange public key
     /// * `our_identity_key` - Our signing/identity public key to share
     /// * `our_display_name` - Our display name to share
     ///
@@ -104,7 +104,7 @@ impl EncryptedExchangeMessage {
         let (shared_secret, ephemeral_public_key) =
             TwoDhKeyAgreement::initiate(our_keys, their_public)?;
 
-        // Create the payload to encrypt (includes our X3DH public key for responses)
+        // Create the payload to encrypt (includes our exchange public key for responses)
         let payload = ExchangePayload {
             identity_key: IdentityKey::from(*our_identity_key),
             exchange_key: DhPublicKey::from(*our_keys.public_key()),
@@ -127,13 +127,13 @@ impl EncryptedExchangeMessage {
         ))
     }
 
-    /// Decrypts an exchange message using our X3DH keypair.
+    /// Decrypts an exchange message using our exchange keypair.
     ///
     /// Uses TwoDhKeyAgreement::respond to derive the same shared secret the sender used,
     /// then decrypts the payload to recover the sender's information.
     ///
     /// # Arguments
-    /// * `our_keys` - Our X3DH keypair
+    /// * `our_keys` - Our exchange keypair
     ///
     /// # Returns
     /// A tuple of (DecryptedExchangePayload, shared_secret) containing the sender's
@@ -142,7 +142,7 @@ impl EncryptedExchangeMessage {
         &self,
         our_keys: &X25519KeyPair,
     ) -> Result<(DecryptedExchangePayload, SymmetricKey), ExchangeError> {
-        // DH1 uses sender_exchange_key for identity binding. The X3DH
+        // DH1 uses sender_exchange_key for identity binding. The key agreement
         // primitive still takes raw 32-byte references; the wire-side
         // newtype is unwrapped here to keep core crypto untouched.
         let shared_secret = TwoDhKeyAgreement::respond(

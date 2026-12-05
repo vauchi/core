@@ -10,10 +10,10 @@ use vauchi_core::Identity;
 use vauchi_core::exchange::{ExchangeQR, TwoDhKeyAgreement, X25519KeyPair};
 
 // =============================================================================
-// X3DH Key Agreement Tests
+// Key Agreement Tests
 // =============================================================================
 
-/// Tests that X3DH key agreement produces the same shared secret on both sides
+/// Tests that key agreement produces the same shared secret on both sides
 // @scenario: contact_exchange :: X3DH key agreement during exchange
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
@@ -261,7 +261,7 @@ fn test_manual_confirmation_verifier() {
 
 use vauchi_core::exchange::EncryptedExchangeMessage;
 
-/// Tests that exchange messages are properly encrypted with X3DH shared secret.
+/// Tests that exchange messages are properly encrypted with the shared secret.
 /// This ensures the relay cannot see identity keys or display names.
 // @scenario: security :: Contact cards are encrypted in transit
 // @scenario: contact_exchange :: X3DH key agreement during exchange
@@ -297,14 +297,14 @@ fn test_exchange_message_is_encrypted_not_plaintext() {
         "Identity key must not appear in plaintext"
     );
 
-    // And the ephemeral public key should be included (needed for X3DH)
+    // And the ephemeral public key should be included (needed for the key agreement)
     assert_ne!(
         encrypted_msg.ephemeral_public_key, [0u8; 32],
         "Ephemeral key must be present"
     );
 }
 
-/// Tests that the recipient can decrypt the exchange message using X3DH.
+/// Tests that the recipient can decrypt the exchange message using the key agreement.
 // @scenario: contact_exchange :: Exchange creates mutual keys
 // @internal
 #[test]

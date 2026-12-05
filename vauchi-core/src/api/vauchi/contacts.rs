@@ -82,9 +82,9 @@ impl ProfileEngine {
 
     /// Accepts an incoming exchange from the relay.
     ///
-    /// Performs X3DH key agreement, creates the contact, and
+    /// Performs key agreement, creates the contact, and
     /// initializes the Double Ratchet — all within core.
-    /// Frontends call this instead of doing X3DH directly.
+    /// Frontends call this instead of doing the key agreement directly.
     ///
     /// Returns the created contact's ID.
     pub fn accept_relay_exchange(
@@ -109,13 +109,13 @@ impl ProfileEngine {
             )));
         }
 
-        // X3DH key agreement as responder
+        // Key agreement as responder
         let our_exchange_keypair = identity.exchange_keypair();
         let shared_secret =
             TwoDhKeyAgreement::respond(&our_exchange_keypair, identity_key, ephemeral_key)
                 .map_err(|e| {
                     VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
-                        format!("X3DH failed: {:?}", e),
+                        format!("respond: {:?}", e),
                     ))
                 })?;
 

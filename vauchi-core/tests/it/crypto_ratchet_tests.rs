@@ -8,10 +8,10 @@
 use vauchi_core::crypto::*;
 
 fn create_test_pair() -> (DoubleRatchetState, DoubleRatchetState) {
-    // Simulate X3DH: both parties derive the same shared secret
+    // Simulate the key agreement: both parties derive the same shared secret
     let shared_secret = SymmetricKey::from_bytes([42u8; 32]);
 
-    // Bob's initial DH keypair (used in X3DH)
+    // Bob's initial DH keypair (used in the key agreement)
     let bob_dh = X25519KeyPair::generate();
     let bob_public = *bob_dh.public_key();
 

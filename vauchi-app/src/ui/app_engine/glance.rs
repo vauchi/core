@@ -34,7 +34,7 @@ impl AppEngine {
     /// Begin the Glance one-sided-QR display: build this device's OOB bootstrap
     /// payload and remember the nonce it must require as the responder. Returns
     /// the `https://vauchi.app/x#q=…` URL for a `Component::QrCode`. The QR's
-    /// exchange key is the identity's X3DH public key — the same value the
+    /// exchange key is the identity's exchange public key — the same value the
     /// handshake feeds into the DH — so the scanner's exchange-key pin accepts
     /// the honest peer (a fresh ephemeral would be rejected).
     pub fn begin_glance_display(&mut self) -> Option<String> {

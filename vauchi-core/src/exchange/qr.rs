@@ -45,7 +45,7 @@ use crate::text::normalize_text;
 
 /// Protocol version for QR codes.
 /// v1: Original format (signing key only)
-/// v2: Added X25519 exchange key for X3DH
+/// v2: Added X25519 exchange key for the key agreement
 /// v3: Added relay URL for per-contact routing (Noise pubkey removed pre-launch, ADR-037)
 const PROTOCOL_VERSION: u8 = 3;
 
@@ -73,7 +73,7 @@ pub struct ExchangeQR {
     version: u8,
     /// Initiator's Ed25519 public key (for identity/verification)
     public_key: [u8; 32],
-    /// Initiator's X25519 exchange key (for X3DH key agreement)
+    /// Initiator's X25519 exchange key (for key agreement)
     exchange_key: [u8; 32],
     /// Random token for this exchange session
     exchange_token: [u8; 32],
@@ -93,7 +93,7 @@ impl ExchangeQR {
     /// Generates a new exchange QR code with a fresh ephemeral X25519 key.
     ///
     /// The exchange key in the QR is the provided ephemeral key, not the
-    /// identity's static X3DH key. This gives full forward secrecy.
+    /// identity's static exchange key. This gives full forward secrecy.
     pub fn generate(identity: &Identity, ephemeral: &X25519KeyPair, now: u64) -> Self {
         Self::generate_with_relay(identity, ephemeral, None, now)
     }
@@ -171,7 +171,7 @@ impl ExchangeQR {
         &self.public_key
     }
 
-    /// Returns the X25519 exchange key (for X3DH key agreement).
+    /// Returns the X25519 exchange key (for key agreement).
     pub fn exchange_key(&self) -> &[u8; 32] {
         &self.exchange_key
     }

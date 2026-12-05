@@ -500,7 +500,7 @@ impl BleHandshakeSession {
         &self.our_identity_key
     }
 
-    /// Rewind to a fresh `Idle` session, regenerating the ephemeral X3DH keypair
+    /// Rewind to a fresh `Idle` session, regenerating the ephemeral exchange keypair
     /// and nonce, while keeping our identity, card, and OOB bindings. Used for
     /// glare resolution: an initiator that has already sent its KeyOffer
     /// (`KeyOfferSent`) and then loses the identity-key tiebreak yields to

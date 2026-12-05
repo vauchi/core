@@ -4,7 +4,7 @@
 
 //! Regression: a card UPDATE round-trips over a REAL in-person (QR) exchange.
 //!
-//! `exchanged_ratchet_roundtrip_tests` proves a real-X3DH mutual-QR ratchet
+//! `exchanged_ratchet_roundtrip_tests` proves a real key-agreement mutual-QR ratchet
 //! round-trips DIRECT messages on the in-memory ratchet objects. This pins the
 //! layer the device sync actually uses but that file does not:
 //!
@@ -16,7 +16,7 @@
 //!      signature binding, delta/replay), not a raw `encrypt`/`decrypt`.
 //!
 //! Every existing card-update round-trip test either uses the SYNTHETIC
-//! `setup_ratchets` helper (`SymmetricKey::generate()`, never the X3DH
+//! `setup_ratchets` helper (`SymmetricKey::generate()`, never the key
 //! agreement — `exchange_to_update_e2e_test`, `repeat_exchange_rekey_tests`)
 //! or the link-mode path; the regular QR/USB exchange + card-update path is a
 //! coverage gap. The on-device symptom (`sync.receive_phase received=0

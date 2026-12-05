@@ -222,9 +222,9 @@ impl Drop for DoubleRatchetState {
 }
 
 impl DoubleRatchetState {
-    /// Initialize as the initiator (Alice) after X3DH.
+    /// Initialize as the initiator (Alice) after the key agreement.
     ///
-    /// The initiator has performed X3DH and knows Bob's public key.
+    /// The initiator has performed the key agreement and knows Bob's public key.
     /// They will send the first message.
     pub fn initialize_initiator(
         shared_secret: &SymmetricKey,
@@ -255,7 +255,7 @@ impl DoubleRatchetState {
         })
     }
 
-    /// Initialize as the responder (Bob) after X3DH.
+    /// Initialize as the responder (Bob) after the key agreement.
     ///
     /// The responder waits for Alice's first message before they can send.
     pub fn initialize_responder(shared_secret: &SymmetricKey, our_dh: X25519KeyPair) -> Self {

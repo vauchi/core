@@ -27,7 +27,7 @@ use zeroize::Zeroizing;
 #[error("Non-contributory DH output (possible small-subgroup attack)")]
 pub struct DhError;
 
-/// X25519 keypair for X3DH key agreement.
+/// X25519 keypair for key agreement.
 ///
 /// Used for establishing shared secrets during contact exchange.
 pub struct X25519KeyPair {
@@ -77,7 +77,7 @@ impl X25519KeyPair {
 
     /// Performs Diffie-Hellman key agreement with an x25519 PublicKey directly.
     ///
-    /// Used by the X3DH protocol where the peer key is already parsed.
+    /// Used by the key agreement where the peer key is already parsed.
     /// Returns `DhError` if the shared secret is non-contributory.
     pub(crate) fn diffie_hellman_raw(
         &self,

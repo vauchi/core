@@ -7,9 +7,9 @@
 
 Vauchi uses established cryptographic protocols to ensure privacy:
 
-- **X3DH** (Extended Triple Diffie-Hellman) - Establishes shared
-  secrets during contact exchange without requiring both parties
-  to be online simultaneously
+- **Two-DH key agreement** (X25519, static with static and ephemeral
+  with static) - Establishes shared secrets during contact exchange
+  without requiring both parties to be online simultaneously
 - **Double Ratchet** - Provides forward secrecy and break-in
   recovery; each message uses a unique key
 - **Ed25519** - Digital signatures for identity verification
@@ -31,7 +31,7 @@ flowchart TB
     Gateway["OHTTP Gateway<br/>(strips client IP)"]
     RelayA["Relay Server"]
     RelayB["Relay Server"]
-    Alice <-- "QR Code<br/>X3DH Keys" --> Bob
+    Alice <-- "QR Code<br/>Exchange Keys" --> Bob
     Alice -- "OHTTP encrypted" --> Gateway
     Bob -- "OHTTP encrypted" --> Gateway
     Gateway -- "TLS" --> RelayA
@@ -43,7 +43,7 @@ flowchart TB
 > gateway per ADR-037 — the relay never sees client IP addresses,
 > and the gateway never sees request content.
 
-1. **Exchange** - Users scan QR codes to exchange X3DH keys
+1. **Exchange** - Users scan QR codes to swap their exchange keys
 2. **Encrypt** - Card updates are encrypted with Double Ratchet
 3. **Relay** - Encrypted blobs pass through oblivious relay servers
 4. **Decrypt** - Only the intended recipient can decrypt

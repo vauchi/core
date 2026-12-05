@@ -18,7 +18,7 @@
 //!      initiator + responder, where the responder's `our_dh` is the keypair
 //!      whose public the initiator received as `their_dh_public`
 //!      (`ratchet.rs` `dh_ratchet`).
-//!   2. **Key:** the X3DH secret is derived against the X25519 *exchange* key
+//!   2. **Key:** the shared secret is derived against the X25519 *exchange* key
 //!      (`session.rs` `handle_perform_key_agreement`), not the identity key.
 //!
 //! Either alone breaks the secure channel. The fix routes every save site
@@ -91,11 +91,11 @@ fn in_person_exchange_double_ratchet_round_trips() {
         .expect("alice reached Complete");
     let bob_contact = bob_session.extract_contact().expect("bob reached Complete");
 
-    // Both sides agree on the X3DH shared secret — that part was always correct.
+    // Both sides agree on the shared secret — that part was always correct.
     assert_eq!(
         alice_contact.shared_key().unwrap().as_bytes(),
         bob_contact.shared_key().unwrap().as_bytes(),
-        "both sides must derive the same X3DH shared secret"
+        "both sides must derive the same shared secret"
     );
 
     // inside the seam — callers cannot pick the wrong ones.

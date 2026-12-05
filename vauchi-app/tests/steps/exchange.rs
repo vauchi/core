@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Multi-party (two-World) step vocabulary: two named `Vauchi` instances drive
-//! a real X3DH mutual QR exchange, ending with each holding the other as a
+//! a real key-agreement mutual QR exchange, ending with each holding the other as a
 //! contact + a working Double Ratchet. This opens the exchange/sync features
 //! (the largest, previously 100%-unbound block) to the cucumber suite.
 //!
@@ -617,7 +617,7 @@ fn parties_completed_exchange(world: &mut VauchiWorld, a: String, b: String) {
 }
 
 /// Proxy assertion: having the peer as a contact implies a working encryption
-/// key was derived during the X3DH exchange.
+/// key was derived during the exchange's key agreement.
 #[then(expr = "{word} should have an encryption key for communicating with {word}")]
 fn has_encryption_key(world: &mut VauchiWorld, owner: String, peer: String) {
     let contacts = world.party(&owner).list_contacts().unwrap();

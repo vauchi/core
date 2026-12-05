@@ -98,6 +98,21 @@ fn one_early_refresh_a_period() {
     assert_eq!(p.receiver.newest_number(), 4);
 }
 
+/// The relay's receipt for a write made before an early refresh: it was
+/// for the copies of the refresh before, so the early one is still written
+/// next (review F4 of vauchi/private#1489).
+// @internal
+#[test]
+fn a_receipt_for_a_write_before_an_early_refresh_leaves_it_to_write() {
+    let mut p = pair();
+    let first = p.receiver.write(START);
+    assert_eq!(seed_copies(&p, &first, START), [Some((0, 1))]);
+    assert!(p.receiver.refresh_early(START + 1));
+    p.receiver.acknowledge();
+    let next = p.receiver.write(START + 2);
+    assert_eq!(seed_copies(&p, &next, START + 2), [Some((1, 2))]);
+}
+
 /// The week's four addresses in the seed epoch spent by copies the relay
 /// never took: an early refresh made then takes no fifth and is written at
 /// the next week's first address, as any copy cut by the cap is (protocol

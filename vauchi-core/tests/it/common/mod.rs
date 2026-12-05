@@ -16,6 +16,7 @@ pub use vauchi_core_testkit::{
     two_recipient, verifiers,
 };
 
+pub mod annotated_profile;
 pub mod avatars;
 #[cfg(feature = "notice-core")]
 pub mod cohort_peer;

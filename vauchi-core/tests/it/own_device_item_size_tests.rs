@@ -8,7 +8,9 @@
 //! items serialize today: a contact with the largest card 67,055 bytes, a
 //! personal note of 1,000 four-byte characters 4,138, a registry of ten
 //! devices 4,038; the ordered stream carries 3,860 bytes of payload in one
-//! message.
+//! message, and a device publishes two 512-byte content records a fast
+//! tick. The half of G16 that the block arrives before the large items is
+//! slice 5b's to add with its carrier (decided on 2026-12-05).
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
@@ -22,8 +24,7 @@ use vauchi_core::{Identity, Vauchi};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
 use crate::common::avatars::max_size_avatar;
-use crate::common::own_devices::{device_of, met_then_linked, publish};
-use crate::common::relay_installs::sync;
+use crate::common::own_devices::{device_of, met_then_linked, rounds_to_carry, sync_both_until};
 
 /// The largest card a contact can hold: the largest picture and full
 /// fields, the last one cut so the card is exactly at the size limit.
@@ -94,10 +95,7 @@ fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
     link_up_to_the_most_devices(&alice.phone);
     alice.phone.block_contact(&id).expect("block");
 
-    for _ in 0..MAX_DEVICES {
-        publish(&alice.relays, &mut alice.phone);
-        sync(&mut alice.tablet);
-    }
+    let rounds = rounds_to_carry(&alice.phone, &alice.tablet);
 
     let whole_card = serde_json::to_vec(&card).expect("json");
     let shows = |device: &Vauchi| {
@@ -112,5 +110,16 @@ fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
         )
     };
     let all = (Some(true), Some(true), true, MAX_DEVICES);
-    assert_eq!((shows(&alice.phone), shows(&alice.tablet)), (all, all));
+    let took = sync_both_until(
+        &alice.relays,
+        &mut alice.phone,
+        &mut alice.tablet,
+        rounds,
+        |_, tablet| shows(tablet) == all,
+    );
+    assert_eq!(
+        (shows(&alice.phone), shows(&alice.tablet)),
+        (all, all),
+        "within {rounds} rounds (took {took:?})"
+    );
 }

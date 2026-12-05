@@ -20,7 +20,9 @@ use vauchi_core_testkit::scenarios::duress_mode::worker::{
 
 use crate::common::device_sync::tablet_joined_by_full_sync;
 use crate::common::helpers::create_vauchi_with_identity;
-use crate::common::own_devices::{linked_then_met, met_then_linked, publish};
+use crate::common::own_devices::{
+    linked_then_met, met_then_linked, publish, rounds_to_carry, sync_both_until,
+};
 use crate::common::relay_installs::sync;
 
 const ALICE_EMAIL: &str = "alice@example.invalid";
@@ -156,7 +158,8 @@ fn notes_written_before_the_tablet_was_linked_show_on_it() {
 const EDITS: usize = 40;
 
 // T15, second case: the tablet stays away while the phone makes more edits
-// than fit, then syncs as often as it takes.
+// than fit, then both sync, each reading the other, as often as it takes
+// within a bound the edits' size sets.
 // @scenario: device_management :: Offline changes sync when reconnected
 #[test]
 #[ignore = "private#1486: no own-device carrier yet; slice 5b admits waiting items to the stream as its budget frees"]
@@ -176,17 +179,25 @@ fn an_edit_made_while_the_outbox_is_full_reaches_the_tablet_later() {
             ))
             .expect("field");
     }
+    let rounds = rounds_to_carry(&alice.phone, &alice.tablet);
 
-    for _ in 0..EDITS {
-        publish(&alice.relays, &mut alice.phone);
-        sync(&mut alice.tablet);
-    }
+    let holds_them_all = |_: &Vauchi, tablet: &Vauchi| {
+        let held = own_values(tablet);
+        values.iter().all(|value| held.contains(value))
+    };
+    let took = sync_both_until(
+        &alice.relays,
+        &mut alice.phone,
+        &mut alice.tablet,
+        rounds,
+        holds_them_all,
+    );
 
     let held = own_values(&alice.tablet);
     let missing: Vec<_> = values.iter().filter(|v| !held.contains(v)).collect();
     assert_eq!(
         (own_values(&alice.phone).len() >= EDITS, missing.len()),
         (true, 0),
-        "edits the tablet never received: {missing:?}"
+        "within {rounds} rounds (took {took:?}), edits the tablet never received: {missing:?}"
     );
 }

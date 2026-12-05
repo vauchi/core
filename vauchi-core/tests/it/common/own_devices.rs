@@ -171,3 +171,38 @@ pub fn publish(relays: &Relays, device: &mut Vauchi) {
     sync(device);
     relays.deliver_since(mark);
 }
+
+/// The content one device can publish in a fast tick: two records of a
+/// 512-byte chunk each (`FAST` in `notice/session.rs`, `CHUNK_BYTES` in
+/// `notice/content.rs`).
+const CONTENT_BYTES_A_TICK: usize = 2 * 512;
+
+/// A bound on the rounds that carry what `from` keeps for `to`: four times
+/// the ticks its serialized items fill at one tick's content, so the bound
+/// holds whatever the carrier spends on framing, acknowledgements and
+/// other traffic, without assuming its rate.
+pub fn rounds_to_carry(from: &Vauchi, to: &Vauchi) -> usize {
+    let bytes: usize = orchestrator(from)
+        .pending_for_device(&device_id(to))
+        .iter()
+        .map(|item| serde_json::to_vec(item).expect("json").len())
+        .sum();
+    4 * bytes.div_ceil(CONTENT_BYTES_A_TICK)
+}
+
+/// `first` and `second` publish in turn, each reading what the other
+/// wrote, until `reached` holds or `rounds` ran out; the rounds it took,
+/// `None` if it never held.
+pub fn sync_both_until(
+    relays: &Relays,
+    first: &mut Vauchi,
+    second: &mut Vauchi,
+    rounds: usize,
+    reached: impl Fn(&Vauchi, &Vauchi) -> bool,
+) -> Option<usize> {
+    (1..=rounds).find(|_| {
+        publish(relays, first);
+        publish(relays, second);
+        reached(first, second)
+    })
+}

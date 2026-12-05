@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
-use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
+use vauchi_core::api::{Vauchi, VauchiConfig, VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::rng::OsSecureRng;
@@ -237,6 +237,20 @@ fn setting_the_recovery_passphrase_keeps_it_and_queues_the_guardians_nothing() {
     assert_eq!(
         (alice.has_recovery_passphrase().unwrap(), unsent(&alice)),
         (true, before)
+    );
+}
+
+// @internal
+#[test]
+fn a_profile_without_an_identity_is_refused_a_recovery_passphrase_and_keeps_none() {
+    let nobody = Vauchi::in_memory().unwrap();
+
+    let refused = nobody.set_recovery_passphrase(PASSPHRASE);
+
+    assert!(
+        matches!(refused, Err(VauchiError::IdentityNotInitialized))
+            && !nobody.has_recovery_passphrase().unwrap(),
+        "{refused:?}"
     );
 }
 

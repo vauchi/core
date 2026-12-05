@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The recovery engine's screens once a recovery is under way: its
-//! status, the claim QR, collecting vouchers, and the completed proof.
+//! status, the claim QR, collecting vouchers, and the completed proof;
+//! and the note below the first screen's trusted list.
 //! Split out of `recovery_status.rs` to keep it under the 1000-line limit.
 
 use super::*;
@@ -293,6 +294,38 @@ impl RecoveryEngine {
             }],
             progress: None,
             ..Default::default()
+        }
+    }
+
+    /// Below the trusted list: how to add or manage guardians, or, while
+    /// no contact page offers designation (vauchi/private#1509), that
+    /// recovery through trusted contacts is not available.
+    pub(super) fn trusted_list_note(&self) -> Component {
+        let (id, key, style) = match (
+            self.guardian_designation_offered,
+            self.trusted_contacts.is_empty(),
+        ) {
+            (false, _) => (
+                "recovery_trusted_unavailable",
+                "recovery.trusted_unavailable",
+                TextStyle::Body,
+            ),
+            (true, true) => (
+                "recovery_trusted_empty",
+                "recovery.trusted_empty",
+                TextStyle::Body,
+            ),
+            (true, false) => (
+                "recovery_trusted_hint",
+                "recovery.trusted_manage_hint",
+                TextStyle::Caption,
+            ),
+        };
+        Component::Text {
+            id: id.into(),
+            content: self.t(key),
+            style,
+            a11y: None,
         }
     }
 }

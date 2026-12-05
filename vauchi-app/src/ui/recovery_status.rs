@@ -385,38 +385,6 @@ impl RecoveryEngine {
         }
     }
 
-    /// Below the trusted list: how to add or manage guardians, or, while
-    /// no contact page offers designation (vauchi/private#1509), that
-    /// recovery through trusted contacts is not available.
-    fn trusted_list_note(&self) -> Component {
-        let (id, key, style) = match (
-            self.guardian_designation_offered,
-            self.trusted_contacts.is_empty(),
-        ) {
-            (false, _) => (
-                "recovery_trusted_unavailable",
-                "recovery.trusted_unavailable",
-                TextStyle::Body,
-            ),
-            (true, true) => (
-                "recovery_trusted_empty",
-                "recovery.trusted_empty",
-                TextStyle::Body,
-            ),
-            (true, false) => (
-                "recovery_trusted_hint",
-                "recovery.trusted_manage_hint",
-                TextStyle::Caption,
-            ),
-        };
-        Component::Text {
-            id: id.into(),
-            content: self.t(key),
-            style,
-            a11y: None,
-        }
-    }
-
     fn how_it_works_body(&self) -> String {
         [
             ("recovery.step1_title", "recovery.step1_desc"),

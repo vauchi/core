@@ -6,6 +6,13 @@
 //! items arrive in (bar line G14 of vauchi/private#1486). The ordered stream
 //! applies each item once and in no fixed order, so a block can reach a
 //! sibling before the contact it blocks.
+//!
+//! The items are carried in process through `process_incoming`, the one
+//! public receive path, which hands every item on with no sequence: these
+//! tests exercise the stamps and the apply, not the per-origin sequence
+//! floor, which no public path reaches today (`process_ordered_items` is
+//! private to the orchestrator). Slice 5b points `carry` at its carrier's
+//! receive path, sequences included, and these tests then run through it.
 
 use proptest::prelude::*;
 use vauchi_core::api::VauchiConfig;

@@ -103,7 +103,8 @@ pub fn take_journal(from: &Vauchi, to: &Vauchi) -> Vec<SyncItem> {
 }
 
 /// The items of `items` that pass `to`'s ordering as a batch from `from`,
-/// their stamps recorded, ready to apply.
+/// their stamps recorded, ready to apply. They carry no sequence, as
+/// `process_incoming` takes none, so no per-origin floor is kept.
 pub fn accept(from: &Vauchi, to: &Vauchi, items: Vec<SyncItem>) -> Vec<SyncItem> {
     orchestrator(to)
         .process_incoming(items, &device_id(from))

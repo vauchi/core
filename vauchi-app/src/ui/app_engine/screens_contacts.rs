@@ -32,6 +32,7 @@ impl AppEngine {
         screen: &AppScreen,
         platform: &Platform,
         render_context: &crate::ui::RenderContext,
+        guardian_designation_offered: bool,
     ) -> Box<dyn WorkflowEngine> {
         match screen {
             AppScreen::Contacts | AppScreen::ContactPicker => {
@@ -245,6 +246,7 @@ impl AppEngine {
                             .with_verification(is_verified, trust_level_enum)
                             .with_fingerprint(fingerprint)
                             .with_recovery_trusted(is_recovery_trusted)
+                            .with_guardian_designation_offered(guardian_designation_offered)
                             .with_locale(render_context.resolved_locale());
                         if let Some(summary) = delivery_summary
                             && summary.total > 0

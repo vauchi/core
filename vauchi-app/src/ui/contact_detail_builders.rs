@@ -27,6 +27,7 @@ impl ContactDetailEngine {
             fingerprint: String::new(),
             is_recovery_trusted: false,
             guardian_group_question: None,
+            guardian_designation_offered: true,
             proposal_trusted: false,
             is_hidden: false,
             is_imported: false,
@@ -71,6 +72,7 @@ impl ContactDetailEngine {
             fingerprint: String::new(),
             is_recovery_trusted: false,
             guardian_group_question: None,
+            guardian_designation_offered: true,
             proposal_trusted: false,
             is_hidden: false,
             is_imported: false,
@@ -245,6 +247,15 @@ impl ContactDetailEngine {
     /// indicator and the recovery_permissions SettingsGroup toggle.
     pub fn with_recovery_trusted(mut self, is_recovery_trusted: bool) -> Self {
         self.is_recovery_trusted = is_recovery_trusted;
+        self
+    }
+
+    /// Whether the screen offers recovery trust, the guardian group
+    /// question and the "Recovery Trusted" row; the app engine sets it
+    /// from `vauchi_core::api::guardian_backups_are_delivered`
+    /// (vauchi/private#1509).
+    pub fn with_guardian_designation_offered(mut self, offered: bool) -> Self {
+        self.guardian_designation_offered = offered;
         self
     }
 

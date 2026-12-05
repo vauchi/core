@@ -141,6 +141,9 @@ pub struct AppEngine {
     field_catalog: vauchi_core::contact_card::FieldTypeCatalog,
     /// Transient preview-as state — contact ID being previewed (not serialized).
     pub(super) preview_as_contact: Option<String>,
+    /// Whether the contact detail lets the owner designate guardians
+    /// (vauchi/private#1509); see [`Self::offers_guardian_designation`].
+    guardian_designation_offered: bool,
     /// Device hardware capabilities reported by the frontend at startup.
     /// Used to determine exchange mode availability.
     pub(super) device_capabilities: DeviceCapabilities,
@@ -517,6 +520,22 @@ impl AppEngine {
         self.rebuild_screens();
     }
 
+    /// Whether the owner may designate guardians: the contact detail
+    /// offers recovery trust and the actions behind it act
+    /// (vauchi/private#1509).
+    pub fn offers_guardian_designation(&self) -> bool {
+        self.guardian_designation_offered
+    }
+
+    /// Test-only: overrides [`Self::offers_guardian_designation`], so the
+    /// hidden designation keeps its coverage. Not behind the `testing`
+    /// feature because the binding crate's test helpers call it.
+    #[doc(hidden)]
+    pub fn set_guardian_designation_offered_for_testing(&mut self, offered: bool) {
+        self.guardian_designation_offered = offered;
+        self.engine_cache.clear();
+    }
+
     pub fn new(mut vauchi: Vauchi) -> Self {
         let screen = startup::initial_screen(&vauchi);
         let session_locked = matches!(screen, AppScreen::Lock);
@@ -527,6 +546,7 @@ impl AppEngine {
         let mut initial_render_context = crate::ui::RenderContext::default();
         initial_render_context.apply_saved_appearance(&vauchi);
         let ble_attempt_token = vauchi_core::exchange::fresh_attempt_token();
+        let guardian_designation_offered = true;
         let engine = Self::create_engine(
             &vauchi,
             &screen,
@@ -537,6 +557,7 @@ impl AppEngine {
             &[],
             None,
             &ble_attempt_token,
+            guardian_designation_offered,
         );
         let field_catalog =
             vauchi_core::contact_card::FieldTypeCatalog::new(&crate::social::active_registry());
@@ -583,6 +604,7 @@ impl AppEngine {
             pending_contact_undo: None,
             field_catalog,
             preview_as_contact: None,
+            guardian_designation_offered,
             device_capabilities: DeviceCapabilities::default(),
             network_cost: vauchi_core::settings::NetworkCost::Unknown,
             wanted_locales_changed: false,

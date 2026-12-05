@@ -112,6 +112,11 @@ pub trait PlatformAppEngineTestHelpers {
         include_location: bool,
     ) -> Result<(), MobileError>;
 
+    /// Whether the owner may designate guardians, overriding the answer
+    /// the engine took from Core (vauchi/private#1509), so the hidden
+    /// recovery trust action and command keep their coverage.
+    fn set_guardian_designation_offered_for_test(&self, offered: bool) -> Result<(), MobileError>;
+
     // ── Multi-stage exchange test helpers retired (slice 32m T1.3) ──
     //
     // The 4 `apply_multi_stage_*_for_test` methods were scaffolding
@@ -280,6 +285,13 @@ impl PlatformAppEngineTestHelpers for PlatformAppEngine {
             .map_err(|e| MobileError::StorageError {
                 detail: e.to_string(),
             })
+    }
+
+    fn set_guardian_designation_offered_for_test(&self, offered: bool) -> Result<(), MobileError> {
+        let mut engine_slot = self.lock_engine()?;
+        let engine = crate::platform_app_engine_internals::open_engine(&mut engine_slot)?;
+        engine.set_guardian_designation_offered_for_testing(offered);
+        Ok(())
     }
 
     fn apply_device_link_request_received_for_test(

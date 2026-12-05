@@ -662,6 +662,7 @@ impl PlatformAppEngine {
                         &contact_id,
                         now,
                         locale,
+                        engine.offers_guardian_designation(),
                     ),
                 })
             }

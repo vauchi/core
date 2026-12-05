@@ -55,6 +55,7 @@ impl AppEngine {
         pending_groups: &[String],
         glance_qr: Option<&str>,
         ble_attempt_token: &[u8; 32],
+        guardian_designation_offered: bool,
     ) -> Box<dyn WorkflowEngine> {
         match screen {
             AppScreen::Onboarding => Box::new(
@@ -180,6 +181,7 @@ impl AppEngine {
                 screen,
                 &device_capabilities.platform,
                 render_context,
+                guardian_designation_offered,
             ),
             AppScreen::Settings
             | AppScreen::SettingsAdvanced

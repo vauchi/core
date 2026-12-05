@@ -35,6 +35,7 @@ impl AppEngine {
             &self.pending_exchange_groups,
             None,
             &self.ble_attempt_token,
+            self.guardian_designation_offered,
         );
     }
 }

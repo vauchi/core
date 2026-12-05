@@ -93,6 +93,9 @@ pub struct ContactDetailEngine {
     /// The guardian groups to pick from while recovery trust is being
     /// turned on (vauchi/private#796, D17); `None` when not asking.
     guardian_group_question: Option<Vec<GuardianGroupRow>>,
+    /// Whether the screen offers recovery trust, the guardian group
+    /// question and the "Recovery Trusted" row (vauchi/private#1509).
+    guardian_designation_offered: bool,
     /// Whether this contact is trusted for simplified contact proposals (user-editable).
     proposal_trusted: bool,
     /// Whether this contact is hidden from the main contact list.
@@ -334,9 +337,21 @@ impl ContactDetailEngine {
                 info_key: None,
             }],
         });
+        if self.guardian_designation_offered {
+            components.extend(self.guardian_components());
+        }
+        if let Some(panel) = self.delivery_status_panel() {
+            components.push(panel);
+        }
+        components
+    }
+
+    /// The recovery trust toggle and, while it is being turned on, the
+    /// guardian group question.
+    fn guardian_components(&self) -> Vec<Component> {
         // Recovery permissions group — gate the recovery-trustee toggle
         // (Pair 3 ContactDetail engine extension, 2026-04-28).
-        components.push(Component::SettingsGroup {
+        let mut components = vec![Component::SettingsGroup {
             id: "recovery_permissions".into(),
             label: self.t("contact_detail.recovery_label"),
             items: vec![SettingsItem {
@@ -353,16 +368,13 @@ impl ContactDetailEngine {
                 }),
                 info_key: None,
             }],
-        });
+        }];
         if let Some(groups) = &self.guardian_group_question {
             components.extend(guardian_group_components(
                 self.locale,
                 &self.contact.name,
                 groups,
             ));
-        }
-        if let Some(panel) = self.delivery_status_panel() {
-            components.push(panel);
         }
         components
     }
@@ -387,7 +399,9 @@ impl ContactDetailEngine {
                 detail: self.t("generic.yes"),
             });
         }
-        if show_recovery_trusted_indicator(self.is_recovery_trusted) {
+        if self.guardian_designation_offered
+            && show_recovery_trusted_indicator(self.is_recovery_trusted)
+        {
             contact_info_items.push(InfoItem {
                 icon: Some("shield".into()),
                 title: self.t("contact_detail.recovery_trusted_label"),

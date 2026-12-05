@@ -221,6 +221,7 @@ impl AppEngine {
             &self.pending_exchange_groups,
             self.glance_display_qr.as_deref(),
             &self.ble_attempt_token,
+            self.guardian_designation_offered,
         );
         // best-effort discard: we don't need the old engine value
         #[allow(clippy::let_underscore_must_use)]

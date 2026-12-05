@@ -262,6 +262,7 @@ impl AppEngine {
                 &self.pending_exchange_groups,
                 self.glance_display_qr.as_deref(),
                 &self.ble_attempt_token,
+                self.guardian_designation_offered,
             )
         });
 
@@ -362,6 +363,7 @@ impl AppEngine {
                 &self.pending_exchange_groups,
                 self.glance_display_qr.as_deref(),
                 &self.ble_attempt_token,
+                self.guardian_designation_offered,
             )
         });
         let old_screen = std::mem::replace(&mut self.screen, screen);
@@ -513,6 +515,7 @@ impl AppEngine {
                 &self.pending_exchange_groups,
                 self.glance_display_qr.as_deref(),
                 &self.ble_attempt_token,
+                self.guardian_designation_offered,
             );
         }
         if let Err(error) = self.renew_revision_unless_bindings_kept(before.as_ref()) {

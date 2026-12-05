@@ -133,6 +133,7 @@ pub(crate) fn build_view_state(
     contact_id: &str,
     now: u64,
     locale: Locale,
+    guardian_designation_offered: bool,
 ) -> MobileContactDetailViewState {
     use vauchi_app::i18n::get_string;
     use vauchi_app::ui::{
@@ -144,7 +145,9 @@ pub(crate) fn build_view_state(
     if show_verified_badge(contact.is_fingerprint_verified()) {
         badges.push(MobileContactDetailBadge::Verified);
     }
-    if show_recovery_trusted_indicator(contact.is_recovery_trusted()) {
+    if guardian_designation_offered
+        && show_recovery_trusted_indicator(contact.is_recovery_trusted())
+    {
         badges.push(MobileContactDetailBadge::RecoveryTrusted);
     }
 
@@ -166,9 +169,11 @@ pub(crate) fn build_view_state(
     if verify_button_visible(contact.is_fingerprint_verified(), contact.trust_level()) {
         actions.push(MobileContactDetailAction::Verify);
     }
-    actions.push(MobileContactDetailAction::ToggleRecoveryTrust {
-        currently_trusted: contact.is_recovery_trusted(),
-    });
+    if guardian_designation_offered {
+        actions.push(MobileContactDetailAction::ToggleRecoveryTrust {
+            currently_trusted: contact.is_recovery_trusted(),
+        });
+    }
     actions.push(MobileContactDetailAction::ToggleHidden {
         currently_hidden: contact.is_hidden(),
     });

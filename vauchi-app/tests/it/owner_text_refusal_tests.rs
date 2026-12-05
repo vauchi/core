@@ -88,7 +88,11 @@ fn assert_refused(result: &ActionResult, component: &str, key: &str, limit: &str
 fn a_personal_note_over_its_limit_is_refused_with_the_prepared_sentence() {
     let (mut engine, bob, _) = on_bobs_page();
     let _ = press(&mut engine, "edit_personal_note");
-    type_into(&mut engine, "personal_note", text(10_001));
+    type_into(
+        &mut engine,
+        "personal_note",
+        text(MAX_PERSONAL_NOTE_CHARS + 1),
+    );
 
     let result = press(&mut engine, "save_personal_note");
 
@@ -96,7 +100,7 @@ fn a_personal_note_over_its_limit_is_refused_with_the_prepared_sentence() {
         &result,
         "personal_note",
         "contact_detail.personal_note_too_long",
-        "10,000",
+        "1,000",
     );
     assert_eq!(engine.vauchi().read_personal_note(&bob).unwrap(), None);
 }
@@ -189,7 +193,11 @@ fn the_contact_edit_form_refuses_a_personal_note_over_its_limit() {
     engine.navigate_to(AppScreen::ContactEdit {
         contact_id: bob.clone(),
     });
-    type_into(&mut engine, "personal_note", text(10_001));
+    type_into(
+        &mut engine,
+        "personal_note",
+        text(MAX_PERSONAL_NOTE_CHARS + 1),
+    );
 
     let result = engine.handle_action(UserAction::ListItemSelected {
         component_id: "contact_edit_actions".into(),
@@ -200,7 +208,7 @@ fn the_contact_edit_form_refuses_a_personal_note_over_its_limit() {
         &result,
         "personal_note",
         "contact_detail.personal_note_too_long",
-        "10,000",
+        "1,000",
     );
     assert_eq!(engine.vauchi().read_personal_note(&bob).unwrap(), None);
 }
@@ -222,7 +230,11 @@ fn a_refused_contact_edit_stores_nothing_and_a_new_save_stores_the_form() {
         contact_id: bob.clone(),
     });
     type_into(&mut engine, "display_name", "Bobby".into());
-    type_into(&mut engine, "personal_note", text(10_001));
+    type_into(
+        &mut engine,
+        "personal_note",
+        text(MAX_PERSONAL_NOTE_CHARS + 1),
+    );
 
     let refused = save_contact_edit(&mut engine);
 
@@ -230,7 +242,7 @@ fn a_refused_contact_edit_stores_nothing_and_a_new_save_stores_the_form() {
         &refused,
         "personal_note",
         "contact_detail.personal_note_too_long",
-        "10,000",
+        "1,000",
     );
     assert_eq!(engine.vauchi().get_contact_nickname(&bob).unwrap(), None);
 
@@ -257,7 +269,11 @@ fn back_after_a_refused_contact_edit_still_asks_before_discarding() {
     engine.navigate_to(AppScreen::ContactEdit {
         contact_id: bob.clone(),
     });
-    type_into(&mut engine, "personal_note", text(10_001));
+    type_into(
+        &mut engine,
+        "personal_note",
+        text(MAX_PERSONAL_NOTE_CHARS + 1),
+    );
     let _ = save_contact_edit(&mut engine);
     type_into(&mut engine, "personal_note", "call Tuesday".into());
 

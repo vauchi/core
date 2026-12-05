@@ -374,12 +374,24 @@ fn test_contact_note_max_length() {
 
     storage.contacts().save_contact(&contact).unwrap();
 
-    // Test with a very large note (10KB)
-    let large_note = "A".repeat(10_000);
+    // The longest note allowed: 1,000 characters (owner, vauchi/private#1514 Q4)
+    let large_note = "A".repeat(1_000);
     storage
         .contacts()
         .save_personal_notes(&contact_id, large_note.as_bytes())
         .unwrap();
+    let one_more = "A".repeat(1_001);
+    assert!(
+        matches!(
+            storage
+                .contacts()
+                .save_personal_notes(&contact_id, one_more.as_bytes()),
+            Err(vauchi_core::StorageError::TextTooLong(
+                vauchi_core::limits::OwnerText::PersonalNote
+            ))
+        ),
+        "a note one character over the limit is refused"
+    );
 
     let loaded = storage
         .contacts()
@@ -388,8 +400,8 @@ fn test_contact_note_max_length() {
         .unwrap();
     assert_eq!(
         loaded.len(),
-        10_000,
-        "Large note (10KB) should be stored and retrieved correctly"
+        1_000,
+        "the note at the limit is kept, not the refused one"
     );
     assert_eq!(
         String::from_utf8(loaded).unwrap(),

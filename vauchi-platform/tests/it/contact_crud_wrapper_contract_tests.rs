@@ -642,7 +642,7 @@ fn a_note_over_its_limit_is_refused_with_the_prepared_sentence() {
     let note = engine
         .dispatch_domain_command(DomainCommand::SetContactNote {
             contact_id: contact_id.clone(),
-            note: "日".repeat(10_001),
+            note: "日".repeat(vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS + 1),
         })
         .unwrap_err();
     let field_note = set_contact_field_note(
@@ -682,7 +682,7 @@ fn a_note_refusal_follows_the_system_language() {
     let note = engine
         .dispatch_domain_command(DomainCommand::SetContactNote {
             contact_id: contact_id.clone(),
-            note: "日".repeat(10_001),
+            note: "日".repeat(vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS + 1),
         })
         .unwrap_err();
     let field_note =

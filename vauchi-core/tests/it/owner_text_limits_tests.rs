@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The owner's text about contacts is limited where it is stored: a
-//! personal note to 10,000 characters, a note on a field to 1,000, a tag
+//! personal note to 1,000 characters, a note on a field to 1,000, a tag
 //! name to 50 and a place name to 100 (owner decision "Limit at typing",
 //! vauchi/private#1514). Characters, not bytes, are counted: every value
 //! here is made of a three-byte character, so a byte count refuses the
@@ -11,7 +11,7 @@
 
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::encrypt;
-use vauchi_core::limits::OwnerText;
+use vauchi_core::limits::{MAX_PERSONAL_NOTE_CHARS, OwnerText};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::sync::device_sync::TagSyncData;
 use vauchi_core::{AuthMode, Contact, Identity, StorageError, SymmetricKey, Vauchi, VauchiError};
@@ -75,11 +75,11 @@ fn a_personal_note_at_the_limit_is_kept_and_one_character_more_is_refused() {
     let alice = alice();
     let (bob, _, _) = new_contact(&alice);
 
-    alice.add_personal_note(&bob, &text(10_000)).unwrap();
-    let refused = alice.add_personal_note(&bob, &text(10_001)).unwrap_err();
+    alice.add_personal_note(&bob, &text(1_000)).unwrap();
+    let refused = alice.add_personal_note(&bob, &text(1_001)).unwrap_err();
 
     assert_eq!(refused_as_too_long(&refused), Some(OwnerText::PersonalNote));
-    assert_eq!(alice.read_personal_note(&bob).unwrap(), Some(text(10_000)));
+    assert_eq!(alice.read_personal_note(&bob).unwrap(), Some(text(1_000)));
 }
 
 // @internal
@@ -199,13 +199,20 @@ fn under_duress_the_mask_profile_refuses_the_same_lengths() {
     assert_eq!(alice.authenticate(DURESS_PIN).unwrap(), AuthMode::Duress);
     let dana = alice.list_contacts().unwrap()[0].id().to_string();
 
-    alice.add_personal_note(&dana, &text(10_000)).unwrap();
-    let note = alice.add_personal_note(&dana, &text(10_001)).unwrap_err();
+    alice
+        .add_personal_note(&dana, &text(MAX_PERSONAL_NOTE_CHARS))
+        .unwrap();
+    let note = alice
+        .add_personal_note(&dana, &text(MAX_PERSONAL_NOTE_CHARS + 1))
+        .unwrap_err();
     let tag = alice.add_tag_to_contact(&dana, &text(51)).unwrap_err();
 
     assert_eq!(refused_as_too_long(&note), Some(OwnerText::PersonalNote));
     assert_eq!(refused_as_too_long(&tag), Some(OwnerText::TagName));
-    assert_eq!(alice.read_personal_note(&dana).unwrap(), Some(text(10_000)));
+    assert_eq!(
+        alice.read_personal_note(&dana).unwrap(),
+        Some(text(MAX_PERSONAL_NOTE_CHARS))
+    );
     assert!(tag_names(&alice).is_empty());
 }
 
@@ -231,7 +238,7 @@ fn own_device_sync_stores_no_item_over_a_limit() {
             },
             SyncItem::PersonalNoteChanged {
                 contact_id: bob.clone(),
-                note: text(10_001),
+                note: text(MAX_PERSONAL_NOTE_CHARS + 1),
                 timestamp: 12,
             },
             SyncItem::ContactFieldNoteChanged {
@@ -242,7 +249,7 @@ fn own_device_sync_stores_no_item_over_a_limit() {
             },
             SyncItem::PersonalNoteChanged {
                 contact_id: carol.clone(),
-                note: text(10_000),
+                note: text(MAX_PERSONAL_NOTE_CHARS),
                 timestamp: 14,
             },
         ])
@@ -251,7 +258,7 @@ fn own_device_sync_stores_no_item_over_a_limit() {
     assert_eq!(applied, 1, "only the note at the limit is applied");
     assert_eq!(
         alice.read_personal_note(&carol).unwrap(),
-        Some(text(10_000))
+        Some(text(MAX_PERSONAL_NOTE_CHARS))
     );
     assert_eq!(alice.read_personal_note(&bob).unwrap(), None);
     assert!(alice.load_contact_field_notes(&bob).unwrap().is_empty());

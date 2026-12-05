@@ -9,7 +9,7 @@
 
 use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::ui::{
-    ActionResult, AppEngine, AppScreen, FormDialogType, UserAction, WorkflowEngine,
+    ActionResult, AppEngine, AppScreen, Component, FormDialogType, UserAction, WorkflowEngine,
 };
 use vauchi_core::api::Vauchi;
 use vauchi_core::contact::Contact;
@@ -53,22 +53,32 @@ fn type_into(engine: &mut AppEngine, component_id: &str, value: String) {
     });
 }
 
+/// The refusal as the shell receives it: the screen again, the sentence
+/// on the input that holds the refused text. A bare `ValidationError`
+/// would fail closed at the command reducer and show the owner nothing.
 fn assert_refused(result: &ActionResult, component: &str, key: &str, limit: &str) {
     let sentence = get_string(Locale::ENGLISH, key);
     assert!(
         sentence.contains(limit),
         "the catalogue holds the sentence for {key}: {sentence}"
     );
-    match result {
-        ActionResult::ValidationError {
-            component_id,
-            message,
-        } => {
-            assert_eq!(component_id, component);
-            assert_eq!(message, &sentence);
+    let ActionResult::UpdateScreen(screen) = result else {
+        panic!("expected the screen with the refusal on {component}, got {result:?}");
+    };
+    let shown = screen.components.iter().find_map(|c| match c {
+        Component::TextInput {
+            id,
+            validation_error,
+            ..
         }
-        other => panic!("expected the prepared refusal on {component}, got {other:?}"),
-    }
+        | Component::EditableText {
+            id,
+            validation_error,
+            ..
+        } if id == component => Some(validation_error.clone()),
+        _ => None,
+    });
+    assert_eq!(shown, Some(Some(sentence)), "the refusal on {component}");
 }
 
 // @internal

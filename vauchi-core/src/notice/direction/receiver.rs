@@ -534,6 +534,8 @@ impl Receiver {
         });
         self.refresh_queued = true;
         self.sealed_in.clear();
+        // A receipt still to come is for copies of the refresh before.
+        self.refresh_written = false;
         let mut held = 0usize;
         for issued in self.issued.iter_mut().rev() {
             if issued.private.is_none() {

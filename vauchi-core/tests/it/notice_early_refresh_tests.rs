@@ -113,6 +113,48 @@ fn a_receipt_for_a_write_before_an_early_refresh_leaves_it_to_write() {
     assert_eq!(seed_copies(&p, &next, START + 2), [Some((1, 2))]);
 }
 
+/// A receiver whose newest refresh, made at `START`, is numbered `number`:
+/// its saved refresh 1 with the number rewritten in the saved encoding.
+fn numbered(number: u32) -> Receiver {
+    let mut p = pair();
+    let written = p.receiver.write(START);
+    let at = refresh_address(p.copied_seed.control_key(), week(START), 0);
+    let plaintext = written.iter().find_map(|notice| open(&at, notice));
+    let Ok(Record::Refresh { refresh_public, .. }) =
+        Record::from_plaintext(&plaintext.expect("the seed copy"))
+    else {
+        panic!("refresh 1 is a refresh record");
+    };
+    let saved = p.receiver.save().expect("saved").to_vec();
+    let first: Vec<u8> = [&[1u8][..], &refresh_public].concat();
+    let position = saved
+        .windows(first.len())
+        .position(|window| window == first)
+        .expect("refresh 1 in the saved receiver");
+    let mut varint = Vec::new();
+    let mut rest = number;
+    while rest >= 0x80 {
+        varint.push(rest.to_le_bytes()[0] | 0x80);
+        rest >>= 7;
+    }
+    varint.push(rest.to_le_bytes()[0]);
+    let forged = [&saved[..position], &varint, &saved[position + 1..]].concat();
+    Receiver::load(&forged, START).expect("the renumbered receiver loads")
+}
+
+/// Review F6 of vauchi/private#1489: with the numbers spent, no early
+/// refresh is made, and none is reported made.
+// @internal
+#[test]
+fn at_the_last_refresh_number_no_early_refresh_is_reported_made() {
+    let mut below = numbered(u32::MAX - 1);
+    assert!(below.refresh_early(START + DAY));
+    assert_eq!(below.newest_number(), u32::MAX);
+    let mut last = numbered(u32::MAX);
+    assert!(!last.refresh_early(START + DAY));
+    assert_eq!(last.newest_number(), u32::MAX);
+}
+
 /// The week's four addresses in the seed epoch spent by copies the relay
 /// never took: an early refresh made then takes no fifth and is written at
 /// the next week's first address, as any copy cut by the cap is (protocol

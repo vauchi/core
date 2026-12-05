@@ -25,11 +25,12 @@ const DAY_STEP_MINUTES: u64 = 1_800;
 const DAY_STEPS: usize = 8;
 /// Each side's sync results, Alice's first.
 type SyncResults = [Vec<Result<(), String>>; 2];
-/// A runtime checkpoint saved under the format after today's (8, since a
-/// receiver keeps its last early refresh, vauchi/private#1489).
-const NEXT_FORMAT: u8 = 9;
-/// A runtime checkpoint saved under the format before today's.
-const EARLIER_FORMAT: u8 = 7;
+/// A runtime checkpoint saved under the format after today's (9, since a
+/// refresh keeps whether it asks to send again, vauchi/private#1489).
+const NEXT_FORMAT: u8 = 10;
+/// A runtime checkpoint saved under the format before today's, by the
+/// build whose refreshes did not yet ask to send again.
+const EARLIER_FORMAT: u8 = 8;
 
 /// Alice and Bob after 24 minutes of turns: each holds the other's third
 /// edit, and each sender opened epoch 1 from the other's refresh.

@@ -15,8 +15,9 @@ use proptest::prelude::*;
 
 use crate::common::notice_pair::*;
 use vauchi_core::notice::content::{ID_BYTES, RECORD_BYTES, TRANSMISSIONS, record_id};
-use vauchi_core::notice::direction::{RETURN_GAP_SECONDS, week};
+use vauchi_core::notice::direction::{RETURN_GAP_SECONDS, Receiver, Sender, week};
 use vauchi_core::notice::publish::Publisher;
+use vauchi_core::notice::saved::SavedError;
 
 type Record = [u8; RECORD_BYTES];
 
@@ -702,4 +703,32 @@ proptest! {
         }
         prop_assert!(per_record.values().all(|count| *count <= usize::from(TRANSMISSIONS)));
     }
+}
+
+/// Format 9 (review F1, red-team F1 of vauchi/private#1489): a refresh made
+/// or read keeps whether it asks to send again, so a direction saved under
+/// format 8, the layout without that field, is refused as an earlier format
+/// and never read with the new one.
+// @internal
+#[test]
+fn a_direction_saved_before_refreshes_asked_to_send_again_is_refused() {
+    let mut p = pair();
+    let first = p.receiver_session(&[], START);
+    p.sender_session(&first, START + 3_600);
+    let mut receiver = p.receiver.save().expect("saved").to_vec();
+    let mut sender = p.sender.save().expect("saved").to_vec();
+    let loaded = (
+        Receiver::load(&receiver, START + 7_200).is_ok(),
+        Sender::load(&sender, START + 7_200).is_ok(),
+    );
+    receiver[1] = 8;
+    sender[1] = 8;
+    assert_eq!(
+        (
+            loaded,
+            Receiver::load(&receiver, START + 7_200).err(),
+            Sender::load(&sender, START + 7_200).err()
+        ),
+        ((true, true), Some(SavedError), Some(SavedError))
+    );
 }

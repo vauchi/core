@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 8bab8f731d71bbdfc9d390a028f13ee258ad52e4f8993e74bd140f8d49c5971a # shrinks to steps = [(0, false, false, 0), (0, true, false, 0), (0, true, false, 0)]

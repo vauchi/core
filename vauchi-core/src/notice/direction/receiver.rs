@@ -85,6 +85,9 @@ pub struct Receiver {
     written_in: Vec<EpochId>,
     copies_left_after_write: bool,
     alarm_epoch: Option<(EpochId, u64)>,
+    /// When the last early refresh was made: one a period (heal on return,
+    /// vauchi/private#1489).
+    last_early_at: Option<u64>,
     first_records: FirstRecords,
     alarms: Vec<Alarm>,
 }
@@ -120,6 +123,7 @@ impl Clone for Receiver {
             written_in: self.written_in.clone(),
             copies_left_after_write: self.copies_left_after_write,
             alarm_epoch: self.alarm_epoch,
+            last_early_at: self.last_early_at,
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
         }
@@ -147,6 +151,7 @@ impl Receiver {
             written_in: Vec::new(),
             copies_left_after_write: false,
             alarm_epoch: None,
+            last_early_at: None,
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
         }
@@ -541,6 +546,31 @@ impl Receiver {
         }
     }
 
+    /// Makes a refresh now, before the weekly one is due, for a contact
+    /// readable again after an interval in which it was not loaded and was
+    /// never blocked (maintainer, 2026-12-03, heal on return,
+    /// vauchi/private#1489): at most one such a period, so with the weekly
+    /// one at most two in any period. Its copies share the week's addresses
+    /// with every other copy. Whether it made one: not before a first
+    /// refresh, nor once the weekly one is due, which serves instead.
+    pub fn refresh_early(&mut self, now: u64) -> bool {
+        self.expire(now);
+        let Some(newest) = self.issued.last_mut() else {
+            return false;
+        };
+        if age(now, &mut newest.made_at) >= REFRESH_EVERY_SECONDS {
+            return false;
+        }
+        if let Some(early) = self.last_early_at.as_mut()
+            && age(now, early) < REFRESH_EVERY_SECONDS
+        {
+            return false;
+        }
+        self.make_refresh(now);
+        self.last_early_at = Some(now);
+        true
+    }
+
     /// The relay took the last write.
     pub fn acknowledge(&mut self) {
         if self.refresh_written {
@@ -558,6 +588,9 @@ impl Receiver {
             .is_some_and(|(_, alarmed_at)| age(now, alarmed_at) >= RETENTION_SECONDS);
         if alarm_is_old {
             self.alarm_epoch = None;
+        }
+        if let Some(early) = self.last_early_at.as_mut() {
+            age(now, early);
         }
         let alarmed = self.alarm_epoch.map(|(id, _)| id);
         let current = self.epochs.len().saturating_sub(1);

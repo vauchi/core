@@ -255,7 +255,7 @@ fn a_profile_without_an_app_password_refused_in_a_sync_round_stays_readable() {
 #[test]
 fn a_checkpoint_this_build_cannot_decode_is_refused_at_the_real_unlock() {
     let cases: [(&str, Loss); 5] = [
-        ("later format", Loss::CheckpointVersion(8)),
+        ("later format", Loss::CheckpointVersion(9)),
         ("other kind", Loss::CheckpointBytes(|state| state[0] = 2)),
         ("empty", Loss::CheckpointBytes(Vec::clear)),
         (

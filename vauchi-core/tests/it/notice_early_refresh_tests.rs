@@ -221,43 +221,105 @@ fn a_receiver_saved_before_early_refreshes_existed_is_refused() {
     assert_eq!(Receiver::load(&saved, START).err(), Some(SavedError));
 }
 
+/// When each refresh was made, in real time, over sessions that each wait,
+/// ask for an early refresh or not, write, take the relay's receipt or not,
+/// and run with the receiver's clock behind real time by the step's skew.
+fn made_in_real_time(steps: &[(u64, bool, bool, u64)]) -> Vec<u64> {
+    let mut p = pair();
+    let mut real = START + 3 * DAY;
+    let mut made = Vec::new();
+    for &(wait, early, acknowledged, skew) in steps {
+        real += wait;
+        let now = real - skew;
+        if early {
+            p.receiver.refresh_early(now);
+        }
+        p.receiver.write(now);
+        if acknowledged {
+            p.receiver.acknowledge();
+        }
+        while made.len() < p.receiver.newest_number() as usize {
+            made.push(real);
+        }
+    }
+    made
+}
+
+/// The most refreshes made within one period of real time.
+fn most_in_a_period(made: &[u64]) -> usize {
+    made.iter()
+        .map(|&at| {
+            made.iter()
+                .filter(|&&other| other <= at && other + WEEK > at)
+                .count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// The limit the property below states, reached: refresh 1 and an early
+/// one, a clock set back three days that pulls both stamps back, and the
+/// clock corrected four days later, when the weekly one is due again and
+/// an early one allowed again.
+// @internal
+#[test]
+fn a_clock_set_back_and_corrected_brings_four_refreshes_into_four_days() {
+    let mut p = pair();
+    p.receiver_session(&[], START);
+    assert!(p.receiver.refresh_early(START + 60));
+    p.receiver_session(&[], START + 60);
+    p.receiver_session(&[], START + 120 - 3 * DAY);
+    assert_eq!(p.receiver.newest_number(), 2);
+    let corrected = START + 120 + 4 * DAY;
+    p.receiver_session(&[], corrected);
+    assert_eq!(
+        p.receiver.newest_number(),
+        3,
+        "the weekly one, four days on"
+    );
+    assert!(p.receiver.refresh_early(corrected + 60));
+    assert_eq!(p.receiver.newest_number(), 4);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     /// `RefreshRate`: whatever the sessions, early requests, writes the
-    /// relay never took and clocks set back by up to three days, no period
-    /// of real time holds more than two refreshes made, the weekly one and
-    /// one early one.
+    /// relay never took and clocks set back by three days again and again,
+    /// never corrected, no period of real time holds more than two refreshes
+    /// made, the weekly one and one early one.
     // @internal
     #[test]
     fn at_most_two_refreshes_are_made_in_any_period(
         steps in prop::collection::vec((0u64..3 * DAY, any::<bool>(), any::<bool>(), 0u8..8), 1..60),
     ) {
-        let mut p = pair();
-        let mut real = START;
         let mut skew = 0u64;
-        let mut made: Vec<u64> = Vec::new();
-        for (wait, early, acknowledged, set_back) in steps {
-            real += wait;
-            if set_back == 0 {
-                skew += 3 * DAY;
-            }
-            let now = real - skew;
-            if early {
-                p.receiver.refresh_early(now);
-            }
-            p.receiver.write(now);
-            if acknowledged {
-                p.receiver.acknowledge();
-            }
-            while made.len() < p.receiver.newest_number() as usize {
-                made.push(real);
-            }
-        }
-        for &at in &made {
-            let within = made.iter().filter(|&&other| other <= at && other + WEEK > at).count();
-            prop_assert!(within <= 2, "{within} refreshes in the period ending {at}: {made:?}");
-        }
+        let steps: Vec<_> = steps
+            .into_iter()
+            .map(|(wait, early, acknowledged, set_back)| {
+                if set_back == 0 {
+                    skew += 3 * DAY;
+                }
+                (wait, early, acknowledged, skew)
+            })
+            .collect();
+        let made = made_in_real_time(&steps);
+        prop_assert!(most_in_a_period(&made) <= 2, "{made:?}");
+    }
+
+    /// `RefreshRate` holds on the receiver's clock. A clock set back and
+    /// then corrected brings each refresh up to the set-back early, the
+    /// weekly one as the early one, so with section A's three days a period
+    /// of real time holds at most four: two weekly ones at least four days
+    /// apart and two early ones (review F3 and red-team F4 of
+    /// vauchi/private#1489; the case below reaches four).
+    // @internal
+    #[test]
+    fn with_a_clock_set_back_and_corrected_at_most_four_refreshes_are_made_in_any_period(
+        steps in prop::collection::vec((0u64..3 * DAY, any::<bool>(), any::<bool>(), 0u64..=3 * DAY), 1..80),
+    ) {
+        let made = made_in_real_time(&steps);
+        prop_assert!(most_in_a_period(&made) <= 4, "{made:?}");
     }
 
     /// `RefreshAddressCap` with alarm re-sends, which the model does not

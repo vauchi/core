@@ -553,9 +553,11 @@ impl Receiver {
     /// readable again after an interval in which it was not loaded and was
     /// never blocked (maintainer, 2026-12-03, heal on return,
     /// vauchi/private#1489): at most one such a period, so with the weekly
-    /// one at most two in any period. Its copies share the week's addresses
-    /// with every other copy. Whether it made one: not before a first
-    /// refresh, nor once the weekly one is due, which serves instead.
+    /// one at most two in any period of the receiver's clock; a clock set
+    /// back and corrected brings both up to the set-back early. Its copies
+    /// share the week's addresses with every other copy. Whether it made
+    /// one: not before a first refresh, nor once the weekly one is due,
+    /// which serves instead.
     pub fn refresh_early(&mut self, now: u64) -> bool {
         self.expire(now);
         let Some(newest) = self.issued.last_mut() else {

@@ -9,7 +9,8 @@ Vauchi uses established cryptographic protocols to ensure privacy:
 
 - **Two-DH key agreement** (X25519, static with static and ephemeral
   with static) - Establishes shared secrets during contact exchange
-  without requiring both parties to be online simultaneously
+  from keys the two sides pass to each other in that exchange; no
+  prekeys are published in advance
 - **Double Ratchet** - Provides forward secrecy and break-in
   recovery; each message uses a unique key
 - **Ed25519** - Digital signatures for identity verification

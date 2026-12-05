@@ -665,3 +665,41 @@ fn a_note_over_its_limit_is_refused_with_the_prepared_sentence() {
     ));
     assert!(get_contact_field_notes(&engine, contact_id).is_empty());
 }
+
+// A phone on "Follow system" sets only `system_locale`; the refusal
+// follows it like every screen does.
+// @internal
+#[test]
+fn a_note_refusal_follows_the_system_language() {
+    let (engine, _dir) = setup();
+    engine
+        .set_render_context_json(r#"{"system_locale":"fr-CH"}"#.into())
+        .unwrap();
+    let contact = make_test_contact();
+    let contact_id = contact.id().to_string();
+    engine.save_test_contact(&contact).unwrap();
+
+    let note = engine
+        .dispatch_domain_command(DomainCommand::SetContactNote {
+            contact_id: contact_id.clone(),
+            note: "日".repeat(10_001),
+        })
+        .unwrap_err();
+    let field_note =
+        set_contact_field_note(&engine, contact_id, "f1".into(), "日".repeat(1_001)).unwrap_err();
+
+    for (refused, key) in [
+        (note, "contact_detail.personal_note_too_long"),
+        (field_note, "contact_detail.field_note_too_long"),
+    ] {
+        let french = vauchi_app::i18n::get_string(vauchi_app::i18n::Locale::FRENCH, key);
+        assert_ne!(
+            french,
+            vauchi_app::i18n::get_string(vauchi_app::i18n::Locale::ENGLISH, key)
+        );
+        match refused {
+            MobileError::InvalidInput { detail, .. } => assert_eq!(detail, french),
+            other => panic!("expected the prepared refusal, got {other:?}"),
+        }
+    }
+}

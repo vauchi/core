@@ -257,3 +257,23 @@ fn own_device_sync_stores_no_item_over_a_limit() {
     assert!(alice.load_contact_field_notes(&bob).unwrap().is_empty());
     assert!(tag_names(&alice).is_empty());
 }
+
+// A name that folds to a stored tag reuses that tag and is not written, so
+// a submitted name longer than the limit stores nothing over it.
+// @internal
+#[test]
+fn a_name_that_folds_to_a_stored_tag_stores_nothing_over_the_limit() {
+    let alice = alice();
+    let (bob, _, _) = new_contact(&alice);
+    let (carol, _, _) = new_contact(&alice);
+    let stored = "İ".repeat(50);
+    let folded = "i\u{307}".repeat(50);
+    assert_eq!(folded.chars().count(), 100);
+    alice.add_tag_to_contact(&bob, &stored).unwrap();
+
+    let reused = alice.add_tag_to_contact(&carol, &folded).unwrap();
+
+    assert_eq!(reused.name, stored);
+    assert_eq!(tag_names(&alice), vec![stored]);
+    assert_eq!(alice.tags_for_contact(&carol).unwrap().len(), 1);
+}

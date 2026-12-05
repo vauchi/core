@@ -321,12 +321,18 @@ impl ProfileEngine {
         // A new guardian set needs a new split of the backup, so the two are
         // one change (vauchi/private#796): a backup that cannot be queued
         // leaves the set as it was. A guardian with no session yet is
-        // skipped inside the send, not an error.
+        // skipped inside the send, not an error. While pieces do not travel
+        // neither is queued (vauchi/private#1509): the remaining guardians
+        // get the new split from the first refresh once they do, but
+        // nothing records the release, so it is never sent later
+        // (vauchi/private#1375).
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             self.storage.contacts().save_contact(&contact)?;
             self.storage.recovery().remove_guardian_group(contact_id)?;
-            self.send_guardian_release(&contact)?;
-            self.send_guardian_backup()?;
+            if self.delivers_guardian_backups() {
+                self.send_guardian_release(&contact)?;
+                self.send_guardian_backup()?;
+            }
             Ok(())
         })?;
         self.upload_guardian_entries_best_effort();

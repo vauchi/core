@@ -19,6 +19,15 @@ impl ProfileEngine {
     /// Sets the owner's recovery passphrase and sends the guardians a
     /// backup sealed under it, replacing an earlier passphrase.
     ///
+    /// While [`super::guardian_backups_are_delivered`] is false it sends
+    /// nothing, as a queued backup would not leave (vauchi/private#1509).
+    /// No guardian is then sent a backup sealed under a passphrase since
+    /// replaced. And the seal catches up: the passphrase's salt is part of
+    /// the backup digest, so the first sync once pieces travel finds the
+    /// digest changed and the last send over a day old, and
+    /// [`Self::refresh_guardian_backup_if_stale`] sends a backup sealed as
+    /// the passphrase then stands.
+    ///
     /// # Errors
     /// [`VauchiError::InvalidState`] for an empty or weak passphrase; storage,
     /// derivation and sending errors otherwise.
@@ -40,7 +49,9 @@ impl ProfileEngine {
             self.storage
                 .recovery()
                 .save_recovery_passphrase(&salt, &key)?;
-            self.send_guardian_backup()?;
+            if self.delivers_guardian_backups() {
+                self.send_guardian_backup()?;
+            }
             Ok(())
         })
     }
@@ -48,12 +59,18 @@ impl ProfileEngine {
     /// Forgets the owner's recovery passphrase and sends the guardians a
     /// backup their shares alone open.
     ///
+    /// While [`super::guardian_backups_are_delivered`] is false it sends
+    /// nothing, and the refresh catches up as for
+    /// [`Self::set_recovery_passphrase`].
+    ///
     /// # Errors
     /// Storage and sending errors.
     pub fn clear_recovery_passphrase(&self) -> VauchiResult<()> {
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             self.storage.recovery().clear_recovery_passphrase()?;
-            self.send_guardian_backup()?;
+            if self.delivers_guardian_backups() {
+                self.send_guardian_backup()?;
+            }
             Ok(())
         })
     }

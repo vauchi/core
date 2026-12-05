@@ -221,6 +221,7 @@ caught app-archive-commented 'FAIL: the app notice-core archive builds notice-co
 caught app-archive-echoed 'FAIL: the app notice-core archive builds notice-core'
 caught app-archive-in-tag-job 'FAIL: the app notice-core archive builds notice-core'
 caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
+caught app-archive-indented-rules 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-not-run 'FAIL: test:app-notice-core runs the app notice-core archive'
 
 exit "$status"

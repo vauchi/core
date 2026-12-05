@@ -188,9 +188,36 @@ fn addresses_and_the_proof_tag_match_the_recorded_vector() {
     assert_eq!(*opening.key, bytes::<32>(&v["opening_address"]["mk"]));
 
     assert_eq!(
-        proof_tag(r.seed.proof_key(), 1, r.refresh.public_key(), &r.seed.id()),
+        proof_tag(
+            r.seed.proof_key(),
+            1,
+            r.refresh.public_key(),
+            &r.seed.id(),
+            false
+        ),
         bytes::<16>(&v["proof_tag"])
     );
+}
+
+/// A refresh that asks to send the bodies again (owner, 2026-12-05,
+/// vauchi/private#1489): its proof tag is the HMAC of the unflagged input
+/// with one byte 0x01 after it, computed here independently; unflagged, the
+/// recorded tag stays as it was.
+// @internal
+#[test]
+fn a_refresh_asking_to_send_again_has_the_flag_in_its_proof_tag_input() {
+    use hmac::{Hmac, Mac};
+    let v = vectors();
+    let r = recorded(&v);
+    let (key, public, named) = (r.seed.proof_key(), r.refresh.public_key(), r.seed.id());
+    let mut mac = <Hmac<sha2::Sha256> as Mac>::new_from_slice(key).expect("any key length");
+    for part in [&b"refresh"[..], &1u32.to_be_bytes(), public, &named, &[1]] {
+        mac.update(part);
+    }
+    let digest = mac.finalize().into_bytes();
+    let expected: [u8; 16] = digest[..16].try_into().expect("16 bytes");
+    assert_eq!(proof_tag(key, 1, public, &named, true), expected);
+    assert_ne!(expected, bytes::<16>(&v["proof_tag"]));
 }
 
 // @internal

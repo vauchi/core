@@ -25,11 +25,14 @@ pub enum Record {
         commitment: [u8; 31],
     },
     /// The receiver's next ratchet key, with the proof that binds it to
-    /// the epoch the receiver is in.
+    /// the epoch the receiver is in. `send_again` asks the sender to send
+    /// the body of each group again: the receiver passed its records over
+    /// (heal on return, vauchi/private#1489).
     Refresh {
         refresh_public: [u8; 32],
         number: u32,
         proof_tag: [u8; 16],
+        send_again: bool,
     },
     /// The sender's answer to a refresh: the epoch it opened on it.
     Opening {
@@ -60,13 +63,15 @@ impl PartialEq for Record {
                     refresh_public: a,
                     number: na,
                     proof_tag: pa,
+                    send_again: fa,
                 },
                 Record::Refresh {
                     refresh_public: b,
                     number: nb,
                     proof_tag: pb,
+                    send_again: fb,
                 },
-            ) => a == b && na == nb && pa == pb,
+            ) => a == b && na == nb && pa == pb && fa == fb,
             (
                 Record::Opening {
                     ephemeral_public: a,
@@ -167,6 +172,7 @@ impl Record {
                 refresh_public,
                 number,
                 proof_tag,
+                send_again: _,
             } => {
                 let mut writer = Writer::new(KIND_REFRESH);
                 writer.put(refresh_public);
@@ -212,6 +218,7 @@ impl Record {
                     refresh_public,
                     number,
                     proof_tag,
+                    send_again: false,
                 })
             }
             KIND_OPENING => {

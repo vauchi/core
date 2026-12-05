@@ -42,7 +42,7 @@ pub(super) fn refresh_returned(state: &Checkpoint, pairs: &mut [ObservedPair], n
             .iter()
             .any(|known| same_pair(known, observed) && known.returned())
         {
-            observed.pair.receiver.refresh_early(now);
+            observed.pair.receiver.refresh_for_return(now);
         }
     }
 }

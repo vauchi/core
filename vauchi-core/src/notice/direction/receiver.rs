@@ -507,7 +507,8 @@ impl Receiver {
             let record = Record::Refresh {
                 refresh_public: public,
                 number,
-                proof_tag: proof_tag(epoch.keys.proof_key(), number, &public, &name),
+                proof_tag: proof_tag(epoch.keys.proof_key(), number, &public, &name, false),
+                send_again: false,
             };
             written.push(seal(&at, &record.to_plaintext()));
             epoch.last_sealed_at = Some(now);
@@ -558,7 +559,7 @@ impl Receiver {
     /// share the week's addresses with every other copy. Whether it made
     /// one: not before a first refresh, nor once the weekly one is due,
     /// which serves instead.
-    pub fn refresh_early(&mut self, now: u64) -> bool {
+    pub fn refresh_for_return(&mut self, now: u64) -> bool {
         self.expire(now);
         let Some(newest) = self.issued.last_mut() else {
             return false;

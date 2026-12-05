@@ -246,23 +246,27 @@ fn a_reader_in_normal_use_holds_the_edit_in_the_session_it_was_made() {
 }
 
 /// W edits while R leaves W out awaiting rekey (days 0 to 3): R holds the
-/// edit 7 days after it was made, not when W is taken back.
+/// edit in the session W is taken back in, two days after it was made
+/// (heal on return, slice 2: R's early refresh, W's re-sent body).
 // @internal
 #[test]
-fn an_edit_made_while_awaiting_rekey_arrives_a_week_after_it() {
+fn an_edit_made_while_awaiting_rekey_arrives_when_the_writer_is_taken_back() {
     let seen = run(&filtered(Filter::AwaitingRekey));
     assert_eq!(seen.unsafe_, Vec::<String>::new());
-    assert_eq!(whole_days(&seen), Some(7.0), "{:?}", seen.log);
+    assert_eq!(whole_days(&seen), Some(2.0), "{:?}", seen.log);
 }
 
+/// The same with no verified peer: taken back, as awaiting rekey. Blocked:
+/// the unblock is silent (ADR-056), so the edit waits for W's weekly
+/// publication, 7 days after it was made.
 // @internal
 #[test]
 #[ignore = "vauchi/private#1489, minutes long: run with `cargo test -- --ignored resend`"]
-fn an_edit_made_while_the_writer_has_no_verified_peer_or_is_blocked_arrives_a_week_after_it() {
-    for filter in [Filter::NoPeers, Filter::Blocked] {
+fn an_edit_made_while_the_writer_has_no_verified_peer_or_is_blocked_arrives_as_each_allows() {
+    for (filter, days) in [(Filter::NoPeers, 2.0), (Filter::Blocked, 7.0)] {
         let seen = run(&filtered(filter));
         assert_eq!(seen.unsafe_, Vec::<String>::new(), "{filter:?}");
-        assert_eq!(whole_days(&seen), Some(7.0), "{filter:?}: {:?}", seen.log);
+        assert_eq!(whole_days(&seen), Some(days), "{filter:?}: {:?}", seen.log);
     }
 }
 

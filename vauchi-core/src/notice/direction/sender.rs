@@ -405,6 +405,7 @@ impl Sender {
                 refresh_public,
                 number,
                 proof_tag,
+                ..
             }) = Record::from_plaintext(&plaintext)
             else {
                 self.first_records
@@ -431,7 +432,7 @@ impl Sender {
             .map(|epoch| epoch.keys.id())
             .chain(self.erased.iter().copied())
             .find(|id| {
-                let expected = proof_tag(proof_key, refresh.number, &refresh.public, id);
+                let expected = proof_tag(proof_key, refresh.number, &refresh.public, id, false);
                 bool::from(expected.ct_eq(&refresh.proof))
             })
     }

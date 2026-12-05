@@ -4,7 +4,8 @@
 
 //! Heal on return, slice 2, in the notice core (maintainer, 2026-12-03,
 //! vauchi/private#1489): a receiver whose contact is readable again makes
-//! one refresh before the weekly one is due, at most one such a period.
+//! a refresh that asks to send the bodies again (owner, 2026-12-05), early
+//! or the weekly one when it is due, at most one such a period.
 //! The formal model's `RefreshRate` and `RefreshAddressCap`
 //! (`NoticeRecovery.tla`, vauchi/private!4365) as tests, with what the
 //! model does not combine: alarm re-sends, and daily sessions with a clock
@@ -26,11 +27,18 @@ const HOUR: u64 = 3_600;
 /// The attempt and refresh number of `notice` if it is a refresh copy at one
 /// of the seed epoch's addresses in the week of `now`.
 fn seed_copy(p: &Pair, notice: &Notice, now: u64) -> Option<(u8, u32)> {
+    seed_refresh(p, notice, now).map(|(attempt, number, _)| (attempt, number))
+}
+
+/// The same, and whether the copy asks to send again.
+fn seed_refresh(p: &Pair, notice: &Notice, now: u64) -> Option<(u8, u32, bool)> {
     (0..ATTEMPTS).find_map(|attempt| {
         let at = refresh_address(p.copied_seed.control_key(), week(now), attempt);
         let plaintext = open(&at, notice)?;
         match Record::from_plaintext(&plaintext) {
-            Ok(Record::Refresh { number, .. }) => Some((attempt, number)),
+            Ok(Record::Refresh {
+                number, send_again, ..
+            }) => Some((attempt, number, send_again)),
             _ => None,
         }
     })
@@ -47,32 +55,51 @@ fn seed_copies(p: &Pair, written: &[Notice], now: u64) -> Vec<Option<(u8, u32)>>
 #[test]
 fn an_early_refresh_is_made_before_the_weekly_one_is_due_and_answered_like_one() {
     let mut p = pair();
-    p.receiver_session(&[], START);
+    let weekly = p.receiver_session(&[], START);
     let now = START + DAY;
-    assert!(p.receiver.refresh_early(now));
+    assert!(p.receiver.refresh_for_return(now));
     assert_eq!(p.receiver.newest_number(), 2);
     let written = p.receiver.write(now);
     assert_eq!(seed_copies(&p, &written, now), [Some((1, 2))]);
+    let asks = |copies: &[Notice]| -> Vec<bool> {
+        copies
+            .iter()
+            .filter_map(|notice| seed_refresh(&p, notice, now).map(|(.., again)| again))
+            .collect()
+    };
+    assert_eq!((asks(&weekly), asks(&written)), (vec![false], vec![true]));
     let opening = p.sender_session(&written, now + HOUR);
     assert_eq!(opening.len(), 1, "the sender opens on the early refresh");
     p.assert_no_alarm();
 }
 
+/// None before a first refresh; once the weekly one is due, the weekly one
+/// is made now and asks to send again (owner, 2026-12-05: a contact
+/// readable again 7 days or more after the last refresh is healed too).
 // @internal
 #[test]
-fn no_early_refresh_before_a_first_one_or_once_the_weekly_one_is_due() {
+fn no_refresh_for_a_return_before_a_first_one_and_the_due_one_asks_once_due() {
     let mut first = pair();
-    assert!(!first.receiver.refresh_early(START));
+    assert!(!first.receiver.refresh_for_return(START));
     assert_eq!(first.receiver.newest_number(), 0);
 
     let mut due = pair();
     due.receiver_session(&[], START);
-    assert!(!due.receiver.refresh_early(START + WEEK));
-    assert_eq!(due.receiver.newest_number(), 1, "the weekly one is next");
+    assert!(due.receiver.refresh_for_return(START + WEEK));
+    assert_eq!(due.receiver.newest_number(), 2, "the weekly one, now");
+    let written = due.receiver.write(START + WEEK);
+    assert_eq!(
+        written
+            .iter()
+            .map(|notice| seed_refresh(&due, notice, START + WEEK))
+            .collect::<Vec<_>>(),
+        [Some((0, 2, true))]
+    );
+    assert_eq!(due.receiver.newest_number(), 2, "no second one");
 
     let mut not_due = pair();
     not_due.receiver_session(&[], START);
-    assert!(not_due.receiver.refresh_early(START + WEEK - 1));
+    assert!(not_due.receiver.refresh_for_return(START + WEEK - 1));
     assert_eq!(not_due.receiver.newest_number(), 2);
 }
 
@@ -82,17 +109,17 @@ fn one_early_refresh_a_period() {
     let mut p = pair();
     p.receiver_session(&[], START);
     let early = START + DAY;
-    assert!(p.receiver.refresh_early(early));
+    assert!(p.receiver.refresh_for_return(early));
     p.receiver_session(&[], early);
-    assert!(!p.receiver.refresh_early(early + DAY), "same period");
+    assert!(!p.receiver.refresh_for_return(early + DAY), "same period");
     assert!(
-        !p.receiver.refresh_early(early + WEEK - 1),
+        !p.receiver.refresh_for_return(early + WEEK - 1),
         "a second short"
     );
     p.receiver_session(&[], early + WEEK);
     assert_eq!(p.receiver.newest_number(), 3, "the weekly one");
     assert!(
-        p.receiver.refresh_early(early + WEEK + 1),
+        p.receiver.refresh_for_return(early + WEEK + 1),
         "the next period"
     );
     assert_eq!(p.receiver.newest_number(), 4);
@@ -107,7 +134,7 @@ fn a_receipt_for_a_write_before_an_early_refresh_leaves_it_to_write() {
     let mut p = pair();
     let first = p.receiver.write(START);
     assert_eq!(seed_copies(&p, &first, START), [Some((0, 1))]);
-    assert!(p.receiver.refresh_early(START + 1));
+    assert!(p.receiver.refresh_for_return(START + 1));
     p.receiver.acknowledge();
     let next = p.receiver.write(START + 2);
     assert_eq!(seed_copies(&p, &next, START + 2), [Some((1, 2))]);
@@ -148,10 +175,10 @@ fn numbered(number: u32) -> Receiver {
 #[test]
 fn at_the_last_refresh_number_no_early_refresh_is_reported_made() {
     let mut below = numbered(u32::MAX - 1);
-    assert!(below.refresh_early(START + DAY));
+    assert!(below.refresh_for_return(START + DAY));
     assert_eq!(below.newest_number(), u32::MAX);
     let mut last = numbered(u32::MAX);
-    assert!(!last.refresh_early(START + DAY));
+    assert!(!last.refresh_for_return(START + DAY));
     assert_eq!(last.newest_number(), u32::MAX);
 }
 
@@ -172,7 +199,7 @@ fn with_the_weeks_addresses_spent_an_early_refresh_waits_for_the_next_week() {
         [Some((0, 1)), Some((1, 1)), Some((2, 1)), Some((3, 1))]
     );
     let now = START + 4 * HOUR;
-    assert!(p.receiver.refresh_early(now));
+    assert!(p.receiver.refresh_for_return(now));
     assert_eq!(p.receiver.wants(now), 0);
     assert_eq!(p.receiver.write(now), Vec::<Notice>::new());
     let next_week = (u64::from(week(START)) + 1) * WEEK;
@@ -190,7 +217,7 @@ fn a_clock_set_back_pulls_the_last_early_refresh_back_to_it() {
     let mut p = pair();
     p.receiver_session(&[], START);
     let early = START + 2 * DAY;
-    assert!(p.receiver.refresh_early(early));
+    assert!(p.receiver.refresh_for_return(early));
     p.receiver_session(&[], early);
     let back = early - 3 * DAY;
     assert_eq!(p.receiver_session(&[], back), Vec::<Notice>::new());
@@ -200,12 +227,12 @@ fn a_clock_set_back_pulls_the_last_early_refresh_back_to_it() {
         3,
         "weekly, from the pulled-back stamp"
     );
-    assert!(p.receiver.refresh_early(back + WEEK + DAY));
+    assert!(p.receiver.refresh_for_return(back + WEEK + DAY));
     assert_eq!(p.receiver.newest_number(), 4);
 }
 
-/// New saved state, the last early refresh's time: `refresh_early` sets
-/// it, every session pulls it back to a clock set back (above), and it is
+/// New saved state, the last early refresh's time: `refresh_for_return`
+/// sets it, every session pulls it back to a clock set back (above), and it is
 /// never cleared, only aged. Where an upgrade finds it absent, in a
 /// receiver saved under format 7, the receiver is refused, never read as
 /// "no early refresh made"; the runtime refuses such a profile for a reset
@@ -232,7 +259,7 @@ fn made_in_real_time(steps: &[(u64, bool, bool, u64)]) -> Vec<u64> {
         real += wait;
         let now = real - skew;
         if early {
-            p.receiver.refresh_early(now);
+            p.receiver.refresh_for_return(now);
         }
         p.receiver.write(now);
         if acknowledged {
@@ -266,7 +293,7 @@ fn most_in_a_period(made: &[u64]) -> usize {
 fn a_clock_set_back_and_corrected_brings_four_refreshes_into_four_days() {
     let mut p = pair();
     p.receiver_session(&[], START);
-    assert!(p.receiver.refresh_early(START + 60));
+    assert!(p.receiver.refresh_for_return(START + 60));
     p.receiver_session(&[], START + 60);
     p.receiver_session(&[], START + 120 - 3 * DAY);
     assert_eq!(p.receiver.newest_number(), 2);
@@ -277,8 +304,42 @@ fn a_clock_set_back_and_corrected_brings_four_refreshes_into_four_days() {
         3,
         "the weekly one, four days on"
     );
-    assert!(p.receiver.refresh_early(corrected + 60));
+    assert!(p.receiver.refresh_for_return(corrected + 60));
     assert_eq!(p.receiver.newest_number(), 4);
+}
+
+/// New saved state, whether a refresh asks to send again: set when the
+/// refresh is made for a return, kept with it, so a copy written after a
+/// restart asks too, and gone with it: the next refresh, made weekly, asks
+/// nothing.
+// @internal
+#[test]
+fn a_refresh_asking_asks_in_every_copy_after_a_restart_and_the_next_one_does_not() {
+    let mut p = pair();
+    p.receiver_session(&[], START);
+    let now = START + DAY;
+    assert!(p.receiver.refresh_for_return(now));
+    let before = p.receiver.write(now);
+    let saved = p.receiver.save().expect("saved");
+    p.receiver = Receiver::load(&saved, now + HOUR).expect("loaded");
+    let after = p.receiver_session(&[], now + HOUR);
+    let weekly = p.receiver_session(&[], now + WEEK);
+    let asks = |copies: &[Notice], at: u64| -> Vec<(u32, bool)> {
+        copies
+            .iter()
+            .filter_map(|notice| {
+                seed_refresh(&p, notice, at).map(|(_, number, again)| (number, again))
+            })
+            .collect()
+    };
+    assert_eq!(
+        (
+            asks(&before, now),
+            asks(&after, now + HOUR),
+            asks(&weekly, now + WEEK)
+        ),
+        (vec![(2, true)], vec![(2, true)], vec![(3, false)])
+    );
 }
 
 proptest! {
@@ -337,7 +398,7 @@ proptest! {
             now += wait;
             match action {
                 0 => {
-                    p.receiver.refresh_early(now);
+                    p.receiver.refresh_for_return(now);
                 }
                 1 => {
                     let number = p.receiver.newest_number() + 1;
@@ -388,7 +449,7 @@ fn an_alarm_and_an_early_refresh_take_the_weeks_addresses_in_turn() {
             alarm_copies,
             "{acknowledged}"
         );
-        assert!(p.receiver.refresh_early(START + 2 * HOUR));
+        assert!(p.receiver.refresh_for_return(START + 2 * HOUR));
         let early = p.receiver.write(START + 2 * HOUR);
         assert_eq!(
             seed_copies(&p, &early, START),

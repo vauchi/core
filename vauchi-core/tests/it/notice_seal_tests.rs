@@ -58,6 +58,7 @@ fn recorded() -> Vec<(&'static str, Keyed, Record, [u8; NOTICE_BYTES])> {
                 refresh_public: bytes(&v["opened"]["r_refresh_public"]),
                 number,
                 proof_tag: bytes(&v["proof_tag"]),
+                send_again: false,
             },
             bytes(&v["notices"]["refresh"]),
         ),
@@ -146,7 +147,7 @@ fn a_plaintext_with_an_unknown_kind_or_nonzero_padding_is_malformed() {
     for (kind, _, record, _) in recorded() {
         let padding_from = match record {
             Record::UpdateKey { .. } => continue,
-            Record::Refresh { .. } => 53,
+            Record::Refresh { .. } => 54,
             Record::Opening { .. } => 61,
         };
         for index in padding_from..64 {
@@ -156,6 +157,45 @@ fn a_plaintext_with_an_unknown_kind_or_nonzero_padding_is_malformed() {
                 Record::from_plaintext(&plaintext),
                 Err(Malformed),
                 "{kind}, byte {index}"
+            );
+        }
+    }
+}
+
+/// A refresh's byte 53, the first after its proof tag: bit 0 asks the
+/// sender to send the bodies again (owner, 2026-12-05,
+/// vauchi/private#1489); any other bit set makes the record malformed, as
+/// any nonzero padding does.
+// @internal
+#[test]
+fn a_refresh_s_flags_byte_carries_send_again_in_bit_0_and_nothing_else() {
+    let (_, _, record, _) = recorded().swap_remove(1);
+    let Record::Refresh {
+        refresh_public,
+        number,
+        proof_tag,
+        ..
+    } = record
+    else {
+        panic!("the recorded refresh");
+    };
+    let flagged = Record::Refresh {
+        refresh_public,
+        number,
+        proof_tag,
+        send_again: true,
+    };
+    let plaintext = *flagged.to_plaintext();
+    assert_eq!(plaintext[53], 1);
+    assert_eq!(Record::from_plaintext(&plaintext), Ok(flagged));
+    for bit in 1..8 {
+        for flag in [0u8, 1] {
+            let mut altered = plaintext;
+            altered[53] = flag | 1 << bit;
+            assert_eq!(
+                Record::from_plaintext(&altered),
+                Err(Malformed),
+                "bit {bit}, flag {flag}"
             );
         }
     }
@@ -184,10 +224,11 @@ proptest! {
         number in any::<u32>(),
         proof_tag in any::<[u8; 16]>(),
         key_id in any::<[u8; 8]>(),
+        send_again in any::<bool>(),
     ) {
         let records = [
             Record::UpdateKey { update_key: Zeroizing::new(key), commitment },
-            Record::Refresh { refresh_public: key, number, proof_tag },
+            Record::Refresh { refresh_public: key, number, proof_tag, send_again },
             Record::Opening { ephemeral_public: key, number, key_id, confirmation: proof_tag },
         ];
         for record in records {

@@ -99,7 +99,6 @@ fn a_contact_readable_again_gets_one_early_refresh_which_the_writer_follows() {
 /// it is, the value it passed over while W was left out.
 // @internal
 #[test]
-#[ignore = "vauchi/private#1489, needs a decision: R holds W's old value after W's next session: \"left: [\\\"w-old@example.invalid\\\"] right: [\\\"w-recent@example.invalid\\\"]\"; W follows the early refresh, but slice 1 re-sends the body only when W read R's previous refresh more than a period and three days before (`RETURN_GAP_SECONDS`); an early refresh is made within a period of R's previous one, so W meets that gap only when W itself was away; with the gap at one second (scratch) this passes"]
 fn a_contact_readable_again_holds_the_card_after_the_writers_next_session() {
     let mut cohort = read_then_changed();
     let at = NOW + 240;
@@ -111,6 +110,44 @@ fn a_contact_readable_again_holds_the_card_after_the_writers_next_session() {
     settle(&mut cohort, false);
     read_at(&mut cohort, at + 180);
     assert_eq!(cohort.reader_values(), [RECENT]);
+}
+
+/// Two returns in one period, W changing its card again between them: the
+/// second asks nothing (one request a period), so after W's next session R
+/// holds the first change only. The second arrives with W's weekly
+/// publication, a period after W published it.
+// @internal
+#[test]
+fn a_second_return_in_the_period_waits_for_the_weekly_publication() {
+    const LATER: &str = "w-later@example.invalid";
+    let mut cohort = read_then_changed();
+    let at = NOW + 240;
+    assert_eq!(left_out_once(&mut cohort, Filter::NoPeers, at), (1, 2));
+    cohort.advance_to(at + 120);
+    settle(&mut cohort, false);
+    read_at(&mut cohort, at + 180);
+    assert_eq!(cohort.reader_values(), [RECENT], "the first return heals");
+    let changed = NOW + DAY;
+    cohort.advance_to(changed);
+    cohort.change(RECENT, LATER);
+    settle(&mut cohort, false);
+    assert_eq!(
+        left_out_once(&mut cohort, Filter::NoPeers, changed + 60),
+        (2, 2),
+        "no second request in the period"
+    );
+    let mut holds = Vec::new();
+    for writer_at in [changed + 180, changed + WEEK - HOUR, changed + WEEK + HOUR] {
+        cohort.advance_to(writer_at);
+        settle(&mut cohort, false);
+        read_at(&mut cohort, writer_at + 60);
+        holds.push(cohort.reader_values());
+    }
+    assert_eq!(
+        holds,
+        [vec![RECENT], vec![RECENT], vec![LATER]]
+            .map(|values| values.into_iter().map(str::to_owned).collect::<Vec<_>>())
+    );
 }
 
 /// A pair left out while R does not sync had nothing passed over: taken
@@ -184,22 +221,28 @@ fn intervals(cohort: &mut Cohort, at: u64, steps: &[&[Filter]]) {
 }
 
 /// An unblock writes nothing that is not written today, also when the
-/// interval was partly blocked and partly only unreadable, in either order;
-/// the same interval with no block heals.
+/// interval was partly blocked and partly only unreadable, in either order:
+/// no early refresh, so W's next session re-sends no body and R holds the
+/// value it read before. The same interval with no block heals.
 // @internal
 #[test]
 fn an_unblock_writes_no_early_refresh() {
     use Filter::{AwaitingRekey, Blocked};
-    let cases: [(&[&[Filter]], u32); 4] = [
-        (&[&[Blocked]], 1),
-        (&[&[AwaitingRekey], &[Blocked]], 1),
-        (&[&[Blocked], &[AwaitingRekey]], 1),
-        (&[&[AwaitingRekey], &[AwaitingRekey]], 2),
+    let cases: [(&[&[Filter]], u32, &str); 4] = [
+        (&[&[Blocked]], 1, OLD),
+        (&[&[AwaitingRekey], &[Blocked]], 1, OLD),
+        (&[&[Blocked], &[AwaitingRekey]], 1, OLD),
+        (&[&[AwaitingRekey], &[AwaitingRekey]], 2, RECENT),
     ];
-    for (steps, expected) in cases {
+    for (steps, expected, holds) in cases {
         let mut cohort = read_then_changed();
         intervals(&mut cohort, NOW + 240, steps);
         assert_eq!(newest(&cohort), expected, "{steps:?}");
+        let writer_at = cohort.now() / 60 * 60 + 60;
+        cohort.advance_to(writer_at);
+        settle(&mut cohort, false);
+        read_at(&mut cohort, writer_at + 60);
+        assert_eq!(cohort.reader_values(), [holds], "{steps:?}");
     }
 }
 
@@ -302,11 +345,11 @@ fn a_healing_sync_cut_short_writes_its_refresh_once() {
 /// What the relay can tell of one sync of R: every request, in the order it
 /// came, with each record by its size and each device key by the order it
 /// first came in, since keys are drawn afresh for every run; and the sizes
-/// of what it served.
-fn relay_visible(cohort: &mut Cohort, at: u64) -> Vec<String> {
+/// of what it served. Of W's sync instead when `reader` is false.
+fn relay_visible(cohort: &mut Cohort, at: u64, reader: bool) -> Vec<String> {
     cohort.advance_to(at);
     let mark = cohort.relay().ohttp_inner_requests().len();
-    let cost = cohort.sync(true);
+    let cost = cohort.sync(reader);
     assert!(
         matches!(cost.outcome, Ok(VauchiSyncOutcome::Ok { .. })),
         "{:?}",
@@ -353,11 +396,11 @@ enum Session {
 }
 
 /// R with an app password and a duress password syncs, W left out or not
-/// as `session` says; the session that would heal is the last, under
-/// duress for [`Session::Duress`]. What the relay saw of each of R's syncs
-/// from the first one W was left out of, and whether W then opened on an
-/// early refresh.
-fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool) {
+/// as `session` says; the session that would heal is R's second, under
+/// duress for [`Session::Duress`]; W syncs, then R. What the relay saw of
+/// each of these syncs from the first one W was left out of, whether W
+/// opened on an early refresh, and what R then holds of W's card.
+fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool, Vec<String>) {
     let mut cohort = read_then_changed();
     cohort.reader.setup_app_password(APP_PASSWORD).unwrap();
     cohort
@@ -366,7 +409,7 @@ fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool) {
         .unwrap();
     let at = NOW + 240;
     let pins = (session != Session::Normal).then(|| leave_out(&cohort, Filter::AwaitingRekey));
-    let mut seen = vec![relay_visible(&mut cohort, at)];
+    let mut seen = vec![relay_visible(&mut cohort, at, true)];
     if let Some(pins) = &pins {
         take_back(&cohort, Filter::AwaitingRekey, pins);
     }
@@ -376,32 +419,38 @@ fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool) {
             AuthMode::Duress
         );
     }
-    seen.push(relay_visible(&mut cohort, at + 60));
-    cohort.advance_to(at + 120);
-    settle(&mut cohort, false);
+    seen.push(relay_visible(&mut cohort, at + 60, true));
     if session == Session::Duress {
         assert_eq!(
             cohort.reader.authenticate(APP_PASSWORD).unwrap(),
             AuthMode::Normal
         );
     }
+    seen.push(relay_visible(&mut cohort, at + 120, false));
+    seen.push(relay_visible(&mut cohort, at + 180, true));
     let opened = cohort.writer_sender().kept_numbers().contains(&2);
-    (seen, opened)
+    (seen, opened, cohort.reader_values())
 }
 
 /// The consult of 2026-12-03 (vauchi/private#1489): the relay sees the
 /// same of a normal session, a healing one and a healing one under duress
-/// of the same shape. Each healing session did heal.
+/// of the same shape, and of W's session after it, which re-sends the body
+/// in the healing ones. Each healing session did heal: R then holds W's
+/// card as it is, which in the normal one it read when W was not left out.
 // @internal
 #[test]
 fn the_relay_sees_the_same_of_a_normal_a_healing_and_a_duress_session() {
-    let (normal, normal_opened) = sessions_seen(Session::Normal);
-    let (healing, healing_opened) = sessions_seen(Session::Healing);
-    let (duress, duress_opened) = sessions_seen(Session::Duress);
+    let (normal, normal_opened, normal_holds) = sessions_seen(Session::Normal);
+    let (healing, healing_opened, healing_holds) = sessions_seen(Session::Healing);
+    let (duress, duress_opened, duress_holds) = sessions_seen(Session::Duress);
     assert_eq!(
         (normal_opened, healing_opened, duress_opened),
         (false, true, true),
         "only the healing sessions wrote an early refresh"
+    );
+    assert_eq!(
+        [normal_holds, healing_holds, duress_holds],
+        [[RECENT], [RECENT], [RECENT]]
     );
     assert_eq!(healing, normal);
     assert_eq!(duress, normal);

@@ -349,6 +349,7 @@ pub fn proof_tag(
     number: u32,
     refresh_public: &[u8; 32],
     named_epoch_id: &[u8; TAG_BYTES],
+    _send_again: bool,
 ) -> [u8; TAG_BYTES] {
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(proof_key)
         .unwrap_or_else(|_| unreachable!("HMAC-SHA256 takes a key of any length"));

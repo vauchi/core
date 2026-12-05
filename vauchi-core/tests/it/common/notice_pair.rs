@@ -66,11 +66,24 @@ pub(crate) fn forged_refresh(
     public: [u8; 32],
     names: [u8; 16],
 ) -> Notice {
+    forged_refresh_asking(seed, (now, attempt), number, public, names, false)
+}
+
+/// The same, asking to send the bodies again or not.
+pub(crate) fn forged_refresh_asking(
+    seed: &Epoch,
+    (now, attempt): (u64, u8),
+    number: u32,
+    public: [u8; 32],
+    names: [u8; 16],
+    send_again: bool,
+) -> Notice {
     let at = refresh_address(seed.control_key(), week(now), attempt);
     let record = Record::Refresh {
         refresh_public: public,
         number,
-        proof_tag: proof_tag(seed.proof_key(), number, &public, &names),
+        proof_tag: proof_tag(seed.proof_key(), number, &public, &names, send_again),
+        send_again,
     };
     seal(&at, &record.to_plaintext())
 }

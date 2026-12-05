@@ -9,3 +9,47 @@
 /// the two equal, because `limits` sits below `platform` in the layer graph
 /// (VRS06) and may not import it.
 pub const MAX_FULL_BACKUP_BYTES: usize = 32 * 1024 * 1024;
+
+/// Most characters a personal note on a contact may hold.
+pub const MAX_PERSONAL_NOTE_CHARS: usize = 10_000;
+/// Most characters a note on one of a contact's fields may hold.
+pub const MAX_FIELD_NOTE_CHARS: usize = 1_000;
+/// Most characters a tag name may hold.
+pub const MAX_TAG_NAME_CHARS: usize = 50;
+/// Most characters a place name may hold.
+pub const MAX_PLACE_NAME_CHARS: usize = 100;
+
+/// Text the owner types about contacts, each kind with its own limit in
+/// characters (owner decision "Limit at typing", vauchi/private#1514).
+/// The storage write of each kind refuses a longer value, so no path
+/// stores what a backup would refuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OwnerText {
+    PersonalNote,
+    FieldNote,
+    TagName,
+    PlaceName,
+}
+
+impl OwnerText {
+    /// The most characters this kind of text may hold.
+    pub const fn max_chars(self) -> usize {
+        match self {
+            Self::PersonalNote => MAX_PERSONAL_NOTE_CHARS,
+            Self::FieldNote => MAX_FIELD_NOTE_CHARS,
+            Self::TagName => MAX_TAG_NAME_CHARS,
+            Self::PlaceName => MAX_PLACE_NAME_CHARS,
+        }
+    }
+
+    /// The locale key of the sentence shown when a value is too long.
+    pub const fn too_long_i18n_key(self) -> &'static str {
+        match self {
+            Self::PersonalNote => "contact_detail.personal_note_too_long",
+            Self::FieldNote => "contact_detail.field_note_too_long",
+            Self::TagName => "contact_detail.tag_name_too_long",
+            Self::PlaceName => "contact_detail.place_name_too_long",
+        }
+    }
+}

@@ -136,6 +136,15 @@ impl VauchiError {
             _ => false,
         }
     }
+
+    /// The kind of owner text a write refused as too long, if that is why
+    /// it failed; the app shows that kind's prepared sentence.
+    pub fn owner_text_too_long(&self) -> Option<crate::limits::OwnerText> {
+        match self {
+            Self::Storage(StorageError::TextTooLong(kind)) => Some(*kind),
+            _ => None,
+        }
+    }
 }
 
 /// Result type for Vauchi operations.

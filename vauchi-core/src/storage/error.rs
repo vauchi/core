@@ -130,6 +130,16 @@ pub enum StorageError {
     #[error("Secure storage is unavailable")]
     SecureStorageUnavailable,
 
+    /// Owner text longer than its limit; nothing was written
+    /// (vauchi/private#1514).
+    #[error("{kind:?} is longer than {max} characters", kind = .0, max = .0.max_chars())]
+    TextTooLong(crate::limits::OwnerText),
+
+    /// Note bytes that are not UTF-8 text; nothing was written
+    /// (vauchi/private#1514).
+    #[error("{0:?} is not text")]
+    NotText(crate::limits::OwnerText),
+
     /// The profile's notice state is neither the state that last sent nor
     /// its one successor, or was saved in an earlier format: sealing from it
     /// could use a single-use key twice, so it seals nothing until a full

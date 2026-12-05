@@ -236,6 +236,35 @@ tamarin_lemma_expect() {
         exit 1
     }
 }
+# As tamarin_lemma_expect, and the model must also pass every wellformedness
+# check, its derivation checks given 120 seconds: Tamarin prints a verdict
+# after a failed or timed-out check (private#1486 review). Used for
+# own_device_directions.spthy; multistage_exchange.spthy also times out at
+# the default 5 seconds and passes with 120.
+tamarin_wellformed_lemma_expect() {
+    w_model=$1
+    w_lemma=$2
+    w_verdict=$3
+    w_flags=$4
+    # shellcheck disable=SC2086 # the flags are separate words
+    w_out=$(tamarin-prover +RTS -M8G -RTS --derivcheck-timeout=120 --quit-on-warning \
+        --prove="$w_lemma" $w_flags "$w_model" 2>&1) || {
+        printf '%s\n' "$w_out"
+        echo "FAIL: Tamarin stopped on $w_model --prove=$w_lemma $w_flags: a warning or an error" >&2
+        exit 1
+    }
+    echo "$w_model --prove=$w_lemma $w_flags:"
+    if printf '%s\n' "$w_out" | grep -qE 'wellformedness checks? failed|Derivation checks timed out'; then
+        printf '%s\n' "$w_out" | grep -E -A3 'WARNING|Derivation checks timed out' >&2
+        echo "FAIL: $w_model is not wellformed ($w_flags)" >&2
+        exit 1
+    fi
+    printf '%s\n' "$w_out" | grep -E "^  $w_lemma \((exists|all)-trace" || true
+    printf '%s\n' "$w_out" | grep -qE "^  $w_lemma \((exists|all)-traces?\): $w_verdict" || {
+        echo "FAIL: Tamarin lemma $w_lemma is not $w_verdict ($w_model --prove=$w_lemma $w_flags)" >&2
+        exit 1
+    }
+}
 models=vauchi-core/verification
 if wants models; then
 tamarin_expect "$models/qr_exchange.spthy" verified "" \
@@ -324,17 +353,17 @@ tamarin_expect "$models/device_sync.spthy" falsified "-DSTATIC_ONLY" \
 # becomes both ends of epoch 1.
 own=$models/own_device_directions.spthy
 for f in "" "-DUNSIGNED_REFRESH"; do
-    tamarin_lemma_expect "$own" executable verified "$f"
-    tamarin_lemma_expect "$own" item_survives_a_later_seed_leak verified "$f"
-    tamarin_lemma_expect "$own" item_survives_a_later_seed_leak falsified \
+    tamarin_wellformed_lemma_expect "$own" executable verified "$f"
+    tamarin_wellformed_lemma_expect "$own" item_survives_a_later_seed_leak verified "$f"
+    tamarin_wellformed_lemma_expect "$own" item_survives_a_later_seed_leak falsified \
         "${f:+$f }-DEPOCH0_ITEMS"
 done
 for l in sender_agrees_with_its_receiver_before_a_real_item \
     receiver_moves_only_into_an_epoch_its_sender_opened \
     item_stays_secret_from_an_active_seed_holder \
     sender_opens_only_on_its_receivers_refresh; do
-    tamarin_lemma_expect "$own" "$l" verified ""
-    tamarin_lemma_expect "$own" "$l" falsified "-DUNSIGNED_REFRESH"
+    tamarin_wellformed_lemma_expect "$own" "$l" verified ""
+    tamarin_wellformed_lemma_expect "$own" "$l" falsified "-DUNSIGNED_REFRESH"
 done
 # Per-device signing (#970, SC-62): a seed holder cannot sign as a pinned device,
 # and can still mint a new one. Each flag reintroduces a hole found in review.

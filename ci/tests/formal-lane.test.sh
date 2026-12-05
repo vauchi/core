@@ -39,6 +39,7 @@ for arg in "$@"; do
 done
 case "$model" in
     *"${STUB_MODEL_WITHOUT_VERDICTS:-none}") exit 0 ;;
+    *"${STUB_MODEL_NOT_WELLFORMED:-none}") echo "  Derivation checks timed out." ;;
 esac
 for lemma in $(sed -n 's/^lemma \([a-z_]*\).*/\1/p' "$model"); do
     echo "  $lemma (all-traces): verified (1 steps)"
@@ -93,6 +94,15 @@ printf '%s\n' "$out" | grep -qF -- "$last_of_the_set" ||
 if printf '%s\n' "$out" | grep -qF 'formal verification OK'; then
     fail "a failed lane still prints the OK line"
 fi
+
+# A verdict printed beside a timed-out derivation check fails the run of a
+# model held to its wellformedness (private#1486 review).
+status=0
+out=$(STUB_MODEL_NOT_WELLFORMED=own_device_directions.spthy FORMAL_SET=models \
+    FORMAL_HOME="$home" sh "$script" 2>&1) || status=$?
+[ "$status" != 0 ] || fail "a verdict beside a timed-out derivation check leaves the script at exit 0"
+printf '%s\n' "$out" | grep -qF 'FAIL: vauchi-core/verification/own_device_directions.spthy is not wellformed' ||
+    fail "the model that is not wellformed is not named"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed" >&2

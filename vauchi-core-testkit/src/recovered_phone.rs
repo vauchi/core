@@ -120,6 +120,9 @@ pub fn recovered(phone: Vauchi, passphrase: Option<&str>, handing_back: usize) -
         let voucher = g.create_voucher_from_claim_b64(&claim).unwrap();
         phone.add_recovery_voucher_b64(&voucher).unwrap();
         let (phone_at_g, g_at_phone) = meet(g, &phone, true);
+        // The exchange no longer hands back by itself while guardian
+        // pieces do not travel (vauchi/private#1509); Core's API still does.
+        g.hand_back_owed().unwrap();
         deliver(g, &phone_at_g, &phone, &g_at_phone);
         guardians_at_phone.push(g_at_phone);
     }

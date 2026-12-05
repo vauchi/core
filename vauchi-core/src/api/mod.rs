@@ -186,7 +186,7 @@ pub use vauchi::{
     ExchangeQrData, GroupDraft, HandBackRestoreStatus, ImportResult, ImportWarning,
     InPersonHandBack, ProfileEngine, RecoveryClaimContact, RecoveryReadiness, RekeyAnswerTaken,
     RekeyDelivery, RekeyWait, SearchFacets, SetupProgress, Vauchi, VauchiBuilder,
-    VauchiSyncOutcome, WeakCredential, validate_duress_pin,
+    VauchiSyncOutcome, WeakCredential, guardian_backups_are_delivered, validate_duress_pin,
 };
 #[cfg(feature = "network-http")]
 pub use vauchi::{

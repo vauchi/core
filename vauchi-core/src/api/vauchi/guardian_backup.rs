@@ -22,6 +22,20 @@ use super::ProfileEngine;
 /// send is about 2 MB per guardian, and a day-old copy still restores.
 const GUARDIAN_BACKUP_REFRESH_SECS: u64 = 86_400;
 
+/// Whether the pieces queued for guardians reach them, and so whether the
+/// app may let the owner designate guardians.
+///
+/// `false`: since mailbox cohorts a sync carries cards and nothing else, so
+/// a guardian backup or a hand-back is queued and never sent, and
+/// [`ProfileEngine::hand_back_owed`] would mark as handed back what never
+/// left. The alpha hides designation rather than let a tester believe a
+/// recovery route exists (owner decision 2026-12-04, vauchi/private#1509);
+/// a sync and an exchange send guardians nothing. The API below keeps its
+/// behaviour; the change that makes the pieces travel turns this on.
+pub const fn guardian_backups_are_delivered() -> bool {
+    false
+}
+
 impl ProfileEngine {
     /// Exports a fresh guardian backup and queues each recovery-trusted
     /// contact its share and the backup, in pieces. Returns how many
@@ -284,9 +298,10 @@ impl ProfileEngine {
     /// Sends every hand-back this guardian still owes (step 2c, D14): a
     /// vouched claim, still within its age, whose new key is an exchanged
     /// contact and whose old key's backup is kept. Tried as an exchange
-    /// completes and on every sync, so a guardian that answered the
-    /// exchange and has no sending chain yet sends once the new phone has
-    /// written. Returns how many went out; a duress session sends none.
+    /// completes and on every sync, while [`guardian_backups_are_delivered`],
+    /// so a guardian that answered the exchange and has no sending chain yet
+    /// sends once the new phone has written. Returns how many went out; a
+    /// duress session sends none.
     ///
     /// # Errors
     /// Storage and sealing errors; a contact that cannot be sent to yet is

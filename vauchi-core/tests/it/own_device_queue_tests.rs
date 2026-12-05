@@ -152,21 +152,22 @@ fn a_removed_device_is_queued_nothing_more() {
             0,
         ))
         .expect("field");
+    let held_for_the_tablet = pending_for(phone, tablet).len();
     phone.revoke_device(1).expect("the tablet is removed");
-    let before = [
-        pending_for(phone, tablet).len(),
-        pending_for(phone, laptop).len(),
-    ];
+    let after_the_removal = pending_for(phone, tablet).len();
+    let laptop_before = pending_for(phone, laptop).len();
 
     add_an_email(phone, laptop);
 
-    let after = [
-        pending_for(phone, tablet).len(),
-        pending_for(phone, laptop).len(),
-    ];
     assert_eq!(
-        [after[0] - before[0], after[1] - before[1]],
-        [0, 1],
-        "items queued since the removal, for the tablet and for the laptop"
+        (
+            held_for_the_tablet > 0,
+            after_the_removal,
+            pending_for(phone, tablet).len(),
+            pending_for(phone, laptop).len() - laptop_before
+        ),
+        (true, 0, 0, 1),
+        "held for the tablet before its removal; for the tablet after the \
+         removal and after the edit; queued for the laptop by the edit"
     );
 }

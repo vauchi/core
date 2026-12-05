@@ -44,12 +44,12 @@ fn pending_for(phone: &Vauchi, device: &Vauchi) -> Vec<SyncItem> {
         .to_vec()
 }
 
-/// The phone adds an email: whether its card holds it, and whether the
-/// item that carries it waits for `device`.
-fn add_an_email(phone: &Vauchi, device: &Vauchi) -> (bool, bool) {
-    // Refused or not, what counts is what the phone keeps.
-    #[allow(clippy::let_underscore_must_use)]
-    let _ = phone.add_own_field(ContactField::new(FieldType::Email, "Email", EMAIL, 0));
+/// The phone adds an email: whether the edit succeeded, whether its card
+/// holds it, and whether the item that carries it waits for `device`.
+fn add_an_email(phone: &Vauchi, device: &Vauchi) -> (bool, bool, bool) {
+    let succeeded = phone
+        .add_own_field(ContactField::new(FieldType::Email, "Email", EMAIL, 0))
+        .is_ok();
     let saved = phone
         .own_card()
         .expect("card")
@@ -60,7 +60,7 @@ fn add_an_email(phone: &Vauchi, device: &Vauchi) -> (bool, bool) {
     let kept = pending_for(phone, device).iter().any(
         |item| matches!(item, SyncItem::CardFieldSynced { field, .. } if field.value() == EMAIL),
     );
-    (saved, kept)
+    (succeeded, saved, kept)
 }
 
 // T15, first case: the change and its item are kept together or not at all,
@@ -78,7 +78,10 @@ fn an_edit_is_kept_with_its_item_or_not_at_all() {
     fill_the_queue(phone, tablet);
     let full_queue = add_an_email(phone, tablet);
 
-    assert_eq!((failed_write, full_queue), ((false, false), (true, true)));
+    assert_eq!(
+        (failed_write, full_queue),
+        ((false, false, false), (true, true, true))
+    );
 }
 
 // T7: a queue that filled for the tablet refuses none of: removing the

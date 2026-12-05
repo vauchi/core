@@ -6,9 +6,11 @@
 # The hosts' reset for a profile the notice rollback guard refuses is built
 # only with the dev-only notice-core feature (vauchi/private#1492), so one
 # platform and one cabi test archive must build it: test:dev-logging runs
-# both. They are built in build:tests, which must run in no tag pipeline,
-# as notice-core implies dev-build and a tag build refuses that
-# (private#794).
+# both. The app's cohort arms are built only with it too (vauchi/private#1375),
+# so one vauchi-app archive builds it, and test:app-notice-core runs that
+# archive (vauchi/private#1473). They are built in build:tests, which must
+# run in no tag pipeline, as notice-core implies dev-build and a tag build
+# refuses that (private#794).
 #
 # Run with no argument, it checks .gitlab-ci.yml and that each fixture in
 # ci/tests/fixtures/notice-core-hosts/ fails for the reason its case
@@ -16,8 +18,12 @@
 #
 # What it cannot see, by design (it reads one YAML file as text, it does
 # not run GitLab):
-# - a job renamed from build:tests: the check then fails as missing, but
-#   whether test:dev-logging still runs those archives is not checked
+# - a job renamed from build:tests or test:app-notice-core: the check then
+#   fails as missing, but whether test:dev-logging still runs the host
+#   archives is not checked
+# - test:app-notice-core's rules: they come from the included
+#   .validation-rust, and the job compiles nothing; it needs build:tests,
+#   so GitLab creates no pipeline that holds it without build:tests
 # - rules or script from an included file or an extends: template: rules
 #   are refused as unverifiable, a script there is not read and fails the
 #   archive check
@@ -143,20 +149,23 @@ runs() { # script lines, command
 check() { # ci-config
     config=$1
     failed=0
-    script=$(section "$(job_block "$config" build:tests)" script)
-    expect() { # command, what it shows
-        if runs "$script" "$1"; then
-            echo "ok: $2"
+    expect() { # job, command, what it shows
+        if runs "$(section "$(job_block "$config" "$1")" script)" "$2"; then
+            echo "ok: $3"
         else
-            echo "FAIL: $2"
+            echo "FAIL: $3"
             failed=1
         fi
     }
 
-    expect 'cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core ' \
+    expect build:tests 'cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core ' \
         'the cabi dev-logging archive builds notice-core'
-    expect 'cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core ' \
+    expect build:tests 'cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core ' \
         'the platform dev-logging archive builds notice-core'
+    expect build:tests 'cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app-notice-core.tar.zst"' \
+        'the app notice-core archive builds notice-core'
+    expect test:app-notice-core 'cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app-notice-core.tar.zst' \
+        'test:app-notice-core runs the app notice-core archive'
 
     if ! rules=$(resolved_rules "$config"); then
         echo "FAIL: build:tests rules cannot be verified: $rules"
@@ -180,7 +189,7 @@ status=0
 if check .gitlab-ci.yml; then
     echo "=== .gitlab-ci.yml: pass"
 else
-    echo "FAIL: .gitlab-ci.yml does not hold what the hosts' reset tests need"
+    echo "FAIL: .gitlab-ci.yml does not hold what the notice-core tests need"
     status=1
 fi
 
@@ -207,5 +216,11 @@ caught rule-without-if 'FAIL: build:tests may run in a tag pipeline'
 caught empty-branch 'FAIL: build:tests may run in a tag pipeline'
 caught echoed-archives 'FAIL: the cabi dev-logging archive builds notice-core'
 caught echoed-archives 'FAIL: the platform dev-logging archive builds notice-core'
+caught app-archive-removed 'FAIL: the app notice-core archive builds notice-core'
+caught app-archive-commented 'FAIL: the app notice-core archive builds notice-core'
+caught app-archive-echoed 'FAIL: the app notice-core archive builds notice-core'
+caught app-archive-in-tag-job 'FAIL: the app notice-core archive builds notice-core'
+caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
+caught app-archive-not-run 'FAIL: test:app-notice-core runs the app notice-core archive'
 
 exit "$status"

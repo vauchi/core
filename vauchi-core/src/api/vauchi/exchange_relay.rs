@@ -350,7 +350,8 @@ impl ProfileEngine {
             )));
         }
 
-        // Key agreement as responder: we are the "displayer" in its terms.
+        // Key agreement as responder: the offer's key is the static key both DH
+        // terms use.
         // DH1: our_static × their_static (their_exchange_key is identity for DH1)
         // DH2: our_static × their_ephemeral
         let our_exchange_keypair = X25519KeyPair::from_bytes(offer.sas_key_material);

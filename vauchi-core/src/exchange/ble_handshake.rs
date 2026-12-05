@@ -523,8 +523,9 @@ impl BleHandshakeSession {
         self.our_commitment = None;
         self.their_commitment = None;
         self.their_encrypted_card = None;
-        // Kept: our_identity_key/exchange_keypair/exchange_key/card, completed_cache, and the
-        // OOB pins (expected_peer/exchange_key, oob_nonce, required_oob_nonce).
+        // Kept: our_identity_key/identity_exchange_keypair/exchange_key/card,
+        // completed_cache, and the OOB pins (expected_peer/exchange_key,
+        // oob_nonce, required_oob_nonce).
     }
 
     /// Phase 2 (Responder): Process a KeyOffer, derive session key, return KeyAck + encrypted card.

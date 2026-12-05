@@ -26,6 +26,22 @@ impl ContactStore<'_> {
     /// The caller passes plaintext bytes; this method encrypts with the storage
     /// encryption key before writing to the `personal_notes_encrypted` column.
     pub fn save_personal_notes(&self, contact_id: &str, notes: &[u8]) -> Result<(), StorageError> {
+        self.write_personal_notes(contact_id, notes)
+    }
+
+    /// Test helper: stores note bytes as a build before private#452 wrote
+    /// them, under the contact's shared key, so the read of such a note
+    /// keeps its coverage. Only available with the `testing` feature.
+    #[cfg(feature = "testing")]
+    pub fn save_legacy_personal_notes_for_testing(
+        &self,
+        contact_id: &str,
+        notes: &[u8],
+    ) -> Result<(), StorageError> {
+        self.write_personal_notes(contact_id, notes)
+    }
+
+    fn write_personal_notes(&self, contact_id: &str, notes: &[u8]) -> Result<(), StorageError> {
         let encrypted = crate::crypto::encrypt(self.key, notes)
             .map_err(|e| StorageError::Migration(format!("Encrypt personal notes: {}", e)))?;
         let rows_affected = self.conn.execute(

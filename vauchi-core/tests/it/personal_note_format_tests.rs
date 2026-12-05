@@ -89,7 +89,10 @@ fn a_note_saved_by_the_app_reads_and_is_searchable() {
 fn a_note_written_under_the_shared_key_still_reads() {
     let (wb, bob_id, shared_key) = alice_with_bob();
     let legacy = encrypt(&shared_key, "old note".as_bytes()).unwrap();
-    wb.save_personal_notes(&bob_id, &legacy).unwrap();
+    wb.storage()
+        .contacts()
+        .save_legacy_personal_notes_for_testing(&bob_id, &legacy)
+        .unwrap();
 
     assert_eq!(
         wb.read_personal_note(&bob_id).unwrap().as_deref(),

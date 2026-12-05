@@ -174,11 +174,9 @@ fn test_contact_set_note_stores_note() {
     storage.contacts().save_contact(&contact).unwrap();
 
     let note = "Met at conference 2024";
-    let note_encrypted =
-        vauchi_core::crypto::encrypt(&SymmetricKey::generate(), note.as_bytes()).unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note_encrypted)
+        .save_personal_notes(&contact_id, note.as_bytes())
         .unwrap();
 
     let loaded_notes = storage.contacts().load_personal_notes(&contact_id).unwrap();
@@ -188,8 +186,8 @@ fn test_contact_set_note_stores_note() {
     );
     assert_eq!(
         loaded_notes.unwrap(),
-        note_encrypted,
-        "Loaded encrypted notes should match saved encrypted notes"
+        note.as_bytes(),
+        "Loaded notes should match saved notes"
     );
 }
 
@@ -200,23 +198,20 @@ fn test_contact_edit_note_updates_note() {
     let storage = create_test_storage();
     let contact = create_test_contact_with_name("Carol", 0x03);
     let contact_id = contact.id().to_string();
-    let enc_key = SymmetricKey::generate();
 
     storage.contacts().save_contact(&contact).unwrap();
 
     let note1 = "Met at conference 2024";
-    let note1_enc = vauchi_core::crypto::encrypt(&enc_key, note1.as_bytes()).unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note1_enc)
+        .save_personal_notes(&contact_id, note1.as_bytes())
         .unwrap();
 
     // Edit note (overwrite)
     let note2 = "Met at tech conference, works at Acme";
-    let note2_enc = vauchi_core::crypto::encrypt(&enc_key, note2.as_bytes()).unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note2_enc)
+        .save_personal_notes(&contact_id, note2.as_bytes())
         .unwrap();
 
     // Load back — should be updated
@@ -226,9 +221,8 @@ fn test_contact_edit_note_updates_note() {
         .unwrap()
         .unwrap();
 
-    let decrypted = vauchi_core::crypto::decrypt(&enc_key, &loaded).unwrap();
     assert_eq!(
-        String::from_utf8(decrypted).unwrap(),
+        String::from_utf8(loaded).unwrap(),
         note2,
         "Note should be updated to new text"
     );
@@ -244,10 +238,9 @@ fn test_contact_delete_note_removes_note() {
 
     storage.contacts().save_contact(&contact).unwrap();
 
-    let note_enc = vauchi_core::crypto::encrypt(&SymmetricKey::generate(), b"Some note").unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note_enc)
+        .save_personal_notes(&contact_id, b"Some note")
         .unwrap();
 
     // Delete note by saving NULL (empty bytes to clear)
@@ -286,11 +279,9 @@ fn test_contact_notes_not_included_in_exchange_payload() {
 
     storage.contacts().save_contact(&contact).unwrap();
 
-    let note_enc =
-        vauchi_core::crypto::encrypt(&SymmetricKey::generate(), b"Secret note about Bob").unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note_enc)
+        .save_personal_notes(&contact_id, b"Secret note about Bob")
         .unwrap();
 
     // Load the contact back — the Contact struct should NOT expose notes
@@ -331,7 +322,6 @@ fn test_contact_note_unicode_edge_cases() {
     let storage = create_test_storage();
     let contact = create_test_contact_with_name("Unicode", 0x04);
     let contact_id = contact.id().to_string();
-    let enc_key = SymmetricKey::generate();
 
     storage.contacts().save_contact(&contact).unwrap();
 
@@ -355,10 +345,9 @@ fn test_contact_note_unicode_edge_cases() {
     ];
 
     for (label, note_text) in test_cases {
-        let note_enc = vauchi_core::crypto::encrypt(&enc_key, note_text.as_bytes()).unwrap();
         storage
             .contacts()
-            .save_personal_notes(&contact_id, &note_enc)
+            .save_personal_notes(&contact_id, note_text.as_bytes())
             .unwrap();
 
         let loaded = storage
@@ -366,9 +355,8 @@ fn test_contact_note_unicode_edge_cases() {
             .load_personal_notes(&contact_id)
             .unwrap()
             .unwrap();
-        let decrypted = vauchi_core::crypto::decrypt(&enc_key, &loaded).unwrap();
         assert_eq!(
-            decrypted,
+            loaded,
             note_text.as_bytes(),
             "Unicode edge case '{}' should round-trip correctly",
             label
@@ -383,16 +371,14 @@ fn test_contact_note_max_length() {
     let storage = create_test_storage();
     let contact = create_test_contact_with_name("MaxNote", 0x05);
     let contact_id = contact.id().to_string();
-    let enc_key = SymmetricKey::generate();
 
     storage.contacts().save_contact(&contact).unwrap();
 
     // Test with a very large note (10KB)
     let large_note = "A".repeat(10_000);
-    let note_enc = vauchi_core::crypto::encrypt(&enc_key, large_note.as_bytes()).unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note_enc)
+        .save_personal_notes(&contact_id, large_note.as_bytes())
         .unwrap();
 
     let loaded = storage
@@ -400,14 +386,13 @@ fn test_contact_note_max_length() {
         .load_personal_notes(&contact_id)
         .unwrap()
         .unwrap();
-    let decrypted = vauchi_core::crypto::decrypt(&enc_key, &loaded).unwrap();
     assert_eq!(
-        decrypted.len(),
+        loaded.len(),
         10_000,
         "Large note (10KB) should be stored and retrieved correctly"
     );
     assert_eq!(
-        String::from_utf8(decrypted).unwrap(),
+        String::from_utf8(loaded).unwrap(),
         large_note,
         "Large note content should match"
     );
@@ -420,16 +405,14 @@ fn test_contact_note_empty_string() {
     let storage = create_test_storage();
     let contact = create_test_contact_with_name("EmptyNote", 0x06);
     let contact_id = contact.id().to_string();
-    let enc_key = SymmetricKey::generate();
 
     storage.contacts().save_contact(&contact).unwrap();
 
-    // Save an empty string note (encrypted empty bytes)
+    // Save an empty string note
     let empty_note = "";
-    let note_enc = vauchi_core::crypto::encrypt(&enc_key, empty_note.as_bytes()).unwrap();
     storage
         .contacts()
-        .save_personal_notes(&contact_id, &note_enc)
+        .save_personal_notes(&contact_id, empty_note.as_bytes())
         .unwrap();
 
     let loaded = storage
@@ -437,12 +420,7 @@ fn test_contact_note_empty_string() {
         .load_personal_notes(&contact_id)
         .unwrap()
         .unwrap();
-    let decrypted = vauchi_core::crypto::decrypt(&enc_key, &loaded).unwrap();
-    assert_eq!(
-        decrypted.len(),
-        0,
-        "Empty note should decrypt to zero bytes"
-    );
+    assert_eq!(loaded.len(), 0, "An empty note reads back as zero bytes");
 }
 
 // ============================================================

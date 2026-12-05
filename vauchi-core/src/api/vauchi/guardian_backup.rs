@@ -255,9 +255,6 @@ impl ProfileEngine {
         Ok(hasher.finalize().into())
     }
 
-    /// Tells `contact`, just taken out of the guardian set, to forget what
-    /// it held for us (step 1d'). A contact with no session yet is skipped:
-    /// the next backup does not reach it, and what it holds stays.
     /// In the recovery meeting, after vouching and exchanging with the new
     /// identity, hands back this guardian's share re-sealed to
     /// `contact_id`'s key together with the backup it keeps (step 2b, D13).
@@ -464,6 +461,9 @@ impl ProfileEngine {
         if let Err(_relay_unreachable) = self.upload_guardian_entries() {}
     }
 
+    /// Tells `contact`, just taken out of the guardian set, to forget what
+    /// it held for us (step 1d'). A contact with no session yet is skipped:
+    /// the next backup does not reach it, and what it holds stays.
     pub(super) fn send_guardian_release(&self, contact: &Contact) -> VauchiResult<()> {
         let identity = self
             .identity

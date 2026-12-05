@@ -385,6 +385,9 @@ mod heal_groups;
 #[path = "cohort_runtime/heal_unblock.rs"]
 mod heal_unblock;
 
+#[path = "cohort_runtime/heal_readable.rs"]
+mod heal_readable;
+
 #[path = "cohort_runtime/resend.rs"]
 mod resend;
 

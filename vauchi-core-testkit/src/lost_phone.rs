@@ -69,12 +69,7 @@ fn add_extra_contacts(alice: &Vauchi, extra: usize) {
 fn finish_lost(alice: Vauchi, mut guardians: Vec<Recipient>) -> Lost {
     let alice_pk = signing_pk(&alice);
     let dave = add_recipient_from(&alice, &alice_pk, create_vauchi_with_identity("Dave"));
-    for guardian in &guardians {
-        alice
-            .verify_contact_fingerprint(&guardian.id_at_sharer)
-            .unwrap();
-        alice.toggle_recovery_trust(&guardian.id_at_sharer).unwrap();
-    }
+    designate_guardians(&alice, &guardians);
     for guardian in &mut guardians {
         receive(&alice, guardian);
     }
@@ -82,6 +77,17 @@ fn finish_lost(alice: Vauchi, mut guardians: Vec<Recipient>) -> Lost {
         alice,
         dave,
         guardians,
+    }
+}
+
+/// Verifies each guardian in person and trusts it for recovery, each in a
+/// group of its own, as the owner does on the guardian's contact page.
+pub fn designate_guardians(alice: &Vauchi, guardians: &[Recipient]) {
+    for guardian in guardians {
+        alice
+            .verify_contact_fingerprint(&guardian.id_at_sharer)
+            .unwrap();
+        alice.toggle_recovery_trust(&guardian.id_at_sharer).unwrap();
     }
 }
 

@@ -15,13 +15,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::ContactCard;
-use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
+use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::rng::OsSecureRng;
 
 use crate::common::helpers::create_vauchi_with_identity;
-use crate::common::lost_phone::lost;
+use crate::common::lost_phone::{designate_guardians, lost};
 use crate::common::meeting::{deliver, meet, signing_pk};
 use crate::common::mock_relay::MockRelay;
 use crate::common::two_recipient::{Recipient, add_recipient, receive};
@@ -74,18 +72,6 @@ fn open(relays: &Relays, db: &Path, key: &SymmetricKey, clock: &Arc<FakeClock>) 
     .unwrap()
 }
 
-fn add_a_contact(alice: &Vauchi) {
-    let pk = *SigningKeyPair::generate().public_key().as_bytes();
-    alice
-        .add_contact(Contact::from_exchange(
-            pk,
-            ContactCard::new("Carol"),
-            SymmetricKey::generate(),
-            0,
-        ))
-        .unwrap();
-}
-
 /// What Alice's install shows of her guardian backup: the unsent queue's
 /// length and the last backup recorded as sent.
 fn queue_and_last_send(alice: &Vauchi) -> (usize, Option<([u8; 32], u64)>) {
@@ -113,16 +99,11 @@ fn a_sync_past_the_refresh_interval_sends_a_changed_backup_to_no_guardian_even_a
     let mut guardians: Vec<Recipient> = (0..3)
         .map(|index| add_recipient(&alice, &alice_pk, &format!("G{index}")))
         .collect();
-    for guardian in &guardians {
-        alice
-            .verify_contact_fingerprint(&guardian.id_at_sharer)
-            .unwrap();
-        alice.toggle_recovery_trust(&guardian.id_at_sharer).unwrap();
-    }
+    designate_guardians(&alice, &guardians);
     for guardian in &mut guardians {
         receive(&alice, guardian);
     }
-    add_a_contact(&alice);
+    add_recipient(&alice, &alice_pk, "Carol");
     clock.advance(DAY * 2);
     let before = queue_and_last_send(&alice);
 

@@ -17,6 +17,7 @@ use vauchi_core::recovery::rekey::RekeyOffer;
 use vauchi_core::{SymmetricKey, Vauchi};
 
 use crate::helpers::{create_vauchi_with_identity, offline};
+use crate::lost_phone::designate_guardians;
 use crate::meeting::{deliver, meet, signing_pk};
 use crate::two_recipient::{Recipient, add_recipient, add_recipient_from, receive};
 
@@ -85,12 +86,7 @@ pub fn recovered(phone: Vauchi, passphrase: Option<&str>, handing_back: usize) -
     let mut guardians: Vec<Recipient> = (0..3)
         .map(|index| add_recipient(&alice, &alice_pk, &format!("G{index}")))
         .collect();
-    for guardian in &guardians {
-        alice
-            .verify_contact_fingerprint(&guardian.id_at_sharer)
-            .unwrap();
-        alice.toggle_recovery_trust(&guardian.id_at_sharer).unwrap();
-    }
+    designate_guardians(&alice, &guardians);
     if let Some(passphrase) = passphrase {
         alice.set_recovery_passphrase(passphrase).unwrap();
     }

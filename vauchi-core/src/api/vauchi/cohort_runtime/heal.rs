@@ -14,6 +14,7 @@ use super::super::ProfileEngine;
 use super::pairs::ObservedPair;
 use super::state::{Checkpoint, KnownPair, unavailable};
 use crate::api::VauchiResult;
+use crate::notice::direction::Receiver;
 use crate::storage::NoticeRuntimeDraft;
 
 impl KnownPair {
@@ -42,13 +43,16 @@ fn same_pair(known: &KnownPair, observed: &ObservedPair) -> bool {
 /// interval either way.
 pub(super) fn refresh_returned(state: &Checkpoint, pairs: &mut [ObservedPair], now: u64) {
     for observed in pairs {
-        if state
-            .known
-            .iter()
-            .any(|known| same_pair(known, observed) && known.returned())
-        {
-            observed.pair.receiver.refresh_for_return(now);
+        if let Some(known) = state.known.iter().find(|known| same_pair(known, observed)) {
+            on_load(known, &mut observed.pair.receiver, now);
         }
+    }
+}
+
+/// A known pair loaded at `now`, with its receiver.
+pub(super) fn on_load(known: &KnownPair, receiver: &mut Receiver, now: u64) {
+    if known.returned() {
+        receiver.refresh_for_return(now);
     }
 }
 

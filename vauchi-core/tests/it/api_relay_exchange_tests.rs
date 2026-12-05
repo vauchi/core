@@ -29,8 +29,7 @@ fn test_accept_relay_exchange_creates_contact() {
     let bob_identity = X25519KeyPair::generate();
     let bob_ephemeral = X25519KeyPair::generate();
 
-    let alice_identity = wb.identity().unwrap();
-    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = wb.identity().unwrap().exchange_keypair();
 
     // Bob initiates the key agreement toward Alice
     let (_, bob_ephemeral_pub) =
@@ -58,8 +57,7 @@ fn test_accept_relay_exchange_initializes_ratchet() {
     let bob_identity = X25519KeyPair::generate();
     let bob_ephemeral = X25519KeyPair::generate();
 
-    let alice_identity = wb.identity().unwrap();
-    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = wb.identity().unwrap().exchange_keypair();
 
     let (_, bob_ephemeral_pub) =
         TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_exchange_keypair.public_key()).unwrap();
@@ -85,8 +83,7 @@ fn test_accept_relay_exchange_rejects_duplicate() {
     let bob_identity = X25519KeyPair::generate();
     let bob_ephemeral = X25519KeyPair::generate();
 
-    let alice_identity = wb.identity().unwrap();
-    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = wb.identity().unwrap().exchange_keypair();
 
     let (_, bob_ephemeral_pub) =
         TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_exchange_keypair.public_key()).unwrap();
@@ -127,8 +124,7 @@ fn test_relay_contact_cannot_be_recovery_trusted() {
     let bob_identity = X25519KeyPair::generate();
     let bob_ephemeral = X25519KeyPair::generate();
 
-    let alice_identity = wb.identity().unwrap();
-    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = wb.identity().unwrap().exchange_keypair();
 
     let (_, bob_ephemeral_pub) =
         TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_exchange_keypair.public_key()).unwrap();
@@ -183,8 +179,7 @@ fn test_accept_relay_exchange_records_exchange_time() {
     let bob_identity = X25519KeyPair::generate();
     let bob_ephemeral = X25519KeyPair::generate();
 
-    let alice_identity = wb.identity().unwrap();
-    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = wb.identity().unwrap().exchange_keypair();
     let (_, bob_ephemeral_pub) =
         TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_exchange_keypair.public_key()).unwrap();
 

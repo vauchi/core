@@ -168,6 +168,35 @@ fn add_imported(engine: &PlatformAppEngine, name: &str) -> String {
     id
 }
 
+/// A contact marked as a guardian on an install from before the alpha hid
+/// designation (vauchi/private#1509).
+fn add_marked_guardian(engine: &PlatformAppEngine, name: &str, pk_seed: u8) -> String {
+    let mut contact = vauchi_core::Contact::from_exchange(
+        [pk_seed; 32],
+        vauchi_core::contact_card::ContactCard::new(name),
+        vauchi_core::crypto::SymmetricKey::generate(),
+        1_700_000_000,
+    );
+    contact.set_recovery_trusted(true).unwrap();
+    engine.save_test_contact(&contact).unwrap();
+    contact.id().to_string()
+}
+
+fn recovery_trust_action(state: &MobileContactDetailViewState) -> Option<bool> {
+    state.actions.iter().find_map(|action| match action {
+        MobileContactDetailAction::ToggleRecoveryTrust { currently_trusted } => {
+            Some(*currently_trusted)
+        }
+        _ => None,
+    })
+}
+
+fn shows_recovery_badge(state: &MobileContactDetailViewState) -> bool {
+    state
+        .badges
+        .contains(&MobileContactDetailBadge::RecoveryTrusted)
+}
+
 fn view_state(
     engine: &PlatformAppEngine,
     contact_id: String,
@@ -253,9 +282,101 @@ fn exchanged_contact_actions_include_archive_not_delete() {
 
 // @internal
 #[test]
+fn the_contact_detail_offers_no_recovery_trust_and_no_recovery_badge() {
+    let (engine, _dir) = setup();
+    let plain = add_exchanged(&engine, "Bob", 0x01);
+    let marked = add_marked_guardian(&engine, "Carol", 0x02);
+
+    let plain = view_state(&engine, plain).unwrap();
+    let marked = view_state(&engine, marked).unwrap();
+
+    assert_eq!(
+        (
+            recovery_trust_action(&plain),
+            recovery_trust_action(&marked),
+            shows_recovery_badge(&marked),
+        ),
+        (None, None, false)
+    );
+    assert!(has_action(
+        &marked.actions,
+        &MobileContactDetailAction::ToggleHidden {
+            currently_hidden: false
+        }
+    ));
+}
+
+fn trusted_contact_count(engine: &PlatformAppEngine) -> u32 {
+    match engine
+        .dispatch_domain_command(DomainCommand::TrustedContactCount)
+        .unwrap()
+    {
+        DomainCommandResult::Count { value } => value,
+        other => panic!("expected Count, got {other:?}"),
+    }
+}
+
+// @internal
+#[test]
+fn trusting_a_verified_contact_for_recovery_is_refused_until_offered() {
+    let (engine, _dir) = setup();
+    let mut contact = vauchi_core::Contact::from_exchange(
+        [0x01; 32],
+        vauchi_core::contact_card::ContactCard::new("Bob"),
+        vauchi_core::crypto::SymmetricKey::generate(),
+        1_700_000_000,
+    );
+    contact.mark_fingerprint_verified().unwrap();
+    engine.save_test_contact(&contact).unwrap();
+    let trust = || {
+        engine.dispatch_domain_command(DomainCommand::TrustContactForRecovery {
+            contact_id: contact.id().to_string(),
+        })
+    };
+
+    let refused = trust();
+    let count_after_refusal = trusted_contact_count(&engine);
+    engine
+        .set_guardian_designation_offered_for_test(true)
+        .unwrap();
+    let offered = trust();
+
+    assert!(
+        matches!(refused, Err(MobileError::InvalidInput { .. })),
+        "{refused:?}"
+    );
+    assert!(offered.is_ok(), "{offered:?}");
+    assert_eq!(
+        (count_after_refusal, trusted_contact_count(&engine)),
+        (0, 1)
+    );
+}
+
+// @internal
+#[test]
+fn offered_through_the_seam_the_recovery_trust_action_and_badge_are_back() {
+    let (engine, _dir) = setup();
+    let marked = add_marked_guardian(&engine, "Carol", 0x02);
+    engine
+        .set_guardian_designation_offered_for_test(true)
+        .unwrap();
+
+    let state = view_state(&engine, marked).unwrap();
+
+    assert_eq!(
+        (recovery_trust_action(&state), shows_recovery_badge(&state)),
+        (Some(true), true)
+    );
+}
+
+// @internal
+#[test]
 fn toggle_recovery_trust_carries_current_state_for_label_flip() {
     let (engine, _dir) = setup();
     let id = add_exchanged(&engine, "Bob", 0x01);
+    engine
+        .set_guardian_designation_offered_for_test(true)
+        .unwrap();
 
     let state = view_state(&engine, id).unwrap();
 

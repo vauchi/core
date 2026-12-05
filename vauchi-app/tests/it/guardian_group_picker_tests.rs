@@ -5,7 +5,9 @@
 //! Turning on "Trust for recovery" asks which guardian group the contact
 //! joins, once a group exists: one of the groups, listed with their
 //! members, or a group of its own (vauchi/private#796, step 1g, D17). The
-//! first guardian needs no question. Turning it off asks nothing.
+//! first guardian needs no question. Turning it off asks nothing. While
+//! guardian pieces do not travel the app does not offer this
+//! (vauchi/private#1509), so these tests offer it through the engine's seam.
 
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, Component, ScreenModel, UserAction, WorkflowEngine,
@@ -33,7 +35,9 @@ fn alice_with(names: &[&str]) -> (AppEngine, Vec<String>) {
             id
         })
         .collect();
-    (AppEngine::new(vauchi), ids)
+    let mut engine = AppEngine::new(vauchi);
+    engine.set_guardian_designation_offered_for_testing(true);
+    (engine, ids)
 }
 
 fn open(engine: &mut AppEngine, contact_id: &str) -> ScreenModel {

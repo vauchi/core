@@ -412,6 +412,9 @@ fn trusted_contact_count_is_zero_when_no_contacts() {
 #[test]
 fn trust_contact_for_recovery_errors_on_unknown_contact() {
     let (engine, _dir) = create_engine_with_identity();
+    engine
+        .set_guardian_designation_offered_for_test(true)
+        .unwrap();
     let result = engine.dispatch_domain_command(DomainCommand::TrustContactForRecovery {
         contact_id: "nonexistent-id".into(),
     });

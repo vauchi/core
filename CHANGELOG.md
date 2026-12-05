@@ -85,8 +85,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   (vauchi/private#1525), with no alias left behind: `exchange::x3dh` is
   now `exchange::key_agreement`, `X3DH` is now `TwoDhKeyAgreement` at
   every path it was exported from (`vauchi_core`, `exchange`),
-  `Identity::x3dh_keypair` is now `exchange_keypair`, and
-  `LinkCardPayload::x3dh_pubkey` is now `exchange_pubkey`. Derivation
+  `Identity::x3dh_keypair` is now `exchange_keypair`,
+  `LinkCardPayload::x3dh_pubkey` is now `exchange_pubkey`,
+  `ExchangeSession::new_qr_with_x3dh` (vauchi-core, `testing` feature)
+  is now `new_qr_with_exchange_keypair`, and the vauchi-core-testkit
+  crate's `Introduction::x3dh_completes` is now
+  `key_agreement_completes`. Derivation
   labels and wire names are unchanged. A consumer using an old name
   stops compiling.
 

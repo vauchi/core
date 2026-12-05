@@ -6,7 +6,9 @@
 //! D16): the guardian backup is then also sealed under an Argon2id key from
 //! it, so guardians that collude get nothing without it. The right
 //! passphrase opens, a wrong one does not, and clearing it lets the
-//! guardians' shares alone open the next backup.
+//! guardians' shares alone open the next backup. The alpha holds these
+//! sends back (vauchi/private#1509); the tests send as delivery will,
+//! through the engine's test seam.
 
 use std::collections::HashMap;
 
@@ -21,7 +23,8 @@ const PASSPHRASE: &str = "the owl flies at noon";
 
 /// Alice with three guardians, each in a group of its own.
 fn alice_and_guardians() -> (Vauchi, Vec<Recipient>) {
-    let alice = create_vauchi_with_identity("Alice");
+    let mut alice = create_vauchi_with_identity("Alice");
+    alice.set_guardian_backups_delivered_for_testing(true);
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let guardians: Vec<Recipient> = (0..3)
         .map(|index| add_recipient(&alice, &alice_pk, &format!("G{index}")))

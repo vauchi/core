@@ -89,6 +89,9 @@ pub fn recovered(phone: Vauchi, passphrase: Option<&str>, handing_back: usize) -
     designate_guardians(&alice, &guardians);
     if let Some(passphrase) = passphrase {
         alice.set_recovery_passphrase(passphrase).unwrap();
+        // Setting it no longer sends while guardian pieces do not travel
+        // (vauchi/private#1509); Core's API still does.
+        alice.send_guardian_backup().unwrap();
     }
     for guardian in &mut guardians {
         receive(&alice, guardian);

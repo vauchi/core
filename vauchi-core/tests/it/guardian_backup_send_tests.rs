@@ -6,6 +6,9 @@
 //! sealed share, in mailbox pieces (vauchi/private#796, D7, D9). The shards
 //! open at the voucher threshold, capped at the guardian count and never
 //! below Shamir's two (D10); fewer than three guardians make no backup.
+//! The alpha holds back the sends that follow a change to the set
+//! (vauchi/private#1509); the tests send as delivery will, through the
+//! engine's test seam.
 
 use std::collections::HashMap;
 
@@ -20,7 +23,8 @@ use crate::common::helpers::create_vauchi_with_identity;
 use crate::common::two_recipient::{Recipient, add_recipient, receive};
 
 fn alice_with_guardians(count: usize) -> (Vauchi, Vec<Recipient>) {
-    let alice = create_vauchi_with_identity("Alice");
+    let mut alice = create_vauchi_with_identity("Alice");
+    alice.set_guardian_backups_delivered_for_testing(true);
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let guardians = (0..count)
         .map(|index| add_recipient(&alice, &alice_pk, &format!("G{index}")))

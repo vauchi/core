@@ -5,7 +5,9 @@
 //! A guardian taken out of the set forgets what it held for the designator,
 //! told by a bodyless `0x0c` message (vauchi/private#796 step 1d'). The
 //! ratchet authenticates the designator, and a release only reaches what
-//! its own sender left.
+//! its own sender left. The alpha holds the release back
+//! (vauchi/private#1509); the tests send as delivery will, through the
+//! engine's test seam.
 
 use vauchi_core::api::ReceiveOutcome;
 use vauchi_core::contact::Contact;
@@ -30,7 +32,8 @@ fn kept(guardian: &Recipient) -> Option<GuardianDelivery> {
 }
 
 fn alice_trusting(count: usize) -> (Vauchi, Vec<Recipient>) {
-    let alice = create_vauchi_with_identity("Alice");
+    let mut alice = create_vauchi_with_identity("Alice");
+    alice.set_guardian_backups_delivered_for_testing(true);
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let guardians: Vec<Recipient> = (0..count)
         .map(|index| add_recipient(&alice, &alice_pk, &format!("G{index}")))

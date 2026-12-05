@@ -212,11 +212,12 @@ fn a_refresh_asking_released_with_the_weekly_one_is_one_return() {
 
 /// A gateway delivers the receiver's weekly refresh before the one that
 /// asked, made a period earlier: the weekly one is no return, and the one
-/// that asked, read after it, does nothing: its number is not above every
-/// number read.
+/// that asked, read an hour after it, does nothing: its number is not above
+/// every number read. Read after the return gap it is a return by the gap
+/// alone, below.
 // @internal
 #[test]
-fn a_refresh_asking_delivered_after_a_higher_number_does_nothing() {
+fn a_refresh_asking_read_an_hour_after_a_higher_number_does_nothing() {
     let mut p = pair();
     let first = p.receiver_session(&[], START);
     let opening = p.sender_session(&first, START + 3_600);
@@ -753,5 +754,34 @@ fn the_weekly_refresh_asks_in_place_of_one_that_asked_and_was_never_written() {
     assert_eq!(
         (p.receiver.newest_number(), p.sender.take_returned()),
         (3, true)
+    );
+}
+
+/// Review F7 of vauchi/private#1489: read more than `RETURN_GAP_SECONDS`
+/// after the last refresh read, a refresh below a number already read is a
+/// return by slice 1's gap, asking or not: the flag adds nothing to it.
+// @internal
+#[test]
+fn a_refresh_below_a_number_read_is_a_return_after_the_gap_asking_or_not() {
+    let late_lower = |asking: bool| {
+        let mut p = pair();
+        let first = p.receiver_session(&[], START);
+        let opening = p.sender_session(&first, START + 3_600);
+        p.receiver_session(&opening, START + 7_200);
+        let made = if asking { START + DAY } else { START + WEEK };
+        if asking {
+            assert!(p.receiver.refresh_for_return(made));
+        }
+        let lower = p.receiver_session(&[], made);
+        let higher = p.receiver_session(&[], made + WEEK);
+        let read_higher = made + WEEK + 3_600;
+        p.sender_session(&higher, read_higher);
+        p.sender.take_returned();
+        p.sender_session(&lower, read_higher + RETURN_GAP_SECONDS + 1);
+        (p.receiver.newest_number(), p.sender.take_returned())
+    };
+    assert_eq!(
+        (late_lower(true), late_lower(false)),
+        ((3, true), (3, true))
     );
 }

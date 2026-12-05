@@ -91,15 +91,15 @@ fn test_sas_different_secrets_differ() {
 // @internal
 #[test]
 fn test_sas_both_sides_match() {
-    use vauchi_core::exchange::{X3DH, X25519KeyPair};
+    use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
     let alice_id = [1u8; 32];
     let bob_id = [2u8; 32];
 
-    let (alice_secret, ephemeral) = X3DH::initiate(&alice, bob.public_key()).unwrap();
-    let bob_secret = X3DH::respond(&bob, alice.public_key(), &ephemeral).unwrap();
+    let (alice_secret, ephemeral) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
+    let bob_secret = TwoDhKeyAgreement::respond(&bob, alice.public_key(), &ephemeral).unwrap();
 
     let alice_sas = derive_sas(alice_secret.as_bytes(), &alice_id, &bob_id);
     let bob_sas = derive_sas(bob_secret.as_bytes(), &alice_id, &bob_id);
@@ -110,17 +110,17 @@ fn test_sas_both_sides_match() {
 #[cfg(feature = "testing")]
 #[test]
 fn test_crypto_hardening_two_dh_static_responder_compromise_recovers_past_secret() {
-    use vauchi_core::exchange::{X3DH, X25519KeyPair};
+    use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
     let initiator = X25519KeyPair::from_bytes([0x11; 32]);
     let responder = X25519KeyPair::from_bytes([0x22; 32]);
     let compromised_responder_secret = *responder.secret_bytes();
 
     let (past_secret, recorded_ephemeral) =
-        X3DH::initiate(&initiator, responder.public_key()).unwrap();
+        TwoDhKeyAgreement::initiate(&initiator, responder.public_key()).unwrap();
 
     let compromised_responder = X25519KeyPair::from_bytes(compromised_responder_secret);
-    let recovered = X3DH::respond(
+    let recovered = TwoDhKeyAgreement::respond(
         &compromised_responder,
         initiator.public_key(),
         &recorded_ephemeral,
@@ -395,7 +395,7 @@ fn the_sas_is_the_hmac_of_the_identities_in_ascending_order() {
 #[test]
 fn adaptive_relay_transcripts_do_not_share_an_authentication_string() {
     use sha2::{Digest, Sha256};
-    use vauchi_core::exchange::{X3DH, X25519KeyPair};
+    use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
     fn key(label: &str) -> X25519KeyPair {
         X25519KeyPair::from_bytes(Sha256::digest(label.as_bytes()).into())
@@ -411,8 +411,9 @@ fn adaptive_relay_transcripts_do_not_share_an_authentication_string() {
     let identity_b: [u8; 32] = Sha256::digest(b"identity-b").into();
 
     let responder_secret =
-        X3DH::respond(&fake_offer, responder.public_key(), ephemeral.public_key()).unwrap();
-    let initiator_secret = X3DH::respond(
+        TwoDhKeyAgreement::respond(&fake_offer, responder.public_key(), ephemeral.public_key())
+            .unwrap();
+    let initiator_secret = TwoDhKeyAgreement::respond(
         &offer,
         fake_response.public_key(),
         fake_ephemeral.public_key(),

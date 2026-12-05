@@ -7,7 +7,7 @@
 //! These tests are written FIRST (RED phase) before implementation.
 
 use vauchi_core::Identity;
-use vauchi_core::exchange::{ExchangeQR, X3DH, X25519KeyPair};
+use vauchi_core::exchange::{ExchangeQR, TwoDhKeyAgreement, X25519KeyPair};
 
 // =============================================================================
 // X3DH Key Agreement Tests
@@ -23,10 +23,12 @@ fn test_x3dh_key_agreement_produces_same_secret() {
     let bob_keys = X25519KeyPair::generate();
 
     let (alice_secret, alice_ephemeral_public) =
-        X3DH::initiate(&alice_keys, bob_keys.public_key()).expect("Key agreement should succeed");
+        TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key())
+            .expect("Key agreement should succeed");
 
-    let bob_secret = X3DH::respond(&bob_keys, alice_keys.public_key(), &alice_ephemeral_public)
-        .expect("Key agreement should succeed");
+    let bob_secret =
+        TwoDhKeyAgreement::respond(&bob_keys, alice_keys.public_key(), &alice_ephemeral_public)
+            .expect("Key agreement should succeed");
 
     // Both should derive the same shared secret
     assert_eq!(alice_secret.as_bytes(), bob_secret.as_bytes());
@@ -41,9 +43,11 @@ fn test_x3dh_different_keys_different_secrets() {
     let bob = X25519KeyPair::generate();
     let charlie = X25519KeyPair::generate();
 
-    let (alice_bob_secret, _alice_ephemeral) = X3DH::initiate(&alice, bob.public_key()).unwrap();
+    let (alice_bob_secret, _alice_ephemeral) =
+        TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
 
-    let (alice_charlie_secret, _) = X3DH::initiate(&alice, charlie.public_key()).unwrap();
+    let (alice_charlie_secret, _) =
+        TwoDhKeyAgreement::initiate(&alice, charlie.public_key()).unwrap();
 
     assert_ne!(alice_bob_secret.as_bytes(), alice_charlie_secret.as_bytes());
 }
@@ -56,8 +60,8 @@ fn test_x3dh_ephemeral_keys_unique_per_session() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
-    let (_, ephemeral1) = X3DH::initiate(&alice, bob.public_key()).unwrap();
-    let (_, ephemeral2) = X3DH::initiate(&alice, bob.public_key()).unwrap();
+    let (_, ephemeral1) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
+    let (_, ephemeral2) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
 
     assert_ne!(ephemeral1, ephemeral2);
 }
@@ -73,8 +77,8 @@ fn test_x3dh_shared_secret_usable_for_encryption() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
-    let (alice_secret, ephemeral) = X3DH::initiate(&alice, bob.public_key()).unwrap();
-    let bob_secret = X3DH::respond(&bob, alice.public_key(), &ephemeral).unwrap();
+    let (alice_secret, ephemeral) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
+    let bob_secret = TwoDhKeyAgreement::respond(&bob, alice.public_key(), &ephemeral).unwrap();
 
     let message = b"Hello Bob!";
     let ciphertext = encrypt(&alice_secret, message).expect("Encryption should succeed");

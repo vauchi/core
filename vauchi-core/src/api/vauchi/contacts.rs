@@ -93,7 +93,7 @@ impl ProfileEngine {
         ephemeral_key: &[u8; 32],
         display_name: &str,
     ) -> VauchiResult<String> {
-        use crate::exchange::{X3DH, X25519KeyPair};
+        use crate::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
         let identity = self
             .identity
@@ -111,12 +111,13 @@ impl ProfileEngine {
 
         // X3DH key agreement as responder
         let our_x3dh = identity.x3dh_keypair();
-        let shared_secret = X3DH::respond(&our_x3dh, identity_key, ephemeral_key).map_err(|e| {
-            VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
-                "X3DH failed: {:?}",
-                e
-            )))
-        })?;
+        let shared_secret = TwoDhKeyAgreement::respond(&our_x3dh, identity_key, ephemeral_key)
+            .map_err(|e| {
+                VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
+                    "X3DH failed: {:?}",
+                    e
+                )))
+            })?;
 
         // Create contact
         let card = crate::ContactCard::new(display_name);

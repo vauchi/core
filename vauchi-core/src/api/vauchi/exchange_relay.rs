@@ -47,7 +47,7 @@ use crate::api::error::{VauchiError, VauchiResult};
 use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::exchange::relay_exchange::derive_sas;
-use crate::exchange::{X3DH, X25519KeyPair};
+use crate::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 use crate::network::HttpTransport;
 
 /// Result of `start_relay_exchange`: the code to display and secret
@@ -56,7 +56,7 @@ use crate::network::HttpTransport;
 pub struct RelayExchangeOffer {
     /// The short numeric code the responder enters.
     pub code: String,
-    /// Our X3DH keypair secret bytes — needed for X3DH::respond in
+    /// Our X3DH keypair secret bytes — needed for TwoDhKeyAgreement::respond in
     /// `complete_relay_exchange`. Stored as raw bytes so this struct
     /// doesn't carry the full keypair across the API boundary.
     sas_key_material: [u8; 32],
@@ -350,12 +350,13 @@ impl ProfileEngine {
         // DH1: our_static × their_static (their_exchange_key is identity for DH1)
         // DH2: our_static × their_ephemeral
         let our_x3dh = X25519KeyPair::from_bytes(offer.sas_key_material);
-        let shared_secret = X3DH::respond(&our_x3dh, &their_exchange_key, &their_ephemeral_key)
-            .map_err(|e| {
-                VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
-                    "X3DH respond failed: {e:?}"
-                )))
-            })?;
+        let shared_secret =
+            TwoDhKeyAgreement::respond(&our_x3dh, &their_exchange_key, &their_ephemeral_key)
+                .map_err(|e| {
+                    VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
+                        format!("X3DH respond failed: {e:?}"),
+                    ))
+                })?;
 
         // Create contact
         let card = ContactCard::new(&response.display_name);

@@ -75,10 +75,10 @@ fn test_x3dh_respond_key_differs_from_raw_dh() {
 
     // Initiate exchange to get ephemeral public key
     let (initiator_key, ephemeral_public) =
-        X3DH::initiate(&initiator_keys, responder_keys.public_key()).unwrap();
+        TwoDhKeyAgreement::initiate(&initiator_keys, responder_keys.public_key()).unwrap();
 
     // Respond to get the derived key
-    let responder_key = X3DH::respond(
+    let responder_key = TwoDhKeyAgreement::respond(
         &responder_keys,
         initiator_keys.public_key(),
         &ephemeral_public,
@@ -119,10 +119,12 @@ fn test_x3dh_identity_binding_wrong_key_fails() {
     let bob_keys = X25519KeyPair::generate();
     let carol_keys = X25519KeyPair::generate();
 
-    let (alice_secret, ephemeral) = X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+    let (alice_secret, ephemeral) =
+        TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
 
     // Bob responds with CORRECT identity (alice's key) → should match
-    let bob_secret_correct = X3DH::respond(&bob_keys, alice_keys.public_key(), &ephemeral).unwrap();
+    let bob_secret_correct =
+        TwoDhKeyAgreement::respond(&bob_keys, alice_keys.public_key(), &ephemeral).unwrap();
     assert_eq!(
         alice_secret.as_bytes(),
         bob_secret_correct.as_bytes(),
@@ -130,7 +132,8 @@ fn test_x3dh_identity_binding_wrong_key_fails() {
     );
 
     // Bob responds with WRONG identity (carol's key) → must NOT match
-    let bob_secret_wrong = X3DH::respond(&bob_keys, carol_keys.public_key(), &ephemeral).unwrap();
+    let bob_secret_wrong =
+        TwoDhKeyAgreement::respond(&bob_keys, carol_keys.public_key(), &ephemeral).unwrap();
     assert_ne!(
         alice_secret.as_bytes(),
         bob_secret_wrong.as_bytes(),
@@ -162,10 +165,11 @@ fn test_x3dh_respond_zero_identity_rejected() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
-    let (_alice_secret, ephemeral) = X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+    let (_alice_secret, ephemeral) =
+        TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
 
     // Bob responds with zero identity key — must fail at DH validation
-    let result = X3DH::respond(&bob_keys, &[0u8; 32], &ephemeral);
+    let result = TwoDhKeyAgreement::respond(&bob_keys, &[0u8; 32], &ephemeral);
     assert!(
         result.is_err(),
         "X3DH respond with zero identity key must be rejected"
@@ -183,8 +187,10 @@ fn test_x3dh_full_bidirectional_agreement() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
-    let (alice_secret, ephemeral) = X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
-    let bob_secret = X3DH::respond(&bob_keys, alice_keys.public_key(), &ephemeral).unwrap();
+    let (alice_secret, ephemeral) =
+        TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+    let bob_secret =
+        TwoDhKeyAgreement::respond(&bob_keys, alice_keys.public_key(), &ephemeral).unwrap();
 
     assert_eq!(
         alice_secret.as_bytes(),
@@ -215,7 +221,7 @@ fn test_x3dh_ephemeral_key_uniqueness() {
     let mut ephemeral_pubs: Vec<Vec<u8>> = Vec::with_capacity(20);
     for _ in 0..20 {
         let (_secret, ephemeral_public) =
-            X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+            TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
         ephemeral_pubs.push(ephemeral_public.to_vec());
     }
 
@@ -243,8 +249,8 @@ fn test_x3dh_forward_secrecy_different_sessions() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
-    let (secret1, eph1) = X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
-    let (secret2, eph2) = X3DH::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+    let (secret1, eph1) = TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
+    let (secret2, eph2) = TwoDhKeyAgreement::initiate(&alice_keys, bob_keys.public_key()).unwrap();
 
     assert_ne!(
         eph1.as_slice(),
@@ -260,8 +266,10 @@ fn test_x3dh_forward_secrecy_different_sessions() {
     );
 
     // But both sessions must still allow agreement with Bob
-    let bob_secret1 = X3DH::respond(&bob_keys, alice_keys.public_key(), &eph1).unwrap();
-    let bob_secret2 = X3DH::respond(&bob_keys, alice_keys.public_key(), &eph2).unwrap();
+    let bob_secret1 =
+        TwoDhKeyAgreement::respond(&bob_keys, alice_keys.public_key(), &eph1).unwrap();
+    let bob_secret2 =
+        TwoDhKeyAgreement::respond(&bob_keys, alice_keys.public_key(), &eph2).unwrap();
 
     assert_eq!(
         secret1.as_bytes(),

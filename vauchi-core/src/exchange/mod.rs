@@ -147,7 +147,7 @@ pub use direct_transport::{ProximityLevel, UsbRole};
 pub use encrypted_message::{DecryptedExchangePayload, EncryptedExchangeMessage};
 pub use error::ExchangeError;
 pub mod nfc_apdu;
-pub use key_agreement::{X3DH, X25519KeyPair};
+pub use key_agreement::{TwoDhKeyAgreement, X25519KeyPair};
 pub use nfc_active::{ExchangeNfc, NFC_PAYLOAD_SIZE};
 pub use nfc_apdu_chaining::{
     MAX_APDU_DATA, extract_data, is_chained, reassemble_chain, split_into_chain,

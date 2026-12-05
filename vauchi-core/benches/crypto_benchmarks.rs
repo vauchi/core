@@ -283,7 +283,7 @@ fn bench_double_ratchet(c: &mut Criterion) {
 // =============================================================================
 
 fn bench_x3dh(c: &mut Criterion) {
-    use vauchi_core::exchange::{X3DH, X25519KeyPair};
+    use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
     let mut group = c.benchmark_group("x3dh");
 
@@ -291,13 +291,13 @@ fn bench_x3dh(c: &mut Criterion) {
     let bob = X25519KeyPair::generate();
 
     group.bench_function("initiate", |b| {
-        b.iter(|| X3DH::initiate(black_box(&alice), black_box(bob.public_key())))
+        b.iter(|| TwoDhKeyAgreement::initiate(black_box(&alice), black_box(bob.public_key())))
     });
 
-    let (_, ephemeral_public) = X3DH::initiate(&alice, bob.public_key()).unwrap();
+    let (_, ephemeral_public) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
     group.bench_function("respond", |b| {
         b.iter(|| {
-            X3DH::respond(
+            TwoDhKeyAgreement::respond(
                 black_box(&bob),
                 black_box(alice.public_key()),
                 black_box(&ephemeral_public),

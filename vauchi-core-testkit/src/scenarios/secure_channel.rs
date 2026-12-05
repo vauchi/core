@@ -11,7 +11,7 @@ use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::crypto::padding;
 use vauchi_core::crypto::ratchet::SerializedRatchetState;
 use vauchi_core::crypto::{DoubleRatchetState, RatchetMessage, SymmetricKey};
-use vauchi_core::exchange::{X3DH, X25519KeyPair};
+use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
 pub const NAME: &str = "Alice Example";
 pub const EMAIL: &str = "alice.example@mail.test";
@@ -89,9 +89,10 @@ impl Introduction {
             bob_static,
         } = self;
         let (alice_secret, alice_ephemeral) =
-            X3DH::initiate(&alice_static, bob_static.public_key()).unwrap();
+            TwoDhKeyAgreement::initiate(&alice_static, bob_static.public_key()).unwrap();
         let bob_secret =
-            X3DH::respond(&bob_static, alice_static.public_key(), &alice_ephemeral).unwrap();
+            TwoDhKeyAgreement::respond(&bob_static, alice_static.public_key(), &alice_ephemeral)
+                .unwrap();
         let ratchet_key = X25519KeyPair::generate();
         let alice =
             DoubleRatchetState::initialize_initiator(&alice_secret, *ratchet_key.public_key())
@@ -163,7 +164,7 @@ impl SecureChannel {
             another.alice_secret.as_bytes(),
             "a second connection derived the same secret"
         );
-        let third_partys = X3DH::respond(
+        let third_partys = TwoDhKeyAgreement::respond(
             &self.third_party,
             self.alice_static.public_key(),
             &self.alice_ephemeral,
@@ -175,7 +176,7 @@ impl SecureChannel {
             "a third party answering Alice's offer derives the secret"
         );
         let (alice_with_them, _) =
-            X3DH::initiate(&self.alice_static, self.third_party.public_key()).unwrap();
+            TwoDhKeyAgreement::initiate(&self.alice_static, self.third_party.public_key()).unwrap();
         assert_ne!(
             alice_with_them.as_bytes(),
             self.alice_secret.as_bytes(),
@@ -195,10 +196,10 @@ impl SecureChannel {
                 .all(|value| value.as_slice() != self.alice_secret.as_bytes()),
             "the secret is one of the public values"
         );
-        let as_alice = X3DH::initiate(&self.observer, self.bob_static.public_key())
+        let as_alice = TwoDhKeyAgreement::initiate(&self.observer, self.bob_static.public_key())
             .unwrap()
             .0;
-        let as_bob = X3DH::respond(
+        let as_bob = TwoDhKeyAgreement::respond(
             &self.observer,
             self.alice_static.public_key(),
             &self.alice_ephemeral,

@@ -114,7 +114,8 @@ pub use exchange::MockProximityVerifier;
 pub use exchange::capability;
 pub use exchange::{
     EncryptedExchangeMessage, ExchangeError, ExchangeEvent, ExchangeQR, ExchangeSession,
-    ProximityError, ProximityVerifier, TransportProximity, TrustMetrics, X3DH, X25519KeyPair,
+    ProximityError, ProximityVerifier, TransportProximity, TrustMetrics, TwoDhKeyAgreement,
+    X25519KeyPair,
 };
 
 pub mod platform;

@@ -208,8 +208,8 @@ fn test_identity_binding_changes_shared_secret() {
     let alice2 = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
-    let (secret1, _) = X3DH::initiate(&alice1, bob.public_key()).unwrap();
-    let (secret2, _) = X3DH::initiate(&alice2, bob.public_key()).unwrap();
+    let (secret1, _) = TwoDhKeyAgreement::initiate(&alice1, bob.public_key()).unwrap();
+    let (secret2, _) = TwoDhKeyAgreement::initiate(&alice2, bob.public_key()).unwrap();
 
     assert_ne!(
         secret1.as_bytes(),
@@ -226,8 +226,8 @@ fn test_ephemeral_changes_shared_secret() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
-    let (secret1, eph1) = X3DH::initiate(&alice, bob.public_key()).unwrap();
-    let (secret2, eph2) = X3DH::initiate(&alice, bob.public_key()).unwrap();
+    let (secret1, eph1) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
+    let (secret2, eph2) = TwoDhKeyAgreement::initiate(&alice, bob.public_key()).unwrap();
 
     assert_ne!(eph1, eph2, "Each initiation must use a fresh ephemeral");
     assert_ne!(
@@ -346,7 +346,7 @@ fn test_independent_sessions_produce_different_secrets() {
 /// Verify EncryptedExchangeMessage shared secret matches raw X3DH.
 ///
 /// This cross-checks that the message layer uses X3DH internally
-/// and produces the same key as calling X3DH::initiate/respond directly.
+/// and produces the same key as calling TwoDhKeyAgreement::initiate/respond directly.
 // @scenario: contact_exchange :: X3DH key agreement during exchange
 // @internal
 #[test]

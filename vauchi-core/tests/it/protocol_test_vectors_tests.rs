@@ -29,7 +29,7 @@ use vauchi_core::crypto::{
     ChainKey, DoubleRatchetState, HKDF, RatchetMessage, SigningKeyPair, SymmetricKey,
     X25519KeyPair, decrypt, decrypt_with_ad,
 };
-use vauchi_core::exchange::X3DH;
+use vauchi_core::exchange::TwoDhKeyAgreement;
 use vauchi_core::identifiers::IdentityKey;
 use vauchi_core::identity::device::DeviceInfo;
 use vauchi_core::network::mailbox_token::{
@@ -304,7 +304,8 @@ fn compute_x3dh() -> (X3dhVector, SymmetricKey) {
         .diffie_hellman(responder.public_key())
         .expect("dh2");
     let shared =
-        X3DH::respond(&responder, initiator.public_key(), ephemeral.public_key()).expect("respond");
+        TwoDhKeyAgreement::respond(&responder, initiator.public_key(), ephemeral.public_key())
+            .expect("respond");
     let vector = X3dhVector {
         info: X3DH_INFO.to_string(),
         initiator_static_secret: hex::encode(*initiator.secret_bytes()),
@@ -326,7 +327,7 @@ fn compute_x3dh() -> (X3dhVector, SymmetricKey) {
 fn x3dh_vector_matches_the_responder_derivation_and_its_formula() {
     let v = load().x3dh;
     let responder = X25519KeyPair::from_bytes(hex32(&v.responder_static_secret));
-    let shared = X3DH::respond(
+    let shared = TwoDhKeyAgreement::respond(
         &responder,
         &hex32(&v.initiator_static_public),
         &hex32(&v.initiator_ephemeral_public),

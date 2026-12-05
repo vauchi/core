@@ -21,7 +21,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ExchangeError, X3DH, X25519KeyPair};
+use super::{ExchangeError, TwoDhKeyAgreement, X25519KeyPair};
 use crate::crypto::{SymmetricKey, decrypt, encrypt};
 use crate::identifiers::{DhPublicKey, IdentityKey};
 
@@ -101,7 +101,8 @@ impl EncryptedExchangeMessage {
         our_identity_key: &[u8; 32],
         our_display_name: &str,
     ) -> Result<(Self, SymmetricKey), ExchangeError> {
-        let (shared_secret, ephemeral_public_key) = X3DH::initiate(our_keys, their_public)?;
+        let (shared_secret, ephemeral_public_key) =
+            TwoDhKeyAgreement::initiate(our_keys, their_public)?;
 
         // Create the payload to encrypt (includes our X3DH public key for responses)
         let payload = ExchangePayload {
@@ -128,7 +129,7 @@ impl EncryptedExchangeMessage {
 
     /// Decrypts an exchange message using our X3DH keypair.
     ///
-    /// Uses X3DH::respond to derive the same shared secret the sender used,
+    /// Uses TwoDhKeyAgreement::respond to derive the same shared secret the sender used,
     /// then decrypts the payload to recover the sender's information.
     ///
     /// # Arguments
@@ -144,7 +145,7 @@ impl EncryptedExchangeMessage {
         // DH1 uses sender_exchange_key for identity binding. The X3DH
         // primitive still takes raw 32-byte references; the wire-side
         // newtype is unwrapped here to keep core crypto untouched.
-        let shared_secret = X3DH::respond(
+        let shared_secret = TwoDhKeyAgreement::respond(
             our_keys,
             self.sender_exchange_key.as_bytes(),
             self.ephemeral_public_key.as_bytes(),

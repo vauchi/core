@@ -10,7 +10,7 @@
 
 use vauchi_core::Vauchi;
 use vauchi_core::VauchiError;
-use vauchi_core::exchange::{X3DH, X25519KeyPair};
+use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
 /// Helper: create a Vauchi instance with identity.
 fn setup_vauchi(name: &str) -> Vauchi {
@@ -33,7 +33,8 @@ fn test_accept_relay_exchange_creates_contact() {
     let alice_x3dh = alice_identity.x3dh_keypair();
 
     // Bob initiates X3DH toward Alice
-    let (_, bob_ephemeral_pub) = X3DH::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
+    let (_, bob_ephemeral_pub) =
+        TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
 
     let contact_id = wb
         .accept_relay_exchange(bob_identity.public_key(), &bob_ephemeral_pub, "Bob")
@@ -60,7 +61,8 @@ fn test_accept_relay_exchange_initializes_ratchet() {
     let alice_identity = wb.identity().unwrap();
     let alice_x3dh = alice_identity.x3dh_keypair();
 
-    let (_, bob_ephemeral_pub) = X3DH::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
+    let (_, bob_ephemeral_pub) =
+        TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
 
     let contact_id = wb
         .accept_relay_exchange(bob_identity.public_key(), &bob_ephemeral_pub, "Bob")
@@ -86,7 +88,8 @@ fn test_accept_relay_exchange_rejects_duplicate() {
     let alice_identity = wb.identity().unwrap();
     let alice_x3dh = alice_identity.x3dh_keypair();
 
-    let (_, bob_ephemeral_pub) = X3DH::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
+    let (_, bob_ephemeral_pub) =
+        TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
 
     wb.accept_relay_exchange(bob_identity.public_key(), &bob_ephemeral_pub, "Bob")
         .unwrap();
@@ -127,7 +130,8 @@ fn test_relay_contact_cannot_be_recovery_trusted() {
     let alice_identity = wb.identity().unwrap();
     let alice_x3dh = alice_identity.x3dh_keypair();
 
-    let (_, bob_ephemeral_pub) = X3DH::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
+    let (_, bob_ephemeral_pub) =
+        TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
 
     let contact_id = wb
         .accept_relay_exchange(bob_identity.public_key(), &bob_ephemeral_pub, "Bob")
@@ -181,7 +185,8 @@ fn test_accept_relay_exchange_records_exchange_time() {
 
     let alice_identity = wb.identity().unwrap();
     let alice_x3dh = alice_identity.x3dh_keypair();
-    let (_, bob_ephemeral_pub) = X3DH::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
+    let (_, bob_ephemeral_pub) =
+        TwoDhKeyAgreement::initiate(&bob_ephemeral, alice_x3dh.public_key()).unwrap();
 
     let contact_id = wb
         .accept_relay_exchange(bob_identity.public_key(), &bob_ephemeral_pub, "Bob")

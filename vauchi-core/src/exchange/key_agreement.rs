@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Full X3DH Key Agreement
+//! Two-DH key agreement
 //!
-//! This module implements X3DH with identity binding for contact card
-//! exchange. Two DH operations per side provide both forward secrecy
-//! (via the ephemeral key) and identity binding (via static keys).
+//! The key agreement of a contact card exchange: two DH operations per
+//! side provide both forward secrecy (via the ephemeral key) and identity
+//! binding (via static keys). It is not Signal's X3DH: there are no
+//! prekeys and no third DH.
 //!
 //! ## DH Operations
 //!
@@ -32,18 +33,20 @@ use crate::crypto::SymmetricKey;
 pub use crate::crypto::X25519KeyPair;
 use crate::crypto::hkdf::HKDF;
 
-/// Domain separation info for X3DH key derivation via HKDF.
+/// Domain separation info for the key agreement's HKDF derivation.
 ///
 /// Bumped from v1 to v2 when identity binding (DH1) was added.
 /// The IKM is now 64 bytes (DH1 ‖ DH2) instead of 32 bytes (DH2 only).
-const X3DH_KEY_INFO: &[u8] = b"vauchi-x3dh-key-v2";
+/// The label keeps its old protocol name: changing it would change every
+/// derived key and the published vectors (private#1525).
+const KEY_AGREEMENT_INFO: &[u8] = b"vauchi-x3dh-key-v2";
 
-/// X3DH protocol implementation.
+/// The two-DH key agreement.
 ///
 /// Provides methods for initiating and responding to key agreement.
-pub struct X3DH;
+pub struct TwoDhKeyAgreement;
 
-impl X3DH {
+impl TwoDhKeyAgreement {
     /// Initiates key agreement as the initiator (scanner).
     ///
     /// Performs two DH operations:
@@ -74,7 +77,7 @@ impl X3DH {
         let mut ikm = [0u8; 64];
         ikm[..32].copy_from_slice(&*dh1);
         ikm[32..].copy_from_slice(&dh2);
-        let derived = HKDF::derive_key(None, &ikm, X3DH_KEY_INFO);
+        let derived = HKDF::derive_key(None, &ikm, KEY_AGREEMENT_INFO);
         ikm.zeroize();
         let key = SymmetricKey::from_bytes(*derived);
 
@@ -103,7 +106,7 @@ impl X3DH {
         let mut ikm = [0u8; 64];
         ikm[..32].copy_from_slice(&*dh1);
         ikm[32..].copy_from_slice(&*dh2);
-        let derived = HKDF::derive_key(None, &ikm, X3DH_KEY_INFO);
+        let derived = HKDF::derive_key(None, &ikm, KEY_AGREEMENT_INFO);
         ikm.zeroize();
         let key = SymmetricKey::from_bytes(*derived);
 

@@ -657,7 +657,13 @@ pub fn assert_the_update_is_visible_in_real_mode(update: &UpdateUnderDuress) {
 /// Links a fresh install to `phone`'s identity the way the app does when
 /// the phone holds nothing to carry over.
 pub fn link_tablet(phone: &Vauchi, tablet: &mut Vauchi) {
-    link(phone, tablet, None);
+    link(phone, tablet, None, "Tablet");
+}
+
+/// [`link_tablet`] for a device named `name`: a phone refuses a second
+/// active device under a name it already lists.
+pub fn link_device_named(phone: &Vauchi, device: &mut Vauchi, name: &str) {
+    link(phone, device, None, name);
 }
 
 /// Links a fresh install to `phone`'s identity with the phone's contacts
@@ -676,13 +682,13 @@ pub fn link_tablet_with_the_phone_s_state(phone: &Vauchi, tablet: &mut Vauchi) {
             .create_full_sync_payload(DeviceLinkIntent::AddDevice)
             .expect("the phone's state")
             .to_json();
-    link(phone, tablet, Some(&state));
+    link(phone, tablet, Some(&state), "Tablet");
 }
 
-fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>) {
+fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>, name: &str) {
     let initiator = phone.device_link_initiator().expect("initiator");
     let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
-    let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), NOW).expect("responder");
+    let mut responder = DeviceLinkResponder::from_qr(qr, name.into(), NOW).expect("responder");
     let encrypted_request = responder.create_request(NOW).expect("request");
     let (confirmation, request) = initiator
         .prepare_confirmation(&encrypted_request)
@@ -708,7 +714,7 @@ fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>) {
         .process_response(&encrypted_response)
         .expect("response");
     tablet
-        .adopt_device_link_response(&response, "Tablet".into())
+        .adopt_device_link_response(&response, name.into())
         .expect("the tablet adopts the link");
 }
 

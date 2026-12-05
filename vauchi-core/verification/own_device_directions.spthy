@@ -38,33 +38,41 @@
  * erases it three periods after the receiver last named it, so a trace that
  * uses it late holds only inside that window.
  *
- * Every device has a random signing key, pinned once (SC-62); only
- * -DSIGNED_REFRESH uses it. The attacker owns the network. It may read the
- * master seed (with it every exchange key and every seed epoch), a receiver's
- * refresh key before its erasure, either device's epoch-1 keys, and a
- * device's signing key. Erasure is perfect: a refresh key is never read after
- * the opening that erased it.
+ * Signed (owner, 2026-12-05, #1486 "Sign with device keys"): the receiver
+ * signs each refresh and the sender its opening with the device's random
+ * signing key (SC-62), over the identity, the ordered pair and the record.
+ * Each device's signing key is pinned once and never replaced; the model
+ * takes that as given, the registry that carries the pin is not modelled.
+ * Binding to the exchange keys instead would not help: they derive from the
+ * master seed, and the opening already mixes DH(sender device, refresh).
+ *
+ * The attacker owns the network. It may read the master seed (with it every
+ * exchange key and every seed epoch), a receiver's refresh key before its
+ * erasure, either device's epoch-1 keys, and a device's signing key. Erasure
+ * is perfect: a refresh key is never read after the opening that erased it.
  *
  * -DEPOCH0_ITEMS: real items also go out in the seed epoch, rule E removed.
  * item_survives_a_later_seed_leak is falsified, so it can fail.
- * -DSIGNED_REFRESH: the plan's risk R2. The receiver signs each refresh and
- * the sender its opening with the device's signing key, over the identity,
- * the ordered pair and the record. The three active lemmas are falsified
- * without it and verified with it.
+ * -DUNSIGNED_REFRESH: refreshes and openings carry no signature, as the
+ * notice core writes them for contacts. The three active lemmas and
+ * sender_opens_only_on_its_receivers_refresh are falsified: a seed holder
+ * writes a refresh of its own in the seed epoch, the sender opens on it, the
+ * attacker names that epoch, and the sender writes its items there.
  *
- * Without the flag a seed holder becomes both ends of epoch 1: it writes a
- * refresh of its own in the seed epoch, the sender opens on it, the attacker
- * names that epoch, and the sender writes its items there. Not proved here:
- * the same works after an honest epoch 1, while the sender keeps the seed
- * epoch; that lemma, all-traces or as a bounded witness, held 7 GB with no
- * verdict after three and four minutes and was stopped.
+ * sender_opens_only_on_its_receivers_refresh holds at any time, after an
+ * honest epoch 1 too, while the sender keeps the seed epoch: a seed holder
+ * can neither open an epoch of its own nor make the sender read a naming
+ * of the seed epoch the receiver did not write. Without numbers the model
+ * cannot tell a replay of the receiver's first refresh from the first read;
+ * Core drops a refresh it already read (direction/sender.rs `knows`).
  *
- * Not modelled: the registry, so a seed holder minting a new device of the
- * identity is outside it; revocation; alarms; more than one epoch after the
- * seed.
+ * Not modelled: the registry, so a seed holder adding a device to the
+ * identity is outside it (claim S15's stated limit: a linked device is a
+ * full copy of the identity); revocation; alarms; more than one epoch after
+ * the seed; whether a receiver applies an item read in the seed epoch.
  *
  * Verdicts observed 2026-12-05 (Tamarin 1.12.0, Maude 3.5.1), each lemma
- * alone under +RTS -M8G, between 8 and 51 seconds a run.
+ * alone under +RTS -M8G, under a minute a run.
  *
  * Run each lemma on its own:
  *   tamarin-prover +RTS -M8G -RTS --prove=<lemma> [-D...] own_device_directions.spthy
@@ -75,16 +83,16 @@ begin
 
 builtins: diffie-hellman, symmetric-encryption, hashing, signing
 
-#ifdef SIGNED_REFRESH
-macros:
-  signed(m, sk) = sign(m, sk)
-macros:
-  checked(sig, m, pk) = verify(sig, m, pk)
-#else
+#ifdef UNSIGNED_REFRESH
 macros:
   signed(m, sk) = 'unsigned'
 macros:
   checked(sig, m, pk) = true
+#else
+macros:
+  signed(m, sk) = sign(m, sk)
+macros:
+  checked(sig, m, pk) = verify(sig, m, pk)
 #endif
 
 restriction Equality:
@@ -140,7 +148,7 @@ rule Receiver_refreshes_in_the_seed_epoch:
       tag = h(<'proof-tag', h(<'proof', s0>), R, id0>)
   in
   [ !ReceiverDir(I, A, B, ms), !DeviceSk(I, B, skB), Fr(~r) ]
-  --[ FirstRefresh(I, A, B) ]->
+  --[ FirstRefresh(I, A, B), MadeRefresh(I, A, B, R) ]->
   [ ReceiverWaits(I, A, B, ~r), !RefreshKey(I, A, B, ~r)
   , Out(senc(<'refresh', R, tag, signed(<'own-refresh', I, A, B, R, tag>, skB)>,
              h(<'control', s0>))) ]
@@ -165,6 +173,7 @@ rule Sender_opens_epoch_one:
   [ !SenderDir(I, A, B, ms), !DevicePk(I, B, pkSB), !DeviceSk(I, A, skA)
   , In(senc(<'refresh', R, tag, sig>, h(<'control', s0>))), Fr(~e) ]
   --[ Eq(checked(sig, <'own-refresh', I, A, B, R, tag>, pkSB), true)
+    , SenderReadSeedRefresh(I, A, B, R)
     , SenderOpened(I, A, B, h(<'epoch-id', root1>)) ]->
   [ SenderEpoch(I, A, B, root1, prf1)
   , Out(senc(<'opening', E, conf, signed(<'own-opening', I, A, B, E, R, conf>, skA)>,
@@ -333,6 +342,14 @@ lemma item_stays_secret_from_an_active_seed_holder:
      SendItem(I, A, B, id, item) @ s & K(item) @ k
      ==> (Ex #x. RevealEphemeral(I, A, B) @ x)
        | (Ex #x. RevealDeviceKey(I, A) @ x)
+       | (Ex #x. RevealDeviceKey(I, B) @ x)"
+
+/* The window after epoch 1: every refresh the sender follows in the seed
+   epoch, before or after an honest epoch 1, is one its receiver made. */
+lemma sender_opens_only_on_its_receivers_refresh:
+  "All I A B R #n.
+     SenderReadSeedRefresh(I, A, B, R) @ n
+     ==> (Ex #f. MadeRefresh(I, A, B, R) @ f & #f < #n)
        | (Ex #x. RevealDeviceKey(I, B) @ x)"
 
 end

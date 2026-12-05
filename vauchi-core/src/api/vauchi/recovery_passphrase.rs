@@ -23,15 +23,19 @@ impl ProfileEngine {
     /// nothing, as a queued backup would not leave (vauchi/private#1509).
     /// No guardian is then sent a backup sealed under a passphrase since
     /// replaced. And the seal catches up: the passphrase's salt is part of
-    /// the backup digest, so the first sync once pieces travel finds the
-    /// digest changed and the last send over a day old, and
+    /// the backup digest, so once pieces travel the first sync a day or
+    /// more after the last send finds the digest changed, and
     /// [`Self::refresh_guardian_backup_if_stale`] sends a backup sealed as
     /// the passphrase then stands.
     ///
     /// # Errors
+    /// [`VauchiError::IdentityNotInitialized`] without an identity;
     /// [`VauchiError::InvalidState`] for an empty or weak passphrase; storage,
     /// derivation and sending errors otherwise.
     pub fn set_recovery_passphrase(&self, passphrase: &str) -> VauchiResult<()> {
+        if self.identity.is_none() {
+            return Err(VauchiError::IdentityNotInitialized);
+        }
         if passphrase.is_empty() {
             return Err(VauchiError::InvalidState(
                 "The recovery passphrase is empty".into(),

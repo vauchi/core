@@ -52,7 +52,7 @@ fn engine_with_card_and_group() -> (AppEngine, String) {
 }
 
 fn payload_labels(engine: &AppEngine) -> Vec<String> {
-    let (_id, _x3dh, card) = engine
+    let (_id, _exchange_keypair, card) = engine
         .build_ble_session_inputs()
         .expect("identity + card present");
     card.fields.iter().map(|(label, _)| label.clone()).collect()
@@ -160,7 +160,7 @@ fn group_display_name_selection_reaches_ble_payload() {
             action_id: "start_exchange".into(),
         },
     );
-    let (_identity_key, _x3dh, card) = engine
+    let (_identity_key, _exchange_keypair, card) = engine
         .build_ble_session_inputs()
         .expect("identity and card present");
     assert_eq!(card.display_name, "Alice at Work");
@@ -429,10 +429,10 @@ fn responder_built_on_connect_without_discovery_persists() {
     let (mut initiator, _work) = engine_with_card_and_group();
     // Force the initiator role deterministically (the central would have
     // built this on discovery via the tiebreak).
-    let (ik, x3dh, card) = initiator
+    let (ik, exchange_keypair, card) = initiator
         .build_ble_session_inputs()
         .expect("initiator inputs");
-    initiator.ensure_ble_handshake_session(BleRole::Initiator, ik, x3dh, card, None);
+    initiator.ensure_ble_handshake_session(BleRole::Initiator, ik, exchange_keypair, card, None);
 
     let mut vb = Vauchi::in_memory().expect("vauchi bob");
     vb.create_identity("Bob").expect("bob identity");
@@ -488,8 +488,8 @@ fn signing_key(e: &AppEngine) -> [u8; 32] {
 }
 
 fn ensure_with_oob(e: &mut AppEngine, role: BleRole, oob: Option<BleOobBinding>) {
-    let (ik, x3dh, card) = e.build_ble_session_inputs().expect("session inputs");
-    e.ensure_ble_handshake_session(role, ik, x3dh, card, oob);
+    let (ik, exchange_keypair, card) = e.build_ble_session_inputs().expect("session inputs");
+    e.ensure_ble_handshake_session(role, ik, exchange_keypair, card, oob);
 }
 
 fn run_handshake(initiator: &mut AppEngine, responder: &mut AppEngine) {

@@ -77,7 +77,7 @@ impl AppEngine {
         &mut self,
         role: BleRole,
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         card: BleCardPayload,
         oob: Option<BleOobBinding>,
     ) {
@@ -86,12 +86,20 @@ impl AppEngine {
         }
         let now = self.vauchi.clock().unix_seconds();
         let machine = match role {
-            BleRole::Initiator => {
-                BleHandshakeMachine::new_initiator(identity_key, identity_x3dh, card, now, oob)
-            }
-            BleRole::Responder => {
-                BleHandshakeMachine::new_responder(identity_key, identity_x3dh, card, now, oob)
-            }
+            BleRole::Initiator => BleHandshakeMachine::new_initiator(
+                identity_key,
+                identity_exchange_keypair,
+                card,
+                now,
+                oob,
+            ),
+            BleRole::Responder => BleHandshakeMachine::new_responder(
+                identity_key,
+                identity_exchange_keypair,
+                card,
+                now,
+                oob,
+            ),
         };
         self.ble_handshake_session = Some(BleHandshakeHolder { machine });
     }
@@ -301,8 +309,8 @@ impl AppEngine {
     ) -> Option<([u8; 32], X25519KeyPair, BleCardPayload)> {
         let identity = self.vauchi.identity()?;
         let identity_key = *identity.signing_public_key();
-        let x3dh = identity.exchange_keypair();
-        let exchange_pub = *x3dh.public_key();
+        let exchange_keypair = identity.exchange_keypair();
+        let exchange_pub = *exchange_keypair.public_key();
         let display_name = self
             .pending_exchange_display_name
             .as_deref()
@@ -326,7 +334,7 @@ impl AppEngine {
         let avatar = card.avatar().map(|a| a.to_vec());
         let ble_card =
             BleCardPayload::new(identity_key, display_name, exchange_pub, fields, avatar);
-        Some((identity_key, x3dh, ble_card))
+        Some((identity_key, exchange_keypair, ble_card))
     }
 
     /// The role-tiebreak token this device advertises on the BLE exchange
@@ -349,7 +357,7 @@ impl AppEngine {
         if self.ble_handshake_session_active() {
             return;
         }
-        let Some((identity_key, x3dh, card)) = self.build_ble_session_inputs() else {
+        let Some((identity_key, exchange_keypair, card)) = self.build_ble_session_inputs() else {
             tracing::warn!("BLE: cannot start handshake — no identity / card");
             return;
         };
@@ -358,7 +366,7 @@ impl AppEngine {
         // `None`: radio-only discovery has no OOB peer. The Glance scanner path
         // (which forces Initiator + supplies the scanned binding) lands in the
         // engine/orchestration step of Slice B.
-        self.ensure_ble_handshake_session(role, identity_key, x3dh, card, None);
+        self.ensure_ble_handshake_session(role, identity_key, exchange_keypair, card, None);
     }
 
     /// Build the BLE handshake session as the **responder** for a device
@@ -381,7 +389,7 @@ impl AppEngine {
         if self.ble_handshake_session_active() {
             return;
         }
-        let Some((identity_key, x3dh, card)) = self.build_ble_session_inputs() else {
+        let Some((identity_key, exchange_keypair, card)) = self.build_ble_session_inputs() else {
             tracing::warn!("BLE: cannot start responder handshake — no identity / card");
             return;
         };
@@ -393,7 +401,13 @@ impl AppEngine {
             required_oob_nonce: Some(nonce),
             ..Default::default()
         });
-        self.ensure_ble_handshake_session(BleRole::Responder, identity_key, x3dh, card, oob);
+        self.ensure_ble_handshake_session(
+            BleRole::Responder,
+            identity_key,
+            exchange_keypair,
+            card,
+            oob,
+        );
     }
 
     /// Tear down BLE-exchange state on leaving the screen. The handshake
@@ -523,7 +537,7 @@ impl AppEngine {
         };
         let identity = self.vauchi.identity()?;
         let our_identity = *identity.signing_public_key();
-        let our_x3dh = identity.exchange_keypair();
+        let our_exchange_keypair = identity.exchange_keypair();
         let their_identity = result.remote_card.identity_key;
         let their_exchange_key = result.remote_card.exchange_key;
         let now = self.vauchi.clock().unix_seconds();
@@ -539,7 +553,7 @@ impl AppEngine {
                 &our_identity,
                 &their_identity,
                 Some(their_exchange_key),
-                Some(our_x3dh),
+                Some(our_exchange_keypair),
             ) {
                 Ok(pair) => pair,
                 Err(e) => {

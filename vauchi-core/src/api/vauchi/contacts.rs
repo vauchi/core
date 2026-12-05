@@ -110,14 +110,14 @@ impl ProfileEngine {
         }
 
         // X3DH key agreement as responder
-        let our_x3dh = identity.exchange_keypair();
-        let shared_secret = TwoDhKeyAgreement::respond(&our_x3dh, identity_key, ephemeral_key)
-            .map_err(|e| {
-                VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
-                    "X3DH failed: {:?}",
-                    e
-                )))
-            })?;
+        let our_exchange_keypair = identity.exchange_keypair();
+        let shared_secret =
+            TwoDhKeyAgreement::respond(&our_exchange_keypair, identity_key, ephemeral_key)
+                .map_err(|e| {
+                    VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
+                        format!("X3DH failed: {:?}", e),
+                    ))
+                })?;
 
         // Create contact
         let card = crate::ContactCard::new(display_name);
@@ -133,7 +133,7 @@ impl ProfileEngine {
         manager.add_contact(contact)?;
 
         // Initialize Double Ratchet
-        let ratchet_dh = X25519KeyPair::from_bytes(*our_x3dh.secret_bytes());
+        let ratchet_dh = X25519KeyPair::from_bytes(*our_exchange_keypair.secret_bytes());
         self.create_ratchet_as_responder(&contact_id, &shared_secret, ratchet_dh)?;
 
         Ok(contact_id)
@@ -161,9 +161,9 @@ impl ProfileEngine {
         let encrypted_msg = EncryptedExchangeMessage::from_bytes(message_bytes)
             .map_err(|e| VauchiError::Serialization(format!("exchange message: {:?}", e)))?;
 
-        let our_x3dh = identity.exchange_keypair();
+        let our_exchange_keypair = identity.exchange_keypair();
         let (payload, _shared_secret) = encrypted_msg
-            .decrypt(&our_x3dh)
+            .decrypt(&our_exchange_keypair)
             .map_err(|e| VauchiError::Crypto(format!("exchange decrypt: {:?}", e)))?;
 
         let exchange_key = payload.exchange_key;
@@ -191,9 +191,9 @@ impl ProfileEngine {
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
 
-        let our_x3dh = identity.exchange_keypair();
+        let our_exchange_keypair = identity.exchange_keypair();
         let (encrypted_msg, _) = EncryptedExchangeMessage::create(
-            &our_x3dh,
+            &our_exchange_keypair,
             recipient_exchange_key,
             identity.signing_public_key(),
             identity.display_name(),

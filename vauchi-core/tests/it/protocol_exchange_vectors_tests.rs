@@ -130,7 +130,7 @@ fn qr_side(
     ephemeral: X25519KeyPair,
     peer_qr: &vauchi_core::exchange::ExchangeQR,
 ) -> ([u8; 32], [u8; 32], [u8; 32]) {
-    let mut session = ExchangeSession::new_qr_with_x3dh(
+    let mut session = ExchangeSession::new_qr_with_exchange_keypair(
         identity,
         ContactCard::new("Vector"),
         MockProximityVerifier::success(),
@@ -164,7 +164,7 @@ fn qr_side(
 fn qr_exchange(a_seed: u8, b_seed: u8, a_eph: u8, b_eph: u8) -> ([u8; 32], [u8; 32], [u8; 32]) {
     // Identity is not Clone, so each session gets its own copy from the seed.
     let qr_of = |identity: Identity, eph: X25519KeyPair| {
-        let mut session = ExchangeSession::new_qr_with_x3dh(
+        let mut session = ExchangeSession::new_qr_with_exchange_keypair(
             identity,
             ContactCard::new("Vector"),
             MockProximityVerifier::success(),
@@ -484,7 +484,7 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
         v.initiator_identity_public
     );
     assert_eq!(
-        hex::encode(parsed_payload.x3dh_pubkey),
+        hex::encode(parsed_payload.exchange_pubkey),
         v.initiator_x3dh_public
     );
     assert_eq!(parsed_payload.relay_url, v.relay_url);

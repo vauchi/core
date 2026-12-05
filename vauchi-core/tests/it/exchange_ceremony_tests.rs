@@ -417,7 +417,7 @@ fn test_transcript_binding_includes_identity_keys() {
 
     // Session A: identity_a + fixed ephemeral
     let prox_a = MockProximityVerifier::success();
-    let mut session_a = ExchangeSession::new_qr_with_x3dh(
+    let mut session_a = ExchangeSession::new_qr_with_exchange_keypair(
         identity_a,
         card_a,
         prox_a,
@@ -433,7 +433,7 @@ fn test_transcript_binding_includes_identity_keys() {
 
     // Session B: identity_b + same fixed ephemeral
     let prox_b = MockProximityVerifier::success();
-    let mut session_b = ExchangeSession::new_qr_with_x3dh(
+    let mut session_b = ExchangeSession::new_qr_with_exchange_keypair(
         identity_b,
         card_b,
         prox_b,
@@ -494,7 +494,7 @@ fn test_transcript_binding_includes_ephemeral_keys() {
 
     // Session 1
     let prox_1 = MockProximityVerifier::success();
-    let mut session_1 = ExchangeSession::new_qr_with_x3dh(
+    let mut session_1 = ExchangeSession::new_qr_with_exchange_keypair(
         alice_identity_1,
         card_1,
         prox_1,
@@ -510,7 +510,7 @@ fn test_transcript_binding_includes_ephemeral_keys() {
 
     // Session 2
     let prox_2 = MockProximityVerifier::success();
-    let mut session_2 = ExchangeSession::new_qr_with_x3dh(
+    let mut session_2 = ExchangeSession::new_qr_with_exchange_keypair(
         alice_identity_2,
         card_2,
         prox_2,

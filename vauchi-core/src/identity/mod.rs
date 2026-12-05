@@ -150,8 +150,8 @@ impl Identity {
         // master_seed is IKM (high-entropy input), no salt needed
         let exchange_seed = HKDF::derive_key(None, &master_seed, b"Vauchi_Exchange_Seed_v2");
 
-        let x3dh = X25519KeyPair::from_bytes(*exchange_seed);
-        let exchange_public_key = *x3dh.public_key();
+        let exchange_keypair = X25519KeyPair::from_bytes(*exchange_seed);
+        let exchange_public_key = *exchange_keypair.public_key();
 
         let device_info = DeviceInfo::derive(&master_seed, device_number, device_name, now);
 

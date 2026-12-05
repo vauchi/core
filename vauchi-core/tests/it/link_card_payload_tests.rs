@@ -53,14 +53,14 @@ fn payload_round_trips_with_all_bootstrap_fields() {
 
     let LinkCardPayload {
         identity_pubkey,
-        x3dh_pubkey,
+        exchange_pubkey,
         relay_url,
         card,
     } = parse_link_card_payload(&payload, &EXCHANGE).expect("payload parses");
 
     assert_eq!(payload[0], 3);
     assert_eq!(identity_pubkey, identity);
-    assert_eq!(x3dh_pubkey, x3dh);
+    assert_eq!(exchange_pubkey, x3dh);
     assert_eq!(relay_url, "https://relay.example");
     assert_eq!(card.display_name(), "Alice");
 }

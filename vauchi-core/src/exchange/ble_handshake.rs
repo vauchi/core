@@ -175,8 +175,8 @@ pub struct BleExchangeResult {
 /// - Private key material: should not be used after `derive_session_key` completes.
 pub struct BleHandshakeSession {
     state: BleHandshakeState,
-    our_x3dh: X25519KeyPair,
-    our_identity_x3dh: X25519KeyPair,
+    our_exchange_keypair: X25519KeyPair,
+    our_identity_exchange_keypair: X25519KeyPair,
     our_nonce: [u8; NONCE_SIZE],
     our_identity_key: [u8; 32],
     our_exchange_key: [u8; 32],
@@ -251,12 +251,18 @@ impl BleHandshakeSession {
     /// Requires both the Ed25519 signing key and the X25519 exchange keypair.
     pub fn new_initiator_from_key(
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         card: BleCardPayload,
         now: u64,
     ) -> Self {
-        let exchange_key = *identity_x3dh.public_key();
-        Self::new_from_keys(identity_key, identity_x3dh, exchange_key, card, now)
+        let exchange_key = *identity_exchange_keypair.public_key();
+        Self::new_from_keys(
+            identity_key,
+            identity_exchange_keypair,
+            exchange_key,
+            card,
+            now,
+        )
     }
 
     /// Creates a responder session from raw key bytes.
@@ -265,21 +271,27 @@ impl BleHandshakeSession {
     /// Requires both the Ed25519 signing key and the X25519 exchange keypair.
     pub fn new_responder_from_key(
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         card: BleCardPayload,
         now: u64,
     ) -> Self {
-        let exchange_key = *identity_x3dh.public_key();
-        Self::new_from_keys(identity_key, identity_x3dh, exchange_key, card, now)
+        let exchange_key = *identity_exchange_keypair.public_key();
+        Self::new_from_keys(
+            identity_key,
+            identity_exchange_keypair,
+            exchange_key,
+            card,
+            now,
+        )
     }
 
     /// Internal constructor shared by initiator and responder.
     fn new(identity: &Identity, card: BleCardPayload, now: u64) -> Self {
-        let identity_x3dh = identity.exchange_keypair();
-        let exchange_key = *identity_x3dh.public_key();
+        let identity_exchange_keypair = identity.exchange_keypair();
+        let exchange_key = *identity_exchange_keypair.public_key();
         Self::new_from_keys(
             *identity.signing_public_key(),
-            identity_x3dh,
+            identity_exchange_keypair,
             exchange_key,
             card,
             now,
@@ -324,7 +336,7 @@ impl BleHandshakeSession {
     /// Internal constructor from raw key material.
     fn new_from_keys(
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         exchange_key: [u8; 32],
         card: BleCardPayload,
         now: u64,
@@ -335,8 +347,8 @@ impl BleHandshakeSession {
 
         Self {
             state: BleHandshakeState::Idle,
-            our_x3dh: X25519KeyPair::generate(),
-            our_identity_x3dh: identity_x3dh,
+            our_exchange_keypair: X25519KeyPair::generate(),
+            our_identity_exchange_keypair: identity_exchange_keypair,
             our_nonce: nonce,
             our_identity_key: identity_key,
             our_exchange_key: exchange_key,
@@ -467,12 +479,15 @@ impl BleHandshakeSession {
         offer.push(BLE_HANDSHAKE_VERSION);
         offer.extend_from_slice(&self.our_identity_key);
         offer.extend_from_slice(&self.our_exchange_key);
-        offer.extend_from_slice(self.our_x3dh.public_key());
+        offer.extend_from_slice(self.our_exchange_keypair.public_key());
         offer.extend_from_slice(&self.our_nonce);
         offer.extend_from_slice(&self.our_timestamp.to_be_bytes());
         offer.extend_from_slice(&self.oob_nonce.unwrap_or([0u8; NONCE_SIZE]));
 
-        let exchange_id = compute_exchange_id(&self.our_identity_key, self.our_x3dh.public_key());
+        let exchange_id = compute_exchange_id(
+            &self.our_identity_key,
+            self.our_exchange_keypair.public_key(),
+        );
         self.state = BleHandshakeState::KeyOfferSent { exchange_id };
 
         Ok(offer)
@@ -494,7 +509,7 @@ impl BleHandshakeSession {
     /// sent is ignored by the peer (which stays initiator).
     pub fn reset(&mut self, now: u64) {
         self.state = BleHandshakeState::Idle;
-        self.our_x3dh = X25519KeyPair::generate();
+        self.our_exchange_keypair = X25519KeyPair::generate();
         self.our_nonce = crate::crypto::random_bytes();
         self.our_timestamp = now;
         self.their_timestamp = None;
@@ -508,7 +523,7 @@ impl BleHandshakeSession {
         self.our_commitment = None;
         self.their_commitment = None;
         self.their_encrypted_card = None;
-        // Kept: our_identity_key/x3dh/exchange_key/card, completed_cache, and the
+        // Kept: our_identity_key/exchange_keypair/exchange_key/card, completed_cache, and the
         // OOB pins (expected_peer/exchange_key, oob_nonce, required_oob_nonce).
     }
 
@@ -606,9 +621,9 @@ impl BleHandshakeSession {
 
         // Derive session key: DH1 (identity binding) + DH2 (forward secrecy) + HKDF
         let session_key = derive_session_key(&SessionKeyParams {
-            our_identity: &self.our_identity_x3dh,
+            our_identity: &self.our_identity_exchange_keypair,
             their_exchange_pub: &their_exchange,
-            our_ephemeral: &self.our_x3dh,
+            our_ephemeral: &self.our_exchange_keypair,
             their_ephemeral: &their_ephemeral,
             our_exchange_pub: &self.our_exchange_key,
             our_nonce: &self.our_nonce,
@@ -635,7 +650,7 @@ impl BleHandshakeSession {
         ack.push(BLE_HANDSHAKE_VERSION);
         ack.extend_from_slice(&self.our_identity_key);
         ack.extend_from_slice(&self.our_exchange_key);
-        ack.extend_from_slice(self.our_x3dh.public_key());
+        ack.extend_from_slice(self.our_exchange_keypair.public_key());
         ack.extend_from_slice(&self.our_nonce);
         ack.extend_from_slice(&commitment);
         ack.extend_from_slice(&self.our_timestamp.to_be_bytes());
@@ -767,9 +782,9 @@ impl BleHandshakeSession {
 
         // Derive session key: DH1 (identity binding) + DH2 (forward secrecy)
         let session_key = derive_session_key(&SessionKeyParams {
-            our_identity: &self.our_identity_x3dh,
+            our_identity: &self.our_identity_exchange_keypair,
             their_exchange_pub: &their_exchange,
-            our_ephemeral: &self.our_x3dh,
+            our_ephemeral: &self.our_exchange_keypair,
             their_ephemeral: &their_ephemeral,
             our_exchange_pub: &self.our_exchange_key,
             our_nonce: &self.our_nonce,

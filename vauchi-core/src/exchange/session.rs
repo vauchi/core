@@ -148,7 +148,7 @@ pub struct ExchangeSession {
     /// Our contact card to share
     our_card: ContactCard,
     /// Our X3DH keypair for this session (fresh ephemeral)
-    our_x3dh: X25519KeyPair,
+    our_exchange_keypair: X25519KeyPair,
     /// The peer's X25519 exchange (DH) public key, captured at key agreement.
     /// Retained past `AwaitingCardExchange` so the post-`Complete` save sites
     /// can initialize the Double Ratchet against the *exchange* key the X3DH
@@ -241,13 +241,13 @@ impl ExchangeSession {
         clock: Arc<dyn crate::clock::Clock>,
     ) -> Self {
         // Fresh ephemeral keypair — NOT derived from identity
-        let our_x3dh = X25519KeyPair::generate();
+        let our_exchange_keypair = X25519KeyPair::generate();
         ExchangeSession {
             state: ExchangeState::Idle,
             transport: ExchangeTransport::Qr,
             identity,
             our_card,
-            our_x3dh,
+            our_exchange_keypair,
             their_exchange_key: None,
             proximity: Box::new(proximity),
             proximity_confidence: ProximityConfidence::Unknown,
@@ -303,8 +303,8 @@ impl ExchangeSession {
             ));
         }
 
-        let our_x3dh = X25519KeyPair::from_bytes(ephemeral_secret);
-        if our_qr.exchange_key() != our_x3dh.public_key() {
+        let our_exchange_keypair = X25519KeyPair::from_bytes(ephemeral_secret);
+        if our_qr.exchange_key() != our_exchange_keypair.public_key() {
             return Err(ExchangeError::InvalidState(
                 "pending QR does not match its ephemeral secret".into(),
             ));
@@ -313,7 +313,7 @@ impl ExchangeSession {
         let our_audio_challenge = Some(*our_qr.audio_challenge());
         let our_relay_url = our_qr.relay_url().map(String::from);
         let mut session = Self::new_qr(identity, our_card, proximity, clock);
-        session.our_x3dh = our_x3dh;
+        session.our_exchange_keypair = our_exchange_keypair;
         session.our_audio_challenge = our_audio_challenge;
         session.our_relay_url = our_relay_url;
         session.state = ExchangeState::DisplayingQr { our_qr };
@@ -322,11 +322,11 @@ impl ExchangeSession {
 
     /// Test-only constructor that accepts a specific X3DH keypair for deterministic testing.
     #[cfg(any(test, feature = "testing"))]
-    pub fn new_qr_with_x3dh(
+    pub fn new_qr_with_exchange_keypair(
         identity: Identity,
         our_card: ContactCard,
         proximity: impl ProximityVerifier + 'static,
-        our_x3dh: X25519KeyPair,
+        our_exchange_keypair: X25519KeyPair,
         clock: Arc<dyn crate::clock::Clock>,
     ) -> Self {
         ExchangeSession {
@@ -334,7 +334,7 @@ impl ExchangeSession {
             transport: ExchangeTransport::Qr,
             identity,
             our_card,
-            our_x3dh,
+            our_exchange_keypair,
             their_exchange_key: None,
             proximity: Box::new(proximity),
             proximity_confidence: ProximityConfidence::Unknown,
@@ -372,7 +372,7 @@ impl ExchangeSession {
         proximity: impl ProximityVerifier + 'static,
         clock: Arc<dyn crate::clock::Clock>,
     ) -> Self {
-        let our_x3dh = X25519KeyPair::generate();
+        let our_exchange_keypair = X25519KeyPair::generate();
         let display_name = our_card.display_name().to_string();
         let nfc_handshake = NfcHandshakeSession::new_initiator(&identity, display_name);
         ExchangeSession {
@@ -380,7 +380,7 @@ impl ExchangeSession {
             transport: ExchangeTransport::Nfc,
             identity,
             our_card,
-            our_x3dh,
+            our_exchange_keypair,
             their_exchange_key: None,
             proximity: Box::new(proximity),
             proximity_confidence: ProximityConfidence::Unknown,
@@ -423,8 +423,8 @@ impl ExchangeSession {
         role: UsbRole,
         clock: Arc<dyn crate::clock::Clock>,
     ) -> Self {
-        let our_x3dh = X25519KeyPair::generate();
-        let our_qr = ExchangeQR::generate(&identity, &our_x3dh, clock.unix_seconds());
+        let our_exchange_keypair = X25519KeyPair::generate();
+        let our_qr = ExchangeQR::generate(&identity, &our_exchange_keypair, clock.unix_seconds());
         ExchangeSession {
             state: ExchangeState::AwaitingDirectPayload {
                 our_qr: our_qr.clone(),
@@ -432,7 +432,7 @@ impl ExchangeSession {
             transport: ExchangeTransport::Usb,
             identity,
             our_card,
-            our_x3dh,
+            our_exchange_keypair,
             their_exchange_key: None,
             proximity: Box::new(proximity),
             proximity_confidence: ProximityConfidence::Unknown,
@@ -493,7 +493,7 @@ impl ExchangeSession {
     /// the same rule used for `EscrowRole` in `handle_perform_key_agreement`.
     /// The initiator keys the ratchet off the peer's X25519 *exchange* key
     /// (retained in `their_exchange_key` at key agreement); the responder keys
-    /// it off our own exchange keypair (`our_x3dh`) -- the keypair whose public
+    /// it off our own exchange keypair (`our_exchange_keypair`) -- the keypair whose public
     /// key the initiator received. Both sides reconcile on the first message
     /// (see `DoubleRatchetState::dh_ratchet`).
     ///
@@ -524,7 +524,7 @@ impl ExchangeSession {
             )
         })?;
 
-        let our_dh = X25519KeyPair::from_bytes(*self.our_x3dh.secret_bytes());
+        let our_dh = X25519KeyPair::from_bytes(*self.our_exchange_keypair.secret_bytes());
         super::ratchet_bootstrap::bootstrap_exchange_ratchet(
             shared_key,
             self.identity.signing_public_key(),
@@ -609,7 +609,7 @@ impl ExchangeSession {
     /// it must use restricted local storage and remove it after completion or
     /// expiry.
     pub fn qr_resume_secret(&self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
-        self.qr().map(|_| self.our_x3dh.secret_bytes())
+        self.qr().map(|_| self.our_exchange_keypair.secret_bytes())
     }
 
     /// Returns the peer's audio challenge if one has been stored from their QR code.
@@ -950,7 +950,7 @@ impl ExchangeSession {
                     // Fallback: generate ExchangeNfc payload directly
                     let nfc = super::nfc_active::ExchangeNfc::generate(
                         &self.identity,
-                        &self.our_x3dh,
+                        &self.our_exchange_keypair,
                         now,
                     );
                     nfc.to_bytes().to_vec()
@@ -1140,9 +1140,11 @@ impl ExchangeSession {
         // HKDF info binds all four public keys into the derivation (transcript binding),
         // preventing identity misbinding attacks. Keys are sorted lexicographically so
         // both sides compute identical info regardless of who is "Alice" vs "Bob".
-        let shared_bytes = self.our_x3dh.diffie_hellman(&their_exchange_key)?;
+        let shared_bytes = self
+            .our_exchange_keypair
+            .diffie_hellman(&their_exchange_key)?;
         let our_id = self.identity.signing_public_key();
-        let our_eph = self.our_x3dh.public_key();
+        let our_eph = self.our_exchange_keypair.public_key();
         let (id_lo, id_hi) =
             super::key_order::sorted_pair(our_id.as_slice(), their_public_key.as_slice());
         let (eph_lo, eph_hi) =
@@ -1277,7 +1279,7 @@ impl ExchangeSession {
 
         let our_qr = ExchangeQR::generate_with_relay(
             &self.identity,
-            &self.our_x3dh,
+            &self.our_exchange_keypair,
             self.our_relay_url.clone(),
             self.clock.unix_seconds(),
         );
@@ -1520,7 +1522,7 @@ impl ExchangeSession {
 
     /// Returns our X3DH public key (for generating transport payloads).
     pub fn our_exchange_public_key(&self) -> &[u8; 32] {
-        self.our_x3dh.public_key()
+        self.our_exchange_keypair.public_key()
     }
 
     /// Fails the session with an error.

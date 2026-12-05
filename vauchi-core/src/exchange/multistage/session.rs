@@ -290,7 +290,7 @@ pub struct MultiStageSession {
     // Copy of the transport ephemeral secret, retained past `ephemeral_secret`'s
     // `take()` at transport-key derivation so the post-finalize Double Ratchet
     // bootstrap (responder role) can key off it — exactly as the unified
-    // ExchangeSession retains `our_x3dh`. Keeping the ratchet root dependent on
+    // ExchangeSession retains `our_exchange_keypair`. Keeping the ratchet root dependent on
     // this fresh ephemeral (not transport_key alone) preserves the property that
     // transport_key compromise — it is backed up + synced — does not reveal the
     // root. Zeroized on drop via `clear_sensitive`. See

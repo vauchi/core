@@ -625,7 +625,7 @@ pub struct LinkCardPayload {
     /// The peer's identity signing key.
     pub identity_pubkey: [u8; 32],
     /// The peer's X3DH exchange key.
-    pub x3dh_pubkey: [u8; 32],
+    pub exchange_pubkey: [u8; 32],
     /// The peer's relay.
     pub relay_url: String,
     /// The peer's card.
@@ -636,7 +636,10 @@ pub struct LinkCardPayload {
 #[derive(Serialize, Deserialize)]
 struct CardPayloadBody {
     identity_pubkey: [u8; 32],
-    x3dh_pubkey: [u8; 32],
+    // The JSON key keeps its old protocol name: it is on the wire and in
+    // the published vectors (private#1525).
+    #[serde(rename = "x3dh_pubkey")]
+    exchange_pubkey: [u8; 32],
     relay_url: String,
     card: ContactCard,
 }
@@ -660,14 +663,14 @@ fn bootstrap_signing_message(binding: &LinkExchangeBinding, body: &[u8]) -> Vec<
 /// Format: `[3][signature: 64][json of CardPayloadBody]`.
 pub fn serialize_link_card_payload(
     signing_keypair: &SigningKeyPair,
-    x3dh_pubkey: &[u8; 32],
+    exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,
     binding: &LinkExchangeBinding,
 ) -> Vec<u8> {
     let body = CardPayloadBody {
         identity_pubkey: *signing_keypair.public_key().as_bytes(),
-        x3dh_pubkey: *x3dh_pubkey,
+        exchange_pubkey: *exchange_pubkey,
         relay_url: relay_url.to_string(),
         card: card.clone(),
     };
@@ -714,7 +717,7 @@ pub fn parse_link_card_payload(
     }
     Ok(LinkCardPayload {
         identity_pubkey: body.identity_pubkey,
-        x3dh_pubkey: body.x3dh_pubkey,
+        exchange_pubkey: body.exchange_pubkey,
         relay_url: body.relay_url,
         card: body.card,
     })
@@ -728,11 +731,11 @@ pub fn parse_link_card_payload(
 /// Both sides derive the **same** key (X25519 DH is commutative), so the
 /// resulting `ExchangedData.shared_key` is symmetric.
 pub fn derive_link_shared_key(
-    our_x3dh: &X25519KeyPair,
-    their_x3dh_public: &[u8; 32],
+    our_exchange_keypair: &X25519KeyPair,
+    their_exchange_public: &[u8; 32],
 ) -> Result<SymmetricKey, LinkModeError> {
-    let shared = our_x3dh
-        .diffie_hellman(their_x3dh_public)
+    let shared = our_exchange_keypair
+        .diffie_hellman(their_exchange_public)
         .map_err(|e| LinkModeError::CardCryptoFailed(e.to_string()))?;
     let derived = HKDF::derive_key(None, &shared[..], LINK_SHARED_KEY_INFO);
     Ok(SymmetricKey::from_bytes(*derived))

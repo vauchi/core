@@ -160,13 +160,13 @@ impl ProfileEngine {
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
 
-        let our_x3dh = X25519KeyPair::generate();
+        let our_exchange_keypair = X25519KeyPair::generate();
         let our_identity_key = *identity.signing_public_key();
 
         // Build offer payload
         let payload = OfferPayload {
             identity_key: b64_encode(&our_identity_key),
-            exchange_key: b64_encode(our_x3dh.public_key()),
+            exchange_key: b64_encode(our_exchange_keypair.public_key()),
             display_name: identity.display_name().to_string(),
         };
         let payload_json = serde_json::to_vec(&payload)
@@ -181,7 +181,7 @@ impl ProfileEngine {
 
         Ok(RelayExchangeOffer {
             code,
-            sas_key_material: *our_x3dh.secret_bytes(),
+            sas_key_material: *our_exchange_keypair.secret_bytes(),
             our_identity_key,
         })
     }
@@ -200,7 +200,7 @@ impl ProfileEngine {
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
 
-        let our_x3dh = identity.exchange_keypair();
+        let our_exchange_keypair = identity.exchange_keypair();
         let our_identity_key = *identity.signing_public_key();
 
         // The claim API is a single round-trip: we send our response AND
@@ -220,7 +220,7 @@ impl ProfileEngine {
         // 2. Build response payload with our keys + ephemeral
         let response = ResponsePayload {
             identity_key: b64_encode(&our_identity_key),
-            exchange_key: b64_encode(our_x3dh.public_key()),
+            exchange_key: b64_encode(our_exchange_keypair.public_key()),
             ephemeral_key: b64_encode(ephemeral_public.as_bytes()),
             display_name: identity.display_name().to_string(),
         };
@@ -253,11 +253,13 @@ impl ProfileEngine {
         //    DH1: our_static × their_static (identity binding)
         //    DH2: ephemeral × their_static (forward secrecy)
         let their_static = PublicKey::from(their_exchange_key);
-        let dh1 = our_x3dh.diffie_hellman(&their_exchange_key).map_err(|_| {
-            VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
-                "DH1 failed: non-contributory output".into(),
-            ))
-        })?;
+        let dh1 = our_exchange_keypair
+            .diffie_hellman(&their_exchange_key)
+            .map_err(|_| {
+                VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
+                    "DH1 failed: non-contributory output".into(),
+                ))
+            })?;
         let dh2_shared = ephemeral_secret.diffie_hellman(&their_static);
         if !dh2_shared.was_contributory() {
             return Err(VauchiError::Exchange(
@@ -349,14 +351,17 @@ impl ProfileEngine {
         // X3DH as responder: we are the "displayer" in X3DH terms.
         // DH1: our_static × their_static (their_exchange_key is identity for DH1)
         // DH2: our_static × their_ephemeral
-        let our_x3dh = X25519KeyPair::from_bytes(offer.sas_key_material);
-        let shared_secret =
-            TwoDhKeyAgreement::respond(&our_x3dh, &their_exchange_key, &their_ephemeral_key)
-                .map_err(|e| {
-                    VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(
-                        format!("X3DH respond failed: {e:?}"),
-                    ))
-                })?;
+        let our_exchange_keypair = X25519KeyPair::from_bytes(offer.sas_key_material);
+        let shared_secret = TwoDhKeyAgreement::respond(
+            &our_exchange_keypair,
+            &their_exchange_key,
+            &their_ephemeral_key,
+        )
+        .map_err(|e| {
+            VauchiError::Exchange(crate::exchange::ExchangeError::KeyAgreementFailed(format!(
+                "X3DH respond failed: {e:?}"
+            )))
+        })?;
 
         // Create contact
         let card = ContactCard::new(&response.display_name);
@@ -372,7 +377,7 @@ impl ProfileEngine {
         manager.add_contact(contact)?;
 
         // Initialize Double Ratchet as X3DH responder
-        let ratchet_dh = X25519KeyPair::from_bytes(*our_x3dh.secret_bytes());
+        let ratchet_dh = X25519KeyPair::from_bytes(*our_exchange_keypair.secret_bytes());
         self.create_ratchet_as_responder(&contact_id, &shared_secret, ratchet_dh)?;
 
         // Derive SAS

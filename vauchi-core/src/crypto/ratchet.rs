@@ -227,14 +227,17 @@ impl DoubleRatchetState {
     /// The initiator has performed X3DH and knows Bob's public key.
     /// They will send the first message.
     pub fn initialize_initiator(
-        x3dh_secret: &SymmetricKey,
+        shared_secret: &SymmetricKey,
         their_dh_public: [u8; 32],
     ) -> Result<Self, RatchetError> {
         let our_dh = X25519KeyPair::generate();
 
         let dh_output = our_dh.diffie_hellman(&their_dh_public)?;
-        let (root_key_z, send_chain_key_z) =
-            HKDF::derive_key_pair(Some(x3dh_secret.as_bytes()), &*dh_output, ROOT_RATCHET_INFO);
+        let (root_key_z, send_chain_key_z) = HKDF::derive_key_pair(
+            Some(shared_secret.as_bytes()),
+            &*dh_output,
+            ROOT_RATCHET_INFO,
+        );
         let root_key = *root_key_z;
         let send_chain_key = *send_chain_key_z;
 
@@ -255,9 +258,9 @@ impl DoubleRatchetState {
     /// Initialize as the responder (Bob) after X3DH.
     ///
     /// The responder waits for Alice's first message before they can send.
-    pub fn initialize_responder(x3dh_secret: &SymmetricKey, our_dh: X25519KeyPair) -> Self {
+    pub fn initialize_responder(shared_secret: &SymmetricKey, our_dh: X25519KeyPair) -> Self {
         DoubleRatchetState {
-            root_key: *x3dh_secret.as_bytes(),
+            root_key: *shared_secret.as_bytes(),
             our_dh,
             their_dh: None,
             send_chain: None,

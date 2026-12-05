@@ -254,13 +254,17 @@ impl BleHandshakeMachine {
     /// `None` is the radio-only case.
     pub fn new_initiator(
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         card: BleCardPayload,
         now: u64,
         oob: Option<BleOobBinding>,
     ) -> Self {
-        let mut inner =
-            BleHandshakeSession::new_initiator_from_key(identity_key, identity_x3dh, card, now);
+        let mut inner = BleHandshakeSession::new_initiator_from_key(
+            identity_key,
+            identity_exchange_keypair,
+            card,
+            now,
+        );
         apply_oob(&mut inner, oob);
         Self {
             inner,
@@ -284,13 +288,17 @@ impl BleHandshakeMachine {
     /// `None` is the radio-only case.
     pub fn new_responder(
         identity_key: [u8; 32],
-        identity_x3dh: X25519KeyPair,
+        identity_exchange_keypair: X25519KeyPair,
         card: BleCardPayload,
         now: u64,
         oob: Option<BleOobBinding>,
     ) -> Self {
-        let mut inner =
-            BleHandshakeSession::new_responder_from_key(identity_key, identity_x3dh, card, now);
+        let mut inner = BleHandshakeSession::new_responder_from_key(
+            identity_key,
+            identity_exchange_keypair,
+            card,
+            now,
+        );
         apply_oob(&mut inner, oob);
         Self {
             inner,

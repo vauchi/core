@@ -169,7 +169,7 @@ impl ProfileEngine {
     /// Phase 2, T5b), which must be signed for `binding`, the exchange this
     /// side took part in (#942). This establishes a *live, updatable*
     /// `Exchanged` contact: it derives the symmetric link
-    /// shared key from `our_x3dh` (the retained per-exchange keypair whose
+    /// shared key from `our_exchange_keypair` (the retained per-exchange keypair whose
     /// public half we deposited) and the peer's signed X3DH key, saves the
     /// contact with `ExchangeTransport::Link` + the peer's relay routing,
     /// and initializes the Double Ratchet with a deterministic role. A
@@ -192,10 +192,10 @@ impl ProfileEngine {
     pub fn complete_link_exchange(
         &self,
         card_bytes: &[u8],
-        our_x3dh: &crate::exchange::X25519KeyPair,
+        our_exchange_keypair: &crate::exchange::X25519KeyPair,
         binding: &crate::exchange::link_mode::LinkExchangeBinding,
     ) -> VauchiResult<String> {
-        self.complete_link_exchange_reporting(card_bytes, our_x3dh, binding)
+        self.complete_link_exchange_reporting(card_bytes, our_exchange_keypair, binding)
             .map(|(contact_id, _already_held)| contact_id)
     }
 
@@ -206,7 +206,7 @@ impl ProfileEngine {
     pub(crate) fn complete_link_exchange_reporting(
         &self,
         card_bytes: &[u8],
-        our_x3dh: &crate::exchange::X25519KeyPair,
+        our_exchange_keypair: &crate::exchange::X25519KeyPair,
         binding: &crate::exchange::link_mode::LinkExchangeBinding,
     ) -> VauchiResult<(String, bool)> {
         use crate::exchange::ExchangeError;
@@ -219,7 +219,7 @@ impl ProfileEngine {
 
         let LinkCardPayload {
             identity_pubkey,
-            x3dh_pubkey,
+            exchange_pubkey,
             relay_url,
             card,
         } = payload;
@@ -257,7 +257,7 @@ impl ProfileEngine {
         // Symmetric link shared key (commutative DH — both sides derive the
         // same key, ADR-050), authenticated by the peer's identity signature
         // over the bootstrap (verified during parsing).
-        let shared_key = derive_link_shared_key(our_x3dh, &x3dh_pubkey)
+        let shared_key = derive_link_shared_key(our_exchange_keypair, &exchange_pubkey)
             .map_err(|e| VauchiError::Exchange(ExchangeError::KeyAgreementFailed(e.to_string())))?;
 
         let now = self.clock.unix_seconds();
@@ -281,9 +281,9 @@ impl ProfileEngine {
                 &shared_key,
                 &our_identity,
                 &identity_pubkey,
-                Some(x3dh_pubkey),
+                Some(exchange_pubkey),
                 Some(crate::exchange::X25519KeyPair::from_bytes(
-                    *our_x3dh.secret_bytes(),
+                    *our_exchange_keypair.secret_bytes(),
                 )),
             )
             .map_err(|e| VauchiError::Crypto(format!("link ratchet bootstrap: {e:?}")))?;

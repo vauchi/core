@@ -35,7 +35,7 @@ pub struct LinkExchange {
     role: Role,
     /// Fresh per exchange: its public half is signed into our bootstrap,
     /// its secret completes the exchange (ADR-050).
-    x3dh: X25519KeyPair,
+    exchange_keypair: X25519KeyPair,
     /// Our card as it was when the exchange started; each side signs it only
     /// once its escrow keys exist (#942).
     card: ContactCard,
@@ -96,7 +96,7 @@ impl ProfileEngine {
     /// Start a link-mode exchange as the initiator: returns the link to send
     /// and the exchange to advance.
     pub fn start_link_exchange(&self) -> VauchiResult<(String, LinkExchange)> {
-        let x3dh = X25519KeyPair::generate();
+        let exchange_keypair = X25519KeyPair::generate();
         let card = self.link_card()?;
         let display_name = self
             .identity()
@@ -110,7 +110,7 @@ impl ProfileEngine {
             link,
             LinkExchange {
                 role: Role::Initiator(Box::new(session)),
-                x3dh,
+                exchange_keypair,
                 card,
                 finished: None,
             },
@@ -137,14 +137,14 @@ impl ProfileEngine {
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
     ) -> VauchiResult<LinkExchange> {
-        let x3dh = X25519KeyPair::generate();
+        let exchange_keypair = X25519KeyPair::generate();
         let card = self.link_card()?;
         let opening = responder_open(payload.as_parsed(), code)
             .map_err(|e| VauchiError::InvalidState(format!("link exchange: {e}")))?;
         let deadline = self.clock().unix_seconds() + LINK_EXCHANGE_DEADLINE_SECS;
         Ok(LinkExchange {
             role: Role::Responder(Box::new(LinkResponderSession::new(opening, deadline))),
-            x3dh,
+            exchange_keypair,
             card,
             finished: None,
         })
@@ -214,7 +214,7 @@ impl ProfileEngine {
                 Some(binding) => {
                     match self.complete_link_exchange_reporting(
                         &card_bytes,
-                        &exchange.x3dh,
+                        &exchange.exchange_keypair,
                         &binding,
                     ) {
                         Ok((contact_id, already_held)) => LinkExchangeProgress::Completed {
@@ -266,7 +266,7 @@ impl ProfileEngine {
                 if let Some(binding) = session.binding().copied()
                     && matches!(session.current_state(), LinkInitiatorState::AwaitingCard)
                 {
-                    match self.signed_card(&exchange.x3dh, &exchange.card, &binding) {
+                    match self.signed_card(&exchange.exchange_keypair, &exchange.card, &binding) {
                         Some(signed) => session.deposit_card(&signed),
                         // The identity was removed mid-exchange: nothing can
                         // sign our card, so the exchange ends here.
@@ -279,7 +279,7 @@ impl ProfileEngine {
                 session.apply_hardware_event(event);
                 if matches!(session.current_state(), LinkResponderState::AwaitingCard) {
                     let binding = *session.binding();
-                    match self.signed_card(&exchange.x3dh, &exchange.card, &binding) {
+                    match self.signed_card(&exchange.exchange_keypair, &exchange.card, &binding) {
                         Some(signed) => session.deposit_card(&signed),
                         None => session.cancel(),
                     }
@@ -294,14 +294,14 @@ impl ProfileEngine {
 
     fn signed_card(
         &self,
-        x3dh: &X25519KeyPair,
+        exchange_keypair: &X25519KeyPair,
         card: &ContactCard,
         binding: &LinkExchangeBinding,
     ) -> Option<Vec<u8>> {
         let identity = self.identity()?;
         Some(serialize_link_card_payload(
             identity.signing_keypair(),
-            x3dh.public_key(),
+            exchange_keypair.public_key(),
             self.relay_server_url(),
             card,
             binding,

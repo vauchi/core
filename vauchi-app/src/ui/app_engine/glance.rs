@@ -190,14 +190,14 @@ impl AppEngine {
             "[Glance] discovery adv_len={} — scanned peer, connecting",
             adv_data.len()
         );
-        let Some((identity_key, x3dh, card)) = self.build_ble_session_inputs() else {
+        let Some((identity_key, exchange_keypair, card)) = self.build_ble_session_inputs() else {
             tracing::warn!("BLE: cannot start Glance scanner handshake — no identity / card");
             return;
         };
         self.ensure_ble_handshake_session(
             BleRole::Initiator,
             identity_key,
-            x3dh,
+            exchange_keypair,
             card,
             Some(binding),
         );

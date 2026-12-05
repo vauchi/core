@@ -62,7 +62,7 @@ pub struct NfcExchangeResult {
 /// Manages the three-phase NFC encrypted handshake.
 pub struct NfcHandshakeSession {
     state: NfcHandshakeState,
-    our_x3dh: X25519KeyPair,
+    our_exchange_keypair: X25519KeyPair,
     our_display_name: String,
     our_identity_key: [u8; 32],
     shared_key: Option<SymmetricKey>,
@@ -77,7 +77,7 @@ impl NfcHandshakeSession {
     pub fn new_initiator(identity: &Identity, display_name: String) -> Self {
         Self {
             state: NfcHandshakeState::Idle,
-            our_x3dh: X25519KeyPair::generate(),
+            our_exchange_keypair: X25519KeyPair::generate(),
             our_display_name: display_name,
             our_identity_key: *identity.signing_public_key(),
             shared_key: None,
@@ -100,7 +100,7 @@ impl NfcHandshakeSession {
 
     /// Returns our X3DH public key for relay fallback message creation.
     pub fn our_exchange_key(&self) -> &[u8; 32] {
-        self.our_x3dh.public_key()
+        self.our_exchange_keypair.public_key()
     }
 
     /// Returns our identity key.
@@ -123,7 +123,7 @@ impl NfcHandshakeSession {
             ));
         }
 
-        let nfc_payload = ExchangeNfc::generate(identity, &self.our_x3dh, now);
+        let nfc_payload = ExchangeNfc::generate(identity, &self.our_exchange_keypair, now);
         let exchange_id = *nfc_payload.token();
         let bytes = nfc_payload.to_bytes();
 
@@ -174,14 +174,14 @@ impl NfcHandshakeSession {
 
         // Symmetric DH: our_ephemeral x their_ephemeral
         let shared_key = derive_symmetric_key(
-            &self.our_x3dh,
+            &self.our_exchange_keypair,
             &self.our_identity_key,
             their_nfc.identity_key(),
             their_nfc.exchange_key(),
             &exchange_id,
         )?;
 
-        let our_nfc = ExchangeNfc::generate(identity, &self.our_x3dh, now);
+        let our_nfc = ExchangeNfc::generate(identity, &self.our_exchange_keypair, now);
         let our_nfc_bytes = our_nfc.to_bytes().to_vec();
 
         let encrypted = encrypt_card(
@@ -190,7 +190,7 @@ impl NfcHandshakeSession {
             their_nfc.identity_key(),
             &exchange_id,
             &self.our_display_name,
-            self.our_x3dh.public_key(),
+            self.our_exchange_keypair.public_key(),
         )?;
 
         self.shared_key = Some(shared_key);
@@ -230,7 +230,7 @@ impl NfcHandshakeSession {
 
         // Symmetric DH: our_ephemeral x their_ephemeral
         let shared_key = derive_symmetric_key(
-            &self.our_x3dh,
+            &self.our_exchange_keypair,
             &self.our_identity_key,
             their_nfc.identity_key(),
             their_nfc.exchange_key(),
@@ -253,7 +253,7 @@ impl NfcHandshakeSession {
             their_nfc.identity_key(),
             &exchange_id,
             &self.our_display_name,
-            self.our_x3dh.public_key(),
+            self.our_exchange_keypair.public_key(),
         )?;
 
         self.shared_key = Some(shared_key);
@@ -302,7 +302,7 @@ impl NfcHandshakeSession {
         let our_card = NfcCardPayload::new(
             self.our_identity_key,
             self.our_display_name.clone(),
-            *self.our_x3dh.public_key(),
+            *self.our_exchange_keypair.public_key(),
         );
 
         let result = NfcExchangeResult {
@@ -343,7 +343,7 @@ impl NfcHandshakeSession {
         let our_card = NfcCardPayload::new(
             self.our_identity_key,
             self.our_display_name.clone(),
-            *self.our_x3dh.public_key(),
+            *self.our_exchange_keypair.public_key(),
         );
 
         let result = NfcExchangeResult {

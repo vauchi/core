@@ -230,8 +230,8 @@ mod tests {
         let recipient = kp.public_key().to_x25519().unwrap();
         let exchange_seed =
             crate::crypto::HKDF::derive_key(None, &seed, b"Vauchi_Exchange_Seed_v2");
-        let x3dh = crate::crypto::X25519KeyPair::from_bytes(*exchange_seed);
-        assert_ne!(x3dh.public_key(), recipient.as_bytes());
+        let exchange_keypair = crate::crypto::X25519KeyPair::from_bytes(*exchange_seed);
+        assert_ne!(exchange_keypair.public_key(), recipient.as_bytes());
     }
 
     proptest! {

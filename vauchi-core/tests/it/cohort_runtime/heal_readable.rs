@@ -299,8 +299,10 @@ fn a_healing_sync_cut_short_writes_its_refresh_once() {
     assert_eq!(different, Vec::<String>::new());
 }
 
-/// What the relay can tell of one sync of R: each request's action, class
-/// and record size, and the sizes of what it served.
+/// What the relay can tell of one sync of R: every request, in the order it
+/// came, with each record by its size and each device key by the order it
+/// first came in, since keys are drawn afresh for every run; and the sizes
+/// of what it served.
 fn relay_visible(cohort: &mut Cohort, at: u64) -> Vec<String> {
     cohort.advance_to(at);
     let mark = cohort.relay().ohttp_inner_requests().len();
@@ -310,19 +312,27 @@ fn relay_visible(cohort: &mut Cohort, at: u64) -> Vec<String> {
         "{:?}",
         cost.outcome
     );
+    let mut devices: Vec<String> = Vec::new();
     let mut seen: Vec<String> = cohort.relay().ohttp_inner_requests()[mark..]
         .iter()
         .map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
-        .map(|request| {
-            format!(
-                "{} {} {}",
-                request["action"],
-                request["class"],
-                request["record"].as_str().map_or(0, str::len)
-            )
+        .map(|mut request| {
+            if let Some(record) = request.get_mut("record") {
+                *record = record.as_str().map_or(0, str::len).into();
+            }
+            if let Some(device) = request.get_mut("device") {
+                let name = device.as_str().unwrap_or_default().to_owned();
+                let known = devices.iter().position(|seen| *seen == name);
+                *device = known
+                    .unwrap_or_else(|| {
+                        devices.push(name);
+                        devices.len() - 1
+                    })
+                    .into();
+            }
+            request.to_string()
         })
         .collect();
-    seen.sort();
     seen.push(format!(
         "batches {} chunks {} writes {} bytes {} {} {}",
         cost.read.batch_requests,

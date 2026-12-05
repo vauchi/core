@@ -133,3 +133,44 @@ fn an_unblock_marks_every_passed_over_pair_of_the_contact() {
     );
     assert!(!mark_blocked(&mut state, "nobody"));
 }
+
+/// R's receiver from W and W's sender toward R, R holding W's opening on
+/// refresh 1 when `opened`: two epochs, each sealing its own copy.
+fn directions(opened: bool) -> (Receiver, crate::notice::direction::Sender) {
+    use crate::crypto::X25519KeyPair;
+    use crate::notice::pairing::open_directions;
+    let (r, w) = (X25519KeyPair::generate(), X25519KeyPair::generate());
+    let (_, mut receiver) = open_directions(&[7; 32], &r, w.public_key(), AT);
+    let (mut sender, _) = open_directions(&[7; 32], &w, r.public_key(), AT);
+    let first = receiver.write(AT);
+    receiver.acknowledge();
+    sender.read(&first, AT + 60);
+    let opening = sender.write(AT + 60);
+    sender.acknowledge();
+    if opened {
+        receiver.read(&opening, AT + 120);
+    }
+    assert!(!sender.take_returned(), "refresh 1 is no return");
+    (receiver, sender)
+}
+
+/// Review F2, red-team F3 of vauchi/private#1489: R made a refresh asking
+/// to send again at W's return and had no slot to write it; W is blocked
+/// on the next sync and unblocked. Loaded again, the request is withdrawn,
+/// so the refresh W first reads after the unblock asks nothing.
+// @internal
+#[test]
+fn a_request_no_copy_carried_is_withdrawn_after_a_block() {
+    let (mut receiver, mut sender) = directions(false);
+    assert!(receiver.refresh_for_return(AT + DAY));
+    assert!(receiver.write_within(AT + DAY, 0).is_empty());
+    let mut blocked = known();
+    blocked.passed_over(true, AT + DAY + 60);
+    on_load(&blocked, &mut receiver, AT + 2 * DAY);
+    let after_unblock = receiver.write(AT + 2 * DAY);
+    sender.read(&after_unblock, AT + 2 * DAY + 60);
+    assert_eq!(
+        (receiver.newest_number(), sender.take_returned()),
+        (2, false)
+    );
+}

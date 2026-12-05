@@ -397,6 +397,7 @@ fn all_components() -> Vec<Component> {
             save_action_id: "save_et".to_string(),
             cancel_action_id: "cancel_et".to_string(),
             editing: false,
+            max_length: None,
             validation_error: None,
             a11y: None,
             info_key: None,

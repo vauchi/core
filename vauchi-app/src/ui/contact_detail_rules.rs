@@ -69,7 +69,7 @@ pub fn tag_components(
         label: t("contact_detail.add_tag_label"),
         value: query.to_string(),
         placeholder: Some(t("contact_detail.tag_placeholder")),
-        max_length: None,
+        max_length: Some(vauchi_core::limits::MAX_TAG_NAME_CHARS),
         validation_error: None,
         input_type: InputType::Text,
         a11y: Some(A11y {
@@ -250,7 +250,7 @@ pub fn place_components(
         label: t("contact_detail.place_name_label"),
         value: query.to_string(),
         placeholder: Some(t("contact_detail.place_name_placeholder")),
-        max_length: None,
+        max_length: Some(vauchi_core::limits::MAX_PLACE_NAME_CHARS),
         validation_error: None,
         input_type: InputType::Text,
         a11y: Some(A11y {

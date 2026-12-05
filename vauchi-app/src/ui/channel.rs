@@ -219,6 +219,11 @@ pub enum EngineUpdate {
     /// The app password typed at the duress setup's password branch did
     /// not open the profile in front; the setup returns to that step.
     DuressAppPasswordRefused,
+    /// Edit Contact's save stored nothing; the form stays open with its
+    /// draft, showing `note_error` on the note when the note was refused.
+    ContactEditSaveRefused {
+        note_error: Option<String>,
+    },
     GdprExport(GdprExportUpdate),
     /// Removing the identity from this device could not tell the other
     /// devices; nothing is wiped yet (#915).
@@ -575,6 +580,7 @@ impl EngineUpdate {
             Self::Locale(_) => "Locale",
             Self::BiometricUnlockPassed => "BiometricUnlockPassed",
             Self::DuressAppPasswordRefused => "DuressAppPasswordRefused",
+            Self::ContactEditSaveRefused { .. } => "ContactEditSaveRefused",
             Self::SessionPinRejected => "SessionPinRejected",
             Self::DeviceRemovalNotTold => "DeviceRemovalNotTold",
             Self::EmergencyBroadcastSent { .. } => "EmergencyBroadcastSent",

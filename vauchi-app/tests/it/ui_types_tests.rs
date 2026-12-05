@@ -679,6 +679,7 @@ fn test_component_editable_text_display_mode_roundtrip() {
         save_action_id: "opaque/save#2".into(),
         cancel_action_id: "opaque/cancel#3".into(),
         editing: false,
+        max_length: None,
         validation_error: None,
         a11y: None,
         info_key: None,
@@ -698,10 +699,12 @@ fn test_component_editable_text_display_mode_roundtrip() {
             save_action_id,
             cancel_action_id,
             editing,
+            max_length,
             validation_error,
             a11y: _,
             info_key: _,
         } => {
+            assert_eq!(max_length, None);
             assert_eq!(id, "edit-name");
             assert_eq!(label, "Display Name");
             assert_eq!(value, "Alice");
@@ -732,6 +735,7 @@ fn test_component_editable_text_editing_with_error_roundtrip() {
         save_action_id: "save_name".into(),
         cancel_action_id: "cancel_name".into(),
         editing: true,
+        max_length: None,
         validation_error: Some("Name cannot be empty".into()),
         a11y: None,
         info_key: None,

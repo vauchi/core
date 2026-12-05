@@ -82,6 +82,7 @@ impl Projection {
                 save_action_id,
                 cancel_action_id,
                 editing,
+                max_length,
                 validation_error,
                 a11y,
                 ..
@@ -96,6 +97,7 @@ impl Projection {
                 save_action_id,
                 cancel_action_id,
                 *editing,
+                *max_length,
                 validation_error,
                 a11y,
             ),
@@ -280,6 +282,7 @@ impl Projection {
         save_action_id: &str,
         cancel_action_id: &str,
         editing: bool,
+        max_length: Option<usize>,
         validation_error: &Option<String>,
         a11y: &Option<A11y>,
     ) -> Result<PresentationNode, PreparedSurfaceError> {
@@ -290,7 +293,7 @@ impl Projection {
                 label,
                 value,
                 placeholder: None,
-                max_length: None,
+                max_length,
                 validation_error: validation_error.clone(),
                 input_kind: PresentationInputKind::Text,
                 a11y,

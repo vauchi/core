@@ -42,6 +42,7 @@ pub struct ContactEditEngine {
     name: String,
     note: String,
     name_error: Option<String>,
+    note_error: Option<String>,
     confirming_discard: bool,
     leaving: Option<Leave>,
     locale: Locale,
@@ -63,6 +64,7 @@ impl ContactEditEngine {
             note: contact.personal_note.clone(),
             original: contact,
             name_error: None,
+            note_error: None,
             confirming_discard: false,
             leaving: None,
             locale: Locale::ENGLISH,
@@ -140,8 +142,8 @@ impl ContactEditEngine {
             label: self.t("contact_edit.note_label"),
             value: self.note.clone(),
             placeholder: Some(self.t("contact_edit.note_placeholder")),
-            max_length: None,
-            validation_error: None,
+            max_length: Some(vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS),
+            validation_error: self.note_error.clone(),
             input_type: InputType::Text,
             a11y: Some(A11y {
                 label: Some(self.t("contact_edit.note_label")),
@@ -206,6 +208,19 @@ impl ContactEditEngine {
 }
 
 impl WorkflowEngine for ContactEditEngine {
+    /// A save the caller could not store leaves the draft unsaved, so the
+    /// form asks again before Back discards it.
+    fn apply_update(&mut self, update: EngineUpdate) -> bool {
+        match update {
+            EngineUpdate::ContactEditSaveRefused { note_error } => {
+                self.leaving = None;
+                self.note_error = note_error;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Only the values that changed, so Discard and an unchanged Save
     /// write nothing.
     fn engine_output(&self) -> Option<EngineOutput> {
@@ -255,6 +270,7 @@ impl WorkflowEngine for ContactEditEngine {
                 value,
             } if component_id == NOTE_ID => {
                 self.note = value;
+                self.note_error = None;
                 ActionResult::UpdateScreen(self.build_screen())
             }
             UserAction::ListItemSelected {

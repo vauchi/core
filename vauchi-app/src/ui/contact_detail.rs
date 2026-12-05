@@ -296,6 +296,7 @@ impl ContactDetailEngine {
             save_action_id: "save_personal_note".into(),
             cancel_action_id: "cancel_personal_note".into(),
             editing: self.editing_component_id.as_deref() == Some("personal_note"),
+            max_length: Some(vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS),
             validation_error: None,
             a11y: Some(A11y {
                 label: Some(self.t("contact_detail.personal_note_a11y")),
@@ -483,6 +484,7 @@ impl ContactDetailEngine {
                 save_action_id: format!("save_field_note:{}", field.id),
                 cancel_action_id: format!("cancel_field_note:{}", field.id),
                 editing: self.editing_component_id.as_deref() == Some(component_id.as_str()),
+                max_length: Some(vauchi_core::limits::MAX_FIELD_NOTE_CHARS),
                 validation_error: None,
                 a11y: Some(A11y {
                     label: Some(self.t("contact_detail.private_field_note_a11y")),

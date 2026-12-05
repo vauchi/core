@@ -35,7 +35,9 @@ impl AppEngine {
     /// the name matches their card) and the personal note, stored like the
     /// contact screen's note editor — then return to the contact detail.
     /// The values are read off the engine BEFORE `navigate_back` replaces it
-    /// (same ordering constraint as `complete_exchange`).
+    /// (same ordering constraint as `complete_exchange`). The note's limit is
+    /// checked before the name is written, so a refused save stores nothing
+    /// (vauchi/private#1514).
     pub(super) fn complete_contact_edit(&mut self, contact_id: &str) -> ActionResult {
         let (edited_name, edited_note) = match self.engine.engine_output() {
             Some(crate::ui::EngineOutput::ContactEdit {
@@ -48,6 +50,13 @@ impl AppEngine {
             }
         };
 
+        let note_kind = vauchi_core::limits::OwnerText::PersonalNote;
+        if edited_note
+            .as_deref()
+            .is_some_and(|note| !note_kind.fits(note))
+        {
+            return self.contact_edit_refused(note_kind);
+        }
         let saved = edited_name
             .map_or(Ok(()), |name| {
                 self.vauchi.set_contact_display_name(contact_id, &name)
@@ -58,9 +67,11 @@ impl AppEngine {
                 })
             });
         if let Err(e) = saved {
-            if e.owner_text_too_long().is_some() {
-                return self.annotation_refused("personal_note", &e);
+            if let Some(kind) = e.owner_text_too_long() {
+                return self.contact_edit_refused(kind);
             }
+            self.engine
+                .apply_update(crate::ui::EngineUpdate::ContactEditSaveRefused { note_error: None });
             return ActionResult::ShowAlert {
                 title: self.t("contact_edit.error_title"),
                 message: format!("{e}"),
@@ -72,6 +83,19 @@ impl AppEngine {
         });
         let screen = self.navigate_back();
         ActionResult::NavigateTo(screen)
+    }
+
+    /// Edit Contact stays open with the note's refusal on its input.
+    fn contact_edit_refused(&mut self, kind: vauchi_core::limits::OwnerText) -> ActionResult {
+        let message = self.t(kind.too_long_i18n_key());
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::ContactEditSaveRefused {
+                note_error: Some(message.clone()),
+            });
+        self.resolve_validation_error(ActionResult::ValidationError {
+            component_id: "personal_note".into(),
+            message,
+        })
     }
 
     /// Group-detail complete: delete the group, navigate back.

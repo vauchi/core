@@ -271,6 +271,10 @@ pub enum Component {
         cancel_action_id: String,
         /// When true, render as editable input. When false, render as static text with edit button.
         editing: bool,
+        /// Most characters the input takes, prepared from the limit its
+        /// save enforces.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_length: Option<usize>,
         validation_error: Option<String>,
         #[serde(default)]
         a11y: Option<A11y>,

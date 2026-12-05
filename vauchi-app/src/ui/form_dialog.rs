@@ -666,7 +666,7 @@ impl FormDialogEngine {
                 label: self.t("form.place_name_label"),
                 value: name.into(),
                 placeholder: Some(self.t("form.place_name_placeholder")),
-                max_length: Some(80),
+                max_length: Some(vauchi_core::limits::MAX_PLACE_NAME_CHARS),
                 validation_error: None,
                 input_type: InputType::Text,
                 a11y: Some(A11y {

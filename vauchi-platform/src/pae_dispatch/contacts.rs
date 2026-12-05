@@ -15,20 +15,14 @@ use crate::platform_app_engine::PlatformAppEngine;
 /// carries the sentence Core prepared in the owner's language, never the
 /// storage error's English (ADR-066, vauchi/private#1514).
 fn note_write_failed(engine: &AppEngine, error: &vauchi_core::VauchiError) -> MobileError {
-    use vauchi_app::i18n::{Locale, get_string};
     match error.owner_text_too_long() {
-        Some(kind) => {
-            let locale = engine
-                .render_context()
-                .locale
-                .as_deref()
-                .and_then(Locale::from_code)
-                .unwrap_or_default();
-            MobileError::InvalidInput {
-                field: "note".to_string(),
-                detail: get_string(locale, kind.too_long_i18n_key()),
-            }
-        }
+        Some(kind) => MobileError::InvalidInput {
+            field: "note".to_string(),
+            detail: vauchi_app::i18n::get_string(
+                engine.render_context().resolved_locale(),
+                kind.too_long_i18n_key(),
+            ),
+        },
         None => MobileError::StorageError {
             detail: error.to_string(),
         },

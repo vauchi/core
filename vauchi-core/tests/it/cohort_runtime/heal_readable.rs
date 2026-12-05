@@ -112,6 +112,52 @@ fn a_contact_readable_again_holds_the_card_after_the_writers_next_session() {
     assert_eq!(cohort.reader_values(), [RECENT]);
 }
 
+/// R and W both sync daily, W left out of R's syncs from the first day on,
+/// so R passes over W's weekly publication as well; R takes W back `days`
+/// after its last refresh, when its weekly one is due and asks to send
+/// again (owner, 2026-12-05). R syncs once more a minute later, then W
+/// holds two sessions, an hour and two minutes later, R reading after each:
+/// R's refresh, its second, and what R holds after each W session.
+fn back_after(days: u64) -> (u32, Vec<String>, Vec<String>) {
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::NoPeers);
+    for day in 1..days {
+        cohort.advance_to(NOW + day * DAY);
+        settle(&mut cohort, false);
+        read_at(&mut cohort, NOW + day * DAY + 60);
+    }
+    take_back(&cohort, Filter::NoPeers, &pins);
+    let back = NOW + days * DAY;
+    read_at(&mut cohort, back);
+    let made = newest(&cohort);
+    read_at(&mut cohort, back + 60);
+    cohort.advance_to(back + HOUR);
+    settle(&mut cohort, false);
+    read_at(&mut cohort, back + HOUR + 60);
+    let after_first = cohort.reader_values();
+    cohort.advance_to(back + HOUR + 120);
+    settle(&mut cohort, false);
+    read_at(&mut cohort, back + HOUR + 180);
+    (made, after_first, cohort.reader_values())
+}
+
+/// The case a timing rule could not heal (Codex consult, 2026-12-05): back
+/// 8 or 10 days after the last refresh. W, a day behind, writes on its
+/// session's first sync and reads its backlog after it, in syncs that write
+/// nothing; it finds R's refresh asking to send again on the last of them.
+/// The card goes with W's next write, in its next session.
+// @internal
+#[test]
+fn a_contact_readable_again_a_week_or_more_later_holds_the_card_after_two_writer_sessions() {
+    for days in [8, 10] {
+        assert_eq!(
+            back_after(days),
+            (2, vec![OLD.to_owned()], vec![RECENT.to_owned()]),
+            "{days}"
+        );
+    }
+}
+
 /// Two returns in one period, W changing its card again between them: the
 /// second asks nothing (one request a period), so after W's next session R
 /// holds the first change only. The second arrives with W's weekly

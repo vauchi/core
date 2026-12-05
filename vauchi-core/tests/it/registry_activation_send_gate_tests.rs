@@ -45,10 +45,11 @@ fn contact_with_registry_and_legacy_ratchet(wb: &Vauchi) -> SeededPeer {
         .find(|candidate| candidate.public_key().as_bytes() > alice_identity.signing_public_key())
         .expect("a lexicographically larger test identity");
 
-    let alice_x3dh = alice_identity.exchange_keypair();
-    let bob_x3dh = X25519KeyPair::generate();
+    let alice_exchange_keypair = alice_identity.exchange_keypair();
+    let bob_exchange_keypair = X25519KeyPair::generate();
     let (shared_secret, _) =
-        TwoDhKeyAgreement::initiate(&alice_x3dh, bob_x3dh.public_key()).unwrap();
+        TwoDhKeyAgreement::initiate(&alice_exchange_keypair, bob_exchange_keypair.public_key())
+            .unwrap();
 
     let contact = Contact::from_exchange(
         *signing.public_key().as_bytes(),
@@ -58,8 +59,12 @@ fn contact_with_registry_and_legacy_ratchet(wb: &Vauchi) -> SeededPeer {
     );
     let contact_id = contact.id().to_string();
     wb.add_contact(contact).unwrap();
-    wb.create_ratchet_as_initiator(&contact_id, &shared_secret, *bob_x3dh.public_key())
-        .unwrap();
+    wb.create_ratchet_as_initiator(
+        &contact_id,
+        &shared_secret,
+        *bob_exchange_keypair.public_key(),
+    )
+    .unwrap();
 
     let device_seed = [44u8; 32];
     let first = DeviceInfo::derive(

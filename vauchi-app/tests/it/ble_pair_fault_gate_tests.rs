@@ -48,26 +48,32 @@ const MAX_STEPS: usize = 200;
 const DELIVERY_SECS: u64 = 1;
 
 fn card_for(identity: [u8; 32], secret: [u8; 32], name: &str) -> (BleCardPayload, X25519KeyPair) {
-    let x3dh = X25519KeyPair::from_bytes(secret);
-    let card = BleCardPayload::new(identity, name.into(), *x3dh.public_key(), vec![], None);
-    (card, x3dh)
+    let exchange_keypair = X25519KeyPair::from_bytes(secret);
+    let card = BleCardPayload::new(
+        identity,
+        name.into(),
+        *exchange_keypair.public_key(),
+        vec![],
+        None,
+    );
+    (card, exchange_keypair)
 }
 
 fn alice_machine(initiator: bool) -> BleHandshakeMachine {
-    let (card, x3dh) = card_for(ALICE_IDENTITY, [11u8; 32], "Alice");
+    let (card, exchange_keypair) = card_for(ALICE_IDENTITY, [11u8; 32], "Alice");
     if initiator {
-        BleHandshakeMachine::new_initiator(ALICE_IDENTITY, x3dh, card, 0, None)
+        BleHandshakeMachine::new_initiator(ALICE_IDENTITY, exchange_keypair, card, 0, None)
     } else {
-        BleHandshakeMachine::new_responder(ALICE_IDENTITY, x3dh, card, 0, None)
+        BleHandshakeMachine::new_responder(ALICE_IDENTITY, exchange_keypair, card, 0, None)
     }
 }
 
 fn bob_machine(initiator: bool) -> BleHandshakeMachine {
-    let (card, x3dh) = card_for(BOB_IDENTITY, [22u8; 32], "Bob");
+    let (card, exchange_keypair) = card_for(BOB_IDENTITY, [22u8; 32], "Bob");
     if initiator {
-        BleHandshakeMachine::new_initiator(BOB_IDENTITY, x3dh, card, 0, None)
+        BleHandshakeMachine::new_initiator(BOB_IDENTITY, exchange_keypair, card, 0, None)
     } else {
-        BleHandshakeMachine::new_responder(BOB_IDENTITY, x3dh, card, 0, None)
+        BleHandshakeMachine::new_responder(BOB_IDENTITY, exchange_keypair, card, 0, None)
     }
 }
 

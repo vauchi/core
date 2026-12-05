@@ -19,11 +19,11 @@ use vauchi_core::exchange::X25519KeyPair;
 // @internal
 #[test]
 fn test_ratchet_state_serialization_roundtrip() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
 
     // Alice sends a message (advances state)
     let msg1 = alice.encrypt(b"Hello Bob!").unwrap();
@@ -43,12 +43,12 @@ fn test_ratchet_state_serialization_roundtrip() {
 // @internal
 #[test]
 fn test_both_parties_restore_state() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg1 = alice.encrypt(b"Hello Bob!").unwrap();
     let plaintext1 = bob.decrypt(&msg1).unwrap();
@@ -80,12 +80,12 @@ fn test_both_parties_restore_state() {
 // @internal
 #[test]
 fn test_restore_mid_conversation() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     for i in 0..5 {
         let msg = alice.encrypt(format!("Message {}", i).as_bytes()).unwrap();
@@ -109,12 +109,12 @@ fn test_restore_mid_conversation() {
 // @internal
 #[test]
 fn test_dh_ratchet_state_survives() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     // Alice -> Bob (first DH generation)
     let msg1 = alice.encrypt(b"First").unwrap();
@@ -146,12 +146,12 @@ fn test_dh_ratchet_state_survives() {
 // @internal
 #[test]
 fn test_skipped_keys_survive_serialization() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg0 = alice.encrypt(b"Message 0").unwrap();
     let msg1 = alice.encrypt(b"Message 1").unwrap();
@@ -180,18 +180,18 @@ fn test_skipped_keys_survive_serialization() {
 // @internal
 #[test]
 fn test_responder_restore_before_first_message() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
     // Initialize responder (hasn't received anything yet)
-    let bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let bob_state = bob.serialize();
 
     let mut bob = DoubleRatchetState::deserialize(bob_state).unwrap();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
     let msg = alice.encrypt(b"Hello!").unwrap();
 
     let plaintext = bob.decrypt(&msg).unwrap();
@@ -205,11 +205,11 @@ fn test_responder_restore_before_first_message() {
 // @internal
 #[test]
 fn test_invalid_send_chain_rejected() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
+    let alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
     let mut state = alice.serialize();
 
     if let Some((ref mut key, _)) = state.send_chain {
@@ -229,12 +229,12 @@ fn test_invalid_send_chain_rejected() {
 // @internal
 #[test]
 fn test_many_serialization_cycles() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     for i in 0..20 {
         let msg = alice.encrypt(format!("Message {}", i).as_bytes()).unwrap();

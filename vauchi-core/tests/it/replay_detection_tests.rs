@@ -20,12 +20,12 @@ use vauchi_core::exchange::X25519KeyPair;
 // @scenario: sync_updates :: Reject replay attacks
 #[test]
 fn test_same_message_decrypted_once() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg = alice.encrypt(b"Secret message").unwrap();
 
@@ -47,12 +47,12 @@ fn test_same_message_decrypted_once() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_replay_after_chain_advance() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg0 = alice.encrypt(b"Message 0").unwrap();
     assert_eq!(msg0.message_index, 0);
@@ -76,12 +76,12 @@ fn test_replay_after_chain_advance() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_out_of_order_vs_duplicate() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg0 = alice.encrypt(b"Message 0").unwrap();
     let msg1 = alice.encrypt(b"Message 1").unwrap();
@@ -110,12 +110,12 @@ fn test_out_of_order_vs_duplicate() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_old_dh_generation_rejected() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     // Alice sends (DH gen 0)
     let old_msg = alice.encrypt(b"Old message").unwrap();
@@ -147,12 +147,12 @@ fn test_old_dh_generation_rejected() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_skipped_keys_deleted_after_use() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg0 = alice.encrypt(b"Message 0").unwrap();
     let msg1 = alice.encrypt(b"Message 1").unwrap();
@@ -181,12 +181,12 @@ fn test_skipped_keys_deleted_after_use() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_too_many_skipped_messages() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let mut messages = Vec::new();
     for i in 0..1100 {
@@ -208,12 +208,12 @@ fn test_too_many_skipped_messages() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_replay_detection_timestamp_independent() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     let msg = alice.encrypt(b"Test message").unwrap();
 
@@ -236,12 +236,12 @@ fn test_replay_detection_timestamp_independent() {
 // @scenario: security :: Replay attack prevention
 #[test]
 fn test_cross_chain_replay_prevention() {
-    let x3dh_secret = SymmetricKey::generate();
+    let shared_secret = SymmetricKey::generate();
     let bob_keypair = X25519KeyPair::generate();
     let bob_public = *bob_keypair.public_key();
 
-    let mut alice = DoubleRatchetState::initialize_initiator(&x3dh_secret, bob_public).unwrap();
-    let mut bob = DoubleRatchetState::initialize_responder(&x3dh_secret, bob_keypair);
+    let mut alice = DoubleRatchetState::initialize_initiator(&shared_secret, bob_public).unwrap();
+    let mut bob = DoubleRatchetState::initialize_responder(&shared_secret, bob_keypair);
 
     // Exchange messages to advance DH ratchet multiple times
     let msg1 = alice.encrypt(b"Alice 1").unwrap();

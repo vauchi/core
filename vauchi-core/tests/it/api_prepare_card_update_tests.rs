@@ -44,15 +44,16 @@ fn activate_contact(wb: &Vauchi, contact_id: &str) {
 /// responder who must receive before sending.
 fn exchange_as_initiator(wb: &Vauchi) -> String {
     let alice_identity = wb.identity().unwrap();
-    let alice_x3dh = alice_identity.exchange_keypair();
+    let alice_exchange_keypair = alice_identity.exchange_keypair();
 
     // Bob's keys (simulated remote peer)
     let bob_identity = X25519KeyPair::generate();
-    let bob_x3dh = X25519KeyPair::generate();
+    let bob_exchange_keypair = X25519KeyPair::generate();
 
     // Alice initiates X3DH toward Bob
     let (shared_secret, _) =
-        TwoDhKeyAgreement::initiate(&alice_x3dh, bob_x3dh.public_key()).unwrap();
+        TwoDhKeyAgreement::initiate(&alice_exchange_keypair, bob_exchange_keypair.public_key())
+            .unwrap();
 
     let card = ContactCard::new("Bob");
     let contact =
@@ -61,8 +62,12 @@ fn exchange_as_initiator(wb: &Vauchi) -> String {
     wb.add_contact(contact).unwrap();
 
     // Create ratchet as initiator (can send first)
-    wb.create_ratchet_as_initiator(&contact_id, &shared_secret, *bob_x3dh.public_key())
-        .unwrap();
+    wb.create_ratchet_as_initiator(
+        &contact_id,
+        &shared_secret,
+        *bob_exchange_keypair.public_key(),
+    )
+    .unwrap();
 
     contact_id
 }

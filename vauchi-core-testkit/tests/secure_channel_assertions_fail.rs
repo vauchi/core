@@ -27,7 +27,7 @@ fn exchanged() -> SecureChannel {
 
 // @internal
 #[test]
-fn a_channel_made_by_x3dh_satisfies_the_key_agreement_assertions() {
+fn a_channel_made_by_two_dh_satisfies_the_key_agreement_assertions() {
     let mut channel = SecureChannel::established();
 
     channel.assert_both_sides_hold_one_secret();

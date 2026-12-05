@@ -350,7 +350,7 @@ fn test_independent_sessions_produce_different_secrets() {
 // @scenario: contact_exchange :: X3DH key agreement during exchange
 // @internal
 #[test]
-fn test_encrypted_message_secret_matches_raw_x3dh() {
+fn test_encrypted_message_secret_matches_raw_key_agreement() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
@@ -397,9 +397,9 @@ fn test_transcript_binding_includes_identity_keys() {
     let bob_identity = Identity::create("Bob", 0);
 
     // Use the same ephemeral X3DH keypair for both sessions
-    let fixed_x3dh_seed = [0x42u8; 32];
-    let fixed_x3dh_a = X25519KeyPair::from_bytes(fixed_x3dh_seed);
-    let fixed_x3dh_b = X25519KeyPair::from_bytes(fixed_x3dh_seed);
+    let fixed_exchange_seed = [0x42u8; 32];
+    let fixed_exchange_a = X25519KeyPair::from_bytes(fixed_exchange_seed);
+    let fixed_exchange_b = X25519KeyPair::from_bytes(fixed_exchange_seed);
 
     let card_a = ContactCard::new("Alice-A");
     let card_b = ContactCard::new("Alice-B");
@@ -421,7 +421,7 @@ fn test_transcript_binding_includes_identity_keys() {
         identity_a,
         card_a,
         prox_a,
-        fixed_x3dh_a,
+        fixed_exchange_a,
         vauchi_core::clock::SystemClock::shared(),
     );
     session_a.apply(ExchangeEvent::StartQR).unwrap();
@@ -437,7 +437,7 @@ fn test_transcript_binding_includes_identity_keys() {
         identity_b,
         card_b,
         prox_b,
-        fixed_x3dh_b,
+        fixed_exchange_b,
         vauchi_core::clock::SystemClock::shared(),
     );
     session_b.apply(ExchangeEvent::StartQR).unwrap();
@@ -475,8 +475,8 @@ fn test_transcript_binding_includes_ephemeral_keys() {
     let alice_identity_2 = Identity::create("Alice", 0);
     let bob_identity = Identity::create("Bob", 0);
 
-    let x3dh_1 = X25519KeyPair::from_bytes([0x01u8; 32]);
-    let x3dh_2 = X25519KeyPair::from_bytes([0x02u8; 32]);
+    let exchange_keypair_1 = X25519KeyPair::from_bytes([0x01u8; 32]);
+    let exchange_keypair_2 = X25519KeyPair::from_bytes([0x02u8; 32]);
 
     let card_1 = ContactCard::new("Alice");
     let card_2 = ContactCard::new("Alice");
@@ -498,7 +498,7 @@ fn test_transcript_binding_includes_ephemeral_keys() {
         alice_identity_1,
         card_1,
         prox_1,
-        x3dh_1,
+        exchange_keypair_1,
         vauchi_core::clock::SystemClock::shared(),
     );
     session_1.apply(ExchangeEvent::StartQR).unwrap();
@@ -514,7 +514,7 @@ fn test_transcript_binding_includes_ephemeral_keys() {
         alice_identity_2,
         card_2,
         prox_2,
-        x3dh_2,
+        exchange_keypair_2,
         vauchi_core::clock::SystemClock::shared(),
     );
     session_2.apply(ExchangeEvent::StartQR).unwrap();

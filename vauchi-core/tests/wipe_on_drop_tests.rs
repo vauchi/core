@@ -87,7 +87,7 @@ fn a_message_key_is_all_zero_after_drop() {
 /// The public half may stay; the secret must not.
 // @internal
 #[test]
-fn an_x3dh_key_pair_holds_no_secret_after_drop() {
+fn an_exchange_key_pair_holds_no_secret_after_drop() {
     let left = bytes_left_after_drop(X25519KeyPair::from_bytes(SECRET));
 
     assert!(!still_holds(&left, &SECRET));

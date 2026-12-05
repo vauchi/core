@@ -83,7 +83,7 @@ impl Introduction {
 
     /// Alice scans Bob, and the two derive their secret and start ratcheting
     /// from it.
-    pub fn x3dh_completes(self) -> SecureChannel {
+    pub fn key_agreement_completes(self) -> SecureChannel {
         let Self {
             alice_static,
             bob_static,
@@ -124,7 +124,7 @@ impl Introduction {
 
 impl SecureChannel {
     pub fn established() -> Self {
-        Introduction::alice_and_bob().x3dh_completes()
+        Introduction::alice_and_bob().key_agreement_completes()
     }
 
     /// Alice sends her card update to Bob.

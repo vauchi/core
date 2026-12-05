@@ -69,7 +69,7 @@ fn test_crypto_hardening_x25519_rfc7748_vector() {
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
-fn test_x3dh_respond_key_differs_from_raw_dh() {
+fn test_key_agreement_respond_key_differs_from_raw_dh() {
     let responder_keys = X25519KeyPair::generate();
     let initiator_keys = X25519KeyPair::generate();
 
@@ -114,7 +114,7 @@ fn test_x3dh_respond_key_differs_from_raw_dh() {
 // @scenario: contact_exchange :: Identity mismatch detection
 // @internal
 #[test]
-fn test_x3dh_identity_binding_wrong_key_fails() {
+fn test_key_agreement_identity_binding_wrong_key_fails() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
     let carol_keys = X25519KeyPair::generate();
@@ -146,7 +146,7 @@ fn test_x3dh_identity_binding_wrong_key_fails() {
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
-fn test_x3dh_zero_identity_rejected() {
+fn test_key_agreement_zero_identity_rejected() {
     let bob_keys = X25519KeyPair::generate();
 
     // DH with zero public key must return error
@@ -161,7 +161,7 @@ fn test_x3dh_zero_identity_rejected() {
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
-fn test_x3dh_respond_zero_identity_rejected() {
+fn test_key_agreement_respond_zero_identity_rejected() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
@@ -183,7 +183,7 @@ fn test_x3dh_respond_zero_identity_rejected() {
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
-fn test_x3dh_full_bidirectional_agreement() {
+fn test_key_agreement_full_bidirectional_agreement() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
@@ -214,7 +214,7 @@ fn test_x3dh_full_bidirectional_agreement() {
 // @scenario: contact_exchange :: Mutual QR uses fresh ephemeral keys for forward secrecy
 // @internal
 #[test]
-fn test_x3dh_ephemeral_key_uniqueness() {
+fn test_key_agreement_ephemeral_key_uniqueness() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
@@ -245,7 +245,7 @@ fn test_x3dh_ephemeral_key_uniqueness() {
 // @scenario: security :: Forward secrecy via Double Ratchet
 // @internal
 #[test]
-fn test_x3dh_forward_secrecy_different_sessions() {
+fn test_key_agreement_forward_secrecy_different_sessions() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 

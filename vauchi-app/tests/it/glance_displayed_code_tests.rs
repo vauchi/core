@@ -21,22 +21,22 @@ const DISPLAYED_NONCE: [u8; 16] = [7u8; 16];
 
 fn party(seed: u8, name: &str) -> ([u8; 32], X25519KeyPair, BleCardPayload) {
     let identity_key = [seed; 32];
-    let x3dh = X25519KeyPair::from_bytes([seed.wrapping_add(100); 32]);
+    let exchange_keypair = X25519KeyPair::from_bytes([seed.wrapping_add(100); 32]);
     let card = BleCardPayload::new(
         identity_key,
         name.into(),
-        *x3dh.public_key(),
+        *exchange_keypair.public_key(),
         vec![("email".into(), format!("{name}@example.test"))],
         None,
     );
-    (identity_key, x3dh, card)
+    (identity_key, exchange_keypair, card)
 }
 
 fn displayer() -> BleHandshakeMachine {
-    let (identity_key, x3dh, card) = party(3, "alice");
+    let (identity_key, exchange_keypair, card) = party(3, "alice");
     BleHandshakeMachine::new_responder(
         identity_key,
-        x3dh,
+        exchange_keypair,
         card,
         0,
         Some(BleOobBinding {
@@ -47,10 +47,10 @@ fn displayer() -> BleHandshakeMachine {
 }
 
 fn scanner_of_the_displayed_code(seed: u8, name: &str) -> BleHandshakeMachine {
-    let (identity_key, x3dh, card) = party(seed, name);
+    let (identity_key, exchange_keypair, card) = party(seed, name);
     BleHandshakeMachine::new_initiator(
         identity_key,
-        x3dh,
+        exchange_keypair,
         card,
         0,
         Some(BleOobBinding {

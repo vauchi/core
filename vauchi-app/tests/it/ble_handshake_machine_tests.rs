@@ -33,8 +33,8 @@ use vauchi_core::platform::BleLinkDirection;
 fn fixture_card() -> (BleCardPayload, [u8; 32], X25519KeyPair) {
     let identity_key = [1u8; 32];
     let exchange_secret = [2u8; 32];
-    let x3dh = X25519KeyPair::from_bytes(exchange_secret);
-    let exchange_pub = *x3dh.public_key();
+    let exchange_keypair = X25519KeyPair::from_bytes(exchange_secret);
+    let exchange_pub = *exchange_keypair.public_key();
     let card = BleCardPayload::new(
         identity_key,
         "Alice".into(),
@@ -42,17 +42,17 @@ fn fixture_card() -> (BleCardPayload, [u8; 32], X25519KeyPair) {
         vec![("email".into(), "alice@example.test".into())],
         None,
     );
-    (card, identity_key, x3dh)
+    (card, identity_key, exchange_keypair)
 }
 
 fn fresh_initiator() -> BleHandshakeMachine {
-    let (card, id, x3dh) = fixture_card();
-    BleHandshakeMachine::new_initiator(id, x3dh, card, 0, None)
+    let (card, id, exchange_keypair) = fixture_card();
+    BleHandshakeMachine::new_initiator(id, exchange_keypair, card, 0, None)
 }
 
 fn fresh_responder() -> BleHandshakeMachine {
-    let (card, id, x3dh) = fixture_card();
-    BleHandshakeMachine::new_responder(id, x3dh, card, 0, None)
+    let (card, id, exchange_keypair) = fixture_card();
+    BleHandshakeMachine::new_responder(id, exchange_keypair, card, 0, None)
 }
 
 // @internal
@@ -379,8 +379,8 @@ fn role_is_stable_through_lifecycle() {
 }
 
 fn initiator_with_oob(oob: Option<BleOobBinding>) -> BleHandshakeMachine {
-    let (card, id, x3dh) = fixture_card();
-    BleHandshakeMachine::new_initiator(id, x3dh, card, 0, oob)
+    let (card, id, exchange_keypair) = fixture_card();
+    BleHandshakeMachine::new_initiator(id, exchange_keypair, card, 0, oob)
 }
 
 /// The KeyOffer bytes the initiator writes on connect.
@@ -435,30 +435,30 @@ fn radio_only_binding_leaves_the_echo_zero() {
 /// initiator's self-exchange check does not reject the pair.
 fn fresh_peer_responder() -> BleHandshakeMachine {
     let identity_key = [3u8; 32];
-    let x3dh = X25519KeyPair::from_bytes([4u8; 32]);
+    let exchange_keypair = X25519KeyPair::from_bytes([4u8; 32]);
     let card = BleCardPayload::new(
         identity_key,
         "Bob".into(),
-        *x3dh.public_key(),
+        *exchange_keypair.public_key(),
         vec![("email".into(), "bob@example.test".into())],
         None,
     );
-    BleHandshakeMachine::new_responder(identity_key, x3dh, card, 0, None)
+    BleHandshakeMachine::new_responder(identity_key, exchange_keypair, card, 0, None)
 }
 
 /// A peer initiator with an identity ([3;32]) larger than `fixture_card`'s
 /// ([1;32]) — for the glare tiebreak.
 fn fresh_peer_initiator() -> BleHandshakeMachine {
     let identity_key = [3u8; 32];
-    let x3dh = X25519KeyPair::from_bytes([4u8; 32]);
+    let exchange_keypair = X25519KeyPair::from_bytes([4u8; 32]);
     let card = BleCardPayload::new(
         identity_key,
         "Bob".into(),
-        *x3dh.public_key(),
+        *exchange_keypair.public_key(),
         vec![("email".into(), "bob@example.test".into())],
         None,
     );
-    BleHandshakeMachine::new_initiator(identity_key, x3dh, card, 0, None)
+    BleHandshakeMachine::new_initiator(identity_key, exchange_keypair, card, 0, None)
 }
 
 // Symmetric-discovery glare (device-confirmed): both peers initiated, so each

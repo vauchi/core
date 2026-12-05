@@ -134,10 +134,10 @@ fn test_expired_key_offer_rejected() {
     let alice_id = make_test_identity();
     let bob_id = make_test_identity();
 
-    let x3dh = X25519KeyPair::generate();
+    let exchange_keypair = X25519KeyPair::generate();
     let token = [0xAA; 32];
     // Timestamp 0 = far in the past (expired)
-    let expired_nfc = ExchangeNfc::generate_with_timestamp(&alice_id, &x3dh, token, 0);
+    let expired_nfc = ExchangeNfc::generate_with_timestamp(&alice_id, &exchange_keypair, token, 0);
     let expired_bytes = expired_nfc.to_bytes();
 
     let mut bob = NfcHandshakeSession::new_responder(&bob_id, "Bob".to_string());

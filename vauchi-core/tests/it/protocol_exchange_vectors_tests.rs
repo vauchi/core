@@ -71,7 +71,7 @@ pub(crate) struct QrSymmetricVector {
 
 /// One link exchange end to end: the link, the three nonce-derived slots,
 /// the escrow gate, slots and card key from the ephemeral DH, the signed v2
-/// card payload and the shared key the two fresh X3DH keys give (Link and
+/// card payload and the shared key the two fresh exchange keys give (Link and
 /// Relay-Mediated Exchange A1 to A10).
 #[derive(Serialize, Deserialize)]
 pub(crate) struct LinkExchangeVector {
@@ -97,6 +97,8 @@ pub(crate) struct LinkExchangeVector {
     bootstrap_domain: String,
     initiator_identity_seed: String,
     initiator_identity_public: String,
+    // These four JSON keys keep the protocol's old name: they are the
+    // published vectors' content (private#1525).
     initiator_x3dh_secret: String,
     initiator_x3dh_public: String,
     responder_x3dh_secret: String,
@@ -339,8 +341,8 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
     );
 
     let identity = vector_identity(0x73, "Vector Link");
-    let x3dh_i = X25519KeyPair::from_bytes(seed(0x74));
-    let x3dh_r = X25519KeyPair::from_bytes(seed(0x75));
+    let exchange_i = X25519KeyPair::from_bytes(seed(0x74));
+    let exchange_r = X25519KeyPair::from_bytes(seed(0x75));
     let relay_url = "https://relay.vauchi.app";
     let card = vector_card();
     let binding = LinkExchangeBinding {
@@ -350,13 +352,14 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
     };
     let payload = serialize_link_card_payload(
         identity.signing_keypair(),
-        x3dh_i.public_key(),
+        exchange_i.public_key(),
         relay_url,
         &card,
         &binding,
     );
     let signature = payload[1..65].to_vec();
-    let link_shared_key = derive_link_shared_key(&x3dh_i, x3dh_r.public_key()).expect("shared");
+    let link_shared_key =
+        derive_link_shared_key(&exchange_i, exchange_r.public_key()).expect("shared");
 
     LinkExchangeVector {
         url,
@@ -381,10 +384,10 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
         bootstrap_domain: LINK_BOOTSTRAP_DOMAIN.to_string(),
         initiator_identity_seed: hex::encode(seed(0x73)),
         initiator_identity_public: hex::encode(identity.signing_public_key()),
-        initiator_x3dh_secret: hex::encode(*x3dh_i.secret_bytes()),
-        initiator_x3dh_public: hex::encode(x3dh_i.public_key()),
-        responder_x3dh_secret: hex::encode(*x3dh_r.secret_bytes()),
-        responder_x3dh_public: hex::encode(x3dh_r.public_key()),
+        initiator_x3dh_secret: hex::encode(*exchange_i.secret_bytes()),
+        initiator_x3dh_public: hex::encode(exchange_i.public_key()),
+        responder_x3dh_secret: hex::encode(*exchange_r.secret_bytes()),
+        responder_x3dh_public: hex::encode(exchange_r.public_key()),
         relay_url: relay_url.to_string(),
         card_id: card.id().to_string(),
         card_display_name: "Vector".to_string(),
@@ -463,7 +466,7 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
         hex::encode(identity.signing_public_key()),
         v.initiator_identity_public
     );
-    let x3dh_i = X25519KeyPair::from_bytes(hex32(&v.initiator_x3dh_secret));
+    let exchange_i = X25519KeyPair::from_bytes(hex32(&v.initiator_x3dh_secret));
     let binding = LinkExchangeBinding {
         nonce,
         initiator_epk: hex32(&v.initiator_public),
@@ -471,7 +474,7 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
     };
     let payload = serialize_link_card_payload(
         identity.signing_keypair(),
-        x3dh_i.public_key(),
+        exchange_i.public_key(),
         &v.relay_url,
         &vector_card(),
         &binding,
@@ -506,11 +509,11 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
     tampered[last] ^= 1;
     assert!(parse_link_card_payload(&tampered, &binding).is_err());
 
-    // The shared key is symmetric and HKDF(X25519(x3dh_i, x3dh_r), info).
-    let x3dh_r = X25519KeyPair::from_bytes(hex32(&v.responder_x3dh_secret));
+    // The shared key is symmetric and HKDF(X25519(exchange_i, exchange_r), info).
+    let exchange_r = X25519KeyPair::from_bytes(hex32(&v.responder_x3dh_secret));
     assert_eq!(
         hex::encode(
-            derive_link_shared_key(&x3dh_i, x3dh_r.public_key())
+            derive_link_shared_key(&exchange_i, exchange_r.public_key())
                 .expect("i")
                 .as_bytes()
         ),
@@ -518,13 +521,15 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
     );
     assert_eq!(
         hex::encode(
-            derive_link_shared_key(&x3dh_r, x3dh_i.public_key())
+            derive_link_shared_key(&exchange_r, exchange_i.public_key())
                 .expect("r")
                 .as_bytes()
         ),
         v.link_shared_key
     );
-    let raw = x3dh_i.diffie_hellman(x3dh_r.public_key()).expect("raw");
+    let raw = exchange_i
+        .diffie_hellman(exchange_r.public_key())
+        .expect("raw");
     assert_eq!(
         hex::encode(*HKDF::derive_key(
             None,

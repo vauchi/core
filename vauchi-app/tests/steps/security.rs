@@ -133,12 +133,12 @@ fn establishing_a_connection(world: &mut VauchiWorld) {
 }
 
 #[when("X3DH key exchange completes")]
-fn x3dh_completes(world: &mut VauchiWorld) {
+fn key_agreement_completes(world: &mut VauchiWorld) {
     let introduction = world
         .introduction
         .take()
         .expect("Alice and Bob have not met");
-    world.secure_channel = Some(Box::new(introduction.x3dh_completes()));
+    world.secure_channel = Some(Box::new(introduction.key_agreement_completes()));
 }
 
 #[then("we should have a shared secret")]

@@ -30,16 +30,16 @@ fn vauchi_with_identity(name: &str) -> Vauchi {
 
 fn link_payload(v: &Vauchi) -> (Vec<u8>, X25519KeyPair) {
     let identity = v.identity().expect("identity exists");
-    let x3dh = X25519KeyPair::generate();
+    let exchange_keypair = X25519KeyPair::generate();
     let card = ContactCard::new(identity.display_name());
     let payload = serialize_link_card_payload(
         identity.signing_keypair(),
-        x3dh.public_key(),
+        exchange_keypair.public_key(),
         "https://relay.example",
         &card,
         &EXCHANGE,
     );
-    (payload, x3dh)
+    (payload, exchange_keypair)
 }
 
 fn signing_key(v: &Vauchi) -> [u8; 32] {
@@ -51,13 +51,13 @@ fn signing_key(v: &Vauchi) -> [u8; 32] {
 fn linked_pair() -> (Vauchi, Vauchi, String, String) {
     let a = vauchi_with_identity("Alice");
     let b = vauchi_with_identity("Bob");
-    let (a_payload, a_x3dh) = link_payload(&a);
-    let (b_payload, b_x3dh) = link_payload(&b);
+    let (a_payload, a_exchange_keypair) = link_payload(&a);
+    let (b_payload, b_exchange_keypair) = link_payload(&b);
     let b_on_a = a
-        .complete_link_exchange(&b_payload, &a_x3dh, &EXCHANGE)
+        .complete_link_exchange(&b_payload, &a_exchange_keypair, &EXCHANGE)
         .expect("alice completes bob's bootstrap");
     let a_on_b = b
-        .complete_link_exchange(&a_payload, &b_x3dh, &EXCHANGE)
+        .complete_link_exchange(&a_payload, &b_exchange_keypair, &EXCHANGE)
         .expect("bob completes alice's bootstrap");
     if is_initiator(&signing_key(&a), &signing_key(&b)) {
         (a, b, b_on_a, a_on_b)

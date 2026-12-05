@@ -18,8 +18,8 @@
 //! The fix is to assign one initiator + one responder (as
 //! `ExchangeSession::build_exchange_ratchet` and the mobile multistage path
 //! already do); the working asymmetric round-trip is pinned by
-//! `exchange_real_x3dh_card_update_tests`. This negative test guards against
-//! ever wiring a both-initiator channel again.
+//! `exchange_real_key_agreement_card_update_tests`. This negative test
+//! guards against ever wiring a both-initiator channel again.
 //!
 //! Problem record: 2026-06-28-sync-delivery-sent-not-received (step 3).
 //! Feature: features/sync_updates.feature
@@ -37,8 +37,8 @@ fn both_initiator_setup_cannot_decrypt_card_update() {
 
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     let bob_pk = *bob.identity().unwrap().signing_public_key();
-    let alice_x3dh_pub = *alice.identity().unwrap().exchange_keypair().public_key();
-    let bob_x3dh_pub = *bob.identity().unwrap().exchange_keypair().public_key();
+    let alice_exchange_pub = *alice.identity().unwrap().exchange_keypair().public_key();
+    let bob_exchange_pub = *bob.identity().unwrap().exchange_keypair().public_key();
     let alice_card = alice.own_card().unwrap().unwrap();
     let bob_card = bob.own_card().unwrap().unwrap();
 
@@ -55,9 +55,9 @@ fn both_initiator_setup_cannot_decrypt_card_update() {
     // The CLI bug: BOTH sides create the ratchet as INITIATOR, each keyed off
     // the peer's exchange key (cli exchange.rs:198/342/477).
     alice
-        .create_ratchet_as_initiator(&bob_id, &shared, bob_x3dh_pub)
+        .create_ratchet_as_initiator(&bob_id, &shared, bob_exchange_pub)
         .unwrap();
-    bob.create_ratchet_as_initiator(&alice_id, &shared, alice_x3dh_pub)
+    bob.create_ratchet_as_initiator(&alice_id, &shared, alice_exchange_pub)
         .unwrap();
 
     // Alice (an initiator) sends a card update; Bob (also an initiator, never a

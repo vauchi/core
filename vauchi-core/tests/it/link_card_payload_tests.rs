@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Tests for the link-mode card payload (ADR-050 Phase 2 T4) — the signed
-//! bootstrap carrying the depositor's card, X3DH exchange key and relay
+//! bootstrap carrying the depositor's card, exchange key and relay
 //! routing. The signature covers the whole body and the exchange it was
 //! made for (#942); retired versions are refused.
 
@@ -23,16 +23,21 @@ const EXCHANGE: LinkExchangeBinding = LinkExchangeBinding {
 fn sample() -> (SigningKeyPair, [u8; 32], [u8; 32], ContactCard) {
     let keypair = SigningKeyPair::generate();
     let identity = *keypair.public_key().as_bytes();
-    let x3dh = *X25519KeyPair::generate().public_key();
+    let exchange_public = *X25519KeyPair::generate().public_key();
     let card = ContactCard::new("Alice");
-    (keypair, identity, x3dh, card)
+    (keypair, identity, exchange_public, card)
 }
 
 fn sample_payload() -> (Vec<u8>, [u8; 32], [u8; 32]) {
-    let (keypair, identity, x3dh, card) = sample();
-    let payload =
-        serialize_link_card_payload(&keypair, &x3dh, "https://relay.example", &card, &EXCHANGE);
-    (payload, identity, x3dh)
+    let (keypair, identity, exchange_public, card) = sample();
+    let payload = serialize_link_card_payload(
+        &keypair,
+        &exchange_public,
+        "https://relay.example",
+        &card,
+        &EXCHANGE,
+    );
+    (payload, identity, exchange_public)
 }
 
 /// The payload's JSON body, after `[version][signature: 64]`.
@@ -49,7 +54,7 @@ fn repack(payload: &[u8], body: &serde_json::Value) -> Vec<u8> {
 // @internal
 #[test]
 fn payload_round_trips_with_all_bootstrap_fields() {
-    let (payload, identity, x3dh) = sample_payload();
+    let (payload, identity, exchange_public) = sample_payload();
 
     let LinkCardPayload {
         identity_pubkey,
@@ -60,7 +65,7 @@ fn payload_round_trips_with_all_bootstrap_fields() {
 
     assert_eq!(payload[0], 3);
     assert_eq!(identity_pubkey, identity);
-    assert_eq!(exchange_pubkey, x3dh);
+    assert_eq!(exchange_pubkey, exchange_public);
     assert_eq!(relay_url, "https://relay.example");
     assert_eq!(card.display_name(), "Alice");
 }
@@ -68,10 +73,11 @@ fn payload_round_trips_with_all_bootstrap_fields() {
 // @internal
 #[test]
 fn retired_payload_versions_are_refused() {
-    let (_, identity, x3dh, card) = sample();
+    let (_, identity, exchange_public, card) = sample();
     let v1 = [&[1u8][..], &identity, &serde_json::to_vec(&card).unwrap()].concat();
+    // "x3dh_pubkey" is the wire key, kept under its old name (private#1525).
     let v2_body = serde_json::json!({
-        "identity_pubkey": identity, "x3dh_pubkey": x3dh,
+        "identity_pubkey": identity, "x3dh_pubkey": exchange_public,
         "relay_url": "https://relay.example", "signature": vec![0u8; 64], "card": card,
     });
     let v2 = [&[2u8][..], &serde_json::to_vec(&v2_body).unwrap()].concat();
@@ -93,7 +99,8 @@ fn every_tampered_body_field_fails_the_signature() {
     let other_identity = *SigningKeyPair::generate().public_key().as_bytes();
     let tamperings: [(&str, serde_json::Value); 4] = [
         ("relay_url", serde_json::json!("https://evil.example")),
-        // A MITM swapping in its own exchange key would be caught.
+        // A MITM swapping in its own exchange key would be caught. The wire
+        // key keeps its old name (private#1525).
         ("x3dh_pubkey", serde_json::to_value([9u8; 32]).unwrap()),
         (
             "identity_pubkey",

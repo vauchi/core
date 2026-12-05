@@ -18,7 +18,7 @@ use vauchi_core::exchange::{ExchangeQR, TwoDhKeyAgreement, X25519KeyPair};
 // @scenario: security :: Shared key derivation via X3DH
 // @internal
 #[test]
-fn test_x3dh_key_agreement_produces_same_secret() {
+fn test_key_agreement_produces_same_secret() {
     let alice_keys = X25519KeyPair::generate();
     let bob_keys = X25519KeyPair::generate();
 
@@ -38,7 +38,7 @@ fn test_x3dh_key_agreement_produces_same_secret() {
 // @scenario: contact_exchange :: X3DH key agreement during exchange
 // @internal
 #[test]
-fn test_x3dh_different_keys_different_secrets() {
+fn test_key_agreement_different_keys_different_secrets() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
     let charlie = X25519KeyPair::generate();
@@ -56,7 +56,7 @@ fn test_x3dh_different_keys_different_secrets() {
 // @scenario: contact_exchange :: Mutual QR uses fresh ephemeral keys for forward secrecy
 // @internal
 #[test]
-fn test_x3dh_ephemeral_keys_unique_per_session() {
+fn test_key_agreement_ephemeral_keys_unique_per_session() {
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
 
@@ -71,7 +71,7 @@ fn test_x3dh_ephemeral_keys_unique_per_session() {
 // @scenario: security :: Contact cards are encrypted in transit
 // @internal
 #[test]
-fn test_x3dh_shared_secret_usable_for_encryption() {
+fn test_key_agreement_shared_secret_usable_for_encryption() {
     use vauchi_core::crypto::{decrypt, encrypt};
 
     let alice = X25519KeyPair::generate();

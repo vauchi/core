@@ -8,7 +8,8 @@
 //! (the largest, previously 100%-unbound block) to the cucumber suite.
 //!
 //! The exchange runs core's pure-I/O `ExchangeSession` (no hardware,
-//! `MockProximityVerifier`), mirroring `exchange_real_x3dh_card_update_tests`.
+//! `MockProximityVerifier`), mirroring
+//! `exchange_real_key_agreement_card_update_tests`.
 //!
 //! A `FakeMonotonicClock` is injected into every session so the 60-second
 //! `SESSION_TIMEOUT` cannot flake when the CI runner is paused or migrated

@@ -36,16 +36,16 @@ const EXCHANGE: LinkExchangeBinding = LinkExchangeBinding {
 fn deposit_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32]) {
     let identity = v.identity().expect("identity exists");
     let identity_pubkey = *identity.signing_public_key();
-    let x3dh = X25519KeyPair::generate();
+    let exchange_keypair = X25519KeyPair::generate();
     let card = v.own_card().expect("own_card ok").expect("own card exists");
     let payload = serialize_link_card_payload(
         identity.signing_keypair(),
-        x3dh.public_key(),
+        exchange_keypair.public_key(),
         relay_url,
         &card,
         &EXCHANGE,
     );
-    (payload, x3dh, identity_pubkey)
+    (payload, exchange_keypair, identity_pubkey)
 }
 
 // @scenario: sync_updates :: Update propagates to link-exchanged contacts
@@ -54,15 +54,16 @@ fn link_exchange_yields_live_updatable_contacts_on_both_sides() {
     let alice = create_vauchi_with_card("Alice", vec![(FieldType::Email, "work", "alice@old.com")]);
     let bob = create_vauchi_with_card("Bob", vec![(FieldType::Email, "personal", "bob@email.com")]);
 
-    let (alice_payload, alice_x3dh, alice_id) = deposit_v2(&alice, "https://relay.alice.example");
-    let (bob_payload, bob_x3dh, bob_id) = deposit_v2(&bob, "https://relay.bob.example");
+    let (alice_payload, alice_exchange_keypair, alice_id) =
+        deposit_v2(&alice, "https://relay.alice.example");
+    let (bob_payload, bob_exchange_keypair, bob_id) = deposit_v2(&bob, "https://relay.bob.example");
 
     // Each side completes the peer's bootstrap via the real T5b path.
     let bob_in_alice = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("alice completes bob's bootstrap");
     let alice_in_bob = bob
-        .complete_link_exchange(&alice_payload, &bob_x3dh, &EXCHANGE)
+        .complete_link_exchange(&alice_payload, &bob_exchange_keypair, &EXCHANGE)
         .expect("bob completes alice's bootstrap");
 
     // relay routing — not a frozen import.

@@ -24,9 +24,9 @@ fn setup() -> Vauchi {
 fn add_contact(wb: &Vauchi, name: &str) -> String {
     let their_identity = X25519KeyPair::generate();
     let their_ephemeral = X25519KeyPair::generate();
-    let our_x3dh = wb.identity().unwrap().exchange_keypair();
+    let our_exchange_keypair = wb.identity().unwrap().exchange_keypair();
     let (_, their_ephemeral_pub) =
-        TwoDhKeyAgreement::initiate(&their_ephemeral, our_x3dh.public_key()).unwrap();
+        TwoDhKeyAgreement::initiate(&their_ephemeral, our_exchange_keypair.public_key()).unwrap();
     wb.accept_relay_exchange(their_identity.public_key(), &their_ephemeral_pub, name)
         .unwrap()
 }

@@ -17,12 +17,12 @@ fn bob_exchange_for(alice: &Vauchi) -> Vec<u8> {
     let mut bob = Vauchi::in_memory().unwrap();
     bob.create_identity("Bob").unwrap();
     let bob_identity = bob.identity().unwrap();
-    let bob_x3dh = bob_identity.exchange_keypair();
-    let alice_x3dh_pub = *alice.identity().unwrap().exchange_keypair().public_key();
+    let bob_exchange_keypair = bob_identity.exchange_keypair();
+    let alice_exchange_pub = *alice.identity().unwrap().exchange_keypair().public_key();
 
     let (encrypted_msg, _) = EncryptedExchangeMessage::create(
-        &bob_x3dh,
-        &alice_x3dh_pub,
+        &bob_exchange_keypair,
+        &alice_exchange_pub,
         bob_identity.signing_public_key(),
         "Bob",
     )
@@ -65,8 +65,8 @@ fn test_create_encrypted_exchange_response() {
     let mut alice = Vauchi::in_memory().unwrap();
     alice.create_identity("Alice").unwrap();
 
-    let bob_x3dh = X25519KeyPair::generate();
-    let bob_exchange_key = *bob_x3dh.public_key();
+    let bob_exchange_keypair = X25519KeyPair::generate();
+    let bob_exchange_key = *bob_exchange_keypair.public_key();
 
     let response_bytes = alice
         .create_encrypted_exchange_response(&bob_exchange_key)

@@ -6,11 +6,15 @@
 //!
 //! `tests/fixtures/test-vectors/vauchi-protocol-vectors-v1.json` holds
 //! values the shipped functions produced once. Every run recomputes the
-//! deterministic ones (key derivations, X3DH, chain steps, mailbox tokens)
-//! and decrypts the recorded ciphertexts (a ratchet message, a v3 backup,
-//! a v6 backup), so an independent implementation can check itself against
-//! the file. The two exchange transcripts live in
+//! deterministic ones (key derivations, key agreement, chain steps, mailbox
+//! tokens) and decrypts the recorded ciphertexts (a ratchet message, a v3
+//! backup, a v6 backup), so an independent implementation can check itself
+//! against the file. The two exchange transcripts live in
 //! `protocol_exchange_vectors_tests.rs` and share this fixture.
+//!
+//! The JSON keys `x3dh` and `x3dh_secret`, and the notes in the
+//! description, keep the protocol's old name: they are the published
+//! vectors' content (private#1525).
 //!
 //! Regenerate with `VAUCHI_WRITE_TEST_VECTORS=1`, without the `test-kdf`
 //! feature: the backup vector must carry production Argon2id parameters.
@@ -51,7 +55,7 @@ const FIXTURE: &str = "tests/fixtures/test-vectors/vauchi-protocol-vectors-v1.js
 const EXCHANGE_SEED_INFO: &str = "Vauchi_Exchange_Seed_v2";
 const DEVICE_ID_INFO: &str = "Vauchi_Device_ID_v2";
 const DEVICE_EXCHANGE_INFO: &str = "Vauchi_Device_Exchange_v2";
-const X3DH_INFO: &str = "vauchi-x3dh-key-v2";
+const KEY_AGREEMENT_INFO: &str = "vauchi-x3dh-key-v2";
 const ROOT_RATCHET_INFO: &str = "Vauchi_Root_Ratchet";
 const CHAIN_KEY_INFO: &str = "Vauchi_Chain_Key";
 const MESSAGE_KEY_INFO: &str = "Vauchi_Message_Key";
@@ -67,7 +71,7 @@ pub(crate) struct Vectors {
     /// published copy is self-describing.
     description: Vec<String>,
     identity: IdentityVector,
-    x3dh: X3dhVector,
+    x3dh: KeyAgreementVector,
     ratchet: RatchetVector,
     mailbox_tokens: MailboxVector,
     backup: BackupVector,
@@ -115,7 +119,7 @@ struct IdentityVector {
 }
 
 #[derive(Serialize, Deserialize)]
-struct X3dhVector {
+struct KeyAgreementVector {
     info: String,
     initiator_static_secret: String,
     initiator_static_public: String,
@@ -291,9 +295,9 @@ fn identity_vector_matches_the_shipped_key_derivations() {
     assert_eq!(hex::encode(*by_hand), v.device_id);
 }
 
-// ── X3DH ──────────────────────────────────────────────────────────────
+// ── Key agreement ─────────────────────────────────────────────────────
 
-fn compute_x3dh() -> (X3dhVector, SymmetricKey) {
+fn compute_key_agreement() -> (KeyAgreementVector, SymmetricKey) {
     let initiator = X25519KeyPair::from_bytes(seed(0x10));
     let responder = X25519KeyPair::from_bytes(seed(0x20));
     let ephemeral = X25519KeyPair::from_bytes(seed(0x30));
@@ -306,8 +310,8 @@ fn compute_x3dh() -> (X3dhVector, SymmetricKey) {
     let shared =
         TwoDhKeyAgreement::respond(&responder, initiator.public_key(), ephemeral.public_key())
             .expect("respond");
-    let vector = X3dhVector {
-        info: X3DH_INFO.to_string(),
+    let vector = KeyAgreementVector {
+        info: KEY_AGREEMENT_INFO.to_string(),
         initiator_static_secret: hex::encode(*initiator.secret_bytes()),
         initiator_static_public: hex::encode(initiator.public_key()),
         responder_static_secret: hex::encode(*responder.secret_bytes()),
@@ -324,7 +328,7 @@ fn compute_x3dh() -> (X3dhVector, SymmetricKey) {
 // @scenario: security :: Correct algorithms used
 // @internal
 #[test]
-fn x3dh_vector_matches_the_responder_derivation_and_its_formula() {
+fn key_agreement_vector_matches_the_responder_derivation_and_its_formula() {
     let v = load().x3dh;
     let responder = X25519KeyPair::from_bytes(hex32(&v.responder_static_secret));
     let shared = TwoDhKeyAgreement::respond(
@@ -344,14 +348,14 @@ fn x3dh_vector_matches_the_responder_derivation_and_its_formula() {
 
 // ── Double Ratchet ────────────────────────────────────────────────────
 
-fn compute_ratchet(x3dh_secret: &SymmetricKey) -> RatchetVector {
+fn compute_ratchet(shared_secret: &SymmetricKey) -> RatchetVector {
     let responder_dh = X25519KeyPair::from_bytes(seed(0x40));
     let initiator_dh = X25519KeyPair::from_bytes(seed(0x50));
     let dh_output = initiator_dh
         .diffie_hellman(responder_dh.public_key())
         .expect("dh");
     let (root_key, send_chain_key) = HKDF::derive_key_pair(
-        Some(x3dh_secret.as_bytes()),
+        Some(shared_secret.as_bytes()),
         &*dh_output,
         ROOT_RATCHET_INFO.as_bytes(),
     );
@@ -377,7 +381,7 @@ fn compute_ratchet(x3dh_secret: &SymmetricKey) -> RatchetVector {
     let message = initiator.encrypt(plaintext).expect("encrypt");
     let send_chain_key_1 = send_chain_after(&initiator, 1);
     let mut responder = DoubleRatchetState::initialize_responder(
-        x3dh_secret,
+        shared_secret,
         X25519KeyPair::from_bytes(seed(0x40)),
     );
     assert_eq!(
@@ -389,7 +393,7 @@ fn compute_ratchet(x3dh_secret: &SymmetricKey) -> RatchetVector {
         root_info: ROOT_RATCHET_INFO.to_string(),
         chain_key_info: CHAIN_KEY_INFO.to_string(),
         message_key_info: MESSAGE_KEY_INFO.to_string(),
-        x3dh_secret: hex::encode(x3dh_secret.as_bytes()),
+        x3dh_secret: hex::encode(shared_secret.as_bytes()),
         responder_dh_secret: hex::encode(*responder_dh.secret_bytes()),
         responder_dh_public: hex::encode(responder_dh.public_key()),
         initiator_dh_secret: hex::encode(*initiator_dh.secret_bytes()),
@@ -433,9 +437,9 @@ fn associated_data(m: &RatchetMessage) -> [u8; 44] {
 #[test]
 fn ratchet_vector_matches_the_root_and_chain_steps() {
     let v = load().ratchet;
-    let x3dh_secret = hex32(&v.x3dh_secret);
+    let shared_secret = hex32(&v.x3dh_secret);
     let (root_key, send_chain_key) = HKDF::derive_key_pair(
-        Some(&x3dh_secret),
+        Some(&shared_secret),
         &hex32(&v.dh_output),
         v.root_info.as_bytes(),
     );
@@ -492,9 +496,9 @@ fn ratchet_vector_message_decrypts_on_a_fresh_responder() {
     );
     assert_eq!(v.message.dh_public, v.initiator_dh_public);
 
-    let x3dh_secret = SymmetricKey::from_bytes(hex32(&v.x3dh_secret));
+    let shared_secret = SymmetricKey::from_bytes(hex32(&v.x3dh_secret));
     let responder_dh = X25519KeyPair::from_bytes(hex32(&v.responder_dh_secret));
-    let mut responder = DoubleRatchetState::initialize_responder(&x3dh_secret, responder_dh);
+    let mut responder = DoubleRatchetState::initialize_responder(&shared_secret, responder_dh);
     let plaintext = responder.decrypt(&message).expect("decrypt");
     assert_eq!(hex::encode(plaintext), v.plaintext);
 }
@@ -827,7 +831,7 @@ fn write_test_vectors_when_asked() {
     if !writing() {
         return;
     }
-    let (x3dh, shared) = compute_x3dh();
+    let (key_agreement, shared) = compute_key_agreement();
     let vectors = Vectors {
         description: vec![
             "Vauchi known-answer vectors, produced by vauchi-core's shipped functions.".into(),
@@ -899,7 +903,7 @@ fn write_test_vectors_when_asked() {
         ],
         identity: compute_identity(seed(0x01)),
         ratchet: compute_ratchet(&shared),
-        x3dh,
+        x3dh: key_agreement,
         mailbox_tokens: compute_mailbox(),
         backup: recorded_backup(),
         backup_v6: recorded_backup_v6(),

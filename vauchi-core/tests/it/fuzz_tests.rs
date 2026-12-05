@@ -372,7 +372,7 @@ proptest! {
 
         let _sym = SymmetricKey::generate();
         let _signing = SigningKeyPair::generate();
-        let _x3dh = X25519KeyPair::generate();
+        let _exchange_keypair = X25519KeyPair::generate();
     }
 }
 

@@ -68,7 +68,7 @@ fn bench_key_generation(c: &mut Criterion) {
 
     group.bench_function("signing_keypair", |b| b.iter(SigningKeyPair::generate));
 
-    group.bench_function("x3dh_keypair", |b| b.iter(X25519KeyPair::generate));
+    group.bench_function("exchange_keypair", |b| b.iter(X25519KeyPair::generate));
 
     group.finish();
 }
@@ -279,13 +279,13 @@ fn bench_double_ratchet(c: &mut Criterion) {
 }
 
 // =============================================================================
-// X3DH KEY EXCHANGE BENCHMARKS
+// KEY AGREEMENT BENCHMARKS
 // =============================================================================
 
-fn bench_x3dh(c: &mut Criterion) {
+fn bench_key_agreement(c: &mut Criterion) {
     use vauchi_core::exchange::{TwoDhKeyAgreement, X25519KeyPair};
 
-    let mut group = c.benchmark_group("x3dh");
+    let mut group = c.benchmark_group("key_agreement");
 
     let alice = X25519KeyPair::generate();
     let bob = X25519KeyPair::generate();
@@ -546,7 +546,7 @@ criterion_group!(
     bench_password_kdf,
     bench_hkdf,
     bench_double_ratchet,
-    bench_x3dh,
+    bench_key_agreement,
     bench_storage,
     bench_serialization,
     bench_pagination,

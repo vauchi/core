@@ -91,6 +91,8 @@ fn test_export_excludes_private_keys() {
         "ratchet_key",
         "chain_key",
         "root_key",
+        // A pattern the export is searched for, not a Rust name: renaming
+        // it would change what this test checks (private#1525).
         "x3dh_private",
         "ephemeral_key",
         "master_seed",

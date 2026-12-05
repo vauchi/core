@@ -38,16 +38,16 @@ const EXCHANGE: LinkExchangeBinding = LinkExchangeBinding {
 fn build_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32]) {
     let identity = v.identity().expect("identity exists");
     let identity_pubkey = *identity.signing_public_key();
-    let x3dh = X25519KeyPair::generate();
+    let exchange_keypair = X25519KeyPair::generate();
     let card = ContactCard::new(identity.display_name());
     let payload = serialize_link_card_payload(
         identity.signing_keypair(),
-        x3dh.public_key(),
+        exchange_keypair.public_key(),
         relay_url,
         &card,
         &EXCHANGE,
     );
-    (payload, x3dh, identity_pubkey)
+    (payload, exchange_keypair, identity_pubkey)
 }
 
 /// The payload with its card's display name rewritten and its signature
@@ -66,15 +66,17 @@ fn v2_two_party_completes_to_a_live_exchanged_link_contact_with_symmetric_key() 
     let alice = vauchi_with_identity("Alice");
     let bob = vauchi_with_identity("Bob");
 
-    let (alice_payload, alice_x3dh, alice_id_pub) = build_v2(&alice, "https://relay.alice.example");
-    let (bob_payload, bob_x3dh, bob_id_pub) = build_v2(&bob, "https://relay.bob.example");
+    let (alice_payload, alice_exchange_keypair, alice_id_pub) =
+        build_v2(&alice, "https://relay.alice.example");
+    let (bob_payload, bob_exchange_keypair, bob_id_pub) =
+        build_v2(&bob, "https://relay.bob.example");
 
     // Each side completes the *peer's* bootstrap with its own retained key.
     let bob_contact_id = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("alice completes bob's bootstrap");
     let alice_contact_id = bob
-        .complete_link_exchange(&alice_payload, &bob_x3dh, &EXCHANGE)
+        .complete_link_exchange(&alice_payload, &bob_exchange_keypair, &EXCHANGE)
         .expect("bob completes alice's bootstrap");
 
     // Both produced an Exchanged (live, updatable) contact over Link, with
@@ -177,11 +179,11 @@ fn v2_two_party_completes_to_a_live_exchanged_link_contact_with_symmetric_key() 
 fn v2_completion_is_idempotent_and_keeps_the_existing_channel() {
     let alice = vauchi_with_identity("Alice");
     let bob = vauchi_with_identity("Bob");
-    let (bob_payload, _bob_x3dh, _) = build_v2(&bob, "https://relay.bob.example");
-    let (_, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+    let (bob_payload, _bob_exchange_keypair, _) = build_v2(&bob, "https://relay.bob.example");
+    let (_, alice_exchange_keypair, _) = build_v2(&alice, "https://relay.alice.example");
 
     let id1 = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("first completion");
     let ratchet_before = alice
         .get_ratchet_state(&id1)
@@ -191,7 +193,7 @@ fn v2_completion_is_idempotent_and_keeps_the_existing_channel() {
     // Re-receiving the same peer returns the existing contact and must NOT
     // re-key the channel (a fresh ratchet would desync an in-flight session).
     let id2 = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("second completion");
     assert_eq!(id1, id2, "re-receiving the same peer returns the same id");
     assert_eq!(
@@ -215,12 +217,13 @@ fn v2_completion_is_idempotent_and_keeps_the_existing_channel() {
 #[test]
 fn v2_rejects_completing_our_own_bootstrap() {
     let alice = vauchi_with_identity("Alice");
-    let (alice_payload, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+    let (alice_payload, alice_exchange_keypair, _) =
+        build_v2(&alice, "https://relay.alice.example");
 
     // Receiving our own signed bootstrap is degenerate (identity == ours);
     // it must be rejected, never written as a self-contact.
     let err = alice
-        .complete_link_exchange(&alice_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&alice_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect_err("completing our own bootstrap must fail");
     // The engine picks the user-facing consequence from the variant, so an
     // untyped rejection here becomes "the card could not be decrypted" — the
@@ -246,7 +249,7 @@ fn v2_completion_at_the_contact_limit_reports_the_limit() {
     let alice = vauchi_with_identity("Alice");
     let bob = vauchi_with_identity("Bob");
     let (bob_payload, _, _) = build_v2(&bob, "https://relay.bob.example");
-    let (_, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+    let (_, alice_exchange_keypair, _) = build_v2(&alice, "https://relay.alice.example");
 
     alice
         .storage()
@@ -255,7 +258,7 @@ fn v2_completion_at_the_contact_limit_reports_the_limit() {
         .expect("set contact limit");
 
     let err = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect_err("completing past the contact limit must fail");
     assert!(
         matches!(err, VauchiError::ContactLimitReached(0)),
@@ -271,12 +274,12 @@ fn link_bootstrap_signature_covers_the_card() {
     let alice = vauchi_with_identity("Alice");
     let bob = vauchi_with_identity("Bob");
     let (bob_payload, _, bob_id) = build_v2(&bob, "https://relay.bob.example");
-    let (_, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+    let (_, alice_exchange_keypair, _) = build_v2(&alice, "https://relay.alice.example");
 
     let err = alice
         .complete_link_exchange(
             &with_card_renamed(&bob_payload, "Mallory"),
-            &alice_x3dh,
+            &alice_exchange_keypair,
             &EXCHANGE,
         )
         .expect_err("a card rewritten after signing must fail verification");
@@ -287,7 +290,7 @@ fn link_bootstrap_signature_covers_the_card() {
     assert_eq!(alice.list_contacts().expect("list").len(), 0);
 
     let contact_id = alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("the untouched payload still completes");
     assert_eq!(contact_id, hex::encode(bob_id));
     let contact = alice.get_contact(&contact_id).unwrap().unwrap();
@@ -317,9 +320,9 @@ fn link_bootstrap_signature_is_bound_to_its_exchange() {
 
     for other in other_exchanges {
         let alice = vauchi_with_identity("Alice");
-        let (_, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+        let (_, alice_exchange_keypair, _) = build_v2(&alice, "https://relay.alice.example");
         let err = alice
-            .complete_link_exchange(&bob_payload, &alice_x3dh, &other)
+            .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &other)
             .expect_err("a payload signed for another exchange must fail");
         assert!(
             err.to_string().contains("signature"),
@@ -329,8 +332,8 @@ fn link_bootstrap_signature_is_bound_to_its_exchange() {
     }
 
     let alice = vauchi_with_identity("Alice");
-    let (_, alice_x3dh, _) = build_v2(&alice, "https://relay.alice.example");
+    let (_, alice_exchange_keypair, _) = build_v2(&alice, "https://relay.alice.example");
     alice
-        .complete_link_exchange(&bob_payload, &alice_x3dh, &EXCHANGE)
+        .complete_link_exchange(&bob_payload, &alice_exchange_keypair, &EXCHANGE)
         .expect("the exchange the payload was signed for completes");
 }

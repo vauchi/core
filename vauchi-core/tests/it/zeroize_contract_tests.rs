@@ -13,7 +13,7 @@
 //! Page: `_private/docs/lint-errors/vrs01-zeroize-contract.md`
 //!
 //! Deliberately NOT listed (each with its reason):
-//! - x3dh key containers — hold dalek `StaticSecret`, which zeroizes
+//! - X25519 key pair containers — hold dalek `StaticSecret`, which zeroizes
 //!   itself on drop; the container cannot derive `Zeroize` because
 //!   `StaticSecret` does not expose it (field-level guarantee).
 //! - `ConfirmationEscrowKeys` — carries only public hex gate/slot

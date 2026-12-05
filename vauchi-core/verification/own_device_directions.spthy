@@ -1,0 +1,338 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Own-device directions with rule E (vauchi/private#1486, SC-75). Core has no
+ * own-device direction yet: slice 4b of the #1486 plan builds it. The model is
+ * design evidence for the own-device carriage design (2026-12-02, sections 3.2
+ * and 7) and backs no claim until that slice ships.
+ *
+ * From Core as it is (notice/keys.rs, notice/direction/):
+ *   - an epoch's keys come from its root; the seed epoch's from the seed;
+ *   - the receiver's refresh is a fresh X25519 key, sealed under the control
+ *     key of the epoch it is written in, with a proof tag under that epoch's
+ *     proof key naming the receiver's current epoch;
+ *   - the sender opens the next epoch with a fresh ephemeral: secret
+ *     DH(ephemeral, refresh) || DH(sender device, refresh), salted with the
+ *     base root, over the label, both publics and the base id; the proof key
+ *     also mixes DH(ephemeral, receiver device); the confirmation tag goes out
+ *     in the opening, sealed under the base's opening key;
+ *   - the receiver accepts an opening only if the confirmation matches, then
+ *     erases the refresh's private key; the ephemeral is never stored;
+ *   - the sender writes in an epoch only once a later refresh names it, and
+ *     that refresh is sealed in the current and in the left epoch.
+ * From the design (no code yet):
+ *   - both devices hold the master seed, and each exchange key derives from
+ *     it and the device; an own-device direction's seed is HKDF over X25519
+ *     of the two exchange keys, the identity and the label (section 3.2);
+ *   - rule E: no real item is written in epoch 0.
+ *
+ * Abstraction: one HKDF output is one hash over its inputs; a record's
+ * address and its sealing are one symmetric key; refresh numbers, weeks,
+ * attempts and key ids are left out; an item is sealed under the epoch's
+ * record key (Core carries its key on the epoch's notice chain). Each
+ * direction has one first refresh and its receiver moves once, into epoch 1:
+ * epoch 2 and later, and the sender's opening on the refresh that names
+ * epoch 1, are not modelled. The sender keeps the seed epoch throughout; Core
+ * erases it three periods after the receiver last named it, so a trace that
+ * uses it late holds only inside that window.
+ *
+ * Every device has a random signing key, pinned once (SC-62); only
+ * -DSIGNED_REFRESH uses it. The attacker owns the network. It may read the
+ * master seed (with it every exchange key and every seed epoch), a receiver's
+ * refresh key before its erasure, either device's epoch-1 keys, and a
+ * device's signing key. Erasure is perfect: a refresh key is never read after
+ * the opening that erased it.
+ *
+ * -DEPOCH0_ITEMS: real items also go out in the seed epoch, rule E removed.
+ * item_survives_a_later_seed_leak is falsified, so it can fail.
+ * -DSIGNED_REFRESH: the plan's risk R2. The receiver signs each refresh and
+ * the sender its opening with the device's signing key, over the identity,
+ * the ordered pair and the record. The three active lemmas are falsified
+ * without it and verified with it.
+ *
+ * Without the flag a seed holder becomes both ends of epoch 1: it writes a
+ * refresh of its own in the seed epoch, the sender opens on it, the attacker
+ * names that epoch, and the sender writes its items there. Not proved here:
+ * the same works after an honest epoch 1, while the sender keeps the seed
+ * epoch; that lemma, all-traces or as a bounded witness, held 7 GB with no
+ * verdict after three and four minutes and was stopped.
+ *
+ * Not modelled: the registry, so a seed holder minting a new device of the
+ * identity is outside it; revocation; alarms; more than one epoch after the
+ * seed.
+ *
+ * Verdicts observed 2026-12-05 (Tamarin 1.12.0, Maude 3.5.1), each lemma
+ * alone under +RTS -M8G, between 8 and 51 seconds a run.
+ *
+ * Run each lemma on its own:
+ *   tamarin-prover +RTS -M8G -RTS --prove=<lemma> [-D...] own_device_directions.spthy
+ */
+
+theory VauchiOwnDeviceDirections
+begin
+
+builtins: diffie-hellman, symmetric-encryption, hashing, signing
+
+#ifdef SIGNED_REFRESH
+macros:
+  signed(m, sk) = sign(m, sk)
+macros:
+  checked(sig, m, pk) = verify(sig, m, pk)
+#else
+macros:
+  signed(m, sk) = 'unsigned'
+macros:
+  checked(sig, m, pk) = true
+#endif
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @ i ==> x = y"
+
+restriction Inequality:
+  "All x #i. Neq(x, x) @ i ==> F"
+
+restriction One_direction_per_ordered_pair:
+  "All I A B #i #j. Direction(I, A, B) @ i & Direction(I, A, B) @ j ==> #i = #j"
+
+restriction One_first_refresh_per_direction:
+  "All I A B #i #j. FirstRefresh(I, A, B) @ i & FirstRefresh(I, A, B) @ j ==> #i = #j"
+
+restriction The_receiver_moves_once:
+  "All I A B x y #i #j.
+     ReceiverMoved(I, A, B, x) @ i & ReceiverMoved(I, A, B, y) @ j ==> #i = #j"
+
+restriction An_erased_refresh_key_is_never_read:
+  "All r #i #j. RefreshKeyRevealed(r) @ i & RefreshKeyErased(r) @ j ==> #i < #j"
+
+restriction One_pinned_signing_key_per_device:
+  "All I D #i #j. DeviceKey(I, D) @ i & DeviceKey(I, D) @ j ==> #i = #j"
+
+rule Create_identity:
+  [ Fr(~ms) ]
+  --[ Identity($I, ~ms) ]->
+  [ !Master($I, ~ms) ]
+
+rule Device_signing_key:
+  [ !Master(I, ms), Fr(~sk) ]
+  --[ DeviceKey(I, $D) ]->
+  [ !DeviceSk(I, $D, ~sk), !DevicePk(I, $D, pk(~sk)), Out(pk(~sk)) ]
+
+/* Both ends of a direction are devices of one identity and hold its master
+   seed; the exchange publics are in the registry. */
+rule Enrol_direction:
+  let pkA = 'g' ^ h(<'vauchi-exchange', ms, $A>)
+      pkB = 'g' ^ h(<'vauchi-exchange', ms, $B>)
+  in
+  [ !Master(I, ms) ]
+  --[ Direction(I, $A, $B), Neq($A, $B) ]->
+  [ !SenderDir(I, $A, $B, ms), !ReceiverDir(I, $A, $B, ms), Out(<pkA, pkB>) ]
+
+/* The receiver's first refresh, written in the seed epoch and naming it. */
+rule Receiver_refreshes_in_the_seed_epoch:
+  let b = h(<'vauchi-exchange', ms, B>)
+      pkA = 'g' ^ h(<'vauchi-exchange', ms, A>)
+      pkB = 'g' ^ b
+      s0 = h(<'vauchi-own-seed', pkA ^ b, I, pkA, pkB>)
+      id0 = h(<'epoch-id', h(<'root', s0>)>)
+      R = 'g' ^ ~r
+      tag = h(<'proof-tag', h(<'proof', s0>), R, id0>)
+  in
+  [ !ReceiverDir(I, A, B, ms), !DeviceSk(I, B, skB), Fr(~r) ]
+  --[ FirstRefresh(I, A, B) ]->
+  [ ReceiverWaits(I, A, B, ~r), !RefreshKey(I, A, B, ~r)
+  , Out(senc(<'refresh', R, tag, signed(<'own-refresh', I, A, B, R, tag>, skB)>,
+             h(<'control', s0>))) ]
+
+/* The sender opens epoch 1 on a refresh read in the seed epoch. The
+   ephemeral is used here and not kept. */
+rule Sender_opens_epoch_one:
+  let a = h(<'vauchi-exchange', ms, A>)
+      pkA = 'g' ^ a
+      pkB = 'g' ^ h(<'vauchi-exchange', ms, B>)
+      s0 = h(<'vauchi-own-seed', pkB ^ a, I, pkA, pkB>)
+      root0 = h(<'root', s0>)
+      id0 = h(<'epoch-id', root0>)
+      tag = h(<'proof-tag', h(<'proof', s0>), R, id0>)
+      E = 'g' ^ ~e
+      T = <pkA, pkB, E, R, id0>
+      secret = <R ^ ~e, R ^ a>
+      conf = h(<'confirm', root0, secret, T>)
+      root1 = h(<'root', root0, secret, T>)
+      prf1 = h(<'proof', root1, pkB ^ ~e, T>)
+  in
+  [ !SenderDir(I, A, B, ms), !DevicePk(I, B, pkSB), !DeviceSk(I, A, skA)
+  , In(senc(<'refresh', R, tag, sig>, h(<'control', s0>))), Fr(~e) ]
+  --[ Eq(checked(sig, <'own-refresh', I, A, B, R, tag>, pkSB), true)
+    , SenderOpened(I, A, B, h(<'epoch-id', root1>)) ]->
+  [ SenderEpoch(I, A, B, root1, prf1)
+  , Out(senc(<'opening', E, conf, signed(<'own-opening', I, A, B, E, R, conf>, skA)>,
+             h(<'opening', s0>))) ]
+
+/* The receiver checks the confirmation, moves, and erases its refresh key. */
+rule Receiver_moves_to_epoch_one:
+  let b = h(<'vauchi-exchange', ms, B>)
+      pkA = 'g' ^ h(<'vauchi-exchange', ms, A>)
+      pkB = 'g' ^ b
+      s0 = h(<'vauchi-own-seed', pkA ^ b, I, pkA, pkB>)
+      root0 = h(<'root', s0>)
+      id0 = h(<'epoch-id', root0>)
+      R = 'g' ^ ~r
+      T = <pkA, pkB, E, R, id0>
+      secret = <E ^ ~r, pkA ^ ~r>
+      root1 = h(<'root', root0, secret, T>)
+      prf1 = h(<'proof', root1, E ^ b, T>)
+  in
+  [ ReceiverWaits(I, A, B, ~r), !ReceiverDir(I, A, B, ms), !DevicePk(I, A, pkSA)
+  , In(senc(<'opening', E, conf, sig>, h(<'opening', s0>))) ]
+  --[ Eq(conf, h(<'confirm', root0, secret, T>))
+    , Eq(checked(sig, <'own-opening', I, A, B, E, R, conf>, pkSA), true)
+    , ReceiverMoved(I, A, B, h(<'epoch-id', root1>))
+    , RefreshKeyErased(~r) ]->
+  [ !ReceiverEpoch(I, A, B, root1, prf1) ]
+
+/* A later refresh names epoch 1: one copy in epoch 1, one in the seed epoch,
+   the epoch the receiver left. Its own key would open epoch 2. */
+rule Receiver_names_epoch_one:
+  let b = h(<'vauchi-exchange', ms, B>)
+      pkA = 'g' ^ h(<'vauchi-exchange', ms, A>)
+      pkB = 'g' ^ b
+      s0 = h(<'vauchi-own-seed', pkA ^ b, I, pkA, pkB>)
+      id1 = h(<'epoch-id', root1>)
+      R2 = 'g' ^ ~r2
+      tag1 = h(<'proof-tag', prf1, R2, id1>)
+      tag0 = h(<'proof-tag', h(<'proof', s0>), R2, id1>)
+  in
+  [ !ReceiverEpoch(I, A, B, root1, prf1), !ReceiverDir(I, A, B, ms)
+  , !DeviceSk(I, B, skB), Fr(~r2) ]
+  --[ NamedEpoch(I, A, B, id1) ]->
+  [ Out(senc(<'refresh', R2, tag1, signed(<'own-refresh', I, A, B, R2, tag1>, skB)>,
+             h(<'control', root1>)))
+  , Out(senc(<'refresh', R2, tag0, signed(<'own-refresh', I, A, B, R2, tag0>, skB)>,
+             h(<'control', s0>))) ]
+
+/* The sender writes in epoch 1 once a refresh names it, read in epoch 1 ... */
+rule Sender_reads_the_naming_in_epoch_one:
+  let id1 = h(<'epoch-id', root1>)
+      tag = h(<'proof-tag', prf1, R2, id1>)
+  in
+  [ SenderEpoch(I, A, B, root1, prf1), !DevicePk(I, B, pkSB)
+  , In(senc(<'refresh', R2, tag, sig>, h(<'control', root1>))) ]
+  --[ Eq(checked(sig, <'own-refresh', I, A, B, R2, tag>, pkSB), true)
+    , SenderConfirmed(I, A, B, id1) ]->
+  [ !SenderWrites(I, A, B, root1, prf1) ]
+
+/* ... or in the seed epoch, under the seed epoch's proof key. */
+rule Sender_reads_the_naming_in_the_seed_epoch:
+  let a = h(<'vauchi-exchange', ms, A>)
+      pkA = 'g' ^ a
+      pkB = 'g' ^ h(<'vauchi-exchange', ms, B>)
+      s0 = h(<'vauchi-own-seed', pkB ^ a, I, pkA, pkB>)
+      id1 = h(<'epoch-id', root1>)
+      tag = h(<'proof-tag', h(<'proof', s0>), R2, id1>)
+  in
+  [ SenderEpoch(I, A, B, root1, prf1), !SenderDir(I, A, B, ms), !DevicePk(I, B, pkSB)
+  , In(senc(<'refresh', R2, tag, sig>, h(<'control', s0>))) ]
+  --[ Eq(checked(sig, <'own-refresh', I, A, B, R2, tag>, pkSB), true)
+    , SenderConfirmed(I, A, B, id1) ]->
+  [ !SenderWrites(I, A, B, root1, prf1) ]
+
+/* Rule E: a real item goes out only in an epoch the receiver named. */
+rule Sender_writes_a_real_item:
+  [ !SenderWrites(I, A, B, root1, prf1), Fr(~item) ]
+  --[ SendItem(I, A, B, h(<'epoch-id', root1>), ~item) ]->
+  [ Out(senc(~item, h(<'record', root1>))) ]
+
+rule Receiver_reads_a_real_item:
+  [ !ReceiverEpoch(I, A, B, root1, prf1), In(senc(item, h(<'record', root1>))) ]
+  --[ ReceivedItem(I, A, B, h(<'epoch-id', root1>), item) ]->
+  [ ]
+
+#ifdef EPOCH0_ITEMS
+/* Control: rule E removed, a real item goes out in the seed epoch. */
+rule Sender_writes_a_real_item_in_the_seed_epoch:
+  let a = h(<'vauchi-exchange', ms, A>)
+      pkA = 'g' ^ a
+      pkB = 'g' ^ h(<'vauchi-exchange', ms, B>)
+      s0 = h(<'vauchi-own-seed', pkB ^ a, I, pkA, pkB>)
+  in
+  [ !SenderDir(I, A, B, ms), Fr(~item) ]
+  --[ SendItem(I, A, B, h(<'epoch-id', h(<'root', s0>)>), ~item) ]->
+  [ Out(senc(~item, h(<'record', s0>))) ]
+#endif
+
+/* The master seed gives every exchange key and every seed epoch. */
+rule Reveal_master_seed:
+  [ !Master(I, ms) ]
+  --[ RevealSeed(I) ]->
+  [ Out(ms) ]
+
+rule Reveal_refresh_key:
+  [ !RefreshKey(I, A, B, ~r) ]
+  --[ RevealEphemeral(I, A, B), RefreshKeyRevealed(~r) ]->
+  [ Out(~r) ]
+
+rule Reveal_receiver_epoch:
+  [ !ReceiverEpoch(I, A, B, root1, prf1) ]
+  --[ RevealEphemeral(I, A, B) ]->
+  [ Out(<root1, prf1>) ]
+
+rule Reveal_sender_epoch:
+  [ !SenderWrites(I, A, B, root1, prf1) ]
+  --[ RevealEphemeral(I, A, B) ]->
+  [ Out(<root1, prf1>) ]
+
+rule Reveal_device_key:
+  [ !DeviceSk(I, D, sk) ]
+  --[ RevealDeviceKey(I, D) ]->
+  [ Out(sk) ]
+
+lemma executable:
+  exists-trace
+  "Ex I A B id item #s #r.
+     SendItem(I, A, B, id, item) @ s & ReceivedItem(I, A, B, id, item) @ r
+     & not (Ex X #x. RevealSeed(X) @ x)
+     & not (Ex X Y Z #x. RevealEphemeral(X, Y, Z) @ x)
+     & not (Ex X D #x. RevealDeviceKey(X, D) @ x)"
+
+/* SC-75: a recorded real item does not open from the master seed and the
+   exchange keys learnt after it was sent. */
+lemma item_survives_a_later_seed_leak:
+  "All I A B id item #s #k.
+     SendItem(I, A, B, id, item) @ s & K(item) @ k
+     ==> (Ex #x. RevealSeed(I) @ x & #x < #s)
+       | (Ex #x. RevealEphemeral(I, A, B) @ x)"
+
+/* The active case, the seed known at any time, before the refresh included,
+   and the network in the attacker's hands: before the sender writes a real
+   item, both ends agree on the identity, the ordered pair and the epoch. */
+lemma sender_agrees_with_its_receiver_before_a_real_item:
+  "All I A B id item #s.
+     SendItem(I, A, B, id, item) @ s
+     ==> ((Ex #c #m.
+             SenderConfirmed(I, A, B, id) @ c & ReceiverMoved(I, A, B, id) @ m
+             & #m < #c & #c < #s)
+          & not (Ex #c1 #c2.
+                   SenderConfirmed(I, A, B, id) @ c1 & SenderConfirmed(I, A, B, id) @ c2
+                   & not (#c1 = #c2)))
+       | (Ex #x. RevealEphemeral(I, A, B) @ x)
+       | (Ex #x. RevealDeviceKey(I, A) @ x)
+       | (Ex #x. RevealDeviceKey(I, B) @ x)"
+
+lemma receiver_moves_only_into_an_epoch_its_sender_opened:
+  "All I A B id #m.
+     ReceiverMoved(I, A, B, id) @ m
+     ==> (Ex #o. SenderOpened(I, A, B, id) @ o & #o < #m)
+       | (Ex #x. RevealEphemeral(I, A, B) @ x)
+       | (Ex #x. RevealDeviceKey(I, A) @ x)
+       | (Ex #x. RevealDeviceKey(I, B) @ x)"
+
+lemma item_stays_secret_from_an_active_seed_holder:
+  "All I A B id item #s #k.
+     SendItem(I, A, B, id, item) @ s & K(item) @ k
+     ==> (Ex #x. RevealEphemeral(I, A, B) @ x)
+       | (Ex #x. RevealDeviceKey(I, A) @ x)
+       | (Ex #x. RevealDeviceKey(I, B) @ x)"
+
+end

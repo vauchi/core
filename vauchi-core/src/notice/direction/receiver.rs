@@ -471,13 +471,14 @@ impl Receiver {
     /// copy left out spends no address (protocol section 8).
     pub fn write_within(&mut self, now: u64, copies: usize) -> Vec<Notice> {
         self.expire(now);
+        let request_unsent = self.request_unsent();
         self.refresh_written = false;
         let due = match self.issued.last_mut() {
             None => true,
             Some(newest) => age(now, &mut newest.made_at) >= REFRESH_EVERY_SECONDS,
         };
         if due {
-            self.make_refresh(now, false);
+            self.make_refresh(now, request_unsent);
         }
         if !self.refresh_queued {
             return Vec::new();
@@ -580,6 +581,15 @@ impl Receiver {
         }
         self.last_flagged_at = Some(now);
         true
+    }
+
+    /// Whether the newest refresh asks to send again and no copy of it may
+    /// have reached the relay: none acknowledged, and none in a write still
+    /// waiting for its receipt. The refresh that replaces it asks instead.
+    fn request_unsent(&self) -> bool {
+        self.issued.last().is_some_and(|newest| newest.send_again)
+            && self.sealed_in.is_empty()
+            && !self.refresh_written
     }
 
     /// The relay took the last write.

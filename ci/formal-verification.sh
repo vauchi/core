@@ -318,20 +318,23 @@ tamarin_expect "$models/device_sync.spthy" verified "" \
     batch_stays_secret_with_no_reveal seed_holder_reads_what_is_still_retained
 tamarin_expect "$models/device_sync.spthy" falsified "-DSTATIC_ONLY" \
     acked_batch_survives_a_later_seed_leak
-# Own-device directions with rule E (private#1486, SC-75), one lemma per run:
-# an item of epoch 1 survives a later seed leak, one of the seed epoch does
-# not. A seed holder on the network becomes both ends of epoch 1 unless each
-# device signs its refresh and opening (risk R2, -DSIGNED_REFRESH).
+# Own-device directions with rule E and signed refreshes (private#1486,
+# SC-75), one lemma per run: an item of epoch 1 survives a later seed leak,
+# one of the seed epoch does not. Unsigned, a seed holder on the network
+# becomes both ends of epoch 1.
 own=$models/own_device_directions.spthy
-tamarin_lemma_expect "$own" executable verified ""
-tamarin_lemma_expect "$own" item_survives_a_later_seed_leak verified ""
-tamarin_lemma_expect "$own" item_survives_a_later_seed_leak falsified "-DEPOCH0_ITEMS"
-tamarin_lemma_expect "$own" executable verified "-DSIGNED_REFRESH"
+for f in "" "-DUNSIGNED_REFRESH"; do
+    tamarin_lemma_expect "$own" executable verified "$f"
+    tamarin_lemma_expect "$own" item_survives_a_later_seed_leak verified "$f"
+    tamarin_lemma_expect "$own" item_survives_a_later_seed_leak falsified \
+        "${f:+$f }-DEPOCH0_ITEMS"
+done
 for l in sender_agrees_with_its_receiver_before_a_real_item \
     receiver_moves_only_into_an_epoch_its_sender_opened \
-    item_stays_secret_from_an_active_seed_holder; do
-    tamarin_lemma_expect "$own" "$l" falsified ""
-    tamarin_lemma_expect "$own" "$l" verified "-DSIGNED_REFRESH"
+    item_stays_secret_from_an_active_seed_holder \
+    sender_opens_only_on_its_receivers_refresh; do
+    tamarin_lemma_expect "$own" "$l" verified ""
+    tamarin_lemma_expect "$own" "$l" falsified "-DUNSIGNED_REFRESH"
 done
 # Per-device signing (#970, SC-62): a seed holder cannot sign as a pinned device,
 # and can still mint a new one. Each flag reintroduces a hole found in review.

@@ -4,7 +4,8 @@
 
 //! What a guardian backup carries of the state only its owner holds, as it
 //! stands today (vauchi/private#1514). The annotated profile's guardian
-//! backup is opened with one guardian's re-sealed share; each row reads the
+//! backup is split for three guardians and opened with two of their
+//! re-sealed shares, as recovery needs; each row reads the
 //! opened envelope, its contacts as `restore_contacts_from_envelope`
 //! rebuilds them. Writing the envelope into a phone needs the backup
 //! delivered to the guardians first, so no row drives that step.
@@ -12,6 +13,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Debug;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use vauchi_core::contact::{Contact, FieldVisibility};
 use vauchi_core::{FullBackupEnvelope, LabelSection, Vauchi, restore_contacts_from_envelope};
 
@@ -52,9 +54,12 @@ fn contact(envelope: &FullBackupEnvelope, id: &str) -> Option<Contact> {
         .find(|contact| contact.id() == id)
 }
 
-fn bob_and_carol(envelope: &FullBackupEnvelope, profile: &AnnotatedProfile) -> (Contact, Contact) {
-    let found = |id| contact(envelope, id).expect("the guardian backup lost a whole contact");
-    (found(&profile.bob), found(&profile.carol))
+fn found(envelope: &FullBackupEnvelope, id: &str) -> Contact {
+    contact(envelope, id).expect("the guardian backup lost a whole contact")
+}
+
+fn held(profile: &AnnotatedProfile, id: &str) -> Contact {
+    profile.alice.get_contact(id).unwrap().unwrap()
 }
 
 /// `held` is the profile's value; `carried` is what the backup holds.
@@ -84,8 +89,8 @@ fn keys(value: serde_json::Value) -> BTreeSet<String> {
 #[test]
 fn a_guardian_backup_keeps_a_verified_fingerprint_and_recovery_trust() {
     let (profile, envelope) = opened();
-    let held = profile.alice.get_contact(&profile.bob).unwrap().unwrap();
-    let (bob, _) = bob_and_carol(&envelope, &profile);
+    let held = held(&profile, &profile.bob);
+    let bob = found(&envelope, &profile.bob);
     assert_row(
         "verified fingerprint",
         held.is_fingerprint_verified(),
@@ -106,8 +111,8 @@ fn a_guardian_backup_keeps_a_verified_fingerprint_and_recovery_trust() {
 #[test]
 fn a_guardian_backup_loses_a_favourite() {
     let (profile, envelope) = opened();
-    let held = profile.alice.get_contact(&profile.bob).unwrap().unwrap();
-    let (bob, _) = bob_and_carol(&envelope, &profile);
+    let held = held(&profile, &profile.bob);
+    let bob = found(&envelope, &profile.bob);
     assert_row(
         "favourite",
         held.is_favorite(),
@@ -121,13 +126,17 @@ fn a_guardian_backup_loses_a_favourite() {
 #[test]
 fn a_guardian_backup_loses_hidden_and_blocked() {
     let (profile, envelope) = opened();
-    let held = profile.alice.get_contact(&profile.carol).unwrap().unwrap();
-    let (_, carol) = bob_and_carol(&envelope, &profile);
-    assert_row("hidden", held.is_hidden(), carol.is_hidden(), false, false);
+    assert_row(
+        "hidden",
+        held(&profile, &profile.carol).is_hidden(),
+        found(&envelope, &profile.carol).is_hidden(),
+        false,
+        false,
+    );
     assert_row(
         "blocked",
-        held.is_blocked(),
-        carol.is_blocked(),
+        held(&profile, &profile.erin).is_blocked(),
+        found(&envelope, &profile.erin).is_blocked(),
         false,
         false,
     );
@@ -138,10 +147,28 @@ fn a_guardian_backup_loses_hidden_and_blocked() {
 fn a_guardian_backup_loses_an_archived_contact_whole() {
     let (profile, envelope) = opened();
     assert_row(
-        "archived and ignored contact",
-        profile.alice.get_contact(&profile.dan).unwrap().is_some(),
+        "archived contact",
+        held(&profile, &profile.dan).archived_at().is_some(),
         contact(&envelope, &profile.dan).is_some(),
         false,
+        false,
+    );
+}
+
+// @internal — characterization of a guardian backup's loss (vauchi/private#1514)
+#[test]
+fn a_guardian_backup_keeps_an_ignored_contact_but_not_its_flag() {
+    let (profile, envelope) = opened();
+    let fay = contact(&envelope, &profile.fay);
+    assert!(
+        fay.is_some(),
+        "ignored contact: the guardian backup left it out"
+    );
+    assert_row(
+        "ignored",
+        held(&profile, &profile.fay).ignored_at(),
+        fay.and_then(|fay| fay.ignored_at()),
+        None,
         false,
     );
 }
@@ -251,5 +278,76 @@ fn a_guardian_backup_has_no_place_for_contact_annotations() {
             BTreeSet::from(["card_json", "display_name", "id", "kind"].map(String::from)),
             "a guardian backup's contact entry changed"
         );
+        assert_eq!(
+            keys(entry["kind"].clone()),
+            BTreeSet::from(EXCHANGED_KIND.map(String::from)),
+            "a guardian backup's exchanged-contact kind changed"
+        );
     }
+    let text = sections.to_string();
+    for (item, value) in annotation_values(&profile) {
+        assert!(
+            !text.contains(&value),
+            "{item}: the guardian backup now carries it; make this row pin it"
+        );
+    }
+}
+
+const EXCHANGED_KIND: [&str; 7] = [
+    "exchange_timestamp",
+    "fingerprint_verified",
+    "public_key_b64",
+    "recovery_trusted",
+    "shared_key_b64",
+    "type",
+    "visibility_rules_json",
+];
+
+/// Each annotation the profile holds, as text that would appear anywhere
+/// in the serialized envelope, inside a card's JSON string included.
+fn annotation_values(profile: &AnnotatedProfile) -> Vec<(&'static str, String)> {
+    let alice = &profile.alice;
+    let bob = profile.bob.as_str();
+    let mut values = vec![
+        (
+            "personal note",
+            alice.read_personal_note(bob).unwrap().unwrap(),
+        ),
+        (
+            "nickname",
+            alice.get_contact_nickname(bob).unwrap().unwrap(),
+        ),
+        (
+            "edited display name",
+            alice.get_contact_nickname(&profile.carol).unwrap().unwrap(),
+        ),
+        (
+            "custom picture",
+            BASE64.encode(alice.get_contact_custom_avatar(bob).unwrap().unwrap()),
+        ),
+        (
+            "exchange location",
+            alice
+                .exchange_location(bob)
+                .unwrap()
+                .unwrap()
+                .latitude
+                .to_string(),
+        ),
+    ];
+    for name in alice.list_contact_shared_names(bob).unwrap() {
+        values.push(("shared name", name.name));
+    }
+    for avatar in alice.list_contact_shared_avatars(bob).unwrap() {
+        values.push(("shared picture", avatar.avatar_hash));
+    }
+    for tag in alice.tags_for_contact(bob).unwrap() {
+        values.push(("tag", tag.name));
+    }
+    for note in alice.load_contact_field_notes(bob).unwrap().into_values() {
+        values.push(("field note", BASE64.encode(&note)));
+        values.push(("field note", String::from_utf8(note).unwrap()));
+    }
+    assert_eq!(values.len(), 10, "the profile lost an annotation");
+    values
 }

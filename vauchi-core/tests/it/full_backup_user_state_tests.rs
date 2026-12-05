@@ -21,7 +21,13 @@ use crate::common::annotated_profile::{AnnotatedProfile, annotated_profile};
 fn restored() -> (AnnotatedProfile, Vauchi) {
     let profile = annotated_profile();
     let fresh = profile.restored_from_full_backup();
-    for contact in [&profile.bob, &profile.carol, &profile.dan] {
+    for contact in [
+        &profile.bob,
+        &profile.carol,
+        &profile.dan,
+        &profile.erin,
+        &profile.fay,
+    ] {
         assert!(
             fresh.get_contact(contact).unwrap().is_some(),
             "the restore lost a whole contact"
@@ -225,7 +231,7 @@ fn a_full_backup_keeps_a_hidden_contact() {
 #[test]
 fn a_full_backup_keeps_a_blocked_contact() {
     assert_kept("blocked", false, |v, p| {
-        v.get_contact(&p.carol).unwrap().unwrap().is_blocked()
+        v.get_contact(&p.erin).unwrap().unwrap().is_blocked()
     });
 }
 
@@ -241,7 +247,7 @@ fn a_full_backup_keeps_an_archived_contact() {
 #[test]
 fn a_full_backup_keeps_an_ignored_contact() {
     assert_kept("ignored", None, |v, p| {
-        v.get_contact(&p.dan).unwrap().unwrap().ignored_at()
+        v.get_contact(&p.fay).unwrap().unwrap().ignored_at()
     });
 }
 

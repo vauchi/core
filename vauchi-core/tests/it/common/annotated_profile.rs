@@ -11,13 +11,13 @@
 use vauchi_core::contact::display::{AvatarPreference, DisplayNamePreference};
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, Identity, SymmetricKey, Vauchi};
 
-use super::avatars::valid_avatar;
 use super::helpers::create_vauchi_with_identity;
+use vauchi_core::avatar::generate_initials_avatar;
 
 const PASSWORD: &str = "correct-horse-battery-staple";
 const NICKNAME: &str = "Bobby";
 const SHARED_NAME: &str = "Robert";
-const CAROL_NAME: &str = "Caro";
+const CAROL_NAME: &str = "Lina";
 const NOTE: &str = "Met at the climbing gym";
 const FIELD_NOTE: &[u8] = b"call after six";
 const TAG: &str = "climbing";
@@ -28,13 +28,17 @@ const LABEL_DISPLAY_NAME: &str = "Alice at work";
 const LABEL_BIO: &str = "Work biography";
 const OWN_BIO: &str = "Gardener";
 
-/// Alice with Bob, who carries every annotation; Carol, renamed, hidden
-/// and blocked; Dan, archived and ignored; a label with Bob in it.
+/// Alice with Bob, who carries every annotation; Carol, renamed and
+/// hidden; Erin, blocked; Dan, archived; Fay, ignored; a label with Bob
+/// in it. Each flag sits on its own contact and each picture is its own
+/// image, so a restore that swaps two of them reads back a wrong value.
 pub struct AnnotatedProfile {
     pub alice: Vauchi,
     pub bob: String,
     pub carol: String,
     pub dan: String,
+    pub erin: String,
+    pub fay: String,
     pub phone: String,
     pub label: String,
 }
@@ -60,11 +64,14 @@ fn own_field(alice: &Vauchi, field_type: FieldType, label: &str, value: &str) ->
 
 pub fn annotated_profile() -> AnnotatedProfile {
     let alice = create_vauchi_with_identity("Alice");
-    let picture = valid_avatar();
+    let own_picture = generate_initials_avatar([90, 140, 200], 32);
+    let label_picture = generate_initials_avatar([200, 90, 40], 32);
+    let shared_picture = generate_initials_avatar([40, 160, 90], 32);
+    let custom_picture = generate_initials_avatar([150, 60, 170], 32);
     let email = own_field(&alice, FieldType::Email, "Email", "alice@example.test");
     let phone = own_field(&alice, FieldType::Phone, "Phone", "+12025550164");
     let mut own = alice.own_card().unwrap().unwrap();
-    own.set_avatar(picture.clone()).unwrap();
+    own.set_avatar(own_picture).unwrap();
     own.set_bio(OWN_BIO).unwrap();
     alice.update_own_card(&own).unwrap();
     alice.set_own_field_private(&phone).unwrap();
@@ -76,6 +83,8 @@ pub fn annotated_profile() -> AnnotatedProfile {
     let bob = exchanged(&alice, bob_card);
     let carol = exchanged(&alice, ContactCard::new("Carol"));
     let dan = exchanged(&alice, ContactCard::new("Dan"));
+    let erin = exchanged(&alice, ContactCard::new("Erin"));
+    let fay = exchanged(&alice, ContactCard::new("Fay"));
 
     alice.add_personal_note(&bob, NOTE).unwrap();
     alice.set_contact_nickname(&bob, NICKNAME).unwrap();
@@ -91,9 +100,11 @@ pub fn annotated_profile() -> AnnotatedProfile {
         )
         .unwrap();
     alice
-        .add_contact_shared_avatar(&bob, &picture, false)
+        .add_contact_shared_avatar(&bob, &shared_picture, false)
         .unwrap();
-    alice.set_contact_custom_avatar(&bob, &picture).unwrap();
+    alice
+        .set_contact_custom_avatar(&bob, &custom_picture)
+        .unwrap();
     alice
         .set_avatar_preference(&bob, AvatarPreference::Custom)
         .unwrap();
@@ -115,9 +126,9 @@ pub fn annotated_profile() -> AnnotatedProfile {
 
     alice.set_contact_display_name(&carol, CAROL_NAME).unwrap();
     alice.hide_contact(&carol).unwrap();
-    alice.block_contact(&carol).unwrap();
+    alice.block_contact(&erin).unwrap();
     alice.archive_contact(&dan).unwrap();
-    alice.ignore_contact(&dan).unwrap();
+    alice.ignore_contact(&fay).unwrap();
 
     let label = alice.create_group(LABEL_NAME).unwrap().id().to_string();
     alice.add_contact_to_group(&label, &bob).unwrap();
@@ -131,7 +142,7 @@ pub fn annotated_profile() -> AnnotatedProfile {
         .set_group_bio_override(&label, Some(LABEL_BIO))
         .unwrap();
     alice
-        .set_group_avatar_override(&label, Some(&picture))
+        .set_group_avatar_override(&label, Some(&label_picture))
         .unwrap();
 
     AnnotatedProfile {
@@ -139,6 +150,8 @@ pub fn annotated_profile() -> AnnotatedProfile {
         bob,
         carol,
         dan,
+        erin,
+        fay,
         phone,
         label,
     }

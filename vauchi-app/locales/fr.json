@@ -2234,6 +2234,7 @@
   "recovery.trusted_empty": "Personne pour l'instant. Activez « Faire confiance pour la récupération » sur la page d'un contact que vous avez rencontré en personne.",
   "recovery.trusted_list_label": "De confiance pour la récupération · {count}",
   "recovery.trusted_manage_hint": "Ajoutez ou retirez quelqu'un depuis sa page de contact.",
+  "recovery.trusted_unavailable": "La récupération par les contacts en qui vous avez confiance n'est pas disponible dans cette version. Faites une sauvegarde pour pouvoir restaurer votre identité.",
   "recovery.verification_confidence": "Confiance de vérification",
   "recovery.verify_another_way_button": "Vérifier autrement",
   "recovery.verify_button": "Vérifier la demande",

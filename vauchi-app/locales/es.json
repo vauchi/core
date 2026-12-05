@@ -2234,6 +2234,7 @@
   "recovery.trusted_empty": "Nadie todavía. Activa «Confiar para la recuperación» en la página de un contacto al que conozcas en persona.",
   "recovery.trusted_list_label": "De confianza para la recuperación · {count}",
   "recovery.trusted_manage_hint": "Añade o quita a alguien desde su página de contacto.",
+  "recovery.trusted_unavailable": "La recuperación a través de los contactos en los que confías no está disponible en esta versión. Haz una copia de seguridad para poder restaurar tu identidad.",
   "recovery.verification_confidence": "Confianza de verificación",
   "recovery.verify_another_way_button": "Verificar de otra manera",
   "recovery.verify_button": "Verificar solicitud",

@@ -37,6 +37,20 @@ pub const fn guardian_backups_are_delivered() -> bool {
 }
 
 impl ProfileEngine {
+    /// Whether this engine sends guardians anything:
+    /// [`guardian_backups_are_delivered`], or a test's override of it.
+    pub(super) fn delivers_guardian_backups(&self) -> bool {
+        self.guardian_backups_delivered
+    }
+
+    /// Test helper: overrides [`guardian_backups_are_delivered`] for this
+    /// engine, so the sending it holds back keeps its coverage
+    /// (vauchi/private#1509). Only available with the `testing` feature.
+    #[cfg(feature = "testing")]
+    pub fn set_guardian_backups_delivered_for_testing(&mut self, delivered: bool) {
+        self.guardian_backups_delivered = delivered;
+    }
+
     /// Exports a fresh guardian backup and queues each recovery-trusted
     /// contact its share and the backup, in pieces. Returns how many
     /// guardians it was queued for; a guardian with no session to send on

@@ -432,6 +432,10 @@ fn surface() -> Vec<(&'static str, Row)> {
             ProfileEngine::set_group_field_visibility_and_repropagate,
             StandIn
         ),
+        row!(
+            ProfileEngine::set_guardian_backups_delivered_for_testing,
+            StandIn
+        ),
         row!(ProfileEngine::set_identity, StandIn),
         row!(ProfileEngine::set_next_sync_allowed, StandIn),
         row!(ProfileEngine::set_ohttp_key_for_testing, StandIn),

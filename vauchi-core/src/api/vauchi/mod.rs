@@ -482,6 +482,9 @@ pub struct ProfileEngine {
     /// refuses every unlock, which only the sealed engine can take
     /// (vauchi/private#1503).
     stands_in_for_a_sealed_profile: bool,
+    /// [`guardian_backups_are_delivered`], unless a test overrides it
+    /// (vauchi/private#1509).
+    guardian_backups_delivered: bool,
 }
 
 #[cfg(feature = "network-http")]
@@ -660,6 +663,7 @@ impl ProfileEngine {
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
+            guardian_backups_delivered: guardian_backups_are_delivered(),
         };
         if wb.identity.is_some() && wb.secure_storage.is_some() {
             wb.migrate_to_smk()?;
@@ -899,6 +903,7 @@ impl ProfileEngine {
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
+            guardian_backups_delivered: guardian_backups_are_delivered(),
         })
     }
 
@@ -936,6 +941,7 @@ impl ProfileEngine {
             last_emergency_broadcast_unix_seconds: None,
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
+            guardian_backups_delivered: self.guardian_backups_delivered,
         }
     }
 }

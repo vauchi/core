@@ -270,7 +270,7 @@ impl ProfileEngine {
             // A guardian in a recovery meeting hands back as the exchange with
             // the claim's new key completes (vauchi/private#796, D14); one that
             // cannot send yet owes it to the next sync.
-            if super::guardian_backups_are_delivered() {
+            if self.delivers_guardian_backups() {
                 self.hand_back_owed()?;
             }
             Ok(())
@@ -364,7 +364,7 @@ impl ProfileEngine {
             self.drop_single_device_sessions(contact.id())?;
             self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
             self.mark_own_card_repropagate()?;
-            if super::guardian_backups_are_delivered() {
+            if self.delivers_guardian_backups() {
                 self.hand_back_owed()?;
             }
             Ok(())

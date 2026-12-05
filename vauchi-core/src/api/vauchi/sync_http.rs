@@ -58,7 +58,7 @@ impl ProfileEngine {
         }
         // Queued first, so a due guardian backup refresh leaves with this
         // sync (vauchi/private#796, D11).
-        if super::guardian_backups_are_delivered() {
+        if self.delivers_guardian_backups() {
             self.refresh_guardian_backup_if_stale()?;
             self.hand_back_owed()?;
         }

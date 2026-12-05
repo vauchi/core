@@ -49,10 +49,14 @@ pub(super) fn refresh_returned(state: &Checkpoint, pairs: &mut [ObservedPair], n
     }
 }
 
-/// A known pair loaded at `now`, with its receiver.
+/// A known pair loaded at `now`, with its receiver: back after an interval
+/// with no block in it, it asks to send again; after one with a block, a
+/// request made before and not yet written is withdrawn.
 pub(super) fn on_load(known: &KnownPair, receiver: &mut Receiver, now: u64) {
     if known.returned() {
         receiver.refresh_for_return(now);
+    } else if known.blocked_seen {
+        receiver.withdraw_unsent_request();
     }
 }
 

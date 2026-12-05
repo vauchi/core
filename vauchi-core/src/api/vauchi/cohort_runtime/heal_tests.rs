@@ -174,3 +174,29 @@ fn a_request_no_copy_carried_is_withdrawn_after_a_block() {
         (2, false)
     );
 }
+
+/// The other half: a copy of the request written before the block may have
+/// reached W, whether its receipt came or not, so every later copy of that
+/// refresh asks as it did.
+// @internal
+#[test]
+fn a_request_a_copy_carried_before_a_block_stays_in_every_copy() {
+    for receipt in [true, false] {
+        let (mut receiver, mut sender) = directions(true);
+        assert!(receiver.refresh_for_return(AT + DAY));
+        assert_eq!(receiver.write_within(AT + DAY, 1).len(), 1);
+        if receipt {
+            receiver.acknowledge();
+        }
+        let mut blocked = known();
+        blocked.passed_over(true, AT + DAY + 60);
+        on_load(&blocked, &mut receiver, AT + 2 * DAY);
+        let later_copies = receiver.write(AT + 2 * DAY);
+        sender.read(&later_copies, AT + 2 * DAY + 60);
+        assert_eq!(
+            (later_copies.is_empty(), sender.take_returned()),
+            (false, true),
+            "receipt {receipt}"
+        );
+    }
+}

@@ -592,6 +592,18 @@ impl Receiver {
             && !self.refresh_written
     }
 
+    /// The contact was blocked after the newest refresh asked to send again
+    /// (an unblock asks nothing, ADR-056): while no copy may have reached the
+    /// relay the refresh asks nothing; once one may have, every copy asks as
+    /// that one did.
+    pub fn withdraw_unsent_request(&mut self) {
+        if self.request_unsent()
+            && let Some(newest) = self.issued.last_mut()
+        {
+            newest.send_again = false;
+        }
+    }
+
     /// The relay took the last write.
     pub fn acknowledge(&mut self) {
         if self.refresh_written {

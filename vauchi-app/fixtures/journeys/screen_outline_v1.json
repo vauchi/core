@@ -4209,7 +4209,7 @@
                 "enabled": true,
                 "input_kind": "len:4",
                 "label": "len:7",
-                "max_length": null,
+                "max_length": 50,
                 "placeholder": "len:8",
                 "validation_error": null,
                 "value": "len:0"
@@ -5591,7 +5591,7 @@
                 "enabled": true,
                 "input_kind": "len:4",
                 "label": "len:13",
-                "max_length": null,
+                "max_length": 10000,
                 "placeholder": "len:22",
                 "validation_error": null,
                 "value": "len:0"

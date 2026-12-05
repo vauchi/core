@@ -2807,7 +2807,7 @@
                     "value": "",
                     "placeholder": "Tag name",
                     "input_kind": "text",
-                    "max_length": null,
+                    "max_length": 50,
                     "validation_error": null,
                     "enabled": true,
                     "accessibility": {
@@ -3522,7 +3522,7 @@
                     "value": "",
                     "placeholder": "Only you see this note",
                     "input_kind": "text",
-                    "max_length": null,
+                    "max_length": 10000,
                     "validation_error": null,
                     "enabled": true,
                     "accessibility": {

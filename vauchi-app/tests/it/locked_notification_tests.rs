@@ -40,7 +40,8 @@ struct Pair {
 /// Alice and Bob met; Alice's profile secured by `secure`, then opened by
 /// the app as after a restart. Alice's sync deadlines run on a clock that
 /// stands still, so a wakeup's delay is the gap her app drew and not that
-/// gap less the milliseconds the sync took (vauchi/private#1518).
+/// gap less the milliseconds between the sync setting its deadline and the
+/// app computing the wakeup (vauchi/private#1518).
 fn pair(secure: impl FnOnce(&mut Vauchi)) -> Pair {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new()];
@@ -272,7 +273,7 @@ fn a_locked_app_whose_profile_is_not_sealed_names_no_one() {
 
 /// The commands a shell receives while locked are the same, byte for byte,
 /// whether or not the profile has a duress PIN, the next wakeup's delay
-/// among them: [`pair`]'s still clock keeps the time a sync takes out of it.
+/// among them: [`pair`]'s still clock keeps real elapsed time out of it.
 // @internal
 #[test]
 fn a_locked_app_posts_the_same_with_and_without_a_duress_pin() {
@@ -293,7 +294,11 @@ fn a_locked_app_posts_the_same_with_and_without_a_duress_pin() {
         .flatten()
         .filter(|command| command.starts_with("{\"PostNotification\""))
         .count();
-    assert_eq!((posted, with), (2, without));
+    let scheduled = with
+        .iter()
+        .flatten()
+        .any(|command| command.starts_with("{\"ScheduleWakeup\""));
+    assert_eq!((posted, scheduled, with), (2, true, without));
 }
 
 /// What arrived while locked and was announced is logged once and not

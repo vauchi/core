@@ -7,10 +7,17 @@
 
 Vauchi uses established cryptographic protocols to ensure privacy:
 
-- **Two-DH key agreement** (X25519, static with static and ephemeral
-  with static) - Establishes shared secrets during contact exchange
-  from keys the two sides pass to each other in that exchange; no
-  prekeys are published in advance
+- **X25519 key agreement** - Establishes shared secrets during contact
+  exchange from keys the two sides pass to each other in that exchange;
+  no prekeys are published in advance. Which DH operations depends on
+  the mode:
+  - QR (`ExchangeSession`), NFC and link mode: one DH of the two
+    sides' fresh exchange keys.
+  - BLE: two DH operations, the two identity exchange keys with each
+    other and the two ephemeral keys with each other.
+  - Relay: the two-DH agreement `TwoDhKeyAgreement`, the claimer's
+    identity exchange key and a fresh ephemeral key each with the key
+    the offer carries, generated fresh for that offer.
 - **Double Ratchet** - Provides forward secrecy and break-in
   recovery; each message uses a unique key
 - **Ed25519** - Digital signatures for identity verification

@@ -495,6 +495,7 @@ mod own_device_carriage_tests;
 mod own_device_contact_routing_tests;
 mod own_device_item_size_tests;
 mod own_device_queue_tests;
+mod own_device_received_card_tests;
 mod own_device_removal_told_tests;
 mod own_device_revocation_tests;
 mod own_field_label_resolution_tests;

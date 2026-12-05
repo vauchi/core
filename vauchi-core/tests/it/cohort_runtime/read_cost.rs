@@ -434,6 +434,11 @@ impl Cohort {
         done
     }
 
+    /// The path of R's database.
+    pub(super) fn reader_db(&self) -> &std::path::Path {
+        &self.reader_config.storage_path
+    }
+
     /// R's app restarts: a new instance on the same database.
     pub(super) fn reopen_reader(&mut self) {
         let mut reader = Vauchi::new_with(

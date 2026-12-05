@@ -9,7 +9,7 @@
 //! Scope: an empty cohort of R and W, each syncing when the test says and
 //! catching up to the newest period when it does.
 
-use vauchi_core::api::{AuthMode, VauchiSyncOutcome};
+use vauchi_core::api::{AuthMode, VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::direction::Receiver;
 use vauchi_core::storage::NoticeStateKind;
@@ -194,6 +194,222 @@ fn a_second_return_in_the_period_waits_for_the_weekly_publication() {
         [vec![RECENT], vec![RECENT], vec![LATER]]
             .map(|values| values.into_iter().map(str::to_owned).collect::<Vec<_>>())
     );
+}
+
+/// R blocks W and unblocks it between two of its syncs, while W is left
+/// out awaiting rekey on both: no sync sees the block, so the unblock
+/// marks the passed-over pair (maintainer, 2026-12-05). The rule asks for
+/// no request after a block.
+// @internal
+#[test]
+fn a_block_and_unblock_between_two_syncs_while_left_out_asks_nothing() {
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    cohort.reader.block_contact(&id).unwrap();
+    cohort.reader.unblock_contact(&id).unwrap();
+    read_at(&mut cohort, NOW + 300);
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 360);
+    assert_eq!(newest(&cohort), 1);
+}
+
+/// R blocks W while W is loaded, a sync passes W over with the block in
+/// place, and R unblocks before taking W back: the sync marked the
+/// interval, so nothing is asked.
+// @internal
+#[test]
+fn a_contact_blocked_while_loaded_and_passed_over_later_asks_nothing() {
+    let mut cohort = read_then_changed();
+    let id = cohort.writer_at_reader().to_owned();
+    cohort.reader.block_contact(&id).unwrap();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    cohort.reader.unblock_contact(&id).unwrap();
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 1);
+}
+
+/// Locks R's notice writer as another process syncing would.
+fn writer_held_elsewhere(cohort: &Cohort) -> std::fs::File {
+    let mut sidecar = cohort.reader_db().canonicalize().unwrap().into_os_string();
+    sidecar.push(".notice-writer");
+    let other_process = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&sidecar)
+        .unwrap();
+    other_process.lock().unwrap();
+    other_process
+}
+
+/// A block is a safety action: while another process holds the notice
+/// writer, it is recorded as without heal on return.
+// @internal
+#[test]
+fn a_block_while_another_process_holds_the_notice_writer_is_recorded() {
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    let other_process = writer_held_elsewhere(&cohort);
+    let blocked = cohort.reader.block_contact(&id);
+    let held: Vec<_> = cohort
+        .reader
+        .list_blocked_contacts()
+        .unwrap()
+        .iter()
+        .map(|contact| contact.id().to_owned())
+        .collect();
+    drop(other_process);
+    assert!(blocked.is_ok(), "{blocked:?}");
+    assert_eq!(held, [id]);
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 1, "W blocked is not loaded");
+}
+
+/// The unblock marks the passed-over pairs, under the notice writer: while
+/// another process holds it, the unblock is refused and W stays blocked. A
+/// later unblock marks them, and W's return asks nothing.
+// @internal
+#[test]
+fn an_unblock_while_another_process_holds_the_notice_writer_is_refused() {
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    cohort.reader.block_contact(&id).unwrap();
+    let other_process = writer_held_elsewhere(&cohort);
+    let refused = cohort.reader.unblock_contact(&id);
+    let held = cohort.reader.list_blocked_contacts().unwrap().len();
+    drop(other_process);
+    assert!(
+        matches!(refused, Err(VauchiError::InvalidState(_))),
+        "{refused:?}"
+    );
+    assert_eq!(held, 1);
+    cohort.reader.unblock_contact(&id).unwrap();
+    assert_eq!(cohort.reader.list_blocked_contacts().unwrap().len(), 0);
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 1);
+}
+
+/// The owner blocks W on another device and unblocks it there; both items
+/// arrive at R between two of its syncs while W is passed over: W's return
+/// asks nothing.
+// @internal
+#[test]
+fn a_block_and_unblock_from_another_device_between_two_syncs_ask_nothing() {
+    use vauchi_core::sync::SyncItem;
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    let at = cohort.now();
+    let applied = cohort.reader.apply_sync_items(vec![
+        SyncItem::ContactBlocked {
+            contact_id: id.clone(),
+            timestamp: at,
+        },
+        SyncItem::ContactUnblocked {
+            contact_id: id,
+            timestamp: at,
+        },
+    ]);
+    assert_eq!(applied.unwrap(), 2);
+    assert_eq!(cohort.reader.list_blocked_contacts().unwrap().len(), 0);
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 1);
+}
+
+/// An unblock of a contact that is not blocked changes nothing: it marks
+/// no pair, so W's return asks as without it.
+// @internal
+#[test]
+fn an_unblock_of_a_contact_not_blocked_marks_nothing() {
+    let mut cohort = read_then_changed();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    cohort.reader.unblock_contact(&id).unwrap();
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 2);
+}
+
+/// Under duress the mask profile is in front (ADR-080): a block of W goes
+/// to the mask, which does not hold W, and answers as without heal on
+/// return. R's own checkpoint is not marked: back in a normal session, W's
+/// return asks.
+// @internal
+#[test]
+fn a_block_under_duress_leaves_the_real_return_asking() {
+    let mut cohort = read_then_changed();
+    cohort.reader.setup_app_password(APP_PASSWORD).unwrap();
+    cohort
+        .reader
+        .setup_duress_password_with_app_password(APP_PASSWORD, DURESS_PASSWORD)
+        .unwrap();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    assert_eq!(
+        cohort.reader.authenticate(DURESS_PASSWORD).unwrap(),
+        AuthMode::Duress
+    );
+    let masked = cohort.reader.block_contact(&id);
+    assert!(
+        matches!(masked, Err(VauchiError::ContactNotFound(_))),
+        "{masked:?}"
+    );
+    assert_eq!(
+        cohort.reader.authenticate(APP_PASSWORD).unwrap(),
+        AuthMode::Normal
+    );
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 2);
+}
+
+/// Under duress an unblock of W goes to the mask too, which does not hold
+/// W: R's own W stays blocked. Back in a normal session, R's unblock marks
+/// the passed-over pair, and W's return asks nothing.
+// @internal
+#[test]
+fn an_unblock_under_duress_leaves_the_real_block() {
+    let mut cohort = read_then_changed();
+    cohort.reader.setup_app_password(APP_PASSWORD).unwrap();
+    cohort
+        .reader
+        .setup_duress_password_with_app_password(APP_PASSWORD, DURESS_PASSWORD)
+        .unwrap();
+    let pins = leave_out(&cohort, Filter::AwaitingRekey);
+    read_at(&mut cohort, NOW + 240);
+    let id = cohort.writer_at_reader().to_owned();
+    cohort.reader.block_contact(&id).unwrap();
+    assert_eq!(
+        cohort.reader.authenticate(DURESS_PASSWORD).unwrap(),
+        AuthMode::Duress
+    );
+    let masked = cohort.reader.unblock_contact(&id);
+    assert!(
+        matches!(masked, Err(VauchiError::ContactNotFound(_))),
+        "{masked:?}"
+    );
+    assert_eq!(
+        cohort.reader.authenticate(APP_PASSWORD).unwrap(),
+        AuthMode::Normal
+    );
+    assert_eq!(cohort.reader.list_blocked_contacts().unwrap().len(), 1);
+    cohort.reader.unblock_contact(&id).unwrap();
+    take_back(&cohort, Filter::AwaitingRekey, &pins);
+    read_at(&mut cohort, NOW + 300);
+    assert_eq!(newest(&cohort), 1);
 }
 
 /// A pair left out while R does not sync had nothing passed over: taken
@@ -439,11 +655,13 @@ enum Session {
     Normal,
     Healing,
     Duress,
+    BlockedAndUnblocked,
 }
 
 /// R with an app password and a duress password syncs, W left out or not
 /// as `session` says; the session that would heal is R's second, under
-/// duress for [`Session::Duress`]; W syncs, then R. What the relay saw of
+/// duress for [`Session::Duress`], after R blocked and unblocked W for
+/// [`Session::BlockedAndUnblocked`]; W syncs, then R. What the relay saw of
 /// each of these syncs from the first one W was left out of, whether W
 /// opened on an early refresh, and what R then holds of W's card.
 fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool, Vec<String>) {
@@ -456,6 +674,11 @@ fn sessions_seen(session: Session) -> (Vec<Vec<String>>, bool, Vec<String>) {
     let at = NOW + 240;
     let pins = (session != Session::Normal).then(|| leave_out(&cohort, Filter::AwaitingRekey));
     let mut seen = vec![relay_visible(&mut cohort, at, true)];
+    if session == Session::BlockedAndUnblocked {
+        let id = cohort.writer_at_reader().to_owned();
+        cohort.reader.block_contact(&id).unwrap();
+        cohort.reader.unblock_contact(&id).unwrap();
+    }
     if let Some(pins) = &pins {
         take_back(&cohort, Filter::AwaitingRekey, pins);
     }
@@ -500,4 +723,16 @@ fn the_relay_sees_the_same_of_a_normal_a_healing_and_a_duress_session() {
     );
     assert_eq!(healing, normal);
     assert_eq!(duress, normal);
+}
+
+/// A block and unblock while W is passed over: R's session after asks
+/// nothing, so W re-sends nothing and R holds what it read before, and the
+/// relay sees the same of these syncs as of the normal ones.
+// @internal
+#[test]
+fn the_relay_sees_the_same_of_a_session_after_a_block_and_unblock() {
+    let (normal, _, _) = sessions_seen(Session::Normal);
+    let (blocked, opened, holds) = sessions_seen(Session::BlockedAndUnblocked);
+    assert_eq!((opened, holds), (false, vec![OLD.to_owned()]));
+    assert_eq!(blocked, normal);
 }

@@ -21,9 +21,12 @@
 # - a job renamed from build:tests or test:app-notice-core: the check then
 #   fails as missing, but whether test:dev-logging still runs the host
 #   archives is not checked
-# - test:app-notice-core's rules: they come from the included
-#   .validation-rust, and the job compiles nothing; it needs build:tests,
-#   so GitLab creates no pipeline that holds it without build:tests
+# - test:app-notice-core's rules, which come from the included
+#   .validation-rust: ci/tests/train-lane-once.test.sh pins where it runs
+# - a leg weakened on purpose (`--no-run`, `--no-tests=pass`, `--lib`,
+#   `|| true`, `allow_failure:`, the archive overwritten, a second producer
+#   in another job, the command folded behind `echo`): this guards against
+#   a leg lost by accident, and whoever edits one on purpose can edit it
 # - rules or script from an included file or an extends: template: rules
 #   are refused as unverifiable, a script there is not read and fails the
 #   archive check

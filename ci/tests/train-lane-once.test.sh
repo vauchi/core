@@ -300,6 +300,11 @@ expect_runs test:e2e-tui-journey merged_result=no detached=no merge_train=yes ma
 # a compile outside the lane (core!2493, job 18530294745: 415 s). In the
 # car it runs build:tests' archive; main and tags keep their rules.
 expect_runs check:journey-fixtures merged_result=no detached=no merge_train=yes main=yes tag=yes schedule=yes
+# vauchi-app's suite runs in the car only, as do the other archive jobs on
+# .validation-rust. The notice-core leg must run in no tag pipeline, whose
+# dev-build guard refuses the feature (vauchi/private#1473).
+expect_runs test:app merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
+expect_runs test:app-notice-core merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
 
 # ── nothing waits on a job its pipeline does not have ────────────────
 ask needs - main > "$work/needs"

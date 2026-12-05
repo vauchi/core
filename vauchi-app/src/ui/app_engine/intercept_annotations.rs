@@ -26,37 +26,64 @@ fn editable_text_value(screen: &ScreenModel, component_id: &str) -> Option<Strin
 }
 
 impl AppEngine {
+    /// The refusal shown on the input `component_id` when an annotation
+    /// write fails: the prepared sentence for a value over its limit,
+    /// otherwise the generic one. The storage error's own text is English
+    /// and is not for the owner (ADR-066, vauchi/private#1514). Resolved
+    /// here because intercept results skip the pipeline that resolves it.
+    pub(super) fn annotation_refused(
+        &mut self,
+        component_id: &str,
+        error: &vauchi_core::VauchiError,
+    ) -> ActionResult {
+        let key = error
+            .owner_text_too_long()
+            .map_or("error.generic", |kind| kind.too_long_i18n_key());
+        let refusal = ActionResult::ValidationError {
+            component_id: component_id.to_string(),
+            message: self.t(key),
+        };
+        self.resolve_validation_error(refusal)
+    }
+
     /// Persist the core-owned personal-note draft only when Save is pressed.
     /// TextChanged first updates the live ContactDetail engine; Cancel therefore
-    /// discards the draft without touching storage.
-    pub(super) fn persist_personal_note_save(&mut self, contact_id: &str, action: &UserAction) {
+    /// discards the draft without touching storage. A refused note keeps the
+    /// draft on screen and returns the refusal.
+    pub(super) fn persist_personal_note_save(
+        &mut self,
+        contact_id: &str,
+        action: &UserAction,
+    ) -> Option<ActionResult> {
         if matches!(
             action,
             UserAction::ActionPressed { action_id } if action_id == "save_personal_note"
         ) && let Some(value) =
             editable_text_value(&self.engine.current_screen(), "personal_note")
-        {
             // add_personal_note journals the note for linked devices (private#452).
-            if let Err(e) = self.vauchi.add_personal_note(contact_id, &value) {
-                let _ = e; // Silently ignore — UI already shows the field unchanged
-            }
+            && let Err(e) = self.vauchi.add_personal_note(contact_id, &value)
+        {
+            return Some(self.annotation_refused("personal_note", &e));
         }
+        None
     }
 
     /// Persist the core-owned per-field draft only when its Save is pressed.
-    pub(super) fn persist_field_note_save(&mut self, contact_id: &str, action: &UserAction) {
-        if let UserAction::ActionPressed { action_id } = action
-            && let Some(field_id) = action_id.strip_prefix("save_field_note:")
-            && let Some(value) = editable_text_value(
-                &self.engine.current_screen(),
-                &format!("field_note:{field_id}"),
-            )
-            && let Err(e) =
-                self.vauchi
-                    .save_contact_field_note(contact_id, field_id, value.as_bytes())
-        {
-            let _ = e;
-        }
+    pub(super) fn persist_field_note_save(
+        &mut self,
+        contact_id: &str,
+        action: &UserAction,
+    ) -> Option<ActionResult> {
+        let UserAction::ActionPressed { action_id } = action else {
+            return None;
+        };
+        let field_id = action_id.strip_prefix("save_field_note:")?;
+        let component_id = format!("field_note:{field_id}");
+        let value = editable_text_value(&self.engine.current_screen(), &component_id)?;
+        self.vauchi
+            .save_contact_field_note(contact_id, field_id, value.as_bytes())
+            .err()
+            .map(|e| self.annotation_refused(&component_id, &e))
     }
 
     /// Intercept add-tag typing, tag commit, and tag removal on the
@@ -75,10 +102,9 @@ impl AppEngine {
     /// Persistence-then-optimistic-render mirrors the hide/trust toggles.
     /// `invalidate_screen` is deliberately NOT called here: it now rebuilds
     /// the live current engine, which would wipe the in-progress query —
-    /// so the fresh tag row is applied in memory instead. Storage errors
-    /// are swallowed (best-effort) — the in-memory edit is only applied
-    /// when the corresponding `Vauchi` call succeeded, so the engine stays
-    /// consistent with storage on the next genuine reload.
+    /// so the fresh tag row is applied in memory instead. A refused tag
+    /// returns its refusal and changes nothing in memory; a failed removal
+    /// is still swallowed, applying the in-memory edit only on success.
     pub(super) fn intercept_tag_action(
         &mut self,
         contact_id: &str,
@@ -101,16 +127,18 @@ impl AppEngine {
             }
             UserAction::ActionPressed { action_id } if action_id.starts_with("add_tag:") => {
                 let name = action_id.strip_prefix("add_tag:").unwrap_or_default();
-                let added = self.vauchi.add_tag_to_contact(contact_id, name).ok();
-                if let Some(tag) = added
-                    && !self
-                        .engine
-                        .apply_update(crate::ui::EngineUpdate::ContactDetail(
-                            crate::ui::ContactDetailUpdate::TagAdded(ContactTag {
-                                id: tag.id,
-                                name: tag.name,
-                            }),
-                        ))
+                let tag = match self.vauchi.add_tag_to_contact(contact_id, name) {
+                    Ok(tag) => tag,
+                    Err(e) => return Some(self.annotation_refused("add_tag", &e)),
+                };
+                if !self
+                    .engine
+                    .apply_update(crate::ui::EngineUpdate::ContactDetail(
+                        crate::ui::ContactDetailUpdate::TagAdded(ContactTag {
+                            id: tag.id,
+                            name: tag.name,
+                        }),
+                    ))
                 {
                     return None;
                 }
@@ -371,13 +399,14 @@ impl AppEngine {
             }
             UserAction::ActionPressed { action_id } if action_id.starts_with("name_place:") => {
                 let name = action_id.strip_prefix("name_place:").unwrap_or_default();
-                let named = self.vauchi.name_exchange_place(contact_id, name).is_ok();
-                if named
-                    && !self
-                        .engine
-                        .apply_update(crate::ui::EngineUpdate::ContactDetail(
-                            crate::ui::ContactDetailUpdate::PlaceNamed(name.to_string()),
-                        ))
+                if let Err(e) = self.vauchi.name_exchange_place(contact_id, name) {
+                    return Some(self.annotation_refused("name_place", &e));
+                }
+                if !self
+                    .engine
+                    .apply_update(crate::ui::EngineUpdate::ContactDetail(
+                        crate::ui::ContactDetailUpdate::PlaceNamed(name.to_string()),
+                    ))
                 {
                     return None;
                 }

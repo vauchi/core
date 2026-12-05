@@ -18,6 +18,7 @@ use super::super::{Storage, StorageError};
 use crate::clock::Clock;
 use crate::contact::place::{PLACE_MATCH_RADIUS_M, Place, PlaceData};
 use crate::crypto::SymmetricKey;
+use crate::limits::OwnerText;
 
 /// Scoped persistence view for named places.
 pub struct PlaceStore<'a> {
@@ -166,6 +167,7 @@ impl PlaceStore<'_> {
 
     /// Encrypts and writes a place row (insert-or-replace).
     fn write_place(&self, place: &Place) -> Result<(), StorageError> {
+        crate::storage::error::require_fits(OwnerText::PlaceName, &place.name)?;
         let data = PlaceData {
             name: place.name.clone(),
             latitude: place.latitude,

@@ -7,6 +7,23 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::limits::OwnerText;
+
+/// Refuses owner text longer than its kind's limit.
+pub(crate) fn require_fits(kind: OwnerText, text: &str) -> Result<(), StorageError> {
+    if kind.fits(text) {
+        Ok(())
+    } else {
+        Err(StorageError::TextTooLong(kind))
+    }
+}
+
+/// Refuses note bytes that are not UTF-8 text or are longer than the limit.
+pub(crate) fn require_text(kind: OwnerText, bytes: &[u8]) -> Result<(), StorageError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| StorageError::NotText(kind))?;
+    require_fits(kind, text)
+}
+
 /// State of identity deletion (stored in the database).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]

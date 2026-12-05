@@ -343,8 +343,12 @@ impl AppEngine {
 
         if let AppScreen::ContactDetail { contact_id } = &self.screen {
             let contact_id = contact_id.clone();
-            self.persist_personal_note_save(&contact_id, action);
-            self.persist_field_note_save(&contact_id, action);
+            if let Some(refused) = self.persist_personal_note_save(&contact_id, action) {
+                return Some(refused);
+            }
+            if let Some(refused) = self.persist_field_note_save(&contact_id, action) {
+                return Some(refused);
+            }
             if let Some(result) = self.intercept_tag_action(&contact_id, action) {
                 return Some(result);
             }

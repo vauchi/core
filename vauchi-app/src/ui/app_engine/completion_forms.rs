@@ -387,6 +387,11 @@ impl AppEngine {
         let result = contact_ids
             .iter()
             .try_for_each(|id| self.vauchi.name_exchange_place(id, name).map(|_| ()));
+        if let Err(e) = &result
+            && e.owner_text_too_long().is_some()
+        {
+            return self.annotation_refused("place_name", e);
+        }
         self.form_saved(result)
     }
 

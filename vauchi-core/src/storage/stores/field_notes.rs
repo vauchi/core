@@ -8,6 +8,7 @@
 
 use crate::clock::Clock;
 use crate::crypto::SymmetricKey;
+use crate::limits::OwnerText;
 use rusqlite::{Connection, params};
 use std::sync::Arc;
 
@@ -48,6 +49,7 @@ impl FieldNoteStore<'_> {
         field_id: &str,
         note: &[u8],
     ) -> Result<(), StorageError> {
+        crate::storage::error::require_text(OwnerText::FieldNote, note)?;
         let encrypted = crate::crypto::encrypt(self.key, note)
             .map_err(|e| StorageError::Migration(format!("Encrypt field note: {}", e)))?;
         let now = self.now_secs();

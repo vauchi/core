@@ -11,6 +11,30 @@ use crate::domain_command::{DomainCommand, DomainCommandResult};
 use crate::error::MobileError;
 use crate::platform_app_engine::PlatformAppEngine;
 
+/// A note write's failure as the phone receives it: a note over its limit
+/// carries the sentence Core prepared in the owner's language, never the
+/// storage error's English (ADR-066, vauchi/private#1514).
+fn note_write_failed(engine: &AppEngine, error: &vauchi_core::VauchiError) -> MobileError {
+    use vauchi_app::i18n::{Locale, get_string};
+    match error.owner_text_too_long() {
+        Some(kind) => {
+            let locale = engine
+                .render_context()
+                .locale
+                .as_deref()
+                .and_then(Locale::from_code)
+                .unwrap_or_default();
+            MobileError::InvalidInput {
+                field: "note".to_string(),
+                detail: get_string(locale, kind.too_long_i18n_key()),
+            }
+        }
+        None => MobileError::StorageError {
+            detail: error.to_string(),
+        },
+    }
+}
+
 impl PlatformAppEngine {
     pub(crate) fn dispatch_contacts(
         &self,
@@ -303,9 +327,7 @@ impl PlatformAppEngine {
                 engine
                     .vauchi()
                     .add_personal_note(&contact_id, &note)
-                    .map_err(|e| MobileError::StorageError {
-                        detail: e.to_string(),
-                    })?;
+                    .map_err(|e| note_write_failed(engine, &e))?;
                 engine.invalidate_screen(&AppScreen::ContactDetail {
                     contact_id: contact_id.clone(),
                 });
@@ -342,9 +364,7 @@ impl PlatformAppEngine {
                     .storage()
                     .field_notes()
                     .save_contact_field_note(&contact_id, &field_id, note.as_bytes())
-                    .map_err(|e| MobileError::StorageError {
-                        detail: e.to_string(),
-                    })?;
+                    .map_err(|e| note_write_failed(engine, &e.into()))?;
                 engine.invalidate_screen(&AppScreen::ContactDetail {
                     contact_id: contact_id.clone(),
                 });

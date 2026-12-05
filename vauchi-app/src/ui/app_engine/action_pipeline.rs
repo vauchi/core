@@ -179,7 +179,7 @@ impl AppEngine {
     /// Convert `ValidationError` into `UpdateScreen` with the error injected
     /// into the matching component. This ensures frontends never receive
     /// `ValidationError` and never need to patch the `ScreenModel` themselves.
-    fn resolve_validation_error(&mut self, result: ActionResult) -> ActionResult {
+    pub(super) fn resolve_validation_error(&mut self, result: ActionResult) -> ActionResult {
         match result {
             ActionResult::ValidationError {
                 component_id,

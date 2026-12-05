@@ -43,6 +43,12 @@ impl OwnerText {
         }
     }
 
+    /// Whether `text` is within the limit, counted in characters; reads at
+    /// most one character past the limit.
+    pub fn fits(self, text: &str) -> bool {
+        text.chars().nth(self.max_chars()).is_none()
+    }
+
     /// The locale key of the sentence shown when a value is too long.
     pub const fn too_long_i18n_key(self) -> &'static str {
         match self {

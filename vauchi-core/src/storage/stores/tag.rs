@@ -18,6 +18,7 @@ use super::super::{Storage, StorageError};
 use crate::clock::Clock;
 use crate::contact::Tag;
 use crate::crypto::SymmetricKey;
+use crate::limits::OwnerText;
 
 /// Scoped persistence view for contact tags.
 pub struct TagStore<'a> {
@@ -74,6 +75,7 @@ impl TagStore<'_> {
 
     /// Creates and persists a new tag with the given name.
     pub fn create_tag(&self, name: &str) -> Result<Tag, StorageError> {
+        crate::storage::error::require_fits(OwnerText::TagName, name)?;
         let id = uuid::Uuid::new_v4().to_string();
         let tag = Tag::new(id, name, self.clock.unix_seconds());
         let name_encrypted = crate::crypto::encrypt(self.key, name.as_bytes())
@@ -98,6 +100,7 @@ impl TagStore<'_> {
     /// their original ids (unlike [`TagStore::create_tag`], which generates a new
     /// id). The name is encrypted at rest.
     pub fn save_tag(&self, tag: &Tag) -> Result<(), StorageError> {
+        crate::storage::error::require_fits(OwnerText::TagName, &tag.name)?;
         let name_encrypted = crate::crypto::encrypt(self.key, tag.name.as_bytes())
             .map_err(|e| StorageError::Encryption(format!("Encrypt tag name: {e}")))?;
         let mut ids: Vec<String> = tag.contact_ids.iter().cloned().collect();

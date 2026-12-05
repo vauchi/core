@@ -214,10 +214,10 @@ fn tag_name_survives_storage_rekey() {
 #[test]
 fn create_tag_round_trips_adversarial_names() {
     let storage = open_storage();
-    let long = "x".repeat(2000);
+    let longest = "x".repeat(50);
     let payloads: [&str; 7] = [
         "a",                            // minimal
-        &long,                          // very long
+        &longest,                       // the longest allowed (#1514)
         "café — naïve 日本語 🏷",        // unicode + emoji
         "null\u{0}byte",                // embedded NUL
         "Robert'); DROP TABLE tags;--", // SQL-injection shape

@@ -10,6 +10,7 @@ use super::super::StorageError;
 use super::ContactStore;
 use crate::card::ContactCard;
 use crate::crypto::cek::ContentEncryptionKey;
+use crate::limits::OwnerText;
 
 /// A revoked sender's tombstone. The key is the `sender_id`; the name stays
 /// so a recovery claim for that key can still be named (vauchi/private#935).
@@ -26,6 +27,7 @@ impl ContactStore<'_> {
     /// The caller passes plaintext bytes; this method encrypts with the storage
     /// encryption key before writing to the `personal_notes_encrypted` column.
     pub fn save_personal_notes(&self, contact_id: &str, notes: &[u8]) -> Result<(), StorageError> {
+        crate::storage::error::require_text(OwnerText::PersonalNote, notes)?;
         self.write_personal_notes(contact_id, notes)
     }
 

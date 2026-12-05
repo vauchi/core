@@ -58,6 +58,9 @@ impl AppEngine {
                 })
             });
         if let Err(e) = saved {
+            if e.owner_text_too_long().is_some() {
+                return self.annotation_refused("personal_note", &e);
+            }
             return ActionResult::ShowAlert {
                 title: self.t("contact_edit.error_title"),
                 message: format!("{e}"),

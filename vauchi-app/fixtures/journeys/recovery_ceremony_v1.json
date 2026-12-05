@@ -185,10 +185,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -704,10 +704,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -1146,10 +1146,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -1604,10 +1604,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -2095,10 +2095,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -3639,10 +3639,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -4085,10 +4085,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -4522,10 +4522,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -5152,10 +5152,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -5785,10 +5785,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -6418,10 +6418,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -6877,10 +6877,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -7396,10 +7396,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -7838,10 +7838,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -8296,10 +8296,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -8787,10 +8787,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -9935,10 +9935,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -10454,10 +10454,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -10896,10 +10896,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -11354,10 +11354,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -11845,10 +11845,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -13393,10 +13393,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -13912,10 +13912,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -14354,10 +14354,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -14812,10 +14812,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -15303,10 +15303,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -16847,10 +16847,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -17293,10 +17293,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -17730,10 +17730,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -18360,10 +18360,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -18993,10 +18993,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -19626,10 +19626,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -20237,10 +20237,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -20756,10 +20756,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -21198,10 +21198,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -21656,10 +21656,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -22147,10 +22147,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -23691,10 +23691,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -24137,10 +24137,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -24574,10 +24574,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -25204,10 +25204,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -25660,10 +25660,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -26257,10 +26257,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -26776,10 +26776,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -27218,10 +27218,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -27676,10 +27676,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -28167,10 +28167,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -29711,10 +29711,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -30157,10 +30157,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -30594,10 +30594,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -31224,10 +31224,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -31827,10 +31827,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -32346,10 +32346,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -32788,10 +32788,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -33246,10 +33246,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -33737,10 +33737,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -35281,10 +35281,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -35727,10 +35727,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -36164,10 +36164,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -36794,10 +36794,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -37427,10 +37427,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -38060,10 +38060,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -38519,10 +38519,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -39038,10 +39038,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -39480,10 +39480,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -39938,10 +39938,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -40429,10 +40429,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -41685,10 +41685,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -42204,10 +42204,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -42646,10 +42646,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -43104,10 +43104,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -43595,10 +43595,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -45139,10 +45139,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -45585,10 +45585,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },
@@ -46022,10 +46022,10 @@
                       "Text": {
                         "accessibility": {
                           "description": null,
-                          "label": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person."
+                          "label": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity."
                         },
-                        "content": "No one yet. Turn on Trust for recovery on the page of a contact you have met in person.",
-                        "id": "recovery_trusted_empty",
+                        "content": "Recovery through contacts you trust is not available in this version. Keep a backup so you can restore your identity.",
+                        "id": "recovery_trusted_unavailable",
                         "style": "body"
                       }
                     },

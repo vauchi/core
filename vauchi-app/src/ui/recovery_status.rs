@@ -106,6 +106,7 @@ pub struct RecoveryEngine {
     /// Restored contacts not yet moved, by name, and whether each did not
     /// answer in 14 days.
     rekey_waiting: Vec<(String, bool)>,
+    guardian_designation_offered: bool,
     locale: Locale,
 }
 
@@ -129,8 +130,17 @@ impl RecoveryEngine {
             restore: None,
             passphrase: PassphraseState::default(),
             rekey_waiting: Vec::new(),
+            guardian_designation_offered: false,
             locale: Locale::ENGLISH,
         }
+    }
+
+    /// Whether a contact page offers guardian designation, from
+    /// [`crate::ui::AppEngine::offers_guardian_designation`].
+    #[cfg(feature = "network-rustls")]
+    pub(crate) fn with_guardian_designation_offered(mut self, offered: bool) -> Self {
+        self.guardian_designation_offered = offered;
+        self
     }
 
     /// Set the render locale (defaults to English) — threaded from the
@@ -302,14 +312,7 @@ impl RecoveryEngine {
             style: TextStyle::Subtitle,
             a11y: None,
         });
-        if self.trusted_contacts.is_empty() {
-            components.push(Component::Text {
-                id: "recovery_trusted_empty".into(),
-                content: self.t("recovery.trusted_empty"),
-                style: TextStyle::Body,
-                a11y: None,
-            });
-        } else {
+        if !self.trusted_contacts.is_empty() {
             components.push(Component::List {
                 id: TRUSTED_LIST_ID.into(),
                 items: self.trusted_contacts.clone(),
@@ -318,13 +321,8 @@ impl RecoveryEngine {
                 offset: 0,
                 window: 0,
             });
-            components.push(Component::Text {
-                id: "recovery_trusted_hint".into(),
-                content: self.t("recovery.trusted_manage_hint"),
-                style: TextStyle::Caption,
-                a11y: None,
-            });
         }
+        components.push(self.trusted_list_note());
 
         // Owner decision 2026-10-01 (#459): guardians are never told; the
         // owner reaches them personally, one at a time, only when needed.
@@ -377,6 +375,38 @@ impl RecoveryEngine {
             contextual_actions: vec![],
             progress: None,
             ..Default::default()
+        }
+    }
+
+    /// Below the trusted list: how to add or manage guardians, or, while
+    /// no contact page offers designation (vauchi/private#1509), that
+    /// recovery through trusted contacts is not available.
+    fn trusted_list_note(&self) -> Component {
+        let (id, key, style) = match (
+            self.guardian_designation_offered,
+            self.trusted_contacts.is_empty(),
+        ) {
+            (false, _) => (
+                "recovery_trusted_unavailable",
+                "recovery.trusted_unavailable",
+                TextStyle::Body,
+            ),
+            (true, true) => (
+                "recovery_trusted_empty",
+                "recovery.trusted_empty",
+                TextStyle::Body,
+            ),
+            (true, false) => (
+                "recovery_trusted_hint",
+                "recovery.trusted_manage_hint",
+                TextStyle::Caption,
+            ),
+        };
+        Component::Text {
+            id: id.into(),
+            content: self.t(key),
+            style,
+            a11y: None,
         }
     }
 

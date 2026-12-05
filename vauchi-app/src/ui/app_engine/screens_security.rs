@@ -21,6 +21,7 @@ impl AppEngine {
         screen: &AppScreen,
         render_context: &crate::ui::RenderContext,
         device_capabilities: &vauchi_core::exchange::capability::types::DeviceCapabilities,
+        guardian_designation_offered: bool,
     ) -> Box<dyn WorkflowEngine> {
         match screen {
             AppScreen::Recovery => {
@@ -47,7 +48,8 @@ impl AppEngine {
                     .map(|d| d.len().saturating_sub(1))
                     .unwrap_or(0);
                 let mut engine = RecoveryEngine::new(contacts, threshold)
-                    .with_locale(render_context.resolved_locale());
+                    .with_locale(render_context.resolved_locale())
+                    .with_guardian_designation_offered(guardian_designation_offered);
                 engine.set_linked_device_count(device_count);
                 if !vauchi.has_identity() {
                     engine.set_identity_free_recovery();

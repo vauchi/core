@@ -12,7 +12,11 @@ use vauchi_core::identity::{DeviceNumber, DeviceRegistry};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{Identity, Vauchi};
 
+use super::cohort_relay::{Met, cohort_meet};
 use super::helpers::{create_vauchi_with_identity, offline};
+use super::relay_installs::{Install, Relays, sync};
+use super::signed_gateway::NOW;
+use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
 /// Alice's phone, device 0, and `siblings` devices joined to its identity,
 /// each holding the one registry the identity signed that lists them all.
@@ -110,4 +114,60 @@ pub fn accept(from: &Vauchi, to: &Vauchi, items: Vec<SyncItem>) -> Vec<SyncItem>
 pub fn carry(from: &Vauchi, to: &Vauchi, items: Vec<SyncItem>) -> usize {
     let accepted = accept(from, to, items);
     to.apply_sync_items(accepted).expect("applied")
+}
+
+/// Alice's phone and a tablet linked to it the way the app links one, and
+/// Bob, who met the phone; on file-backed installs that sync over cohorts
+/// through `relays`.
+pub struct Linked {
+    pub relays: Relays,
+    pub phone: Vauchi,
+    pub tablet: Vauchi,
+    pub bob: Vauchi,
+    /// Bob as the phone holds him, and Alice as Bob holds her.
+    pub met: Met,
+    _installs: [Install; 3],
+}
+
+/// The phone meets Bob, then links the tablet with `link`: Bob does not
+/// know the tablet.
+pub fn met_then_linked(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
+    linked(true, link)
+}
+
+/// The phone links the tablet, then meets Bob: Bob learns both devices.
+pub fn linked_then_met() -> Linked {
+    linked(false, link_tablet)
+}
+
+fn linked(meet_first: bool, link: fn(&Vauchi, &mut Vauchi)) -> Linked {
+    let relays = Relays::start();
+    let installs = [Install::new(), Install::new(), Install::new()];
+    let [mut phone, mut tablet, mut bob] = installs.each_ref().map(|i| i.open(&relays));
+    phone.create_identity("Alice").expect("identity");
+    bob.create_identity("Bob").expect("identity");
+    let met = if meet_first {
+        let met = cohort_meet(&phone, &bob, NOW);
+        link(&phone, &mut tablet);
+        met
+    } else {
+        link(&phone, &mut tablet);
+        cohort_meet(&phone, &bob, NOW)
+    };
+    Linked {
+        relays,
+        phone,
+        tablet,
+        bob,
+        met,
+        _installs: installs,
+    }
+}
+
+/// `device` syncs and its tick becomes the minute's batches, which the
+/// other installs read when they next sync.
+pub fn publish(relays: &Relays, device: &mut Vauchi) {
+    let mark = relays.mark();
+    sync(device);
+    relays.deliver_since(mark);
 }

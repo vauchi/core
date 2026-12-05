@@ -15,9 +15,10 @@ Vauchi uses established cryptographic protocols to ensure privacy:
     sides' fresh exchange keys.
   - BLE: two DH operations, the two identity exchange keys with each
     other and the two ephemeral keys with each other.
-  - Relay: the two-DH agreement `TwoDhKeyAgreement`, the claimer's
-    identity exchange key and a fresh ephemeral key each with the key
-    the offer carries, generated fresh for that offer.
+  - Relay: the two-DH agreement (`TwoDhKeyAgreement` on the side that
+    completes; the claiming side computes the same two terms inline),
+    the claimer's identity exchange key and a fresh ephemeral key each
+    with the key the offer carries, generated fresh for that offer.
 - **Double Ratchet** - Provides forward secrecy and break-in
   recovery; each message uses a unique key
 - **Ed25519** - Digital signatures for identity verification

@@ -341,3 +341,26 @@ fn a_stamp_naming_a_device_the_list_does_not_hold_refuses_the_snapshot() {
         )
     );
 }
+
+// An archived contact travels with its flag and its note.
+// @internal
+#[test]
+#[ignore = "private#1528: the link snapshot leaves archived contacts out"]
+fn an_archived_contact_reaches_the_tablet_archived_with_its_note() {
+    let (phone, bob) = phone_with_bob();
+    phone
+        .add_personal_note(&bob, "met at the station")
+        .expect("note");
+    phone.archive_contact(&bob).expect("archived");
+
+    let tablet = tablet_joined_by_full_sync(&phone);
+
+    let archived = tablet.list_archived_contacts().expect("archive");
+    assert_eq!(
+        (
+            archived.iter().map(Contact::id).collect::<Vec<_>>(),
+            tablet.read_personal_note(&bob).expect("note"),
+        ),
+        (vec![bob.as_str()], Some("met at the station".to_string()))
+    );
+}

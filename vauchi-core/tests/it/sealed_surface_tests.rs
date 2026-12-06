@@ -109,6 +109,10 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::apply_sync_items, StandIn),
         row!(ProfileEngine::archive_contact, StandIn),
         row!(ProfileEngine::auth_mode, read),
+        row!(
+            ProfileEngine::auth_session,
+            Read(|v| format!("{:?}", ProfileEngine::auth_session(v).mode()))
+        ),
         row!(ProfileEngine::authenticate, StandIn),
         row!(ProfileEngine::auto_remove_demo_contact, read),
         row!(ProfileEngine::background_sync_tick, StandIn),
@@ -757,7 +761,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            130,
+            131,
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

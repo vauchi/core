@@ -103,6 +103,7 @@ impl AppEngine {
             identity_id,
             QR_WINDOW_SECS,
             Some(persistence),
+            self.vauchi.auth_mode(),
         );
 
         // Host the ceremony ourselves when the shell has told us where we
@@ -176,8 +177,9 @@ impl AppEngine {
     /// Returns true if the device-linking screen changed.
     pub(crate) fn advance_device_link_session(&mut self) -> bool {
         let now = self.vauchi.clock().unix_seconds();
+        let mode = self.vauchi.auth_mode();
         let event = match self.device_link_initiator.as_mut() {
-            Some(holder) => holder.machine.advance(holder.transport.as_ref(), now),
+            Some(holder) => holder.machine.advance(holder.transport.as_ref(), now, mode),
             None => return false,
         };
         // Only transitions, never the idle tick: this runs every ~30s on any
@@ -353,7 +355,13 @@ mod tests {
             let initiator = identity.create_device_link_initiator(registry, now);
             (initiator, hex::encode(identity.signing_public_key()))
         };
-        let machine = DeviceLinkInitiatorMachine::new(initiator, identity_id, QR_WINDOW_SECS, None);
+        let machine = DeviceLinkInitiatorMachine::new(
+            initiator,
+            identity_id,
+            QR_WINDOW_SECS,
+            None,
+            app.vauchi.auth_mode(),
+        );
         app.device_link_initiator = Some(DeviceLinkInitiatorHolder {
             machine,
             // Fake broker whose offer succeeds → machine reaches AwaitingClaim.

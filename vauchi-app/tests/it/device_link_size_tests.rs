@@ -431,8 +431,9 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         "alice".to_string(),
         TIMEOUT_SECS,
         Some(phone.persistence.clone()),
+        phone.vauchi.auth_mode(),
     );
-    let offered = host.advance(&host_broker, at);
+    let offered = host.advance(&host_broker, at, phone.vauchi.auth_mode());
     assert!(
         matches!(offered, InitiatorEvent::QrReady { .. }),
         "{offered:?}"
@@ -444,14 +445,14 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     else {
         panic!("the joiner must post its request");
     };
-    let asked = host.advance(&host_broker, at);
+    let asked = host.advance(&host_broker, at, phone.vauchi.auth_mode());
     assert!(
         matches!(asked, InitiatorEvent::ConfirmationRequired { .. }),
         "{asked:?}"
     );
     before_confirm(&mut phone.vauchi);
     let _ = host.confirm_manual(confirmation_code, at);
-    let host_event = host.advance(&host_broker, at);
+    let host_event = host.advance(&host_broker, at, phone.vauchi.auth_mode());
     let mut joiner_event = joiner.advance(&joiner_broker, at);
     if joiner_event == ResponderEvent::None {
         joiner_event = joiner.advance(&joiner_broker, at + TIMEOUT_SECS);
@@ -558,7 +559,6 @@ fn a_phone_holding_a_note_over_the_limit_links_alike_on_both_sides() {
 
 // @internal
 #[test]
-#[ignore = "private#1528: a host machine built before a duress unlock still sends the real identity and contacts"]
 fn entering_duress_while_the_host_waits_for_confirmation_sends_nothing_real() {
     let with_pins = || {
         let mut phone = phone_with(ORDINARY, 1);

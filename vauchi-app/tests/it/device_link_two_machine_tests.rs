@@ -30,6 +30,7 @@ use vauchi_app::orchestrator::device_link_machine::{
 use vauchi_app::orchestrator::device_link_responder_machine::{
     DeviceLinkResponderMachine, ResponderEvent,
 };
+use vauchi_core::api::AuthMode;
 use vauchi_core::exchange::DeviceLinkInitiator;
 use vauchi_core::identity::{DeviceNumber, DeviceRegistry, Identity};
 
@@ -74,10 +75,11 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
 
     // 1. The host publishes its offer and renders the QR.
-    let first = host.advance(&broker, NOW);
+    let first = host.advance(&broker, NOW, AuthMode::Normal);
     assert!(
         matches!(first, InitiatorEvent::QrReady { .. }),
         "the host must publish an offer before a joiner can find it, got {first:?}"
@@ -97,7 +99,7 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
     };
 
     // 3. The host picks the request up and shows its own code.
-    let host_code = match host.advance(&broker, NOW) {
+    let host_code = match host.advance(&broker, NOW, AuthMode::Normal) {
         InitiatorEvent::ConfirmationRequired {
             confirmation_code, ..
         } => confirmation_code,
@@ -113,7 +115,7 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
 
     // 4. The user confirms on the host, which releases the response.
     let _ = host.confirm_manual(host_code, NOW);
-    let completed = host.advance(&broker, NOW);
+    let completed = host.advance(&broker, NOW, AuthMode::Normal);
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
         "expected Completed after confirmation, got {completed:?}"
@@ -163,8 +165,9 @@ fn both_machines_complete_a_link_over_a_local_rendezvous() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&host_broker, NOW);
+    let _ = host.advance(&host_broker, NOW, AuthMode::Normal);
     let invitation = host
         .join_invitation()
         .expect("a QR-ready host must expose an invitation");
@@ -177,7 +180,7 @@ fn both_machines_complete_a_link_over_a_local_rendezvous() {
         other => panic!("expected RequestPosted over the local rendezvous, got {other:?}"),
     };
 
-    let host_code = match host.advance(&host_broker, NOW) {
+    let host_code = match host.advance(&host_broker, NOW, AuthMode::Normal) {
         InitiatorEvent::ConfirmationRequired {
             confirmation_code, ..
         } => confirmation_code,
@@ -186,7 +189,7 @@ fn both_machines_complete_a_link_over_a_local_rendezvous() {
     assert_eq!(host_code, joiner_code, "the codes must agree off-relay too");
 
     let _ = host.confirm_manual(host_code, NOW);
-    let completed = host.advance(&host_broker, NOW);
+    let completed = host.advance(&host_broker, NOW, AuthMode::Normal);
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
         "expected Completed with no relay involved, got {completed:?}"
@@ -255,8 +258,9 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&host_broker, NOW);
+    let _ = host.advance(&host_broker, NOW, AuthMode::Normal);
     let invitation = host
         .join_invitation()
         .expect("a QR-ready host must expose an invitation");
@@ -269,7 +273,7 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
         other => panic!("expected RequestPosted over the socket, got {other:?}"),
     };
 
-    let host_code = match host.advance(&host_broker, NOW) {
+    let host_code = match host.advance(&host_broker, NOW, AuthMode::Normal) {
         InitiatorEvent::ConfirmationRequired {
             confirmation_code, ..
         } => confirmation_code,
@@ -281,7 +285,7 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
     );
 
     let _ = host.confirm_manual(host_code, NOW);
-    let completed = host.advance(&host_broker, NOW);
+    let completed = host.advance(&host_broker, NOW, AuthMode::Normal);
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
         "expected Completed over the socket, got {completed:?}"
@@ -340,13 +344,14 @@ fn a_local_invitation_routes_the_joiner_to_the_peer_not_the_relay() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
     // Loopback stands in for the address a shell would report. The bind is
     // on `0.0.0.0`, and advertising that wildcard would hand the joiner an
     // address it cannot connect to.
     let advertised = format!("127.0.0.1:{}", listener.port());
     host.set_local_rendezvous(advertised.clone());
-    let _ = host.advance(&host_broker, NOW);
+    let _ = host.advance(&host_broker, NOW, AuthMode::Normal);
 
     let invitation = host.join_invitation().expect("invitation");
     assert_eq!(
@@ -379,16 +384,17 @@ fn the_joiner_gets_nothing_until_the_user_confirms_on_the_host() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
 
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner =
         DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
             .expect("invitation parses");
 
     let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2); // ConfirmationRequired — not confirmed
+    let _ = host.advance(&broker, NOW + 2, AuthMode::Normal); // ConfirmationRequired — not confirmed
 
     // Poll the joiner without the host ever confirming.
     let stalled = joiner.advance(&broker, NOW + 3);
@@ -418,15 +424,16 @@ fn a_joiner_named_like_a_linked_device_is_refused_before_any_code_is_shown() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
 
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner = DeviceLinkResponderMachine::new(invitation, taken_name, TIMEOUT_SECS)
         .expect("invitation parses");
     let _ = joiner.advance(&broker, NOW + 1);
 
-    let refused = host.advance(&broker, NOW + 2);
+    let refused = host.advance(&broker, NOW + 2, AuthMode::Normal);
     assert!(
         matches!(&refused, InitiatorEvent::Failed { reason } if reason == "device_name_taken"),
         "the host must refuse a taken name before the codes are compared, with \
@@ -483,9 +490,10 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
             storage_path,
             storage_key,
         }),
+        AuthMode::Normal,
     );
     assert!(matches!(
-        host.advance(&broker, now),
+        host.advance(&broker, now, AuthMode::Normal),
         InitiatorEvent::QrReady { .. }
     ));
     let mut joiner = DeviceLinkResponderMachine::new(
@@ -498,11 +506,11 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
         panic!("expected RequestPosted");
     };
     assert!(matches!(
-        host.advance(&broker, now),
+        host.advance(&broker, now, AuthMode::Normal),
         InitiatorEvent::ConfirmationRequired { .. }
     ));
     let _ = host.confirm_manual(confirmation_code, now);
-    let completed = host.advance(&broker, now);
+    let completed = host.advance(&broker, now, AuthMode::Normal);
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
         "{completed:?}"
@@ -538,17 +546,18 @@ fn a_joiner_learns_the_host_declined_on_its_next_poll() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner =
         DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
             .expect("invitation parses");
     let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2);
+    let _ = host.advance(&broker, NOW + 2, AuthMode::Normal);
 
     let _ = host.deny(&broker);
-    let _ = host.advance(&broker, NOW + 3);
+    let _ = host.advance(&broker, NOW + 3, AuthMode::Normal);
 
     let told = joiner.advance(&broker, NOW + 4);
     assert!(
@@ -567,16 +576,17 @@ fn a_joiner_learns_the_host_stopped_waiting_for_confirmation() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner =
         DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
             .expect("invitation parses");
     let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2);
+    let _ = host.advance(&broker, NOW + 2, AuthMode::Normal);
 
-    let timed_out = host.advance(&broker, NOW + 2 + 61);
+    let timed_out = host.advance(&broker, NOW + 2 + 61, AuthMode::Normal);
     assert!(
         matches!(&timed_out, InitiatorEvent::Failed { reason } if reason == "user_confirm_timeout"),
         "the host's own confirmation window must end the ceremony; got {timed_out:?}"
@@ -600,13 +610,14 @@ fn a_joiner_learns_its_name_is_already_linked() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner = DeviceLinkResponderMachine::new(invitation, taken_name, TIMEOUT_SECS)
         .expect("invitation parses");
     let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2);
+    let _ = host.advance(&broker, NOW + 2, AuthMode::Normal);
 
     let told = joiner.advance(&broker, NOW + 3);
     assert!(
@@ -633,14 +644,15 @@ fn a_joiner_learns_the_host_declined_over_a_local_rendezvous() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&host_broker, NOW);
+    let _ = host.advance(&host_broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner =
         DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
             .expect("invitation parses");
     let _ = joiner.advance(&joiner_broker, NOW);
-    let _ = host.advance(&host_broker, NOW);
+    let _ = host.advance(&host_broker, NOW, AuthMode::Normal);
 
     let _ = host.deny(&host_broker);
 
@@ -662,14 +674,15 @@ fn a_joiner_learns_the_host_left_the_ceremony() {
         "alice-identity".to_string(),
         TIMEOUT_SECS,
         None,
+        AuthMode::Normal,
     );
-    let _ = host.advance(&broker, NOW);
+    let _ = host.advance(&broker, NOW, AuthMode::Normal);
     let invitation = host.join_invitation().expect("invitation");
     let mut joiner =
         DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
             .expect("invitation parses");
     let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2);
+    let _ = host.advance(&broker, NOW + 2, AuthMode::Normal);
 
     let _ = host.cancel(&broker);
 

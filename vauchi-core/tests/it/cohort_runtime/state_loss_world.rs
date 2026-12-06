@@ -236,12 +236,14 @@ impl World {
         value
     }
 
-    /// `side` syncs once in this minute. A sync that wrote has its tick
-    /// served as this minute's batch; the clock then moves one minute on.
+    /// `side` syncs once in this minute. A sync that wrote and succeeded has
+    /// its tick served as this minute's batch; the clock then moves one
+    /// minute on. A failed sync serves nothing, so its error reaches the
+    /// test rather than a short slot count (vauchi/private#1527).
     pub(super) fn tick(&mut self, side: usize) -> Result<VauchiSyncOutcome, String> {
         let mark = self.relays.mark();
         let (outcome, wrote) = self.sync_in_place(side);
-        if wrote == 0 {
+        if wrote == 0 || outcome.is_err() {
             self.relays.clock.advance(Duration::from_secs(60));
         } else {
             self.relays.deliver_since(mark);

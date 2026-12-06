@@ -39,6 +39,7 @@ mod auth_mode_change_link_tests;
 // Uses the testing-feature hooks (vauchi/private#271, #1536).
 #[cfg(feature = "testing")]
 mod auth_mode_change_leave_screen_tests;
+mod auth_mode_change_pending_state_tests;
 #[cfg(feature = "testing")]
 mod auth_mode_change_radio_tests;
 mod backup_recovery_engine_tests;

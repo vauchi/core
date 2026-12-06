@@ -105,7 +105,7 @@ impl AppEngine {
     /// That presented as the destination "not working".
     ///
     /// Returns the command batch to prepend, empty when nothing is open.
-    fn dismiss_open_overlay(&mut self) -> Vec<Command> {
+    pub(super) fn dismiss_open_overlay(&mut self) -> Vec<Command> {
         let Some((surface_id, overlay)) = self.open_overlay.take() else {
             return Vec::new();
         };

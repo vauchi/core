@@ -54,13 +54,12 @@ impl AppEngine {
         self.glance_display_qr = None;
         self.glance_display_nonce = None;
         self.glance_scanned = None;
+        self.clear_pending_profile_state();
 
         let left_session = self.screen.is_session_screen();
         if left_session {
             self.screen = AppScreen::MyInfo;
             self.nav_history.clear();
-            self.retained_detail_screen = None;
-            self.preview_as_contact = None;
         }
 
         self.engine = Self::create_engine(
@@ -83,6 +82,37 @@ impl AppEngine {
         } else {
             AuthModeChange::RebuiltInPlace
         }
+    }
+
+    /// Drops profile-scoped pending state that belonged to the prior auth mode
+    /// (vauchi/private#1539, ADR-080): undo buffers, stashed credential-change
+    /// gates, deferred restores/locations/merges/passwords, held events,
+    /// preview-as contact, retained detail, glance pre-scan/dial state, and
+    /// presentation overlays / causal undo coordinators.
+    fn clear_pending_profile_state(&mut self) {
+        self.pending_field_undo = None;
+        self.pending_contact_undo = None;
+        self.pending_credential_change = None;
+        self.pending_restore = None;
+        self.pending_location_contact = None;
+        self.pending_first_password = None;
+        self.pending_backup_presence = false;
+        self.pending_merge = None;
+        self.pending_exchange_groups.clear();
+        self.pending_exchange_display_name = None;
+        self.legacy_exchange_persisted = None;
+        self.exchange_was_reconnection = false;
+        self.held_for_unlock = None;
+        self.needs_storage_unlock = false;
+        self.cancel_file_pick();
+        self.glance_pre_scan_discoveries.clear();
+        self.glance_dial = None;
+        self.preview_as_contact = None;
+        self.retained_detail_screen = None;
+        self.validation_error = None;
+        self.contextual_actions.clear();
+        let dismissed = self.dismiss_open_overlay();
+        self.pending_commands.extend(dismissed);
     }
 
     /// If an auth-mode change just left a session screen and the incoming

@@ -224,3 +224,21 @@ pub fn present_the_name_page(engine: &mut AppEngine) -> Vec<Command> {
         })
         .expect("create new identity")
 }
+
+/// Splits off the commands for the hardware shell: what the radios and
+/// sensors are told, and the delays of the wakeups asked for, which follow
+/// the profile in front rather than any one session (vauchi/private#1536).
+pub fn for_the_hardware(commands: impl IntoIterator<Item = Command>) -> (Vec<Command>, Vec<u32>) {
+    let mut radio = Vec::new();
+    let mut wakeups = Vec::new();
+    for command in commands {
+        match command {
+            Command::ScheduleWakeup { delay_millis, .. } => wakeups.push(delay_millis),
+            command if command.target() == vauchi_core::platform::CommandTarget::Hardware => {
+                radio.push(command);
+            }
+            _ => {}
+        }
+    }
+    (radio, wakeups)
+}

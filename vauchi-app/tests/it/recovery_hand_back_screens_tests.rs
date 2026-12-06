@@ -9,9 +9,10 @@ use base64::Engine as _;
 use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::api::AuthMode;
-use vauchi_core::platform::{BleLinkDirection, CommandTarget};
+use vauchi_core::platform::BleLinkDirection;
 use vauchi_core::{Command, Event, Vauchi};
 
+use crate::common::app_engine_helpers::for_the_hardware;
 use crate::common::lost_phone::{alice_pk_hex, lost};
 
 const HAND_BACK: &str = "hand_back";
@@ -170,26 +171,18 @@ fn hand_back_then(change: Change) -> (Vec<Command>, Vec<u32>) {
         Change::LeaveTheScreen => drop(engine.navigate_to(AppScreen::Settings)),
     }
     let link = "phone-link".to_string();
-    [
+    let events = [
         Event::WakeupFired,
         Event::BleConnected {
             device_id: link.clone(),
             direction: BleLinkDirection::Inbound,
         },
         Event::BleGattReady { device_id: link },
-    ]
-    .into_iter()
-    .flat_map(|event| engine.dispatch(event).unwrap())
-    .filter(|command| command.target() == CommandTarget::Hardware)
-    .fold(
-        (Vec::new(), Vec::new()),
-        |(mut radio, mut wakeups), command| {
-            match command {
-                Command::ScheduleWakeup { delay_millis, .. } => wakeups.push(delay_millis),
-                command => radio.push(command),
-            }
-            (radio, wakeups)
-        },
+    ];
+    for_the_hardware(
+        events
+            .into_iter()
+            .flat_map(|event| engine.dispatch(event).unwrap()),
     )
 }
 

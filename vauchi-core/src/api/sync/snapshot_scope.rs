@@ -4,14 +4,16 @@
 
 //! What the device-link snapshot carries (vauchi/private#1528): every
 //! contact the phone holds, an archived one with its flag, so a later
-//! unarchive names a contact the new device knows; and, applied over
-//! earlier state, the snapshot replaces what it carries.
+//! unarchive names a contact the new device knows; no text over its
+//! limit; and, applied over earlier state, the snapshot replaces what it
+//! carries.
 
 use std::collections::HashSet;
 
 use crate::contact::Contact;
+use crate::limits::OwnerText;
 use crate::storage::{Storage, StorageError};
-use crate::sync::DeviceSyncPayload;
+use crate::sync::{DeviceSyncError, DeviceSyncPayload};
 
 /// The contacts shown and the contacts archived; soft-deleted ones are
 /// left out.
@@ -19,6 +21,46 @@ pub(super) fn carried_contacts(storage: &Storage) -> Result<Vec<Contact>, Storag
     let mut contacts = storage.contacts().list_contacts()?;
     contacts.extend(storage.contacts().list_archived_contacts()?);
     Ok(contacts)
+}
+
+/// Refuses a snapshot holding text over its limit, naming the item: the
+/// new device's store would refuse it, and the whole snapshot with it,
+/// after the phone listed the device (step 2 of the plan's completion).
+/// Only builds before Core `4f5df24fa` stored such text.
+pub(super) fn refuse_over_limit(payload: &DeviceSyncPayload) -> Result<(), DeviceSyncError> {
+    let check = |kind: OwnerText, text: &str, item: &dyn Fn() -> String| {
+        if kind.fits(text) {
+            return Ok(());
+        }
+        Err(DeviceSyncError::Serialization(format!(
+            "the {} is longer than {} characters",
+            item(),
+            kind.max_chars()
+        )))
+    };
+    for (id, note) in payload.personal_notes.iter().flatten() {
+        check(OwnerText::PersonalNote, note, &|| {
+            format!("personal note on contact {id}")
+        })?;
+    }
+    for (id, notes) in payload.field_notes.iter().flatten() {
+        for (field, note) in notes {
+            check(OwnerText::FieldNote, note, &|| {
+                format!("note on field {field} of contact {id}")
+            })?;
+        }
+    }
+    for tag in &payload.tags {
+        check(OwnerText::TagName, &tag.name, &|| {
+            format!("name of tag {}", tag.id)
+        })?;
+    }
+    for place in &payload.places {
+        check(OwnerText::PlaceName, &place.name, &|| {
+            format!("name of place {}", place.id)
+        })?;
+    }
+    Ok(())
 }
 
 /// Deletes what this device holds of each kind the snapshot carries and

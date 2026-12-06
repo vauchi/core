@@ -534,7 +534,6 @@ fn a_contact_with_thirteen_noted_fields_links_alike_on_both_sides() {
 
 // @internal
 #[test]
-#[ignore = "private#1528: a note the store would refuse travels; the host completes and the tablet refuses the snapshot"]
 fn a_phone_holding_a_note_over_the_limit_links_alike_on_both_sides() {
     let mut phone = phone_with(ORDINARY, 1);
     let bob = phone.vauchi.list_contacts().expect("contacts")[0]

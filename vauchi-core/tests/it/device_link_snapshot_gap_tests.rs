@@ -518,7 +518,6 @@ fn a_payload_from_an_older_build_decodes_and_deletes_nothing() {
 // text.
 // @internal
 #[test]
-#[ignore = "private#1528: a note the store would refuse travels in the snapshot"]
 fn a_snapshot_holding_a_note_over_its_limit_is_refused_naming_the_contact() {
     let (phone, bob) = phone_with_bob();
     let over = "n".repeat(MAX_PERSONAL_NOTE_CHARS + 1);

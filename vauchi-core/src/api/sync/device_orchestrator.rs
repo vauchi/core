@@ -360,7 +360,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         // Get current version
         let version = self.version_vector.get(self.current_device.device_id());
 
-        Ok(DeviceSyncPayload::new(&contacts, &own_card, version)
+        let payload = DeviceSyncPayload::new(&contacts, &own_card, version)
             .with_tags(tags)
             .with_groups(groups)
             .with_places(places)
@@ -382,7 +382,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(
                 self.storage,
                 &self.registry,
-            )?))
+            )?);
+        super::snapshot_scope::refuse_over_limit(&payload)?;
+        Ok(payload)
     }
 
     /// Applies a full sync payload received during device linking.

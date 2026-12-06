@@ -12,7 +12,7 @@
 //! unlock comes the way a shell's lock screen calls it, on `Vauchi`
 //! directly, and the engine's next step is a heartbeat or a poll.
 
-#![cfg(feature = "network-http")]
+#![cfg(all(feature = "network-http", feature = "storage"))]
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

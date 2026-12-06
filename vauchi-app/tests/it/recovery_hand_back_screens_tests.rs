@@ -9,7 +9,8 @@ use base64::Engine as _;
 use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
 use vauchi_core::api::AuthMode;
-use vauchi_core::{Event, Vauchi};
+use vauchi_core::platform::{BleLinkDirection, CommandTarget};
+use vauchi_core::{Command, Event, Vauchi};
 
 use crate::common::lost_phone::{alice_pk_hex, lost};
 
@@ -127,4 +128,75 @@ fn the_hand_back_waits_for_the_session_pin() {
 
     assert!(!shows_a_qr(&engine), "no share before the PIN");
     assert!(!action_ids(&engine).contains(&HAND_BACK.to_owned()));
+}
+
+/// What happens while a guardian's hand-back advertises.
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    DuressUnlock,
+    LeaveTheScreen,
+}
+
+/// The commands for the hardware shell from the change on, while the phone
+/// connects and its link reports ready: what the radio shows.
+fn hand_back_then(change: Change) -> Vec<Command> {
+    const APP_PIN: &str = "app-password-123";
+    const DURESS_PIN: &str = "112233";
+    let mut owner = lost();
+    let phone = Vauchi::in_memory().unwrap();
+    let claim = phone.begin_recovery(&alice_pk_hex(&owner)).unwrap();
+    let mut guardian = owner.guardians.remove(0).into_vauchi();
+    guardian.setup_app_password(APP_PIN).unwrap();
+    guardian
+        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .unwrap();
+    assert_eq!(guardian.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
+    let mut engine = at_confirm_screen(guardian, &claim);
+    let _ = press(&mut engine, HAND_BACK);
+    let _ = engine.handle_action(UserAction::TextChanged {
+        component_id: "pin".into(),
+        value: APP_PIN.into(),
+    });
+    let _ = press(&mut engine, "confirm_pin");
+    assert!(shows_a_qr(&engine), "the hand-back advertises its share");
+    let _ = engine.dispatch(Event::WakeupFired).unwrap();
+
+    match change {
+        Change::DuressUnlock => assert_eq!(
+            engine.vauchi_mut().authenticate(DURESS_PIN).unwrap(),
+            AuthMode::Duress
+        ),
+        Change::LeaveTheScreen => drop(engine.navigate_to(AppScreen::Settings)),
+    }
+    let link = "phone-link".to_string();
+    [
+        Event::WakeupFired,
+        Event::BleConnected {
+            device_id: link.clone(),
+            direction: BleLinkDirection::Inbound,
+        },
+        Event::BleGattReady { device_id: link },
+    ]
+    .into_iter()
+    .flat_map(|event| engine.dispatch(event).unwrap())
+    .filter(|command| command.target() == CommandTarget::Hardware)
+    .collect()
+}
+
+// @internal — ADR-080, vauchi/private#1536: a duress session looks like a guardian that keeps nothing.
+#[test]
+fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
+    let left = hand_back_then(Change::LeaveTheScreen);
+    assert!(
+        left.contains(&Command::BleStopAdvertising),
+        "leaving the screen stops advertising; {left:#?}"
+    );
+
+    let under_duress = hand_back_then(Change::DuressUnlock);
+
+    assert_eq!(
+        under_duress, left,
+        "a duress unlock must end the hand-back before a piece leaves, and \
+         the radio must show what it shows when the guardian leaves the screen"
+    );
 }

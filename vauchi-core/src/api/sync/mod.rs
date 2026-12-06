@@ -31,6 +31,7 @@ pub mod registry_handshake;
 mod registry_handshake;
 
 mod activation_snapshot;
+mod link_finalize;
 mod note_snapshot;
 mod rekey_journal;
 mod rekey_snapshot;
@@ -50,6 +51,7 @@ pub use card_update::{
 pub(crate) use card_update::{alert_event, process_single_card_update_for_authenticated_device};
 // INLINE_TEST_REQUIRED: sibling receive tests share the wire decoder without exposing it in production.
 pub use device_orchestrator::{DeviceSyncOrchestrator, build_device_sync_envelopes};
+pub use link_finalize::{DeviceLinkFinalizeError, FinalizedDeviceLink};
 pub use manager::{SyncError, SyncManager};
 
 /// `PendingUpdate.update_type` tag for genesis registry-handshake messages

@@ -20,7 +20,6 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::identity::Identity;
 use vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS;
 use vauchi_core::sync::{ContactSyncData, DeviceLinkIntent, FieldStamp, SyncItem};
-use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
 use crate::common::device_sync::{
     apply_link_snapshot, device_signed_broadcast_for, full_sync_json_of, tablet_given_full_sync,
@@ -120,26 +119,180 @@ fn a_delayed_older_visibility_change_from_a_sibling_does_not_replace_the_snapsho
     );
 }
 
-// The phone takes the snapshot, the note is deleted before the phone lists
-// the tablet, so the deletion is journaled for no device; the tablet
-// adopts the snapshot and takes every item the phone kept for it.
+// T38: finalizing a device link holds one SQLite write transaction across
+// reading the snapshot and persisting the updated device registry, so a
+// concurrent note deletion on another handle either commits before the
+// snapshot (leaving it out) or waits for commit and is journaled for the
+// newly listed tablet. In every interleaving both devices end with None.
 // @internal
 #[test]
-#[ignore = "private#1486: a change made between taking the link snapshot and listing the new device reaches neither the snapshot nor the device's journal"]
 fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
+    use std::sync::{Arc, Barrier};
+    use vauchi_core::api::{DeviceSyncOrchestrator, VauchiConfig};
+    use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+
+    for round in 0..8 {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("phone.db");
+        let key = SymmetricKey::generate();
+        let open_phone = || {
+            let v = offline(
+                Vauchi::new(
+                    VauchiConfig::with_storage_path(&db_path).with_storage_key(key.clone()),
+                )
+                .expect("phone handle"),
+            );
+            assert!(v.identity().is_some(), "identity loaded");
+            v
+        };
+
+        let mut setup = offline(
+            Vauchi::new(VauchiConfig::with_storage_path(&db_path).with_storage_key(key.clone()))
+                .expect("phone"),
+        );
+        setup.create_identity("Alice").expect("identity");
+        let bob = Contact::from_exchange(
+            [7; 32],
+            ContactCard::new("Bob"),
+            SymmetricKey::generate(),
+            0,
+        );
+        let bob_id = bob.id().to_string();
+        setup.add_contact(bob).expect("Bob");
+        setup
+            .add_personal_note(&bob_id, "met at the station")
+            .expect("note");
+
+        let now = setup.storage().clock().unix_seconds();
+        let initiator = setup.device_link_initiator().expect("initiator");
+        let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
+        let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), now).expect("scan");
+        let (confirmation, request) = initiator
+            .prepare_confirmation(&responder.create_request(now).expect("request"))
+            .expect("confirmation");
+        let proof = ProximityProof::manual_confirmation(
+            initiator.qr().link_key(),
+            &confirmation.confirmation_code,
+            now,
+        );
+
+        let barrier = Arc::new(Barrier::new(2));
+        let writer_barrier = Arc::clone(&barrier);
+        let writer_path = db_path.clone();
+        let writer_key = key.clone();
+        let writer_bob = bob_id.clone();
+
+        let writer = std::thread::spawn(move || {
+            let other = offline(
+                Vauchi::new(
+                    VauchiConfig::with_storage_path(&writer_path).with_storage_key(writer_key),
+                )
+                .expect("second handle"),
+            );
+            assert!(other.identity().is_some(), "second identity");
+            writer_barrier.wait();
+            other
+                .delete_personal_notes(&writer_bob)
+                .expect("concurrent delete");
+        });
+
+        barrier.wait();
+        let (encrypted_response, _, _) = DeviceSyncOrchestrator::finalize_device_link(
+            setup.storage(),
+            &initiator,
+            &request,
+            &proof,
+            now,
+        )
+        .expect("atomic finalize");
+        writer.join().expect("writer finished");
+
+        let phone = open_phone();
+        let mut tablet = offline(Vauchi::in_memory().expect("tablet"));
+        let response = responder
+            .process_response(&encrypted_response)
+            .expect("response");
+        tablet
+            .adopt_device_link_response(&response, "Tablet".into())
+            .expect("adopted");
+
+        carry(&phone, &tablet, take_journal(&phone, &tablet));
+
+        let note = |device: &Vauchi| device.read_personal_note(&bob_id).expect("note");
+        assert_eq!(
+            (note(&phone), note(&tablet)),
+            (None, None),
+            "round {round}: concurrent delete must reach the tablet via snapshot or journal"
+        );
+    }
+}
+
+// T38 rollback guard: a commit fault during atomic finalization rolls back the
+// device registry write so a retry succeeds cleanly without leaving a ghost device.
+// @internal
+#[test]
+fn a_commit_fault_during_finalize_device_link_rolls_back_the_registry_and_retry_succeeds() {
+    use vauchi_core::api::DeviceSyncOrchestrator;
+    use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+
     let (phone, bob) = phone_with_bob();
     phone
         .add_personal_note(&bob, "met at the station")
         .expect("note");
-    let snapshot = full_sync_json_of(&phone);
-    phone.delete_personal_notes(&bob).expect("deleted");
-    let mut tablet = offline(Vauchi::in_memory().expect("install"));
-    link_tablet_with_state(&phone, &mut tablet, &snapshot);
+    let now = phone.storage().clock().unix_seconds();
+    let initiator = phone.device_link_initiator().expect("initiator");
+    let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
+    let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), now).expect("scan");
+    let (confirmation, request) = initiator
+        .prepare_confirmation(&responder.create_request(now).expect("request"))
+        .expect("confirmation");
+    let proof = ProximityProof::manual_confirmation(
+        initiator.qr().link_key(),
+        &confirmation.confirmation_code,
+        now,
+    );
 
-    carry(&phone, &tablet, take_journal(&phone, &tablet));
+    phone.storage().arm_commit_fault();
+    let failed = DeviceSyncOrchestrator::finalize_device_link(
+        phone.storage(),
+        &initiator,
+        &request,
+        &proof,
+        now,
+    );
+    assert!(
+        failed.is_err(),
+        "commit fault must fail finalize_device_link"
+    );
+    assert_eq!(
+        phone.list_devices().expect("devices").len(),
+        1,
+        "failed finalize must roll back the registry change"
+    );
 
-    let note = |device: &Vauchi| device.read_personal_note(&bob).expect("note");
-    assert_eq!((note(&phone), note(&tablet)), (None, None));
+    let (encrypted_response, _, _) = DeviceSyncOrchestrator::finalize_device_link(
+        phone.storage(),
+        &initiator,
+        &request,
+        &proof,
+        now,
+    )
+    .expect("retry succeeds");
+    assert_eq!(phone.list_devices().expect("devices").len(), 2);
+
+    let mut tablet = offline(Vauchi::in_memory().expect("tablet"));
+    tablet
+        .adopt_device_link_response(
+            &responder
+                .process_response(&encrypted_response)
+                .expect("response"),
+            "Tablet".into(),
+        )
+        .expect("adopted");
+    assert_eq!(
+        tablet.read_personal_note(&bob).expect("note"),
+        Some("met at the station".into())
+    );
 }
 
 // Bob is archived on the phone before the link, then unarchived, the

@@ -47,7 +47,7 @@ use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkJoinInvitation, DeviceLinkRefusalReason, DeviceLinkRequest,
     ExchangeError, ProximityProof,
 };
-use vauchi_core::identity::{DeviceNumber, Identity};
+use vauchi_core::identity::DeviceNumber;
 use vauchi_core::storage::Storage;
 
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
@@ -470,60 +470,36 @@ impl DeviceLinkInitiatorMachine {
         sender_token: &str,
         now: u64,
     ) -> InitiatorEvent {
-        // Contacts and own-card entries made before this link predate the
-        // new device in the registry, so device sync never journals them
-        // for it; they travel in the link response (private#658).
-        let sync_payload = match &self.persistence {
-            Some(ctx) => match full_sync_payload(ctx, now) {
-                Ok(json) => Some(json),
-                Err(e) => {
-                    self.state = State::Failed;
-                    return InitiatorEvent::Failed {
-                        reason: format!("sync payload: {e}"),
-                    };
-                }
-            },
-            None => None,
-        };
-        let confirmed = match &sync_payload {
-            Some(json) => self
+        // Contacts, notes, stamps, and own-card entries made before this link
+        // predate the new device in the registry, so device sync never journals
+        // them for it. Reading the snapshot, confirming the link, and saving
+        // the updated device registry run under one SQLite write transaction so
+        // no concurrent edit can land between snapshot and registry (T38).
+        let finalized = match &self.persistence {
+            Some(ctx) => Storage::open(&ctx.storage_path, ctx.storage_key.clone())
+                .map_err(|error| format!("sync payload: {error}"))
+                .and_then(|storage| {
+                    DeviceSyncOrchestrator::finalize_device_link(
+                        &storage,
+                        &self.initiator,
+                        request,
+                        proof,
+                        now,
+                    )
+                    .map_err(|error| error.to_string())
+                }),
+            None => self
                 .initiator
-                .confirm_link_with_sync(request, json, proof, now),
-            None => self.initiator.confirm_link(request, proof, now),
+                .confirm_link(request, proof, now)
+                .map_err(|error| format!("confirm_link: {error}")),
         };
-        let (encrypted_response, registry, device_info) = match confirmed {
+        let (encrypted_response, _registry, device_info) = match finalized {
             Ok(triple) => triple,
-            Err(e) => {
+            Err(reason) => {
                 self.state = State::Failed;
-                return InitiatorEvent::Failed {
-                    reason: format!("confirm_link: {e}"),
-                };
+                return InitiatorEvent::Failed { reason };
             }
         };
-
-        if let Some(ctx) = &self.persistence {
-            let save = (|| -> Result<(), String> {
-                let storage = Storage::open(&ctx.storage_path, ctx.storage_key.clone())
-                    .map_err(|error| error.to_string())?;
-                let identity_bytes = storage
-                    .identity()
-                    .load_identity()
-                    .map_err(|error| error.to_string())?
-                    .ok_or_else(|| "identity missing while finalizing device link".to_string())?;
-                let identity = Identity::from_storage_bytes(&identity_bytes, now)
-                    .map_err(|error| error.to_string())?;
-                DeviceSyncOrchestrator::persist_device_registry_change(
-                    &storage, &identity, &registry, now,
-                )
-                .map_err(|error| error.to_string())
-            })();
-            if let Err(e) = save {
-                self.state = State::Failed;
-                return InitiatorEvent::Failed {
-                    reason: format!("save_device_registry: {e}"),
-                };
-            }
-        }
 
         match broker.exchange_claim(sender_token, &BASE64.encode(&encrypted_response)) {
             Ok(_) => {
@@ -552,28 +528,6 @@ fn decode_claim(claim_b64: &str) -> Result<(Vec<u8>, String), String> {
     let claim: ClaimPayload =
         serde_json::from_slice(&bytes).map_err(|e| format!("claim parse: {e}"))?;
     Ok((claim.request, claim.response_code))
-}
-
-/// The owner's contacts, own card and owner-private state as of now, for
-/// the device being linked.
-fn full_sync_payload(ctx: &DeviceLinkPersistence, now: u64) -> Result<String, String> {
-    let storage =
-        Storage::open(&ctx.storage_path, ctx.storage_key.clone()).map_err(|e| e.to_string())?;
-    let identity_bytes = storage
-        .identity()
-        .load_identity()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "identity missing while building the link payload".to_string())?;
-    let identity = Identity::from_storage_bytes(&identity_bytes, now).map_err(|e| e.to_string())?;
-    let registry = storage
-        .device()
-        .load_device_registry_if_own(&identity)
-        .map_err(|e| e.to_string())?
-        .unwrap_or_else(|| identity.initial_device_registry());
-    let payload = DeviceSyncOrchestrator::new(&storage, identity.create_device_info(now), registry)
-        .create_full_sync_payload(vauchi_core::sync::DeviceLinkIntent::AddDevice)
-        .map_err(|e| e.to_string())?;
-    Ok(payload.to_json())
 }
 
 // INLINE_TEST_REQUIRED: state-machine unit tests drive the machine via

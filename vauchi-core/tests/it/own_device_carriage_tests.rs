@@ -111,7 +111,6 @@ fn blocking_on_the_phone_blocks_on_the_tablet() {
 // T11: the tablet holds Bob from the link snapshot, which is the control.
 // @scenario: device_management :: New device receives full state
 #[test]
-#[ignore = "private#1486: the link snapshot carries contacts but no personal or field notes; slice 8 adds them"]
 fn notes_written_before_the_tablet_was_linked_show_on_it() {
     let phone = create_vauchi_with_identity("Alice");
     let mut card = ContactCard::new("Bob");

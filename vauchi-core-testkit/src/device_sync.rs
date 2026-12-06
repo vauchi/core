@@ -16,7 +16,7 @@ use vauchi_core::identity::{
     DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast,
 };
 use vauchi_core::sync::device_sync::DeviceLinkIntent;
-use vauchi_core::sync::{DeviceSyncPayload, SyncItem};
+use vauchi_core::sync::{DeviceSyncError, DeviceSyncPayload, SyncItem};
 use vauchi_core::{Storage, Vauchi};
 
 pub fn create_test_storage() -> Storage {
@@ -92,36 +92,58 @@ pub fn journal_for_tablet(
     .to_vec()
 }
 
-/// A tablet of the phone's identity, joined by the full payload a device
-/// link carries.
-pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
+/// The phone's device and its signed single-device registry.
+fn phone_and_registry(phone: &Vauchi) -> (DeviceInfo, DeviceRegistry) {
     let identity = phone.identity().unwrap();
-    let seed = *identity.master_seed();
+    let phone_device = identity.create_device_info(phone.storage().clock().unix_seconds());
+    let registry = DeviceRegistry::new(
+        phone_device.to_registered(identity.master_seed()),
+        identity.signing_keypair(),
+    );
+    (phone_device, registry)
+}
+
+/// The full payload the phone hands a device it links, in the wire form
+/// the link response carries.
+pub fn full_sync_json_of(phone: &Vauchi) -> String {
+    let (phone_device, registry) = phone_and_registry(phone);
+    DeviceSyncOrchestrator::new(phone.storage(), phone_device, registry)
+        .create_full_sync_payload(DeviceLinkIntent::AddDevice)
+        .unwrap()
+        .to_json()
+}
+
+/// A tablet of the phone's identity that applied `payload_json` as its
+/// link snapshot, and what the apply returned.
+pub fn tablet_given_full_sync(
+    phone: &Vauchi,
+    payload_json: &str,
+) -> (Vauchi, Result<(), DeviceSyncError>) {
+    let identity = phone.identity().unwrap();
     let now = phone.storage().clock().unix_seconds();
     let mut tablet = crate::helpers::offline(Vauchi::in_memory().unwrap());
     tablet
         .set_identity(Identity::from_device_link(
-            seed,
+            *identity.master_seed(),
             "Alice".into(),
             DeviceNumber::from_u32(1),
             "Alice tablet".into(),
             now,
         ))
         .unwrap();
-    let phone_device = identity.create_device_info(now);
-    let registry = DeviceRegistry::new(
-        phone_device.to_registered(&seed),
-        identity.signing_keypair(),
-    );
-    let payload = DeviceSyncOrchestrator::new(phone.storage(), phone_device, registry.clone())
-        .create_full_sync_payload(DeviceLinkIntent::AddDevice)
-        .unwrap();
-    // Through its wire form, as the link response carries it.
-    let payload = DeviceSyncPayload::from_json(&payload.to_json()).unwrap();
+    let (_, registry) = phone_and_registry(phone);
+    let payload = DeviceSyncPayload::from_json(payload_json).unwrap();
     let tablet_device = tablet.identity().unwrap().create_device_info(now);
-    DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
-        .apply_full_sync(payload)
-        .unwrap();
+    let applied = DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
+        .apply_full_sync(payload);
+    (tablet, applied)
+}
+
+/// A tablet of the phone's identity, joined by the full payload a device
+/// link carries.
+pub fn tablet_joined_by_full_sync(phone: &Vauchi) -> Vauchi {
+    let (tablet, applied) = tablet_given_full_sync(phone, &full_sync_json_of(phone));
+    applied.unwrap();
     tablet
 }
 

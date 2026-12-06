@@ -312,3 +312,29 @@ fn after_one_side_loses_only_its_checkpoint_neither_direction_delivers_until_a_r
         ([false, false], refused_on(&[ALICE]))
     );
 }
+
+/// A tick whose sync fails after some of its writes returns the sync's
+/// error, not a short count of the slots it wrote (vauchi/private#1527).
+// @internal
+#[test]
+fn a_tick_whose_sync_fails_partway_through_its_writes_returns_the_sync_error() {
+    const WRITES_BEFORE_THE_REFUSAL: usize = 20;
+    let mut world = World::met();
+    for _ in 0..WRITES_BEFORE_THE_REFUSAL {
+        world.relays.outer.queue_ohttp_action(
+            "cohort_write",
+            serde_json::json!({"status": "ok", "written": "stored"}),
+        );
+    }
+    world.relays.outer.queue_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "ok", "written": "unknown"}),
+    );
+    assert_eq!(
+        (world.tick(ALICE).map(|_| ()), world.wrote_since(ALICE, 0)),
+        (
+            Err("network error: Relay rejected message: cohort write was not accepted".to_owned()),
+            WRITES_BEFORE_THE_REFUSAL + 1
+        )
+    );
+}

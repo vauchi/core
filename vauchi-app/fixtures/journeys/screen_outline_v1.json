@@ -1473,6 +1473,7 @@
       }
     },
     "len:18",
+    "len:15",
     {
       "BleStartAdvertising": {
         "payload": "bytes:32",
@@ -2775,6 +2776,7 @@
       }
     },
     "len:18",
+    "len:15",
     {
       "BleStartAdvertising": {
         "payload": "bytes:32",
@@ -13379,7 +13381,8 @@
         "surface_id": "form_dialog"
       }
     },
-    "len:18"
+    "len:18",
+    "len:15"
   ],
   "form_dialog-create_group": [
     {

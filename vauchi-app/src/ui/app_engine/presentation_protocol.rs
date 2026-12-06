@@ -159,7 +159,7 @@ impl AppEngine {
 
     /// Reduce one raw shell event into the next ordered command batch.
     pub fn dispatch(&mut self, event: Event) -> Result<Vec<Command>, AppPresentationError> {
-        self.end_sessions_from_another_auth_mode();
+        let screen_replaced = self.end_sessions_from_another_auth_mode();
         let Some(event) = self.correlate_file_event(event) else {
             return Ok(self.drain_pending_commands());
         };
@@ -167,6 +167,16 @@ impl AppEngine {
         let mut commands = self
             .dispatch_event(event.clone())
             .inspect_err(|error| rejection::log_refused(&event, error, at))?;
+        // The shell still shows the surface the old mode built (a guardian's
+        // share, a contact list) until it is sent another (vauchi/private#1536).
+        if screen_replaced
+            && !commands
+                .iter()
+                .any(|command| matches!(command, Command::ReplaceSurface { .. }))
+        {
+            self.re_present_after_heartbeat();
+            commands.extend(self.drain_pending_commands());
+        }
         if std::mem::take(&mut self.needs_storage_unlock) {
             self.held_for_unlock = Some(event);
             commands.push(Command::RequestBiometricUnlock);

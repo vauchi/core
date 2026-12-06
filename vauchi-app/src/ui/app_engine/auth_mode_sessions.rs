@@ -14,10 +14,12 @@
 use super::AppEngine;
 
 impl AppEngine {
-    pub(super) fn end_sessions_from_another_auth_mode(&mut self) {
+    /// Returns whether the mode had changed, so the screen built under it
+    /// was replaced.
+    pub(super) fn end_sessions_from_another_auth_mode(&mut self) -> bool {
         let mode = self.vauchi.auth_mode();
         if mode == self.sessions_auth_mode {
-            return;
+            return false;
         }
         self.sessions_auth_mode = mode;
         // The screen's engine is replaced below: it releases what it holds
@@ -49,5 +51,6 @@ impl AppEngine {
             &self.ble_attempt_token,
             self.guardian_designation_offered,
         );
+        true
     }
 }

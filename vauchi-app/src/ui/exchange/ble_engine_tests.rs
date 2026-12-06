@@ -401,13 +401,17 @@ fn glance_screen_exited_restores_the_platform_brightness() {
     );
     assert_eq!(
         exited.iter().map(Command::variant_name).collect::<Vec<_>>(),
-        vec!["SetScreenBrightness", "BleStopAdvertising"]
+        vec![
+            "SetScreenBrightness",
+            "BleStopAdvertising",
+            "BleStopScanning"
+        ]
     );
 }
 
 // @internal
 #[test]
-fn qr_less_ble_modes_leave_brightness_alone_and_stop_advertising_on_exit() {
+fn qr_less_ble_modes_leave_brightness_alone_and_stop_the_radio_on_exit() {
     let mut engine = BleExchangeEngine::new(
         ExchangeMode::Bump,
         true,
@@ -424,7 +428,7 @@ fn qr_less_ble_modes_leave_brightness_alone_and_stop_advertising_on_exit() {
             .iter()
             .map(Command::variant_name)
             .collect::<Vec<_>>(),
-        vec!["BleStopAdvertising"]
+        vec!["BleStopAdvertising", "BleStopScanning"]
     );
 }
 

@@ -154,6 +154,25 @@ impl InterDeviceSyncState {
         self.received_sequences.get(key).copied()
     }
 
+    pub(crate) fn received_sequences(&self) -> &HashMap<String, u64> {
+        &self.received_sequences
+    }
+
+    pub(crate) fn replace_received_sequences(
+        &mut self,
+        sequences: HashMap<String, u64>,
+    ) -> Result<(), DeviceSyncError> {
+        if sequences.len() > MAX_SYNC_ITEMS_PER_BATCH
+            || sequences.values().any(|sequence| *sequence == 0)
+        {
+            return Err(DeviceSyncError::Deserialization(
+                "invalid device ordering floor state".into(),
+            ));
+        }
+        self.received_sequences = sequences;
+        Ok(())
+    }
+
     pub(crate) fn remember_sequence(
         &mut self,
         key: String,

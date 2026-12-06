@@ -37,6 +37,17 @@ impl DeviceSyncOrchestrator<'_> {
         self.receive_transaction(items, sender, Ok)
     }
 
+    /// Test-only entry point for sequenced sibling items until slice 5b wires
+    /// the cohort stream carrier (private#1528, review F2).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn process_ordered_items_for_testing(
+        &mut self,
+        items: Vec<(SyncItem, Option<u64>)>,
+        sender: &[u8; 32],
+    ) -> Result<Vec<SyncItem>, DeviceSyncError> {
+        self.process_ordered_items(items, sender)
+    }
+
     fn receive_transaction<T>(
         &mut self,
         items: Vec<(SyncItem, Option<u64>)>,

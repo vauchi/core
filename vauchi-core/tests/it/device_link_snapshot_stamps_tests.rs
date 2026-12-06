@@ -12,9 +12,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use vauchi_core::Vauchi;
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::ContactCard;
+use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
-use vauchi_core::sync::{DeviceLinkIntent, FieldStamp};
+use vauchi_core::sync::{DeviceLinkIntent, FieldStamp, SyncItem};
 
+use crate::common::device_sync::tablet_joined_by_full_sync;
 use crate::common::helpers::{create_vauchi_with_identity, offline};
 use crate::common::own_devices::{device_id, device_of, list_together, orchestrator};
 
@@ -143,4 +147,127 @@ fn a_list_reordered_after_the_qr_keeps_every_stamp_on_its_device() {
         ("tablet", &tablet),
     ];
     assert_eq!(stamped_by(&tablet, &names), stamped_by(&phone, &names));
+}
+
+// Review F2: a tablet that inherits a sibling's sequenced write through the
+// link snapshot must also inherit that sender's receive sequence floor, so an
+// older sequenced write from that sibling is rejected on both phone and tablet
+// while a strictly newer sequence is accepted even with a lower clock.
+// @internal
+#[test]
+fn a_tablet_rejects_an_older_sequenced_write_from_a_sibling_after_linking() {
+    let [phone, laptop, _] = three_devices();
+    list_together(&[&phone, &laptop]);
+    let bob = Contact::from_exchange(
+        [7; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let bob_id = bob.id().to_string();
+    phone.add_contact(bob).expect("Bob");
+    let laptop_id = device_id(&laptop);
+
+    let deliver = |target: &Vauchi, note: &str, timestamp: u64, seq: u64| {
+        let item = SyncItem::PersonalNoteChanged {
+            contact_id: bob_id.clone(),
+            note: note.into(),
+            timestamp,
+        };
+        let accepted = orchestrator(target)
+            .process_ordered_items_for_testing(vec![(item, Some(seq))], &laptop_id)
+            .expect("ordered receive");
+        target.apply_sync_items(accepted).expect("applied")
+    };
+
+    assert_eq!(deliver(&phone, "newer", 200, 10), 1);
+    let tablet = tablet_joined_by_full_sync(&phone);
+    list_together(&[&phone, &tablet, &laptop]);
+
+    // Older sequence (lower timestamp) AND older sequence (higher clock-skewed timestamp)
+    // must both be rejected on phone and tablet alike.
+    assert_eq!(deliver(&phone, "older", 100, 9), 0);
+    assert_eq!(deliver(&tablet, "older", 100, 9), 0);
+    assert_eq!(deliver(&phone, "skewed older", 999, 8), 0);
+    assert_eq!(deliver(&tablet, "skewed older", 999, 8), 0);
+
+    let note = |device: &Vauchi| device.read_personal_note(&bob_id).expect("note");
+    assert_eq!(
+        (note(&phone), note(&tablet)),
+        (Some("newer".to_string()), Some("newer".to_string())),
+        "both phone and tablet must keep the newer note against older sequences"
+    );
+
+    // Strictly higher sequence from the same sender must be accepted even with a lower clock.
+    assert_eq!(deliver(&phone, "newest", 150, 11), 1);
+    assert_eq!(deliver(&tablet, "newest", 150, 11), 1);
+    assert_eq!(
+        (note(&phone), note(&tablet)),
+        (Some("newest".to_string()), Some("newest".to_string())),
+    );
+}
+
+// DC-01 boundary checks on `conflict_stamps.received_sequences`: out-of-range
+// device index, zero sequence, and duplicate sender entry all refuse the whole
+// snapshot with nothing adopted.
+// @internal
+#[test]
+fn malformed_received_sequence_floors_refuse_the_whole_snapshot() {
+    use crate::common::device_sync::{full_sync_json_of, tablet_given_full_sync};
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let phone = create_vauchi_with_identity("Alice");
+    let bob = Contact::from_exchange(
+        [7; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    phone.add_contact(bob).expect("Bob");
+    let base: serde_json::Value = serde_json::from_str(&full_sync_json_of(&phone)).expect("JSON");
+
+    let cases = [
+        (
+            "out-of-range device index",
+            serde_json::json!({
+                "devices": [STANDARD.encode([9; 32])],
+                "stamps": {},
+                "received_sequences": {"": {"device_registry": [[1, 5]]}}
+            }),
+            "a receive floor names device 1 of a table of 1",
+        ),
+        (
+            "zero sequence",
+            serde_json::json!({
+                "devices": [STANDARD.encode([9; 32])],
+                "stamps": {},
+                "received_sequences": {"": {"device_registry": [[0, 0]]}}
+            }),
+            "a receive floor has sequence 0",
+        ),
+        (
+            "duplicate sender index",
+            serde_json::json!({
+                "devices": [STANDARD.encode([9; 32])],
+                "stamps": {},
+                "received_sequences": {"": {"device_registry": [[0, 5], [0, 6]]}}
+            }),
+            "duplicate receive floor for the same sender and key",
+        ),
+    ];
+
+    for (label, section, expected_err) in cases {
+        let mut snapshot = base.clone();
+        snapshot["conflict_stamps"] = section;
+        let (tablet, applied) = tablet_given_full_sync(&phone, &snapshot.to_string());
+        assert_eq!(
+            (
+                applied.map_err(|error| error.to_string()),
+                tablet.list_contacts().expect("contacts").len(),
+            ),
+            (Err(format!("Deserialization failed: {expected_err}")), 0),
+            "case: {label}"
+        );
+    }
 }

@@ -348,6 +348,7 @@ pub fn conflict_stamps(stamps: &Stamps) -> GroupedStamps {
     let mut grouped = GroupedStamps {
         devices: devices.iter().copied().map(StampingDevice).collect(),
         stamps: Default::default(),
+        received_sequences: Default::default(),
     };
     for (key, stamp) in stamps {
         let index = devices.binary_search(&stamp.device_id).expect("listed");

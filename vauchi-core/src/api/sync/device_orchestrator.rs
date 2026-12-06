@@ -576,10 +576,13 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             }
 
             if let Some(stamps) = &payload.conflict_stamps {
-                self.field_timestamps = super::stamp_snapshot::carried_stamps(stamps)?;
-                self.storage
-                    .sync()
-                    .save_field_timestamps(&self.field_timestamps)?;
+                super::stamp_snapshot::adopt_stamps(
+                    self.storage,
+                    &mut self.field_timestamps,
+                    &mut self.device_states,
+                    self.current_device.device_id(),
+                    stamps,
+                )?;
             }
 
             // Update version vector to match received version

@@ -10,14 +10,19 @@
 
 use std::collections::HashMap;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+
 use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::sync::{ContactSyncData, SyncItem};
+use vauchi_core::sync::{ContactSyncData, FieldStamp, SyncItem};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
-use crate::common::device_sync::{full_sync_json_of, tablet_joined_by_full_sync};
+use crate::common::device_sync::{
+    full_sync_json_of, tablet_given_full_sync, tablet_joined_by_full_sync,
+};
 use crate::common::helpers::{create_vauchi_with_identity, offline};
 use crate::common::own_devices::{carry, device_of, list_together, take_journal};
 
@@ -258,5 +263,60 @@ fn a_contact_deleted_before_the_link_stays_deleted_on_both_when_an_older_add_arr
         [contact, note, visibility],
         [((false, false), true); 3],
         "the contact, the note and the override: held on (phone, tablet), same stamps"
+    );
+}
+
+// The two stamps the grouped form must carry besides a contact's: the
+// owner's list's key, which names no contact, and a stamp of a device the
+// list does not hold, as a legacy map loads with the zero id.
+// @internal
+#[test]
+#[ignore = "private#1528: the link snapshot carries no conflict stamps"]
+fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
+    let (phone, bob) = phone_with_bob();
+    let phone_id = *phone.identity().expect("identity").device_id();
+    let stamp = |timestamp, device_id| FieldStamp {
+        timestamp,
+        device_id,
+    };
+    let stamps = HashMap::from([
+        (
+            "device_registry".to_string(),
+            stamp(1_780_000_001, phone_id),
+        ),
+        (format!("contact:{bob}"), stamp(1_700_000_003, [0; 32])),
+        (
+            format!("visibility:{bob}:{EMAIL}"),
+            stamp(1_790_000_004, [9; 32]),
+        ),
+    ]);
+    phone
+        .storage()
+        .sync()
+        .save_field_timestamps(&stamps)
+        .expect("stamps");
+
+    let snapshot = full_sync_json_of(&phone);
+    let (tablet, applied) = tablet_given_full_sync(&phone, &snapshot);
+
+    applied.expect("applied");
+    let grouped =
+        &serde_json::from_str::<serde_json::Value>(&snapshot).expect("JSON")["conflict_stamps"];
+    assert_eq!(
+        (
+            tablet
+                .storage()
+                .sync()
+                .load_field_timestamps()
+                .expect("stamps"),
+            &grouped[""]["device_registry"],
+            &grouped[bob.as_str()]["contact"],
+        ),
+        (
+            stamps,
+            &serde_json::json!([1_780_000_001u64, 0]),
+            &serde_json::json!([1_700_000_003u64, STANDARD.encode([0; 32])]),
+        ),
+        "a listed device by its index, another by its id: {grouped}"
     );
 }

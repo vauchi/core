@@ -15,8 +15,9 @@ use vauchi_core::api::vauchi::VauchiBuilder;
 use vauchi_core::{Command, Event, VauchiError};
 use vauchi_protocol::escrow::{EscrowMessage, EscrowResponse};
 
+use crate::common::direct_engine::direct_engine;
 use crate::common::mock_relay::{CannedResponse, MockRelay};
-use crate::common::request_limit::{TestRequestLimit as _, direct_engine};
+use crate::common::request_limit::TestRequestLimit as _;
 
 fn vauchi_pointing_at(mock: &MockRelay) -> (vauchi_core::Vauchi, tempfile::TempDir) {
     direct_engine(mock.url(), "Alice")

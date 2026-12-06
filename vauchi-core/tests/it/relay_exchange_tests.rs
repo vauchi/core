@@ -6,9 +6,9 @@
 
 #![cfg(feature = "network-http")]
 
-use crate::common::mock_relay::{CannedResponse, MockRelay};
 #[cfg(feature = "testing")]
-use crate::common::request_limit::direct_engine;
+use crate::common::direct_engine::direct_engine;
+use crate::common::mock_relay::{CannedResponse, MockRelay};
 use vauchi_core::network::http_transport::{HttpTransport, HttpTransportConfig};
 
 fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}

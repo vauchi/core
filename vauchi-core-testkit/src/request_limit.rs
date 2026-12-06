@@ -4,8 +4,7 @@
 
 //! The wall time a test's client gives one request to an in-process relay.
 
-use vauchi_core::Vauchi;
-use vauchi_core::api::{VauchiBuilder, VauchiConfig};
+use vauchi_core::api::VauchiConfig;
 
 /// The wall time one request between a test's client and an in-process
 /// relay may take, in a test whose subject is not a timeout. Such a test
@@ -28,20 +27,4 @@ impl TestRequestLimit for VauchiConfig {
         self.relay.connect_timeout_ms = TEST_REQUEST_LIMIT_MS;
         self
     }
-}
-
-/// `name`'s engine in a fresh directory, sending straight to the relay at
-/// `relay_url` without an OHTTP gateway, under [`TEST_REQUEST_LIMIT_MS`].
-pub fn direct_engine(relay_url: impl Into<String>, name: &str) -> (Vauchi, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_relay_url(relay_url)
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let mut engine = VauchiBuilder::new()
-        .config(config)
-        .build()
-        .expect("build vauchi");
-    engine.create_identity(name).expect("create identity");
-    (engine, dir)
 }

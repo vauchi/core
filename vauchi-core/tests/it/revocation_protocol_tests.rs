@@ -575,8 +575,8 @@ fn test_gdpr_deletion_revocation_shreds_at_recipient() {
 // @internal
 #[test]
 fn test_broadcast_identity_revocations_transmits_to_relay() {
+    use crate::common::direct_engine::direct_engine;
     use crate::common::mock_relay::{CannedResponse, MockRelay};
-    use crate::common::request_limit::direct_engine;
     use base64::Engine;
 
     let mock = MockRelay::start();

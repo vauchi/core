@@ -564,12 +564,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             )
             .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 
-            super::note_snapshot::restore_notes(
-                self.storage,
-                &payload.personal_notes,
-                &payload.field_notes,
-            )
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            super::note_snapshot::restore_notes(self.storage, &payload)
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 
             if let Some(rekey) = &payload.recovery_rekey {
                 super::rekey_snapshot::restore_rekey_snapshot(self.storage, rekey)?;

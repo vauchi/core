@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use crate::contact::Contact;
 use crate::limits::OwnerText;
 use crate::storage::{Storage, StorageError};
+use crate::sync::DeviceSyncPayload;
 
 /// Contact id, then the personal note's text.
 type PersonalNotes = BTreeMap<String, String>;
@@ -72,23 +73,53 @@ pub(super) fn note_snapshot(
     Ok((personal, field))
 }
 
-/// Saves the notes a full sync payload carried through this device's own
-/// store, which refuses a note over its limit as it refuses one typed here.
+/// Gives each contact a full sync payload carried the notes the payload
+/// holds for it, and no others, so a snapshot applied over an earlier one
+/// drops notes deleted since. A payload from an older device says nothing
+/// about notes (`None`) and leaves them as they are. Notes are saved
+/// through this device's own store, which refuses a note over its limit as
+/// it refuses one typed here.
 pub(super) fn restore_notes(
     storage: &Storage,
-    personal: &PersonalNotes,
-    field: &FieldNotes,
+    payload: &DeviceSyncPayload,
 ) -> Result<(), StorageError> {
-    for (contact_id, note) in personal {
-        storage
-            .contacts()
-            .save_personal_notes(contact_id, note.as_bytes())?;
-    }
-    for (contact_id, notes) in field {
-        for (field_id, note) in notes {
-            storage
+    let personal = payload.personal_notes.as_ref();
+    let field = payload.field_notes.as_ref();
+    let carried = (payload.contacts.iter().map(|contact| contact.id.as_str())).chain(
+        payload
+            .imported_contacts
+            .iter()
+            .map(|contact| contact.id.as_str()),
+    );
+    for contact_id in carried {
+        if let Some(personal) = personal {
+            match personal.get(contact_id) {
+                Some(note) => storage
+                    .contacts()
+                    .save_personal_notes(contact_id, note.as_bytes())?,
+                None => storage.contacts().delete_personal_notes(contact_id)?,
+            }
+        }
+        if let Some(field) = field {
+            let notes = field.get(contact_id);
+            for held in storage
                 .field_notes()
-                .save_contact_field_note(contact_id, field_id, note.as_bytes())?;
+                .load_contact_field_notes(contact_id)?
+                .into_keys()
+            {
+                if notes.is_none_or(|notes| !notes.contains_key(&held)) {
+                    storage
+                        .field_notes()
+                        .delete_contact_field_note(contact_id, &held)?;
+                }
+            }
+            for (field_id, note) in notes.into_iter().flatten() {
+                storage.field_notes().save_contact_field_note(
+                    contact_id,
+                    field_id,
+                    note.as_bytes(),
+                )?;
+            }
         }
     }
     Ok(())

@@ -61,15 +61,16 @@ pub struct DeviceSyncPayload {
     #[serde(default)]
     pub recovery_rekey: Option<RecoveryRekeySyncData>,
     /// The owner's personal note on each contact: contact id, then the
-    /// note's text (vauchi/private#1486). `#[serde(default)]` for payloads
-    /// from older devices.
+    /// note's text (vauchi/private#1486). `None` in a payload from an older
+    /// device, which says nothing about notes; a carried contact missing
+    /// from `Some` has none.
     #[serde(default)]
-    pub personal_notes: BTreeMap<String, String>,
+    pub personal_notes: Option<BTreeMap<String, String>>,
     /// The owner's notes on contacts' fields: contact id, then field id,
-    /// then the note's text (vauchi/private#1486). `#[serde(default)]` for
-    /// payloads from older devices.
+    /// then the note's text (vauchi/private#1486). `None` as for
+    /// `personal_notes`.
     #[serde(default)]
-    pub field_notes: BTreeMap<String, BTreeMap<String, String>>,
+    pub field_notes: Option<BTreeMap<String, BTreeMap<String, String>>>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -89,8 +90,8 @@ impl DeviceSyncPayload {
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
-            personal_notes: BTreeMap::new(),
-            field_notes: BTreeMap::new(),
+            personal_notes: None,
+            field_notes: None,
             version: 0,
         }
     }
@@ -128,8 +129,8 @@ impl DeviceSyncPayload {
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
-            personal_notes: BTreeMap::new(),
-            field_notes: BTreeMap::new(),
+            personal_notes: None,
+            field_notes: None,
             version,
         }
     }
@@ -199,8 +200,8 @@ impl DeviceSyncPayload {
             BTreeMap<String, BTreeMap<String, String>>,
         ),
     ) -> Self {
-        self.personal_notes = personal_notes;
-        self.field_notes = field_notes;
+        self.personal_notes = Some(personal_notes);
+        self.field_notes = Some(field_notes);
         self
     }
 

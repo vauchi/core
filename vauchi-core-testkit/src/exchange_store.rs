@@ -98,3 +98,58 @@ fn six_digits(code: &str) -> Result<(), &'static str> {
         false => Err("code must be exactly 6 digits"),
     }
 }
+
+// INLINE_TEST_REQUIRED: the mint test starts the private counter `minted`
+// near the end of the six-digit range, where no test reaches by offers.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn offer(store: &mut ExchangeStore, expires_secs: Option<u64>) -> Value {
+        let body = json!({ "payload": "eA==", "expires_secs": expires_secs });
+        store
+            .reply("offer", body.to_string().as_bytes())
+            .expect("the offer action is served")
+    }
+
+    // @internal
+    #[test]
+    fn every_code_the_store_mints_is_one_its_claim_takes() {
+        for minted_before in [799_999, 999_999] {
+            let mut store = ExchangeStore {
+                minted: minted_before,
+                ..ExchangeStore::default()
+            };
+            let code = offer(&mut store, None)["code"].clone();
+            let claim = json!({ "code": code, "response": "eQ==" });
+
+            let claimed = store.reply("claim", claim.to_string().as_bytes());
+
+            assert_eq!(
+                claimed,
+                Some(json!({ "status": "ok", "payload": "eA==" })),
+                "the code minted after {minted_before} was {code}"
+            );
+        }
+    }
+
+    // @internal
+    #[test]
+    fn an_offer_lifetime_outside_the_relays_bounds_is_refused_as_the_relay_does() {
+        let refused = json!({
+            "status": "error",
+            "error": "TTL must be between 30 and 3600 seconds",
+        });
+        for expires_secs in [Some(0), Some(29), Some(3_601)] {
+            let answer = offer(&mut ExchangeStore::default(), expires_secs);
+            assert_eq!(answer, refused, "an offer living {expires_secs:?} seconds");
+        }
+        for expires_secs in [None, Some(30), Some(3_600)] {
+            let answer = offer(&mut ExchangeStore::default(), expires_secs);
+            assert_eq!(
+                answer["status"], "ok",
+                "an offer living {expires_secs:?} seconds: {answer}"
+            );
+        }
+    }
+}

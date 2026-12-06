@@ -22,6 +22,10 @@ mod mask_transfer;
 #[cfg(test)]
 #[path = "mask_profile_tests.rs"]
 mod mask_profile_tests;
+// INLINE_TEST_REQUIRED: exercises crate-private Storage::with_read_transaction across two WAL connections
+#[cfg(test)]
+#[path = "read_transaction_tests.rs"]
+mod read_transaction_tests;
 mod sealing;
 pub(crate) use mask_transfer::MaskTransfer;
 pub use sealing::Sealed;

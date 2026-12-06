@@ -13,14 +13,37 @@ use std::collections::HashSet;
 use crate::contact::Contact;
 use crate::limits::OwnerText;
 use crate::storage::{Storage, StorageError};
+use crate::sync::device_sync::ContactDeviceRegistrySyncData;
 use crate::sync::{DeviceSyncError, DeviceSyncPayload};
 
-/// The contacts shown and the contacts archived; soft-deleted ones are
-/// left out.
+/// Every non-deleted contact (shown and archived) read in a single query;
+/// soft-deleted ones are left out.
 pub(super) fn carried_contacts(storage: &Storage) -> Result<Vec<Contact>, StorageError> {
-    let mut contacts = storage.contacts().list_contacts()?;
-    contacts.extend(storage.contacts().list_archived_contacts()?);
-    Ok(contacts)
+    storage.contacts().list_non_deleted_contacts()
+}
+
+/// Verified peer-device registries and their pinned keys for the link snapshot.
+pub(super) fn collect_contact_device_registries(
+    storage: &Storage,
+) -> Result<Vec<ContactDeviceRegistrySyncData>, DeviceSyncError> {
+    storage
+        .device()
+        .list_contact_device_registries()
+        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+        .into_iter()
+        .map(|(contact_id, broadcast)| {
+            let pins = storage
+                .device()
+                .load_contact_device_pins(&contact_id)?
+                .unwrap_or_default();
+            Ok(ContactDeviceRegistrySyncData {
+                contact_id,
+                broadcast_json: broadcast.to_json(),
+                pins,
+            })
+        })
+        .collect::<Result<Vec<_>, StorageError>>()
+        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))
 }
 
 /// Refuses a snapshot holding text over its limit, naming the item: the

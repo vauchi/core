@@ -240,6 +240,25 @@ impl ContactStore<'_> {
         sort_by_display_name(&mut contacts);
         Ok(contacts)
     }
+
+    /// Lists every non-deleted contact (active and archived together) in a
+    /// single SQL query so a concurrent archive/unarchive cannot omit a row
+    /// between two queries (vauchi/private#1528, review F4).
+    pub fn list_non_deleted_contacts(&self) -> Result<Vec<Contact>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CONTACT_COLUMNS} FROM contacts WHERE deleted_at IS NULL"
+        ))?;
+
+        let rows = stmt.query_map([], ContactRow::from_row)?;
+
+        let mut contacts = Vec::new();
+        for row_result in rows {
+            contacts.push(self.row_to_contact(row_result?)?);
+        }
+
+        sort_by_display_name(&mut contacts);
+        Ok(contacts)
+    }
     /// Finds contact IDs that were soft-deleted before the given timestamp.
     ///
     /// Used by the garbage collector to find contacts eligible for permanent deletion.

@@ -322,6 +322,30 @@ impl Storage {
         result
     }
 
+    /// Holds one SQLite read snapshot across `operation`, or reuses the
+    /// caller's transaction when one is already open. Uses `BEGIN DEFERRED`
+    /// plus `ROLLBACK` so it takes no write lock, never triggers `reseal`,
+    /// and works under `PRAGMA query_only = ON` (vauchi/private#1528, review F4).
+    pub(crate) fn with_read_transaction<T, E>(
+        &self,
+        operation: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<StorageError>,
+    {
+        if !self.conn.is_autocommit() {
+            return operation();
+        }
+        self.ensure_seal_usable().map_err(E::from)?;
+        self.conn
+            .execute_batch("BEGIN DEFERRED TRANSACTION")
+            .map_err(StorageError::from)
+            .map_err(E::from)?;
+        let result = operation();
+        self.rollback();
+        result
+    }
+
     /// Runs a fallible operation inside a nestable SQLite savepoint.
     pub(crate) fn with_savepoint<T, E>(
         &self,

@@ -14,9 +14,8 @@ use crate::crypto::{HKDF, SymmetricKey, encryption};
 use crate::identity::device::{DeviceInfo, DeviceRegistry};
 use crate::storage::Storage;
 use crate::sync::device_sync::{
-    ContactDeviceRegistrySyncData, ContactExchangeLocation, DeviceLinkIntent, DeviceSyncError,
-    DeviceSyncPayload, FieldStamp, GroupSyncData, InterDeviceSyncState, PlaceSyncData, SyncItem,
-    TagSyncData, VersionVector,
+    ContactExchangeLocation, DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, FieldStamp,
+    GroupSyncData, InterDeviceSyncState, PlaceSyncData, SyncItem, TagSyncData, VersionVector,
 };
 
 /// Domain separation for device-to-device encryption key derivation.
@@ -286,100 +285,88 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         &self,
         _intent: DeviceLinkIntent,
     ) -> Result<DeviceSyncPayload, DeviceSyncError> {
-        let contacts = super::snapshot_scope::carried_contacts(self.storage)?;
+        let payload = self.storage.with_read_transaction(|| {
+            let contacts = super::snapshot_scope::carried_contacts(self.storage)?;
 
-        // Load own card from storage
-        let own_card = self
-            .storage
-            .contacts()
-            .load_own_card()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .unwrap_or_else(|| ContactCard::new(""));
+            // Load own card from storage
+            let own_card = self
+                .storage
+                .contacts()
+                .load_own_card()
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                .unwrap_or_else(|| ContactCard::new(""));
 
-        // Load owner-private tags (ADR-051)
-        let tags: Vec<TagSyncData> = self
-            .storage
-            .tags()
-            .list_tags()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .iter()
-            .map(TagSyncData::from_tag)
-            .collect();
+            // Load owner-private tags (ADR-051)
+            let tags: Vec<TagSyncData> = self
+                .storage
+                .tags()
+                .list_tags()
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                .iter()
+                .map(TagSyncData::from_tag)
+                .collect();
 
-        // Load owner-private groups and their ADR-054 presentation state.
-        let groups: Vec<GroupSyncData> = self
-            .storage
-            .labels()
-            .load_all_groups()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .iter()
-            .map(GroupSyncData::from_group)
-            .collect();
+            // Load owner-private groups and their ADR-054 presentation state.
+            let groups: Vec<GroupSyncData> = self
+                .storage
+                .labels()
+                .load_all_groups()
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                .iter()
+                .map(GroupSyncData::from_group)
+                .collect();
 
-        // Load named places + per-contact exchange locations (ADR-051)
-        let places: Vec<PlaceSyncData> = self
-            .storage
-            .places()
-            .list_places()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .iter()
-            .map(PlaceSyncData::from_place)
-            .collect();
-        let exchange_locations: Vec<ContactExchangeLocation> = self
-            .storage
-            .list_exchange_locations()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .iter()
-            .map(|(id, loc)| ContactExchangeLocation::from_parts(id, loc))
-            .collect();
+            // Load named places + per-contact exchange locations (ADR-051)
+            let places: Vec<PlaceSyncData> = self
+                .storage
+                .places()
+                .list_places()
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                .iter()
+                .map(PlaceSyncData::from_place)
+                .collect();
+            let exchange_locations: Vec<ContactExchangeLocation> = self
+                .storage
+                .list_exchange_locations()
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                .iter()
+                .map(|(id, loc)| ContactExchangeLocation::from_parts(id, loc))
+                .collect();
 
-        let contact_device_registries = self
-            .storage
-            .device()
-            .list_contact_device_registries()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-            .into_iter()
-            .map(|(contact_id, broadcast)| {
-                let pins = self
-                    .storage
-                    .device()
-                    .load_contact_device_pins(&contact_id)?
-                    .unwrap_or_default();
-                Ok(ContactDeviceRegistrySyncData {
-                    contact_id,
-                    broadcast_json: broadcast.to_json(),
-                    pins,
-                })
-            })
-            .collect::<Result<Vec<_>, crate::storage::StorageError>>()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            let contact_device_registries =
+                super::snapshot_scope::collect_contact_device_registries(self.storage)?;
 
-        let contact_activations = super::activation_snapshot::activation_snapshot(self.storage)
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            let contact_activations = super::activation_snapshot::activation_snapshot(self.storage)
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
 
-        // Get current version
-        let version = self.version_vector.get(self.current_device.device_id());
+            // Get current version
+            let version = self.version_vector.get(self.current_device.device_id());
 
-        let payload = DeviceSyncPayload::new(&contacts, &own_card, version)
-            .with_tags(tags)
-            .with_groups(groups)
-            .with_places(places)
-            .with_exchange_locations(exchange_locations)
-            .with_contact_visibility_overrides(
-                super::visibility_override_snapshot::visibility_override_snapshot(self.storage)
-                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+            Ok::<DeviceSyncPayload, DeviceSyncError>(
+                DeviceSyncPayload::new(&contacts, &own_card, version)
+                    .with_tags(tags)
+                    .with_groups(groups)
+                    .with_places(places)
+                    .with_exchange_locations(exchange_locations)
+                    .with_contact_visibility_overrides(
+                        super::visibility_override_snapshot::visibility_override_snapshot(
+                            self.storage,
+                        )
+                        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+                    )
+                    .with_contact_device_registries(contact_device_registries)
+                    .with_contact_activations(contact_activations)
+                    .with_notes(
+                        super::note_snapshot::note_snapshot(self.storage, &contacts)
+                            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+                    )
+                    .with_recovery_rekey(
+                        super::rekey_snapshot::rekey_snapshot(self.storage)
+                            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+                    )
+                    .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(self.storage)?),
             )
-            .with_contact_device_registries(contact_device_registries)
-            .with_contact_activations(contact_activations)
-            .with_notes(
-                super::note_snapshot::note_snapshot(self.storage, &contacts)
-                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
-            )
-            .with_recovery_rekey(
-                super::rekey_snapshot::rekey_snapshot(self.storage)
-                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
-            )
-            .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(self.storage)?);
+        })?;
         super::snapshot_scope::refuse_over_limit(&payload)?;
         Ok(payload)
     }

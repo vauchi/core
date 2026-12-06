@@ -42,6 +42,9 @@ use vauchi_core::network::NetworkError;
 // agreeing, and the expiry deadline has its own tests (vauchi/private#577).
 const NOW: u64 = 1_800_000_000;
 const TIMEOUT_SECS: u64 = 300;
+// The timeout is not what these tests assert, and a loaded CI host has taken
+// over 500 ms for a loopback connect.
+const HOST_ANSWERS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A broker with the relay's semantics rather than a stub's.
 ///
@@ -325,11 +328,8 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
     .expect("host binds");
 
     let host_broker = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
-    let joiner_broker = RemoteRendezvousBroker::new(
-        listener.addr(),
-        Duration::from_millis(500),
-        Duration::from_millis(500),
-    );
+    let joiner_broker =
+        RemoteRendezvousBroker::new(listener.addr(), HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT);
 
     let mut host = DeviceLinkInitiatorMachine::new(
         initiator,

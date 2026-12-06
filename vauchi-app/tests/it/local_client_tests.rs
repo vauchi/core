@@ -26,8 +26,11 @@ use vauchi_core::sleeper::SystemSleeper;
 
 const OFFERED: &str = "b64-initiator-payload";
 const RESPONSE: &str = "b64-joiner-payload";
-const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
-const READ_TIMEOUT: Duration = Duration::from_millis(500);
+// The timeout is not what the host-answers tests assert, and a loaded CI host
+// has taken over 500 ms for a loopback connect.
+const HOST_ANSWERS_TIMEOUT: Duration = Duration::from_secs(10);
+// Kept short so the tests whose subject is a timeout stay fast.
+const SHORT_TIMEOUT: Duration = Duration::from_millis(500);
 
 fn host() -> LocalRendezvousListener {
     LocalRendezvousListener::bind(
@@ -44,7 +47,11 @@ fn host() -> LocalRendezvousListener {
 }
 
 fn broker_for(addr: SocketAddr) -> RemoteRendezvousBroker {
-    RemoteRendezvousBroker::new(addr, CONNECT_TIMEOUT, READ_TIMEOUT)
+    RemoteRendezvousBroker::new(addr, HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT)
+}
+
+fn short_timeout_broker_for(addr: SocketAddr) -> RemoteRendezvousBroker {
+    RemoteRendezvousBroker::new(addr, SHORT_TIMEOUT, SHORT_TIMEOUT)
 }
 
 // @scenario: local_device_link :: the joiner drives a ceremony over the socket
@@ -97,7 +104,7 @@ fn an_address_with_nothing_listening_fails_instead_of_hanging() {
         probe.local_addr().expect("has an address")
     };
 
-    let err = broker_for(dead)
+    let err = short_timeout_broker_for(dead)
         .exchange_offer(OFFERED, None)
         .expect_err("a dead address must not appear to succeed");
 
@@ -118,7 +125,7 @@ fn a_peer_that_accepts_but_never_answers_times_out() {
     let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("binds");
     let addr = silent.local_addr().expect("has an address");
 
-    let err = broker_for(addr)
+    let err = short_timeout_broker_for(addr)
         .exchange_offer(OFFERED, None)
         .expect_err("a silent peer must not stall the ceremony forever");
 

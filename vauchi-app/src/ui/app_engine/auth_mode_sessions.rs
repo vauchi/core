@@ -3,8 +3,9 @@
 
 //! Nothing built under one auth mode lives on under another (ADR-080,
 //! vauchi/private#1117). Exchange sessions and cached screens hold copies
-//! of the identity in front when they were built; a duress unlock must not
-//! inherit the real one, nor a normal unlock the mask's. The check runs
+//! of the identity or card in front when they were built, a guardian's
+//! hand-back the backup pieces it read (vauchi/private#1536); a duress
+//! unlock must not inherit the real ones, nor a normal unlock the mask's. The check runs
 //! where navigation and dispatch begin and before a poll or heartbeat
 //! advances any session, so it covers the lock screen, biometric unlock
 //! and the bindings' direct `Vauchi::authenticate`, whichever call comes
@@ -22,6 +23,7 @@ impl AppEngine {
         self.engine_cache.clear();
         self.cancel_ble_handshake_session();
         self.cancel_multi_stage_session();
+        self.cancel_recovery_link();
         #[cfg(all(feature = "network-http", feature = "storage"))]
         {
             self.cancel_device_link_session();

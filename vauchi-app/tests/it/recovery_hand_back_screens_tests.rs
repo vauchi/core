@@ -203,9 +203,16 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
         "a duress unlock must end the hand-back before a piece leaves, and \
          the radio must do what it does when the guardian leaves the screen"
     );
+    // Only a build with `network-http` schedules syncs; without it both
+    // profiles ask for the idle beat.
+    let real_profile_wakeup = if cfg!(feature = "network-http") {
+        1
+    } else {
+        30_000
+    };
     assert_eq!(
         (left_wakeups, duress_wakeups),
-        (vec![1], vec![30_000]),
+        (vec![real_profile_wakeup], vec![30_000]),
         "the next wakeup follows the profile in front, not the hand-back: \
          the real one has a sync due at once, the mask no one to sync with"
     );

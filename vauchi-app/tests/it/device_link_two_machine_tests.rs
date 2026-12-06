@@ -51,6 +51,38 @@ fn test_normal() -> AuthSession {
     *SESSION.get_or_init(|| AuthSession::fresh(AuthMode::Normal))
 }
 
+fn new_host(initiator: DeviceLinkInitiator, session: AuthSession) -> DeviceLinkInitiatorMachine {
+    DeviceLinkInitiatorMachine::new(
+        initiator,
+        "alice-identity".to_string(),
+        TIMEOUT_SECS,
+        None,
+        session,
+    )
+}
+
+fn relay_pair_after_host_poll(
+    joiner_name: &str,
+    session: AuthSession,
+) -> (
+    RelayLikeBroker,
+    DeviceLinkInitiatorMachine,
+    DeviceLinkResponderMachine,
+    InitiatorEvent,
+) {
+    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
+    let broker = RelayLikeBroker::new();
+    let mut host = new_host(initiator, session);
+    let _ = host.advance(&broker, NOW, session);
+    let invitation = host.join_invitation().expect("invitation");
+    let mut joiner =
+        DeviceLinkResponderMachine::new(invitation, joiner_name.to_string(), TIMEOUT_SECS)
+            .expect("invitation parses");
+    let _ = joiner.advance(&broker, NOW + 1);
+    let host_event = host.advance(&broker, NOW + 2, session);
+    (broker, host, joiner, host_event)
+}
+
 /// A real initiator for an identity that owns exactly one device.
 fn initiator_for(display_name: &str, master_seed: [u8; 32]) -> (DeviceLinkInitiator, Identity) {
     let identity = Identity::from_device_link(
@@ -68,6 +100,33 @@ fn initiator_for(display_name: &str, master_seed: [u8; 32]) -> (DeviceLinkInitia
         DeviceLinkInitiator::new(master_seed, &identity, registry, NOW),
         identity,
     )
+}
+
+fn local_rendezvous_pair(
+    master_seed: [u8; 32],
+) -> (
+    vauchi_app::orchestrator::local_rendezvous::LocalDeviceLinkBroker,
+    vauchi_app::orchestrator::local_rendezvous::LocalDeviceLinkBroker,
+    DeviceLinkInitiatorMachine,
+    DeviceLinkResponderMachine,
+) {
+    use std::sync::Arc;
+    use vauchi_app::orchestrator::local_rendezvous::{
+        LocalDeviceLinkBroker, SingleCeremonyRendezvous,
+    };
+
+    let (initiator, _identity) = initiator_for("Alice", master_seed);
+    let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
+    let host_broker = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
+    let joiner_broker = LocalDeviceLinkBroker::new("100002".to_string(), Arc::clone(&rendezvous));
+    let mut host = new_host(initiator, test_normal());
+    let _ = host.advance(&host_broker, NOW, test_normal());
+    let invitation = host
+        .join_invitation()
+        .expect("a QR-ready host must expose an invitation");
+    let joiner = DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
+        .expect("invitation parses");
+    (host_broker, joiner_broker, host, joiner)
 }
 
 // @scenario: device_management :: two devices complete a link and agree on the code
@@ -162,32 +221,8 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
 // @scenario: device_management :: two devices link over a local rendezvous
 #[test]
 fn both_machines_complete_a_link_over_a_local_rendezvous() {
-    use std::sync::Arc;
-    use vauchi_app::orchestrator::local_rendezvous::{
-        LocalDeviceLinkBroker, SingleCeremonyRendezvous,
-    };
-
     let master_seed = [0x77u8; 32];
-    let (initiator, _identity) = initiator_for("Alice", master_seed);
-    let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
-    let host_broker = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
-    let joiner_broker = LocalDeviceLinkBroker::new("100002".to_string(), Arc::clone(&rendezvous));
-
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&host_broker, NOW, test_normal());
-    let invitation = host
-        .join_invitation()
-        .expect("a QR-ready host must expose an invitation");
-
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
+    let (host_broker, joiner_broker, mut host, mut joiner) = local_rendezvous_pair(master_seed);
     let joiner_code = match joiner.advance(&joiner_broker, NOW) {
         ResponderEvent::RequestPosted { confirmation_code } => confirmation_code,
         other => panic!("expected RequestPosted over the local rendezvous, got {other:?}"),
@@ -266,13 +301,7 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
     let joiner_broker =
         RemoteRendezvousBroker::new(listener.addr(), HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT);
 
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
+    let mut host = new_host(initiator, test_normal());
     let _ = host.advance(&host_broker, NOW, test_normal());
     let invitation = host
         .join_invitation()
@@ -352,13 +381,7 @@ fn a_local_invitation_routes_the_joiner_to_the_peer_not_the_relay() {
     .expect("host binds");
 
     let host_broker = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
+    let mut host = new_host(initiator, test_normal());
     // Loopback stands in for the address a shell would report. The bind is
     // on `0.0.0.0`, and advertising that wildcard would hand the joiner an
     // address it cannot connect to.
@@ -390,24 +413,8 @@ fn a_local_invitation_routes_the_joiner_to_the_peer_not_the_relay() {
 // @scenario: device_management :: a joiner that never confirms cannot obtain the seed
 #[test]
 fn the_joiner_gets_nothing_until_the_user_confirms_on_the_host() {
-    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
-
-    let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2, test_normal()); // ConfirmationRequired — not confirmed
+    let (broker, _host, mut joiner, _event) =
+        relay_pair_after_host_poll("New Phone", test_normal());
 
     // Poll the joiner without the host ever confirming.
     let stalled = joiner.advance(&broker, NOW + 3);
@@ -429,24 +436,9 @@ fn the_joiner_gets_nothing_until_the_user_confirms_on_the_host() {
 // @internal
 #[test]
 fn a_joiner_named_like_a_linked_device_is_refused_before_any_code_is_shown() {
-    let (initiator, identity) = initiator_for("Alice", [0x5Au8; 32]);
+    let (_initiator, identity) = initiator_for("Alice", [0x5Au8; 32]);
     let taken_name = identity.device_info().device_name().to_string();
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner = DeviceLinkResponderMachine::new(invitation, taken_name, TIMEOUT_SECS)
-        .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-
-    let refused = host.advance(&broker, NOW + 2, test_normal());
+    let (_broker, host, _joiner, refused) = relay_pair_after_host_poll(&taken_name, test_normal());
     assert!(
         matches!(&refused, InitiatorEvent::Failed { reason } if reason == "device_name_taken"),
         "the host must refuse a taken name before the codes are compared, with \
@@ -552,22 +544,8 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
 // @internal
 #[test]
 fn a_joiner_learns_the_host_declined_on_its_next_poll() {
-    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2, test_normal());
+    let (broker, mut host, mut joiner, _event) =
+        relay_pair_after_host_poll("New Phone", test_normal());
 
     let _ = host.deny(&broker);
     let _ = host.advance(&broker, NOW + 3, test_normal());
@@ -588,22 +566,8 @@ fn a_joiner_learns_the_host_declined_on_its_next_poll() {
 // @internal
 #[test]
 fn a_joiner_learns_the_host_stopped_waiting_for_confirmation() {
-    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2, test_normal());
+    let (broker, mut host, mut joiner, _event) =
+        relay_pair_after_host_poll("New Phone", test_normal());
 
     let timed_out = host.advance(&broker, NOW + 2 + 61, test_normal());
     assert!(
@@ -621,22 +585,10 @@ fn a_joiner_learns_the_host_stopped_waiting_for_confirmation() {
 // @internal
 #[test]
 fn a_joiner_learns_its_name_is_already_linked() {
-    let (initiator, identity) = initiator_for("Alice", [0x5Au8; 32]);
+    let (_initiator, identity) = initiator_for("Alice", [0x5Au8; 32]);
     let taken_name = identity.device_info().device_name().to_string();
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner = DeviceLinkResponderMachine::new(invitation, taken_name, TIMEOUT_SECS)
-        .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2, test_normal());
+    let (broker, _host, mut joiner, _event) =
+        relay_pair_after_host_poll(&taken_name, test_normal());
 
     let told = joiner.advance(&broker, NOW + 3);
     assert!(
@@ -649,27 +601,7 @@ fn a_joiner_learns_its_name_is_already_linked() {
 // @internal
 #[test]
 fn a_joiner_learns_the_host_declined_over_a_local_rendezvous() {
-    use std::sync::Arc;
-    use vauchi_app::orchestrator::local_rendezvous::{
-        LocalDeviceLinkBroker, SingleCeremonyRendezvous,
-    };
-
-    let (initiator, _identity) = initiator_for("Alice", [0x77u8; 32]);
-    let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
-    let host_broker = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
-    let joiner_broker = LocalDeviceLinkBroker::new("100002".to_string(), Arc::clone(&rendezvous));
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&host_broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
+    let (host_broker, joiner_broker, mut host, mut joiner) = local_rendezvous_pair([0x77u8; 32]);
     let _ = joiner.advance(&joiner_broker, NOW);
     let _ = host.advance(&host_broker, NOW, test_normal());
 
@@ -686,22 +618,8 @@ fn a_joiner_learns_the_host_declined_over_a_local_rendezvous() {
 // @internal
 #[test]
 fn a_joiner_learns_the_host_left_the_ceremony() {
-    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
-    let broker = RelayLikeBroker::new();
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        test_normal(),
-    );
-    let _ = host.advance(&broker, NOW, test_normal());
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-    let _ = host.advance(&broker, NOW + 2, test_normal());
+    let (broker, mut host, mut joiner, _event) =
+        relay_pair_after_host_poll("New Phone", test_normal());
 
     let _ = host.cancel(&broker);
 
@@ -715,26 +633,12 @@ fn a_joiner_learns_the_host_left_the_ceremony() {
 // @internal
 #[test]
 fn confirm_manual_with_stale_auth_session_cancels_without_finalizing() {
-    let (initiator, _identity) = initiator_for("Alice", [0x5Au8; 32]);
-    let broker = RelayLikeBroker::new();
     let original = AuthSession::fresh(AuthMode::Normal);
     let after_roundtrip = AuthSession::fresh(AuthMode::Normal);
     assert_ne!(original, after_roundtrip);
 
-    let mut host = DeviceLinkInitiatorMachine::new(
-        initiator,
-        "alice-identity".to_string(),
-        TIMEOUT_SECS,
-        None,
-        original,
-    );
-    let _ = host.advance(&broker, NOW, original);
-    let invitation = host.join_invitation().expect("invitation");
-    let mut joiner =
-        DeviceLinkResponderMachine::new(invitation, "New Phone".to_string(), TIMEOUT_SECS)
-            .expect("invitation parses");
-    let _ = joiner.advance(&broker, NOW + 1);
-    let code = match host.advance(&broker, NOW + 2, original) {
+    let (broker, mut host, mut joiner, event) = relay_pair_after_host_poll("New Phone", original);
+    let code = match event {
         InitiatorEvent::ConfirmationRequired {
             confirmation_code, ..
         } => confirmation_code,

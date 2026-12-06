@@ -304,6 +304,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::monotonic, Seam),
         row!(ProfileEngine::name_exchange_place, StandIn),
         row!(ProfileEngine::note_missed_background_run, StandIn),
+        row!(ProfileEngine::notice_peer_devices, StandIn),
         row!(ProfileEngine::notice_state_untrusted, read),
         row!(ProfileEngine::onboarding_completion_percentage, read),
         row!(ProfileEngine::own_card, read),

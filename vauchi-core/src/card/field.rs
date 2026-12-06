@@ -158,6 +158,7 @@ impl ContactField {
 
     /// Reconstructs a field from its raw parts without re-normalizing, for
     /// lossless boundary re-encoding (vauchi/private#1528).
+    #[cfg(feature = "storage")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn from_raw_parts(
         id: String,

@@ -439,18 +439,26 @@ impl DeviceLinkInitiatorMachine {
     }
 
     /// Post the relay offer and emit `QrReady`. Sets the QR-expiry
-    /// deadline from `now` (ADR-035 budget = `relay_timeout_secs`).
+    /// deadline from `now` capped at the QR's own expiry (ADR-035; Review F8).
     fn create_offer(&mut self, broker: &dyn DeviceLinkBroker, now: u64) -> InitiatorEvent {
         let (qr_data, expires_at_unix) = {
             let qr = self.initiator.qr();
             (qr.to_data_string(), qr.expires_at())
         };
+        if now >= expires_at_unix {
+            self.state = State::Failed;
+            return InitiatorEvent::Failed {
+                reason: "qr_expired".to_string(),
+            };
+        }
         match broker.exchange_offer(
             &BASE64.encode(self.identity_id.as_bytes()),
             Some(self.relay_timeout_secs),
         ) {
             Ok(broker_code) => {
-                self.deadline_unix = now.saturating_add(self.relay_timeout_secs);
+                self.deadline_unix = now
+                    .saturating_add(self.relay_timeout_secs)
+                    .min(expires_at_unix);
                 self.state = State::AwaitingClaim { broker_code };
                 InitiatorEvent::QrReady {
                     qr_data,
@@ -636,8 +644,23 @@ impl DeviceLinkInitiatorMachine {
                 };
                 InitiatorEvent::None
             }
-            ClaimOutcome::RetryTransport(reason) => {
+            ClaimOutcome::RetryAfterSend(reason) => {
                 claim.retried = true;
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    self.state = State::Failed;
+                    return InitiatorEvent::Failed {
+                        reason: format!("send_response: {reason}"),
+                    };
+                }
+                self.state = State::SendingLegacyResponse {
+                    claim,
+                    device_name,
+                    device_number,
+                };
+                InitiatorEvent::None
+            }
+            ClaimOutcome::RetryBeforeSend(reason) => {
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
                     self.state = State::Failed;

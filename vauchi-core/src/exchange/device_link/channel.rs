@@ -40,6 +40,7 @@ use crate::byte_reader::ByteReader;
 use crate::crypto::{HKDF, SymmetricKey, decrypt_with_ad, encrypt_with_ad};
 use crate::identity::device::MAX_REGISTRY_BROADCAST_JSON_BYTES;
 use crate::identity::{DeviceNumber, DeviceRegistry};
+#[cfg(feature = "storage")]
 use crate::sync::DeviceSyncPayload;
 
 use super::super::ExchangeError;
@@ -368,6 +369,7 @@ pub struct PreparedSnapshotParts {
 impl PreparedSnapshotParts {
     /// Encodes `payload` compactly, compresses it, enforces the part and memory
     /// ceilings, and splits it into [`LINK_PART_PAYLOAD_BYTES`] slices.
+    #[cfg(feature = "storage")]
     pub fn from_payload(
         payload: &DeviceSyncPayload,
         initial_pull_code: String,

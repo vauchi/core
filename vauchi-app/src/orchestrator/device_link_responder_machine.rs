@@ -358,8 +358,25 @@ impl DeviceLinkResponderMachine {
                 };
                 ResponderEvent::None
             }
-            ClaimOutcome::RetryTransport(_) => {
+            ClaimOutcome::RetryAfterSend(_) => {
                 claim.retried = true;
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    self.state = State::Failed;
+                    return ResponderEvent::Failed {
+                        reason: "relay_failed".to_string(),
+                    };
+                }
+                self.state = State::RetryingRequestClaim {
+                    responder,
+                    claim,
+                    response_code,
+                    confirmation_code,
+                    deadline_unix,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::RetryBeforeSend(_) => {
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
                     self.state = State::Failed;

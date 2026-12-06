@@ -125,7 +125,7 @@ rule Initiator_confirm:
     , Release(sid, A, seed, n)
     ]->
   [ RelayResponse(sid, senc(<'response', seed, ~ck>, ctrl_key), channel)
-  , InitiatorChannel(sid, A, seed, ~ck)
+  , !InitiatorChannel(sid, A, seed, ~ck)
   ]
 
 rule Joiner_receive_control:
@@ -166,7 +166,7 @@ rule Initiator_confirm:
     , Release(sid, A, seed, n)
     ]->
   [ Out(senc(<'response', seed, ~ck>, ctrl_key))
-  , InitiatorChannel(sid, A, seed, ~ck)
+  , !InitiatorChannel(sid, A, seed, ~ck)
   ]
 
 rule Joiner_receive_control:
@@ -184,7 +184,7 @@ rule Joiner_receive_control:
    unencrypted as a failing control for `part_secrecy`. */
 #ifdef PARTS_IN_CLEAR
 rule Initiator_send_part:
-  [ InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
+  [ !InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
   --[ ReleasePart(sid, A, seed, ~part) ]->
   [ Out(<'part', ~part>) ]
 
@@ -200,7 +200,7 @@ rule Joiner_adopt:
 rule Initiator_send_part:
   let part_key = h(<'vauchi-device-link-part-v1', ck>)
   in
-  [ InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
+  [ !InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
   --[ ReleasePart(sid, A, seed, ~part) ]->
   [ Out(senc(<'part', ~part>, part_key)) ]
 
@@ -222,6 +222,15 @@ lemma executable:
   "Ex sid A B s n p #i #j #k.
      Release(sid, A, s, n) @ i & ReleasePart(sid, A, s, p) @ k
      & Adopt(sid, B, pk(s), s) @ j & AdoptPart(sid, B, pk(s), p) @ j
+     & not (Ex sid2 pk #l. LeakQr(sid2, pk) @ l)"
+
+/* Multi-part reachability (Redteam F6): one ceremony can release at least
+   two distinct snapshot parts under the same channel key. */
+lemma two_parts_executable:
+  exists-trace
+  "Ex sid A s p1 p2 #i #j.
+     ReleasePart(sid, A, s, p1) @ i & ReleasePart(sid, A, s, p2) @ j
+     & #i < #j
      & not (Ex sid2 pk #l. LeakQr(sid2, pk) @ l)"
 
 /* The seed stays secret unless a link QR of that identity was

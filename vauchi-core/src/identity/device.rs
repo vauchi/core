@@ -23,20 +23,20 @@ use crate::crypto::{HKDF, Signature, SigningKeyPair};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+#[cfg(feature = "storage")]
 mod broadcast_parts;
 mod capability;
 mod linked_index;
 mod number;
 mod reconcile;
 mod restored_index;
-
+#[cfg(feature = "storage")]
 pub(crate) use broadcast_parts::RegistryBroadcastParts;
 use capability::append_device_capabilities;
 pub use linked_index::LINKED_DEVICE_INDEXES;
 pub use number::{DeviceNumber, DeviceNumberField};
 pub use reconcile::Reconciled;
 pub use restored_index::{RESTORED_DEVICE_INDEXES, draw_restored_device_number};
-
 /// Device type classification based on device name.
 ///
 /// Used by UI clients to select platform-appropriate icons.

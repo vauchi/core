@@ -160,7 +160,7 @@ impl AppEngine {
         // deposit, peer epk, card deposit, peer card), each waiting on one
         // side's heartbeat. At the idle cadence two terminals converged in
         // ~90 s; the escrow phase is meant to poll about once a second.
-        if self.link_session_active() {
+        if self.link_session_active() || self.device_link_session_active() {
             return vauchi_core::Command::schedule_wakeup(1, 1, 1, None);
         }
         // In the background the scheduler wakes once, at the drawn gap, so
@@ -192,6 +192,17 @@ impl AppEngine {
             );
         }
         vauchi_core::Command::schedule_wakeup(30, 90, 30, None)
+    }
+
+    /// A device-link initiator or responder session is live and exchanging
+    /// messages or snapshot parts over the broker (private#1528, Slice 9a).
+    fn device_link_session_active(&self) -> bool {
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        {
+            self.device_link_initiator_active() || self.device_link_responder_active()
+        }
+        #[cfg(not(all(feature = "network-http", feature = "storage")))]
+        false
     }
 
     /// A Link-mode rendezvous (initiator on the share screen or responder on

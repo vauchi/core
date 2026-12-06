@@ -121,6 +121,11 @@ fn read_bounded(stream: &mut TcpStream) -> Result<Vec<u8>, NetworkError> {
     if reply.len() > MAX_FRAME_BYTES {
         return Err(NetworkError::InvalidMessage("reply too large".into()));
     }
+    if reply.is_empty() {
+        return Err(NetworkError::ReceiveFailed(
+            "empty reply from rendezvous".into(),
+        ));
+    }
     Ok(reply)
 }
 

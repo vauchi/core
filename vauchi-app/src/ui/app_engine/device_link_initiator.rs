@@ -122,6 +122,7 @@ impl AppEngine {
             transport,
             _listener: listener,
         });
+        self.reschedule_wakeup_for_new_session();
     }
 
     /// Bind a rendezvous this device serves itself, and point `machine` at

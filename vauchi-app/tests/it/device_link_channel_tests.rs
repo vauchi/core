@@ -44,7 +44,7 @@ use crate::device_link_size_tests::{
     host_listener, link, now, phone_with,
 };
 
-const PADDED_PART_B64_LEN: usize = LINK_PART_CIPHERTEXT_BYTES.div_ceil(3) * 4;
+pub(crate) const PADDED_PART_B64_LEN: usize = LINK_PART_CIPHERTEXT_BYTES.div_ceil(3) * 4;
 
 /// Builds a valid `MAX_AVATAR_SIZE` WebP with unique per-contact incompressible
 /// noise so `flate2` cannot deduplicate avatars across contacts.
@@ -86,7 +86,7 @@ fn add_unique_avatar_contact(vauchi: &vauchi_core::api::Vauchi, n: usize, at: u6
     vauchi.add_contact(contact).expect("add contact");
 }
 
-fn phone_with_unique_avatars(contacts: usize) -> Phone {
+pub(crate) fn phone_with_unique_avatars(contacts: usize) -> Phone {
     let phone = phone_with(ORDINARY, 0);
     let at = now();
     for n in 0..contacts {
@@ -95,7 +95,7 @@ fn phone_with_unique_avatars(contacts: usize) -> Phone {
     phone
 }
 
-fn drive_pair(
+pub(crate) fn drive_pair(
     phone: &mut Phone,
     host_broker: &dyn DeviceLinkBroker,
     joiner_broker: &dyn DeviceLinkBroker,
@@ -494,7 +494,7 @@ impl DeviceLinkBroker for DropNthClaimAnswer<'_> {
     }
 }
 
-fn build_exact_40_part_phone() -> (Phone, usize) {
+pub(crate) fn build_exact_40_part_phone() -> (Phone, usize) {
     let at = now();
     let mut n = 250usize;
     let phone = phone_with_unique_avatars(n);

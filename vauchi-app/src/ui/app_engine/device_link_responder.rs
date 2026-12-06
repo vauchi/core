@@ -18,7 +18,7 @@
 use super::{AppEngine, AppScreen};
 use crate::orchestrator::device_link_relay::DeviceLinkBroker;
 use crate::orchestrator::device_link_responder_machine::{
-    DeviceLinkResponderMachine, ResponderEvent,
+    DeviceLinkResponderMachine, ResponderEvent, ResponderPhase,
 };
 use crate::ui::{
     ActionResult, DeviceLinkJoinEngine, DeviceLinkJoinUpdate, EngineUpdate, ScreenModel,
@@ -81,7 +81,18 @@ impl AppEngine {
         let machine = DeviceLinkResponderMachine::new(invitation, device_name, QR_WINDOW_SECS)
             .map_err(|e| format!("cannot start responder: {e}"))?;
         self.device_link_responder = Some(DeviceLinkResponderHolder { machine, broker });
+        self.reschedule_wakeup_for_new_session();
         Ok(())
+    }
+
+    /// Whether a device-link responder session is currently non-terminal.
+    pub(super) fn device_link_responder_active(&self) -> bool {
+        self.device_link_responder.as_ref().is_some_and(|holder| {
+            !matches!(
+                holder.machine.phase(),
+                ResponderPhase::Completed | ResponderPhase::Failed | ResponderPhase::Cancelled
+            )
+        })
     }
 
     /// Cancel + drop the active responder machine. Idempotent.

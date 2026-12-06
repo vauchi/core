@@ -7,8 +7,9 @@
 //! Speaks just enough HTTP/1.1 to drive the V2 JSON request/response
 //! protocol used by `core/vauchi-core/src/network/http_transport.rs`.
 //! No external HTTP server crate is pulled in — a single
-//! `std::net::TcpListener` thread parses requests, matches them
-//! against a programmed response table, and returns canned responses.
+//! `std::net::TcpListener` thread accepts connections; a thread per
+//! connection parses its request, matches it against a programmed
+//! response table, and returns a canned response.
 //!
 //! Lifecycle:
 //! 1. `MockRelay::start()` — starts the listener thread, returns a
@@ -18,7 +19,7 @@
 //!    the responses for upcoming POSTs to `/v2/<action>`.
 //! 3. After running the unit under test, `mock.received(action)` lets
 //!    you assert what the client actually sent (URL path + raw body).
-//! 4. Drop closes the listener, joins the thread.
+//! 4. Drop closes the listener, joins the listener thread.
 
 #![allow(dead_code)]
 
@@ -588,10 +589,17 @@ fn run_listener(listener: TcpListener, state: Arc<Mutex<State>>, shutdown: Arc<A
         }
         match stream {
             Ok(stream) => {
-                // Each request is short-lived — handle inline. ureq sends
-                // requests sequentially in our tests, so single-threaded
-                // handling is sufficient.
-                let _ = handle_connection(stream, state.clone());
+                // WHY: one thread per connection, so a client that has not
+                // finished its request holds no other in the accept backlog
+                // (vauchi/private#1527). Each thread ends with its
+                // connection: the relay answers `Connection: close`.
+                let state = state.clone();
+                std::thread::Builder::new()
+                    .name("mock-relay-connection".into())
+                    .spawn(move || {
+                        let _ = handle_connection(stream, state);
+                    })
+                    .expect("spawn connection handler");
             }
             Err(_) => break,
         }

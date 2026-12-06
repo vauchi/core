@@ -28,7 +28,7 @@ pub use payload::DeviceSyncPayload;
 
 pub(crate) mod stamp_groups;
 
-pub use stamp_groups::{GroupedStamps, StampDevice};
+pub use stamp_groups::{GroupedStamps, StampingDevice};
 
 mod sync_data;
 

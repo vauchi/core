@@ -379,10 +379,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 super::rekey_snapshot::rekey_snapshot(self.storage)
                     .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
             )
-            .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(
-                self.storage,
-                &self.registry,
-            )?);
+            .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(self.storage)?);
         super::snapshot_scope::refuse_over_limit(&payload)?;
         Ok(payload)
     }
@@ -574,8 +571,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             }
 
             if let Some(stamps) = &payload.conflict_stamps {
-                self.field_timestamps =
-                    super::stamp_snapshot::carried_stamps(stamps, &self.registry)?;
+                self.field_timestamps = super::stamp_snapshot::carried_stamps(stamps)?;
                 self.storage
                     .sync()
                     .save_field_timestamps(&self.field_timestamps)?;

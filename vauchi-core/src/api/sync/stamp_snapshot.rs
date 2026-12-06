@@ -11,35 +11,20 @@
 
 use std::collections::HashMap;
 
-use crate::identity::DeviceRegistry;
 use crate::storage::{Storage, StorageError};
 use crate::sync::FieldStamp;
 use crate::sync::device_sync::{DeviceSyncError, GroupedStamps, stamp_groups};
 
-fn device_ids(registry: &DeviceRegistry) -> Vec<[u8; 32]> {
-    registry
-        .all_devices()
-        .iter()
-        .map(|device| device.device_id)
-        .collect()
-}
-
-/// Every stamp `storage` holds, grouped against the owner's list.
-pub(super) fn stamp_snapshot(
-    storage: &Storage,
-    registry: &DeviceRegistry,
-) -> Result<GroupedStamps, StorageError> {
+/// Every stamp `storage` holds, grouped.
+pub(super) fn stamp_snapshot(storage: &Storage) -> Result<GroupedStamps, StorageError> {
     Ok(stamp_groups::group(
         &storage.sync().load_field_timestamps()?,
-        &device_ids(registry),
     ))
 }
 
-/// The stamps a snapshot carried, read against the list the new device
-/// received, which extends the phone's.
+/// The stamps a snapshot carried.
 pub(super) fn carried_stamps(
     grouped: &GroupedStamps,
-    registry: &DeviceRegistry,
 ) -> Result<HashMap<String, FieldStamp>, DeviceSyncError> {
-    stamp_groups::ungroup(grouped, &device_ids(registry))
+    stamp_groups::ungroup(grouped)
 }

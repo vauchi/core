@@ -99,7 +99,6 @@ fn stamped_by<'a>(device: &Vauchi, names: &[(&'a str, &Vauchi)]) -> BTreeMap<Str
 // takes the new device's place.
 // @internal
 #[test]
-#[ignore = "private#1528: stamps name a device by its index in the stored list, which the response's list need not match"]
 fn a_sibling_listed_after_the_qr_keeps_its_stamps_on_the_tablet() {
     let [phone, laptop, desk] = three_devices();
     list_together(&[&phone, &laptop]);
@@ -125,7 +124,6 @@ fn a_sibling_listed_after_the_qr_keeps_its_stamps_on_the_tablet() {
 // initiator's.
 // @internal
 #[test]
-#[ignore = "private#1528: stamps name a device by its index in the stored list, which the response's list need not match"]
 fn a_list_reordered_after_the_qr_keeps_every_stamp_on_its_device() {
     let [phone, laptop, desk] = three_devices();
     list_together(&[&phone, &laptop, &desk]);

@@ -72,7 +72,7 @@ pub struct DeviceSyncPayload {
     #[serde(default)]
     pub field_notes: Option<BTreeMap<String, BTreeMap<String, String>>>,
     /// Every conflict stamp the linking device holds, tombstones included,
-    /// grouped per contact (vauchi/private#1528). The new device adopts
+    /// grouped per contact, with the devices they name (vauchi/private#1528). The new device adopts
     /// them in place of its own. `None` in a payload from an older device,
     /// which leaves the new device's stamps as they are.
     #[serde(default)]

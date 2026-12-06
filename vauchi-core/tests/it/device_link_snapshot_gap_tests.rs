@@ -265,7 +265,7 @@ fn a_contact_deleted_before_the_link_stays_deleted_on_both_when_an_older_add_arr
 
 // The two stamps the grouped form must carry besides a contact's: the
 // owner's list's key, which names no contact, and a stamp of a device the
-// list does not hold, as a legacy map loads with the zero id.
+// owner's list does not hold, as a legacy map loads with the zero id.
 // @internal
 #[test]
 fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
@@ -298,6 +298,9 @@ fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
     applied.expect("applied");
     let grouped =
         &serde_json::from_str::<serde_json::Value>(&snapshot).expect("JSON")["conflict_stamps"];
+    let mut devices = [[0; 32], [9; 32], phone_id];
+    devices.sort();
+    let index = |id| devices.iter().position(|device| *device == id);
     assert_eq!(
         (
             tablet
@@ -305,28 +308,32 @@ fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
                 .sync()
                 .load_field_timestamps()
                 .expect("stamps"),
-            &grouped[""]["device_registry"],
-            &grouped[bob.as_str()]["contact"],
+            &grouped["devices"],
+            &grouped["stamps"][""]["device_registry"],
+            &grouped["stamps"][bob.as_str()]["contact"],
         ),
         (
             stamps,
-            &serde_json::json!([1_780_000_001u64, 0]),
-            &serde_json::json!([1_700_000_003u64, STANDARD.encode([0; 32])]),
+            &serde_json::json!(devices.map(|id| STANDARD.encode(id))),
+            &serde_json::json!([1_780_000_001u64, index(phone_id)]),
+            &serde_json::json!([1_700_000_003u64, index([0; 32])]),
         ),
-        "a listed device by its index, another by its id: {grouped}"
+        "each device once in the table, each stamp by its index there: {grouped}"
     );
 }
 
-// A stamp naming a device past the end of the list the tablet received is
-// refused with the whole snapshot, not read as some other device's.
+// A stamp naming a device past the end of its section's table is refused
+// with the whole snapshot, not read as some other device's.
 // @internal
 #[test]
-fn a_stamp_naming_a_device_the_list_does_not_hold_refuses_the_snapshot() {
+fn a_stamp_naming_a_device_past_its_table_refuses_the_snapshot() {
     let (phone, _) = phone_with_bob();
     let mut snapshot: serde_json::Value =
         serde_json::from_str(&full_sync_json_of(&phone)).expect("JSON");
-    snapshot["conflict_stamps"] =
-        serde_json::json!({"": {"device_registry": [1_780_000_001u64, 1]}});
+    snapshot["conflict_stamps"] = serde_json::json!({
+        "devices": [STANDARD.encode([9; 32])],
+        "stamps": {"": {"device_registry": [1_780_000_001u64, 1]}}
+    });
 
     let (tablet, applied) = tablet_given_full_sync(&phone, &snapshot.to_string());
 
@@ -336,7 +343,7 @@ fn a_stamp_naming_a_device_the_list_does_not_hold_refuses_the_snapshot() {
             tablet.list_contacts().expect("contacts").len(),
         ),
         (
-            Err("Deserialization failed: a stamp names device 1 of a list of 1".to_string()),
+            Err("Deserialization failed: a stamp names device 1 of a table of 1".to_string()),
             0
         )
     );

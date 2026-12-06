@@ -44,7 +44,7 @@ fn add_verified_contact(phone: &Vauchi, name: &str) -> (String, String) {
 }
 
 // T26 (journal + apply half; cohort carriage in slice 5b).
-// @scenario: contact_field_notes :: per-field note syncs across linked devices
+// @internal
 #[test]
 fn a_field_note_written_on_the_phone_shows_on_the_tablet() {
     let devices = own_devices(1);
@@ -71,7 +71,7 @@ fn a_field_note_written_on_the_phone_shows_on_the_tablet() {
 }
 
 // T27 (journal + apply half; cohort carriage in slice 5b).
-// @scenario: contact_field_notes :: deleted per-field note is removed on linked devices
+// @internal
 #[test]
 fn a_field_note_removed_on_the_phone_is_gone_on_the_tablet() {
     let devices = own_devices(1);
@@ -103,7 +103,7 @@ fn a_field_note_removed_on_the_phone_is_gone_on_the_tablet() {
 }
 
 // T28 (journal + apply half; cohort carriage in slice 5b).
-// @scenario: social_recovery :: Recovery trust syncs across linked devices
+// @internal
 #[test]
 fn marking_a_contact_for_recovery_on_the_phone_holds_on_the_tablet() {
     let devices = own_devices(1);

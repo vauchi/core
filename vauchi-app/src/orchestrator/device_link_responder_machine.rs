@@ -24,7 +24,12 @@ use vauchi_core::exchange::{
     DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason, DeviceLinkResponder,
     DeviceLinkResponse, ExchangeError,
 };
+use vauchi_core::network::NetworkError;
 
+use super::device_link_channel::{
+    ClaimOutcome, JoinerChannelState, JoinerChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
+    classify_claim_result,
+};
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
 
 /// Errors that prevent the responder machine from starting.
@@ -78,11 +83,19 @@ enum State {
         broker_code: String,
         device_name: String,
     },
+    RetryingRequestClaim {
+        responder: DeviceLinkResponder,
+        claim: PendingClaim,
+        response_code: String,
+        confirmation_code: String,
+        deadline_unix: u64,
+    },
     AwaitingResponse {
         responder: DeviceLinkResponder,
         response_code: String,
         deadline_unix: u64,
     },
+    PullingParts(Box<JoinerChannelState>),
     Completed,
     Failed,
     Cancelled,
@@ -92,6 +105,7 @@ enum State {
 pub struct DeviceLinkResponderMachine {
     state: State,
     relay_timeout_secs: u64,
+    retry_not_before: Option<u64>,
     response: Option<DeviceLinkResponse>,
 }
 
@@ -112,6 +126,7 @@ impl DeviceLinkResponderMachine {
                 device_name,
             },
             relay_timeout_secs,
+            retry_not_before: None,
             response: None,
         })
     }
@@ -119,8 +134,10 @@ impl DeviceLinkResponderMachine {
     /// Current observable phase.
     pub fn phase(&self) -> ResponderPhase {
         match &self.state {
-            State::Scanning { .. } => ResponderPhase::Scanning,
-            State::AwaitingResponse { .. } => ResponderPhase::AwaitingResponse,
+            State::Scanning { .. } | State::RetryingRequestClaim { .. } => ResponderPhase::Scanning,
+            State::AwaitingResponse { .. } | State::PullingParts(_) => {
+                ResponderPhase::AwaitingResponse
+            }
             State::Completed => ResponderPhase::Completed,
             State::Failed => ResponderPhase::Failed,
             State::Cancelled => ResponderPhase::Cancelled,
@@ -132,6 +149,13 @@ impl DeviceLinkResponderMachine {
     /// channel once → `ResponseReady`, `None` (not yet), or
     /// `Failed("qr_expired")` once `now >= deadline`.
     pub fn advance(&mut self, broker: &dyn DeviceLinkBroker, now: u64) -> ResponderEvent {
+        if !matches!(
+            self.state,
+            State::Completed | State::Failed | State::Cancelled
+        ) && self.retry_not_before.is_some_and(|t| now < t)
+        {
+            return ResponderEvent::None;
+        }
         // `State::Failed` is a transient placeholder; every arm reassigns
         // `self.state` before returning.
         match std::mem::replace(&mut self.state, State::Failed) {
@@ -140,6 +164,21 @@ impl DeviceLinkResponderMachine {
                 broker_code,
                 device_name,
             } => self.post_request(broker, qr, broker_code, device_name, now),
+            State::RetryingRequestClaim {
+                responder,
+                claim,
+                response_code,
+                confirmation_code,
+                deadline_unix,
+            } => self.submit_request_claim(
+                broker,
+                responder,
+                claim,
+                response_code,
+                confirmation_code,
+                deadline_unix,
+                now,
+            ),
             State::AwaitingResponse {
                 responder,
                 response_code,
@@ -150,7 +189,9 @@ impl DeviceLinkResponderMachine {
                 // read even if it is first polled after the deadline
                 // (vauchi/private#808).
                 match broker.exchange_complete(&response_code) {
-                    Ok(Some(response_b64)) => self.on_response(responder, &response_b64),
+                    Ok(Some(response_b64)) => {
+                        self.on_response(responder, &response_b64, deadline_unix)
+                    }
                     Ok(None) if now >= deadline_unix => {
                         self.state = State::Failed;
                         ResponderEvent::Failed {
@@ -158,6 +199,15 @@ impl DeviceLinkResponderMachine {
                         }
                     }
                     Ok(None) => {
+                        self.state = State::AwaitingResponse {
+                            responder,
+                            response_code,
+                            deadline_unix,
+                        };
+                        ResponderEvent::None
+                    }
+                    Err(NetworkError::RateLimited { retry_after_secs }) => {
+                        self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
                         self.state = State::AwaitingResponse {
                             responder,
                             response_code,
@@ -173,6 +223,26 @@ impl DeviceLinkResponderMachine {
                     }
                 }
             }
+            State::PullingParts(mut channel) => match channel.advance(
+                broker,
+                now,
+                self.relay_timeout_secs,
+                &mut self.retry_not_before,
+            ) {
+                JoinerChannelStep::Pending => {
+                    self.state = State::PullingParts(channel);
+                    ResponderEvent::None
+                }
+                JoinerChannelStep::Ready(response) => {
+                    self.response = Some(*response);
+                    self.state = State::Completed;
+                    ResponderEvent::ResponseReady
+                }
+                JoinerChannelStep::Failed(reason) => {
+                    self.state = State::Failed;
+                    ResponderEvent::Failed { reason }
+                }
+            },
             terminal => {
                 self.state = terminal;
                 ResponderEvent::None
@@ -191,12 +261,30 @@ impl DeviceLinkResponderMachine {
         device_name: String,
         now: u64,
     ) -> ResponderEvent {
-        // Read before `from_qr` consumes the QR. The ceremony's deadline
-        // belongs to the QR (ADR-035), not to whenever this device
-        // happened to scan it: a clock started at scan time always
-        // outlives the host's, leaving the joiner waiting on a peer that
-        // has already given up.
+        // Check QR expiry before touching the broker so expired QRs never
+        // make network calls.
         let qr_expires_at = qr.expires_at();
+        if qr.is_expired(now) {
+            return self.fail(&ExchangeError::TokenExpired);
+        }
+        let response_code = match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
+            Ok(code) => code,
+            Err(NetworkError::RateLimited { retry_after_secs }) => {
+                self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
+                self.state = State::Scanning {
+                    qr,
+                    broker_code,
+                    device_name,
+                };
+                return ResponderEvent::None;
+            }
+            Err(_) => {
+                self.state = State::Failed;
+                return ResponderEvent::Failed {
+                    reason: "relay_failed".to_string(),
+                };
+            }
+        };
         let mut responder = match DeviceLinkResponder::from_qr(qr, device_name, now) {
             Ok(r) => r,
             Err(e) => return self.fail(&e),
@@ -210,57 +298,101 @@ impl DeviceLinkResponderMachine {
             Err(e) => return self.fail(&e),
         };
 
-        // Return channel the initiator posts the response to. It must be
-        // *minted by the broker*, not invented here: the relay only
-        // accepts six-digit codes it issued, so a locally generated one is
-        // refused at `exchange_claim` — after the user has already
-        // confirmed, which is the worst moment to fail
-        // (2026-08-14-device-link-host-never-shows-the-confirmation-code).
-        // Offering also opens the slot, which a rendezvous that does not
-        // create slots on claim requires (ADR-070's local broker).
-        // Unguessability now rests on the relay's issuance and its
-        // per-code and global claim rate limits, not on our entropy.
-        let response_code = match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
-            Ok(code) => code,
-            Err(_) => {
-                self.state = State::Failed;
-                return ResponderEvent::Failed {
-                    reason: "relay_failed".to_string(),
-                };
-            }
-        };
         let claim = ClaimPayload {
             request,
             response_code: response_code.clone(),
         };
         let claim_b64 =
             BASE64.encode(serde_json::to_vec(&claim).expect("ClaimPayload always serializes"));
-        if broker.exchange_claim(&broker_code, &claim_b64).is_err() {
-            self.state = State::Failed;
-            return ResponderEvent::Failed {
-                reason: "relay_failed".to_string(),
-            };
-        }
-
-        self.state = State::AwaitingResponse {
+        let deadline_unix = now
+            .saturating_add(self.relay_timeout_secs)
+            .min(qr_expires_at);
+        self.submit_request_claim(
+            broker,
             responder,
+            PendingClaim::new(broker_code, claim_b64),
             response_code,
-            // Whichever comes first: the QR's own expiry, or this
-            // machine's budget. `relay_timeout_secs` stays the ceiling so
-            // a caller can still poll for less than the full window.
-            deadline_unix: now
-                .saturating_add(self.relay_timeout_secs)
-                .min(qr_expires_at),
-        };
-        ResponderEvent::RequestPosted { confirmation_code }
+            confirmation_code,
+            deadline_unix,
+            now,
+        )
     }
 
-    /// Decrypt the initiator's response into a `DeviceLinkResponse`, or
-    /// its refusal into the reason it gave.
+    #[allow(clippy::too_many_arguments)]
+    fn submit_request_claim(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        responder: DeviceLinkResponder,
+        mut claim: PendingClaim,
+        response_code: String,
+        confirmation_code: String,
+        deadline_unix: u64,
+        now: u64,
+    ) -> ResponderEvent {
+        if now >= deadline_unix {
+            self.state = State::Failed;
+            return ResponderEvent::Failed {
+                reason: "qr_expired".to_string(),
+            };
+        }
+        match classify_claim_result(
+            broker.exchange_claim(&claim.code, &claim.payload_b64),
+            claim.retried,
+        ) {
+            ClaimOutcome::Stored => {
+                self.state = State::AwaitingResponse {
+                    responder,
+                    response_code,
+                    deadline_unix,
+                };
+                ResponderEvent::RequestPosted { confirmation_code }
+            }
+            ClaimOutcome::RateLimited(wait) => {
+                self.retry_not_before = Some(now.saturating_add(wait));
+                self.state = State::RetryingRequestClaim {
+                    responder,
+                    claim,
+                    response_code,
+                    confirmation_code,
+                    deadline_unix,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::RetryTransport(_) => {
+                claim.retried = true;
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    self.state = State::Failed;
+                    return ResponderEvent::Failed {
+                        reason: "relay_failed".to_string(),
+                    };
+                }
+                self.state = State::RetryingRequestClaim {
+                    responder,
+                    claim,
+                    response_code,
+                    confirmation_code,
+                    deadline_unix,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::Fatal(_) => {
+                self.state = State::Failed;
+                ResponderEvent::Failed {
+                    reason: "relay_failed".to_string(),
+                }
+            }
+        }
+    }
+
+    /// Decrypt the initiator's response into a `DeviceLinkResponse` (or start
+    /// pulling multi-part snapshot chunks), or decrypt its refusal into the
+    /// reason it gave.
     fn on_response(
         &mut self,
         responder: DeviceLinkResponder,
         response_b64: &str,
+        deadline_unix: u64,
     ) -> ResponderEvent {
         let bytes = match BASE64.decode(response_b64) {
             Ok(b) => b,
@@ -271,6 +403,22 @@ impl DeviceLinkResponderMachine {
                 };
             }
         };
+        match responder.process_control_response(&bytes) {
+            Ok(control) => {
+                if control.manifest().part_count == 0 {
+                    self.response = Some(control.into_device_link_response(String::new()));
+                    self.state = State::Completed;
+                    return ResponderEvent::ResponseReady;
+                }
+                self.state =
+                    State::PullingParts(Box::new(JoinerChannelState::new(control, deadline_unix)));
+                return ResponderEvent::None;
+            }
+            Err(e) if !matches!(e, ExchangeError::CryptoError) => {
+                return self.fail(&e);
+            }
+            Err(_) => {}
+        }
         match responder.process_response(&bytes) {
             Ok(response) => {
                 self.response = Some(response);
@@ -319,6 +467,7 @@ fn refusal_reason_id(reason: DeviceLinkRefusalReason) -> &'static str {
         DeviceLinkRefusalReason::ConfirmationTimedOut => "user_confirm_timeout",
         DeviceLinkRefusalReason::DeviceNameTaken => "device_name_taken",
         DeviceLinkRefusalReason::Cancelled => "cancelled",
+        DeviceLinkRefusalReason::SnapshotTooLarge => "snapshot_too_large",
     }
 }
 
@@ -329,6 +478,7 @@ fn failure_reason(e: &ExchangeError) -> &'static str {
         ExchangeError::TokenExpired
         | ExchangeError::QRExpired
         | ExchangeError::DeviceLinkQRExpired => "qr_expired",
+        ExchangeError::SnapshotTooLarge => "snapshot_too_large",
         ExchangeError::InvalidSignature
         | ExchangeError::CryptoError
         | ExchangeError::SerializationFailed

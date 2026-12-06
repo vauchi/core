@@ -162,12 +162,27 @@ fn link(codes: Codes, between: Between, step: Step) -> Outcome {
     }
     let link_session_held = phone.device_link_initiator_active();
 
-    let tablet_event = on_tablet(&mock, &mut tablet_requests, || {
-        match joiner.advance(&tablet_relay, now()) {
-            ResponderEvent::None => joiner.advance(&tablet_relay, now() + TIMEOUT_SECS + 1),
-            event => event,
-        }
+    let mut tablet_event = on_tablet(&mock, &mut tablet_requests, || {
+        joiner.advance(&tablet_relay, now())
     });
+    if matches!(between, Between::Nothing) && matches!(codes, Codes::Confirmed) {
+        // Multi-part channel (Slice 9a): pump host polls and joiner pulls
+        // until the tablet finishes reassembling the snapshot.
+        for _ in 0..32 {
+            if !matches!(tablet_event, ResponderEvent::None) {
+                break;
+            }
+            let _ = phone.poll_notifications();
+            tablet_event = on_tablet(&mock, &mut tablet_requests, || {
+                joiner.advance(&tablet_relay, now())
+            });
+        }
+    }
+    if tablet_event == ResponderEvent::None {
+        tablet_event = on_tablet(&mock, &mut tablet_requests, || {
+            joiner.advance(&tablet_relay, now() + TIMEOUT_SECS + 1)
+        });
+    }
     let tablet_contacts = joiner.take_response().map(|response| {
         tablet
             .vauchi
@@ -224,10 +239,9 @@ fn entering_duress_after_confirming_a_link_sends_nothing_real_through_the_engine
 #[test]
 fn a_duress_unlock_just_before_the_seed_leaves_sends_nothing_even_from_a_poll() {
     let ordinary = link(Codes::Confirmed, Between::Nothing, Step::Poll);
-    assert_eq!(
-        (ordinary.claims(), &ordinary.tablet),
-        (2, &Some(Ok(1))),
-        "without a duress unlock the poll sends the link response; {ordinary:#?}"
+    assert!(
+        ordinary.claims() >= 2 && ordinary.tablet == Some(Ok(1)),
+        "without a duress unlock the poll sends the link response and parts; {ordinary:#?}"
     );
 
     let under_duress = link(Codes::Confirmed, Between::DuressUnlock, Step::Poll);

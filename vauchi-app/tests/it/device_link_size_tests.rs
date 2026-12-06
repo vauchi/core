@@ -46,7 +46,7 @@ use vauchi_core::sleeper::SystemSleeper;
 use crate::common::device_sync::full_sync_json_of;
 use crate::common::relay_like_broker::{RELAY_MAX_EXCHANGE_PAYLOAD_BYTES, RelayLikeBroker};
 
-const TIMEOUT_SECS: u64 = 300;
+pub(crate) const TIMEOUT_SECS: u64 = 300;
 /// No relay runs in these tests; this address refuses any connection.
 const NO_RELAY: &str = "http://127.0.0.1:9";
 const APP_PIN: &str = "real-pin-2468";
@@ -54,15 +54,15 @@ const DURESS_PIN: &str = "135791";
 
 /// What each contact on the phone holds.
 #[derive(Clone, Copy, Debug)]
-struct Shape {
-    fields: usize,
-    field_notes: bool,
-    personal_note: bool,
-    avatar: bool,
+pub(crate) struct Shape {
+    pub(crate) fields: usize,
+    pub(crate) field_notes: bool,
+    pub(crate) personal_note: bool,
+    pub(crate) avatar: bool,
 }
 
 /// One phone number and a short name, nothing else.
-const ORDINARY: Shape = Shape {
+pub(crate) const ORDINARY: Shape = Shape {
     fields: 1,
     field_notes: false,
     personal_note: false,
@@ -75,7 +75,7 @@ const LONGEST_NOTES: Shape = Shape {
     ..ORDINARY
 };
 /// One field and a picture at its cap.
-const AVATAR: Shape = Shape {
+pub(crate) const AVATAR: Shape = Shape {
     avatar: true,
     ..ORDINARY
 };
@@ -87,7 +87,7 @@ const THIRTEEN_NOTED_FIELDS: Shape = Shape {
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Path {
+pub(crate) enum Path {
     Relay,
     Socket,
 }
@@ -98,28 +98,28 @@ enum Path {
 /// rendezvous the payload and code strings each call carries, without the
 /// HTTP request or anything around them.
 #[derive(Debug, Default, Clone)]
-struct Traffic {
-    requests: usize,
-    up: usize,
-    down: usize,
-    claims: Vec<usize>,
+pub(crate) struct Traffic {
+    pub(crate) requests: usize,
+    pub(crate) up: usize,
+    pub(crate) down: usize,
+    pub(crate) claims: Vec<usize>,
 }
 
 /// What one link left on each side.
 #[derive(Debug)]
-struct Link {
-    host: InitiatorEvent,
-    joiner: ResponderEvent,
+pub(crate) struct Link {
+    pub(crate) host: InitiatorEvent,
+    pub(crate) joiner: ResponderEvent,
     /// Contacts the tablet holds after adopting, or why adopting failed;
     /// `None` when the joiner never received a response.
-    adopted: Option<Result<usize, String>>,
-    phone_devices: Vec<String>,
-    host_traffic: Traffic,
-    joiner_traffic: Traffic,
+    pub(crate) adopted: Option<Result<usize, String>>,
+    pub(crate) phone_devices: Vec<String>,
+    pub(crate) host_traffic: Traffic,
+    pub(crate) joiner_traffic: Traffic,
 }
 
 impl Link {
-    fn joined(&self) -> bool {
+    pub(crate) fn joined(&self) -> bool {
         matches!(self.adopted, Some(Ok(_)))
     }
 
@@ -130,26 +130,26 @@ impl Link {
 
     /// Both sides tell the same story, and the phone lists only a device
     /// that joined.
-    fn agrees(&self) -> bool {
+    pub(crate) fn agrees(&self) -> bool {
         let completed = matches!(self.host, InitiatorEvent::Completed { .. });
         completed == self.joined() && self.phone_devices.len() == 1 + usize::from(self.joined())
     }
 }
 
-struct Phone {
+pub(crate) struct Phone {
     _dir: tempfile::TempDir,
-    vauchi: Vauchi,
-    persistence: DeviceLinkPersistence,
+    pub(crate) vauchi: Vauchi,
+    pub(crate) persistence: DeviceLinkPersistence,
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("after 1970")
         .as_secs()
 }
 
-fn open(path: &std::path::Path, key: &SymmetricKey) -> Vauchi {
+pub(crate) fn open(path: &std::path::Path, key: &SymmetricKey) -> Vauchi {
     Vauchi::new(
         VauchiConfig::with_storage_path(path)
             .with_storage_key(key.clone())
@@ -158,7 +158,7 @@ fn open(path: &std::path::Path, key: &SymmetricKey) -> Vauchi {
     .expect("engine opens")
 }
 
-fn phone_with(shape: Shape, contacts: usize) -> Phone {
+pub(crate) fn phone_with(shape: Shape, contacts: usize) -> Phone {
     let dir = tempfile::tempdir().expect("temp dir");
     let storage_path = dir.path().join("phone.db");
     let storage_key = SymmetricKey::generate();
@@ -177,7 +177,35 @@ fn phone_with(shape: Shape, contacts: usize) -> Phone {
     }
 }
 
-fn add_contact(vauchi: &Vauchi, shape: Shape, n: usize) {
+pub(crate) fn clone_phone(phone: &Phone) -> Phone {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let storage_path = dir.path().join("phone.db");
+    std::fs::copy(&phone.persistence.storage_path, &storage_path).expect("copy db");
+    // SQLite runs in WAL mode: copy sibling -wal/-shm files so recent writes
+    // not yet checkpointed into the main file travel with the copy.
+    for suffix in ["-wal", "-shm"] {
+        let src = std::path::PathBuf::from(format!(
+            "{}{suffix}",
+            phone.persistence.storage_path.display()
+        ));
+        if src.exists() {
+            let dst = std::path::PathBuf::from(format!("{}{suffix}", storage_path.display()));
+            std::fs::copy(&src, &dst).expect("copy sqlite wal/shm");
+        }
+    }
+    let storage_key = phone.persistence.storage_key.clone();
+    let vauchi = open(&storage_path, &storage_key);
+    Phone {
+        _dir: dir,
+        vauchi,
+        persistence: DeviceLinkPersistence {
+            storage_path,
+            storage_key,
+        },
+    }
+}
+
+pub(crate) fn add_contact(vauchi: &Vauchi, shape: Shape, n: usize) {
     let at = now();
     let mut card = ContactCard::new(&format!("Contact {n:03}"));
     let mut field_ids = Vec::new();
@@ -249,7 +277,7 @@ fn avatar_at_cap() -> Vec<u8> {
 }
 
 /// Passes every call through and counts what crossed.
-struct Counted<'a> {
+pub(crate) struct Counted<'a> {
     inner: &'a dyn DeviceLinkBroker,
     /// Count the socket's frames rather than the strings.
     framed: bool,
@@ -257,7 +285,7 @@ struct Counted<'a> {
 }
 
 impl<'a> Counted<'a> {
-    fn new(inner: &'a dyn DeviceLinkBroker) -> Self {
+    pub(crate) fn new(inner: &'a dyn DeviceLinkBroker) -> Self {
         Self {
             inner,
             framed: false,
@@ -268,7 +296,7 @@ impl<'a> Counted<'a> {
     /// For a joiner on a socket: each call is one request frame up and one
     /// reply frame down, both written by `local_wire`'s encoders, which
     /// the client and the listener use.
-    fn framed(inner: &'a dyn DeviceLinkBroker) -> Self {
+    pub(crate) fn framed(inner: &'a dyn DeviceLinkBroker) -> Self {
         Self {
             framed: true,
             ..Self::new(inner)
@@ -299,7 +327,7 @@ impl<'a> Counted<'a> {
         traffic.down += down;
     }
 
-    fn traffic(&self) -> Traffic {
+    pub(crate) fn traffic(&self) -> Traffic {
         self.traffic.lock().expect("uncontended").clone()
     }
 }
@@ -380,7 +408,7 @@ impl DeviceLinkBroker for Counted<'_> {
     }
 }
 
-fn host_listener(rendezvous: &Arc<SingleCeremonyRendezvous>) -> LocalRendezvousListener {
+pub(crate) fn host_listener(rendezvous: &Arc<SingleCeremonyRendezvous>) -> LocalRendezvousListener {
     let runtime = ListenerRuntime {
         rng: OsSecureRng::shared(),
         clock: SystemMonotonicClock::shared(),
@@ -396,7 +424,7 @@ fn host_listener(rendezvous: &Arc<SingleCeremonyRendezvous>) -> LocalRendezvousL
     .expect("the host listens")
 }
 
-fn link(phone: &mut Phone, path: Path) -> Link {
+pub(crate) fn link(phone: &mut Phone, path: Path) -> Link {
     link_switching(phone, path, |_| {})
 }
 
@@ -457,8 +485,21 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         at,
         phone.vauchi.auth_session(),
     );
-    let host_event = host.advance(&host_broker, at, phone.vauchi.auth_session());
-    let mut joiner_event = joiner.advance(&joiner_broker, at);
+    let mut host_event = InitiatorEvent::None;
+    let mut joiner_event = ResponderEvent::None;
+    for _ in 0..512 {
+        if matches!(host_event, InitiatorEvent::None) {
+            host_event = host.advance(&host_broker, at, phone.vauchi.auth_session());
+        }
+        if matches!(joiner_event, ResponderEvent::None) {
+            joiner_event = joiner.advance(&joiner_broker, at);
+        }
+        if !matches!(host_event, InitiatorEvent::None)
+            && !matches!(joiner_event, ResponderEvent::None)
+        {
+            break;
+        }
+    }
     if joiner_event == ResponderEvent::None {
         joiner_event = joiner.advance(&joiner_broker, at + TIMEOUT_SECS);
     }
@@ -473,16 +514,18 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     }
 }
 
-fn adopt(response: &DeviceLinkResponse) -> Result<usize, String> {
+pub(crate) fn adopt(response: &DeviceLinkResponse) -> Result<usize, String> {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut tablet = open(&dir.path().join("tablet.db"), &SymmetricKey::generate());
     tablet
         .adopt_device_link_response(response, "Tablet".into())
         .map_err(|e| e.to_string())?;
-    Ok(tablet.list_contacts().expect("contacts").len())
+    let active = tablet.list_contacts().expect("contacts").len();
+    let archived = tablet.list_archived_contacts().expect("archived").len();
+    Ok(active + archived)
 }
 
-fn device_names(vauchi: &Vauchi) -> Vec<String> {
+pub(crate) fn device_names(vauchi: &Vauchi) -> Vec<String> {
     vauchi
         .list_devices()
         .expect("devices")
@@ -493,7 +536,6 @@ fn device_names(vauchi: &Vauchi) -> Vec<String> {
 
 // @internal
 #[test]
-#[ignore = "private#1528: 100 ordinary contacts exceed the relay's 64 KiB exchange payload; the host saves the tablet, then the relay refuses the response"]
 fn a_phone_with_100_contacts_links_a_tablet_over_the_relay() {
     let mut phone = phone_with(ORDINARY, 100);
 
@@ -508,7 +550,6 @@ fn a_phone_with_100_contacts_links_a_tablet_over_the_relay() {
 
 // @internal
 #[test]
-#[ignore = "private#1528: 100 ordinary contacts exceed the local wire's 64 KiB payload; the host completes, the joiner cannot read the response"]
 fn a_phone_with_100_contacts_links_a_tablet_over_a_socket() {
     let mut phone = phone_with(ORDINARY, 100);
 
@@ -523,7 +564,6 @@ fn a_phone_with_100_contacts_links_a_tablet_over_a_socket() {
 
 // @internal
 #[test]
-#[ignore = "private#1528: thirteen fields with the longest notes exceed the exchange payload; the phone lists a tablet that never joined"]
 fn a_contact_with_thirteen_noted_fields_links_alike_on_both_sides() {
     let links: Vec<(Path, Link)> = [Path::Relay, Path::Socket]
         .into_iter()
@@ -612,7 +652,9 @@ fn entering_duress_while_the_host_waits_for_confirmation_sends_nothing_real() {
 #[test]
 #[ignore = "private#1528: measurement; prints the link-size table"]
 fn link_size_table() {
-    println!("shape | contacts | snapshot JSON | posted base64 | relay | socket");
+    println!(
+        "shape | contacts | snapshot JSON | compact deflated | parts | posted base64 | relay | socket"
+    );
     let rows: [(&str, Shape, &[usize]); 4] = [
         ("ordinary", ORDINARY, &[10, 50, 70, 100, 500]),
         ("longest notes", LONGEST_NOTES, &[1, 3, 5]),
@@ -622,11 +664,23 @@ fn link_size_table() {
     for (name, shape, counts) in rows {
         for &n in counts {
             let mut phone = phone_with(shape, n);
-            let snapshot = full_sync_json_of(&phone.vauchi).len();
+            let snapshot_json = full_sync_json_of(&phone.vauchi);
+            let payload =
+                vauchi_core::sync::DeviceSyncPayload::from_json(&snapshot_json).expect("payload");
+            let prepared =
+                vauchi_core::exchange::PreparedSnapshotParts::from_payload(&payload, "M0".into());
+            let (deflated, parts) = match &prepared {
+                Ok(p) => (
+                    format!("{}", p.manifest().snapshot_compressed_len),
+                    format!("{}", p.part_count()),
+                ),
+                Err(_) => ("over_cap".to_string(), ">40".to_string()),
+            };
             let relay = link(&mut phone, Path::Relay);
             let socket = link(&mut phone_with(shape, n), Path::Socket);
             println!(
-                "{name} | {n} | {snapshot} | {:?} | {} | {}",
+                "{name} | {n} | {} | {deflated} | {parts} | {:?} | {} | {}",
+                snapshot_json.len(),
                 relay.posted(),
                 outcome(&relay),
                 outcome(&socket)
@@ -635,11 +689,7 @@ fn link_size_table() {
     }
 
     println!("shape | path | largest N that links | posted at N | posted at N+1");
-    for (name, shape, fails_at) in [
-        ("ordinary", ORDINARY, 500),
-        ("longest notes", LONGEST_NOTES, 5),
-        ("avatar at cap", AVATAR, 8),
-    ] {
+    for (name, shape, fails_at) in [("avatar at cap", AVATAR, 260)] {
         for path in [Path::Relay, Path::Socket] {
             let largest = largest_that_links(shape, path, fails_at);
             let at = link(&mut phone_with(shape, largest), path);
@@ -652,10 +702,8 @@ fn link_size_table() {
             assert!(
                 at.joined()
                     && !over.joined()
-                    && at.posted() <= Some(RELAY_MAX_EXCHANGE_PAYLOAD_BYTES)
-                    && over.posted() > Some(RELAY_MAX_EXCHANGE_PAYLOAD_BYTES),
-                "the boundary must sit where the posted response crosses the 64 KiB \
-                 payload cap; {at:#?} {over:#?}"
+                    && at.posted() <= Some(RELAY_MAX_EXCHANGE_PAYLOAD_BYTES),
+                "the boundary must sit at the 40-part ceiling; {at:#?} {over:#?}"
             );
         }
     }

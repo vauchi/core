@@ -23,6 +23,7 @@ pub enum DeviceLinkRefusalReason {
     ConfirmationTimedOut,
     DeviceNameTaken,
     Cancelled,
+    SnapshotTooLarge,
 }
 
 impl DeviceLinkRefusalReason {
@@ -32,6 +33,7 @@ impl DeviceLinkRefusalReason {
             Self::ConfirmationTimedOut => 2,
             Self::DeviceNameTaken => 3,
             Self::Cancelled => 4,
+            Self::SnapshotTooLarge => 5,
         }
     }
 
@@ -41,6 +43,7 @@ impl DeviceLinkRefusalReason {
             2 => Some(Self::ConfirmationTimedOut),
             3 => Some(Self::DeviceNameTaken),
             4 => Some(Self::Cancelled),
+            5 => Some(Self::SnapshotTooLarge),
             _ => None,
         }
     }

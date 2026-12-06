@@ -34,16 +34,26 @@
 //! [`DeviceLinkBroker`] implementation below is gated on `network-http`,
 //! because the trait it satisfies lives behind that feature.
 
+use std::collections::VecDeque;
 use std::sync::Mutex;
 
-/// A ceremony has exactly two legs: the initiator's offer and the
-/// joiner's response channel.
-pub const MAX_CEREMONY_SLOTS: usize = 2;
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+/// Maximum concurrent slots held by a single local ceremony (ADR-070,
+/// vauchi/private#1528 Slice 9a): covers the initial QR offer, return
+/// channel, and a two-slot pull window while slots are freed once read.
+pub const MAX_CEREMONY_SLOTS: usize = 4;
+
+/// Bounded ring of recently completed `(code, sha256(response))` receipts so
+/// an idempotent retry of `exchange_claim` after a lost TCP answer succeeds
+/// even if the peer already polled and freed the slot (T62).
+const MAX_COMPLETED_RECEIPTS: usize = 8;
 
 /// Why a rendezvous operation was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RendezvousError {
-    /// Both legs are already offered, or this code is.
+    /// All ceremony slots are occupied, or this code was already offered.
     #[error("rendezvous is full or already holds this code")]
     AlreadyOffered,
 
@@ -51,7 +61,7 @@ pub enum RendezvousError {
     #[error("unknown rendezvous code")]
     UnknownCode,
 
-    /// A peer already claimed this code.
+    /// A peer already claimed this code with a different response.
     #[error("rendezvous already claimed")]
     AlreadyClaimed,
 }
@@ -62,10 +72,16 @@ struct Slot {
     response: Option<String>,
 }
 
+#[derive(Default)]
+struct RendezvousState {
+    active: Vec<Slot>,
+    completed: VecDeque<(String, [u8; 32])>,
+}
+
 /// Host-side state for one local device-link ceremony.
 #[derive(Default)]
 pub struct SingleCeremonyRendezvous {
-    slots: Mutex<Vec<Slot>>,
+    state: Mutex<RendezvousState>,
 }
 
 impl SingleCeremonyRendezvous {
@@ -76,14 +92,16 @@ impl SingleCeremonyRendezvous {
 
     /// Post `payload` under `code`. Mirrors `exchange_offer`.
     ///
-    /// Refuses a duplicate code and refuses to grow past the two legs a
-    /// ceremony has, so this never becomes an open relay.
+    /// Refuses a duplicate code and refuses to grow past [`MAX_CEREMONY_SLOTS`]
+    /// live slots, so this never becomes an open relay.
     pub fn offer(&self, code: String, payload: String) -> Result<(), RendezvousError> {
-        let mut slots = self.slots();
-        if slots.len() >= MAX_CEREMONY_SLOTS || slots.iter().any(|s| s.code == code) {
+        let mut state = self.state();
+        let duplicate = state.active.iter().any(|s| s.code == code)
+            || state.completed.iter().any(|(c, _)| c == &code);
+        if state.active.len() >= MAX_CEREMONY_SLOTS || duplicate {
             return Err(RendezvousError::AlreadyOffered);
         }
-        slots.push(Slot {
+        state.active.push(Slot {
             code,
             offered: payload,
             response: None,
@@ -94,42 +112,63 @@ impl SingleCeremonyRendezvous {
     /// Deposit `response` and return the offered payload. Mirrors
     /// `exchange_claim`.
     ///
-    /// A second claim is refused rather than allowed to overwrite: once
-    /// this is on a socket, two peers racing is reachable, and the
-    /// winner's response must survive the loser.
+    /// A claim with a different response is refused rather than allowed to
+    /// overwrite: once this is on a socket, two peers racing is reachable,
+    /// and the winner's response must survive the loser. Re-posting the exact
+    /// same response (constant-time match) is idempotent so a lost TCP reply
+    /// does not restart the ceremony (T62).
     pub fn claim(&self, code: &str, response: &str) -> Result<String, RendezvousError> {
-        let mut slots = self.slots();
-        let slot = slots
-            .iter_mut()
-            .find(|s| s.code == code)
-            .ok_or(RendezvousError::UnknownCode)?;
-        if slot.response.is_some() {
+        let mut state = self.state();
+        if let Some(slot) = state.active.iter_mut().find(|s| s.code == code) {
+            if let Some(existing) = &slot.response {
+                if bool::from(existing.as_bytes().ct_eq(response.as_bytes())) {
+                    return Ok(slot.offered.clone());
+                }
+                return Err(RendezvousError::AlreadyClaimed);
+            }
+            slot.response = Some(response.to_string());
+            return Ok(slot.offered.clone());
+        }
+        if let Some((_, expected_hash)) = state.completed.iter().find(|(c, _)| c == code) {
+            let digest: [u8; 32] = Sha256::digest(response.as_bytes()).into();
+            if bool::from(digest.ct_eq(expected_hash)) {
+                return Ok(String::new());
+            }
             return Err(RendezvousError::AlreadyClaimed);
         }
-        slot.response = Some(response.to_string());
-        Ok(slot.offered.clone())
+        Err(RendezvousError::UnknownCode)
     }
 
-    /// Single-shot poll: `Ok(None)` until a peer has claimed. Mirrors
-    /// `exchange_complete`.
-    ///
-    /// Repeatable by design — the machine polls once per `advance()`, so a
-    /// consuming read would lose the response on the following tick.
+    /// Single-shot poll: `Ok(None)` until a peer has claimed, then returns
+    /// `Ok(Some(response))` and frees the slot for subsequent pull rounds,
+    /// mirroring the relay's consuming `exchange_complete` (Slice 9a).
     pub fn complete(&self, code: &str) -> Result<Option<String>, RendezvousError> {
-        let slots = self.slots();
-        let slot = slots
+        let mut state = self.state();
+        let pos = state
+            .active
             .iter()
-            .find(|s| s.code == code)
+            .position(|s| s.code == code)
             .ok_or(RendezvousError::UnknownCode)?;
-        Ok(slot.response.clone())
+        if state.active[pos].response.is_none() {
+            return Ok(None);
+        }
+        let slot = state.active.swap_remove(pos);
+        if let Some(ref response) = slot.response {
+            if state.completed.len() >= MAX_COMPLETED_RECEIPTS {
+                state.completed.pop_front();
+            }
+            let digest: [u8; 32] = Sha256::digest(response.as_bytes()).into();
+            state.completed.push_back((slot.code, digest));
+        }
+        Ok(slot.response)
     }
 
-    /// Nothing inside the lock can panic — only string moves and
+    /// Nothing inside the lock can panic — only string moves, hashing, and
     /// comparisons — so poisoning would mean a bug elsewhere. Recovering
     /// keeps a network-reachable path from turning that into a hard
     /// failure (DC-01: fail closed, not loudly).
-    fn slots(&self) -> std::sync::MutexGuard<'_, Vec<Slot>> {
-        self.slots
+    fn state(&self) -> std::sync::MutexGuard<'_, RendezvousState> {
+        self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -139,7 +178,7 @@ impl SingleCeremonyRendezvous {
 mod broker {
     use super::{RendezvousError, SingleCeremonyRendezvous};
     use crate::orchestrator::device_link_relay::DeviceLinkBroker;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use vauchi_core::network::NetworkError;
 
     /// A [`DeviceLinkBroker`] served by a local rendezvous, not the relay.
@@ -148,19 +187,34 @@ mod broker {
     /// indifference is the basis of ADR-070, and the tests exist to keep
     /// it true.
     ///
-    /// `code` is this side's own offer code, minted by the caller from the
-    /// app's secure RNG, because on a LAN there is no third party to mint
-    /// one. Claims and polls address whatever code they are given, which
-    /// is how the initiator reaches the joiner's response channel.
+    /// The first `exchange_offer` uses the caller-supplied initial `code`
+    /// (preserving deterministic test fixtures and invitation codes); every
+    /// subsequent offer (e.g. pull-window control slots) mints a fresh
+    /// 128-bit CSPRNG hex code so offers never collide (Slice 9a).
     pub struct LocalDeviceLinkBroker {
-        code: String,
+        initial_code: Mutex<Option<String>>,
         rendezvous: Arc<SingleCeremonyRendezvous>,
     }
 
     impl LocalDeviceLinkBroker {
-        /// Serve `rendezvous`, offering under a caller-minted `code`.
+        /// Serve `rendezvous`, using `code` for the initial offer and minting
+        /// fresh CSPRNG codes for subsequent offers.
         pub fn new(code: String, rendezvous: Arc<SingleCeremonyRendezvous>) -> Self {
-            Self { code, rendezvous }
+            Self {
+                initial_code: Mutex::new(Some(code)),
+                rendezvous,
+            }
+        }
+
+        fn next_code(&self) -> String {
+            let mut guard = self
+                .initial_code
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(code) = guard.take() {
+                return code;
+            }
+            hex::encode(vauchi_core::crypto::random_bytes::<16>())
         }
     }
 
@@ -179,10 +233,11 @@ mod broker {
             payload_b64: &str,
             _expires_secs: Option<u64>,
         ) -> Result<String, NetworkError> {
+            let code = self.next_code();
             self.rendezvous
-                .offer(self.code.clone(), payload_b64.to_string())
+                .offer(code.clone(), payload_b64.to_string())
                 .map_err(refused)?;
-            Ok(self.code.clone())
+            Ok(code)
         }
 
         fn exchange_claim(&self, code: &str, response_b64: &str) -> Result<String, NetworkError> {

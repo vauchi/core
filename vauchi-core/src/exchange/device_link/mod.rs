@@ -8,6 +8,7 @@
 //! The existing device generates a QR containing a link key, the new device
 //! scans it and receives the encrypted master seed to derive identical keys.
 
+mod channel;
 mod identity_factory;
 mod initiator;
 mod invitation;
@@ -18,6 +19,13 @@ mod responder;
 mod response;
 mod types;
 
+pub use channel::{
+    DeviceLinkControlResponse, LINK_PART_CIPHERTEXT_BYTES, LINK_PART_PAYLOAD_BYTES,
+    LINK_PULL_WINDOW, LinkPullWindow, LinkSnapshotManifest, MAX_DEVICE_NAME_BYTES,
+    MAX_DEVICE_NAME_CHARS, MAX_LINK_CODE_BYTES, MAX_LINK_PARTS, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+    PreparedSnapshotParts, bounded_inflate, open_part, open_pull_window, reassemble_snapshot,
+    seal_part_chunk, seal_pull_window,
+};
 pub use initiator::{DeviceLinkInitiator, DeviceLinkInitiatorRestored};
 pub use invitation::{DeviceLinkJoinInvitation, JoinInvitationError};
 pub use qr::DeviceLinkQR;

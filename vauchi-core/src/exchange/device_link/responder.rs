@@ -5,13 +5,14 @@
 //! Device link responder state machine (new device side).
 
 use super::super::ExchangeError;
+use super::channel::DeviceLinkControlResponse;
 use super::qr::DeviceLinkQR;
 use super::refusal::{DeviceLinkRefusalReason, decrypt_refusal};
 use super::request::DeviceLinkRequest;
 use super::response::DeviceLinkResponse;
 use super::types::derive_confirmation_code;
 use crate::crypto::SigningKeyPair;
-use crate::identity::DeviceInfo;
+use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 use zeroize::Zeroizing;
 
 /// State machine for device linking from the new device's perspective.
@@ -111,29 +112,59 @@ impl DeviceLinkResponder {
         encrypted_response: &[u8],
     ) -> Result<DeviceLinkResponse, ExchangeError> {
         let mut response = DeviceLinkResponse::decrypt(encrypted_response, self.qr.link_key())?;
-        let seed_identity_key = SigningKeyPair::from_seed(response.master_seed()).public_key();
+        self.verify_identity_and_registry(
+            response.master_seed(),
+            response.device_number(),
+            response.registry(),
+        )?;
+        response.set_device_signing_seed(self.device_signing_seed.clone());
+        Ok(response)
+    }
+
+    /// Processes a multi-part [`DeviceLinkControlResponse`] from the host
+    /// (vauchi/private#1528, Slice 9a).
+    ///
+    /// Enforces the same identity-key, own-device-key, and registry-signature
+    /// checks as [`Self::process_response`] before returning the manifest and
+    /// channel key used to pull the snapshot parts.
+    pub fn process_control_response(
+        &self,
+        encrypted_response: &[u8],
+    ) -> Result<DeviceLinkControlResponse, ExchangeError> {
+        let mut response =
+            DeviceLinkControlResponse::decrypt(encrypted_response, self.qr.link_key())?;
+        self.verify_identity_and_registry(
+            response.master_seed(),
+            response.device_number(),
+            response.registry(),
+        )?;
+        response.set_device_signing_seed(self.device_signing_seed.clone());
+        Ok(response)
+    }
+
+    fn verify_identity_and_registry(
+        &self,
+        master_seed: &[u8; 32],
+        device_number: DeviceNumber,
+        registry: &DeviceRegistry,
+    ) -> Result<(), ExchangeError> {
+        let seed_identity_key = SigningKeyPair::from_seed(master_seed).public_key();
         if seed_identity_key.as_bytes() != self.qr.identity_public_key() {
             return Err(ExchangeError::IdentityMismatch);
         }
         let device_key = SigningKeyPair::from_seed(&self.device_signing_seed);
-        let this_device = DeviceInfo::derive(
-            response.master_seed(),
-            response.device_number(),
-            self.device_name.clone(),
-            0,
-        );
-        let named_key = response
-            .registry()
+        let this_device =
+            DeviceInfo::derive(master_seed, device_number, self.device_name.clone(), 0);
+        let named_key = registry
             .find_device(this_device.device_id())
             .filter(|entry| entry.is_active())
             .and_then(|entry| entry.signing_public_key);
         if named_key != Some(*device_key.public_key().as_bytes())
-            || !response.registry().verify(&seed_identity_key)
+            || !registry.verify(&seed_identity_key)
         {
             return Err(ExchangeError::DeviceKeyRefused);
         }
-        response.set_device_signing_seed(self.device_signing_seed.clone());
-        Ok(response)
+        Ok(())
     }
 
     /// Reads the host's word that it ended the ceremony, instead of a

@@ -239,6 +239,28 @@ impl DeviceSyncPayload {
         serde_json::from_str(json).map_err(|e| DeviceSyncError::Deserialization(e.to_string()))
     }
 
+    /// Encodes the payload in the compact binary boundary format used by the
+    /// multi-part device-link channel (vauchi/private#1528, Slice 9a).
+    pub fn to_compact_bytes(&self) -> Result<Vec<u8>, DeviceSyncError> {
+        super::compact_snapshot::encode_compact_snapshot(self)
+    }
+
+    /// Decodes a payload produced by [`Self::to_compact_bytes`].
+    pub fn from_compact_bytes(bytes: &[u8]) -> Result<Self, DeviceSyncError> {
+        super::compact_snapshot::decode_compact_snapshot(bytes)
+    }
+
+    /// Decodes either the compact binary boundary format (`0x01 || postcard`)
+    /// or a legacy UTF-8 JSON snapshot (`{...}`).
+    pub fn from_wire_bytes(bytes: &[u8]) -> Result<Self, DeviceSyncError> {
+        if bytes.first() == Some(&super::COMPACT_SNAPSHOT_VERSION) {
+            return Self::from_compact_bytes(bytes);
+        }
+        let json = std::str::from_utf8(bytes)
+            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+        Self::from_json(json)
+    }
+
     /// Returns the total number of contacts (exchanged + imported).
     pub fn contact_count(&self) -> usize {
         self.contacts

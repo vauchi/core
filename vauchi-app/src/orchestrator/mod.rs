@@ -27,6 +27,9 @@ pub mod local_listener;
 pub mod local_client;
 
 #[cfg(all(feature = "network-http", feature = "storage"))]
+mod device_link_channel;
+
+#[cfg(all(feature = "network-http", feature = "storage"))]
 pub mod device_link_machine;
 
 #[cfg(all(feature = "network-http", feature = "storage"))]

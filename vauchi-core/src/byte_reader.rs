@@ -39,6 +39,11 @@ impl<'a> ByteReader<'a> {
         self.take(len)
     }
 
+    /// Remaining unread bytes from the current position to the end.
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.data.get(self.at..).unwrap_or(&[])
+    }
+
     /// Every byte has been read.
     pub(crate) fn is_at_end(&self) -> bool {
         self.at == self.data.len()

@@ -82,9 +82,9 @@ const PART_BYTES: usize = 49_000;
 const PART_POSTED: usize = 65_536;
 /// The part count the plan proposed before M1 (owner, OQ12).
 const PLANNED_PART_CAP: usize = 32;
-/// The part count slice 9a uses: what the owner's 2,000 realistic contacts
-/// need, since the count moves and the owner's number stays (M1).
-const LINK_PART_CAP: usize = 48;
+/// The part count slice 9a enforces (`MAX_LINK_PARTS = 40`): the adopted
+/// compact boundary encoding carries 2,000 realistic mixed contacts in 24 parts.
+const LINK_PART_CAP: usize = vauchi_core::exchange::MAX_LINK_PARTS;
 const CONTACTS: usize = 2_000;
 const TOMBSTONES: usize = 500;
 /// Above any count that fits `LINK_PART_CAP`, below the store's 10,000.
@@ -198,6 +198,12 @@ impl Book {
     /// and activation, the stamp map in Core's own grouped form with its
     /// device table, and no picture references.
     fn todays_link(&self, n: usize) -> String {
+        self.todays_payload(n).to_json()
+    }
+
+    /// Real `DeviceSyncPayload` for the first `n` contacts (what the link sends
+    /// on this commit, before compact boundary re-encoding).
+    fn todays_payload(&self, n: usize) -> DeviceSyncPayload {
         let people = &self.people[..n];
         let contacts: Vec<Contact> = people.iter().map(|p| p.contact.clone()).collect();
         let stamps = stamps(people, &self.device_ids, TOMBSTONES);
@@ -206,8 +212,76 @@ impl Book {
             .with_contact_device_registries(people.iter().map(|p| p.registry.clone()).collect())
             .with_notes(notes_of(people))
             .with_conflict_stamps(encodings::conflict_stamps(&stamps))
-            .to_json()
     }
+}
+
+/// Measures `DeviceSyncPayload::to_compact_bytes()` (one-record-per-contact
+/// postcard boundary encoding) on the full 2,000-contact realistic book and
+/// verifies lossless round-trip back to `DeviceSyncPayload` (private#1528, 9a).
+// @internal
+#[test]
+fn compact_boundary_encoding_roundtrips_and_beats_e2g() {
+    let book = Book::new(CONTACTS, Notes::Realistic);
+    let payload = book.todays_payload(CONTACTS);
+    let json_bytes = payload.to_json();
+    let compact_bytes = payload.to_compact_bytes().expect("compact encode");
+    let decoded = DeviceSyncPayload::from_compact_bytes(&compact_bytes).expect("compact decode");
+
+    assert_eq!(decoded.contacts.len(), payload.contacts.len());
+    assert_eq!(decoded.own_card_json, payload.own_card_json);
+    assert_eq!(decoded.personal_notes, payload.personal_notes);
+    assert_eq!(decoded.field_notes, payload.field_notes);
+    assert_eq!(decoded.conflict_stamps, payload.conflict_stamps);
+    assert_eq!(
+        decoded.contact_device_registries.len(),
+        payload.contact_device_registries.len()
+    );
+    for (a, b) in decoded
+        .contact_device_registries
+        .iter()
+        .zip(payload.contact_device_registries.iter())
+    {
+        assert_eq!(a.contact_id, b.contact_id);
+        assert_eq!(a.pins, b.pins);
+        assert_eq!(a.broadcast_json, b.broadcast_json);
+    }
+
+    let deflate_raw = |raw: &[u8]| -> Vec<u8> {
+        let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(raw).expect("in memory");
+        enc.finish().expect("in memory")
+    };
+    let json_deflated = deflate_raw(json_bytes.as_bytes());
+    let compact_deflated = deflate_raw(&compact_bytes);
+    let e2g_json = book.encoded(CONTACTS, None, Encoding::GroupedDeviceIndex);
+    let e2g_deflated = deflate_raw(e2g_json.as_bytes());
+
+    let (inflated, peak) =
+        peak_alloc::peak_of(|| bounded_inflate(&compact_deflated, compact_bytes.len()));
+    assert_eq!(inflated.as_deref(), Ok(compact_bytes.as_slice()));
+
+    println!(
+        "2,000 realistic mixed contacts:\n\
+         - todays JSON:  raw={} B, deflated={} B ({} parts)\n\
+         - e2g JSON+pic: raw={} B, deflated={} B ({} parts)\n\
+         - compact bin:  raw={} B, deflated={} B ({} parts), peak_inflate={} B",
+        json_bytes.len(),
+        json_deflated.len(),
+        json_deflated.len().div_ceil(PART_BYTES),
+        e2g_json.len(),
+        e2g_deflated.len(),
+        e2g_deflated.len().div_ceil(PART_BYTES),
+        compact_bytes.len(),
+        compact_deflated.len(),
+        compact_deflated.len().div_ceil(PART_BYTES),
+        peak,
+    );
+    assert!(
+        compact_deflated.len() < e2g_deflated.len(),
+        "compact postcard ({}) must beat e2g ({})",
+        compact_deflated.len(),
+        e2g_deflated.len()
+    );
 }
 
 /// The owner's card: what a person fills in on day one.
@@ -289,28 +363,39 @@ const HEADER: &str = "shape | contacts | snapshot JSON bytes | deflated bytes | 
                       parts of 49,000 | deflated bytes a contact | peak bytes of bounded \
                       inflate | up from phone, padded | down to tablet, padded";
 
-/// The asserted row: the planned snapshot of 2,000 realistic contacts in
-/// today's serialization, not today's link and not a candidate encoding.
+/// The asserted row: the adopted compact boundary encoding of 2,000 realistic
+/// contacts fits well within Slice 9a's 40-part ceiling (plan section 10.2).
 // @internal
 #[test]
 fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
     let book = Book::new(CONTACTS, Notes::Realistic);
-    let json = book.snapshot(CONTACTS, None);
-    let compressed = deflate(&json);
+    let payload = book.todays_payload(CONTACTS);
+    let compact = payload.to_compact_bytes().expect("compact encode");
+    let prepared =
+        vauchi_core::exchange::PreparedSnapshotParts::from_payload(&payload, "M0".into())
+            .expect("2,000 realistic contacts fit the 40-part link ceiling");
+    let compressed_len = prepared.manifest().snapshot_compressed_len as usize;
 
-    let (inflated, peak) = peak_alloc::peak_of(|| bounded_inflate(&compressed, json.len()));
-    let one_short = bounded_inflate(&compressed, json.len() - 1);
+    let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(&compact).expect("in memory");
+    let compressed = enc.finish().expect("in memory");
+    assert_eq!(compressed.len(), compressed_len);
+
+    let (inflated, peak) = peak_alloc::peak_of(|| bounded_inflate(&compressed, compact.len()));
+    let one_short = bounded_inflate(&compressed, compact.len() - 1);
 
     let measured = Measured {
         contacts: CONTACTS,
-        json: json.len(),
+        json: compact.len(),
         deflated: compressed.len(),
     };
     println!("{HEADER}");
     println!(
         "{}",
-        measured.row("planned, realistic, today's serialization", Some(peak))
+        measured.row("adopted compact postcard (slice 9a)", Some(peak))
     );
+    let json = book.snapshot(CONTACTS, None);
+    let json_compressed = deflate(&json);
     for piece in [
         Piece::Stamps,
         Piece::ContactDeviceLists,
@@ -320,10 +405,11 @@ fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
         let without = book.snapshot(CONTACTS, Some(piece));
         let deflated_without = deflate(&without).len();
         println!(
-            "{piece:?}: {} JSON bytes, {} deflated bytes, {:.1}% of the deflated snapshot",
+            "{piece:?}: {} JSON bytes, {} deflated bytes, {:.1}% of today's deflated snapshot",
             json.len() - without.len(),
-            compressed.len() - deflated_without,
-            100.0 * (compressed.len() - deflated_without) as f64 / compressed.len() as f64,
+            json_compressed.len() - deflated_without,
+            100.0 * (json_compressed.len() - deflated_without) as f64
+                / json_compressed.len() as f64,
         );
     }
     println!(
@@ -332,21 +418,22 @@ fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
     );
 
     assert!(
-        inflated.as_deref() == Ok(json.as_bytes()),
-        "the bounded inflate must give back the snapshot"
+        inflated.as_deref() == Ok(compact.as_slice()),
+        "the bounded inflate must give back the compact snapshot"
     );
     assert_eq!(
         one_short.map(|bytes| bytes.len()),
         Err(format!(
             "the snapshot expands past its declared {} bytes",
-            json.len() - 1
+            compact.len() - 1
         )),
         "a declared length one byte short must be refused"
     );
+    assert_eq!(usize::from(prepared.part_count()), measured.parts());
     assert!(
         measured.parts() <= LINK_PART_CAP,
-        "the planned snapshot of 2,000 realistic contacts needs {} parts of {PART_BYTES} \
-         bytes, more than the {} slice 9a uses: move the cap, not the owner's 2,000",
+        "the adopted compact snapshot of 2,000 realistic contacts needs {} parts of {PART_BYTES} \
+         bytes, more than the {} slice 9a allows",
         measured.parts(),
         LINK_PART_CAP
     );

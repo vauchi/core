@@ -515,15 +515,24 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
         InitiatorEvent::ConfirmationRequired { .. }
     ));
     let _ = host.confirm_manual(&broker, confirmation_code, now, test_normal());
-    let completed = host.advance(&broker, now, test_normal());
+    let mut completed = InitiatorEvent::None;
+    let mut ready = ResponderEvent::None;
+    for _ in 0..32 {
+        if matches!(completed, InitiatorEvent::None) {
+            completed = host.advance(&broker, now, test_normal());
+        }
+        if matches!(ready, ResponderEvent::None) {
+            ready = joiner.advance(&broker, now);
+        }
+        if !matches!(completed, InitiatorEvent::None) && !matches!(ready, ResponderEvent::None) {
+            break;
+        }
+    }
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
         "{completed:?}"
     );
-    assert!(matches!(
-        joiner.advance(&broker, now),
-        ResponderEvent::ResponseReady
-    ));
+    assert!(matches!(ready, ResponderEvent::ResponseReady), "{ready:?}");
 
     let response = joiner.take_response().unwrap();
     let payload = DeviceSyncPayload::from_json(response.sync_payload_json())

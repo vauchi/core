@@ -51,16 +51,48 @@ fn complete_returns_the_response_once_claimed() {
     assert_eq!(r.complete(CODE), Ok(Some(RESPONSE.to_string())));
 }
 
-// @scenario: local_device_link :: polling twice does not consume the response
+// @internal
 #[test]
-fn complete_is_repeatable_because_the_machine_polls_per_tick() {
+fn complete_keeps_unclaimed_slot_and_frees_claimed_slot() {
     let r = offered_rendezvous();
+    // Repeated polls while pending leave the slot intact.
+    assert_eq!(r.complete(CODE), Ok(None));
+    assert_eq!(r.complete(CODE), Ok(None));
+
     let _ = r.claim(CODE, RESPONSE);
     assert_eq!(r.complete(CODE), Ok(Some(RESPONSE.to_string())));
     assert_eq!(
         r.complete(CODE),
-        Ok(Some(RESPONSE.to_string())),
-        "a second poll must not consume the response"
+        Err(RendezvousError::UnknownCode),
+        "reading a claimed response must free the slot for pull rounds"
+    );
+}
+
+// @internal
+#[test]
+fn claiming_the_same_response_again_is_idempotent_even_after_complete() {
+    let r = offered_rendezvous();
+    assert_eq!(r.claim(CODE, RESPONSE), Ok(OFFERED.to_string()));
+    assert_eq!(
+        r.claim(CODE, RESPONSE),
+        Ok(OFFERED.to_string()),
+        "identical retry before complete must succeed"
+    );
+    assert_eq!(
+        r.claim(CODE, "b64-other"),
+        Err(RendezvousError::AlreadyClaimed),
+        "different response must still be refused"
+    );
+    assert_eq!(r.complete(CODE), Ok(Some(RESPONSE.to_string())));
+    assert_eq!(
+        r.claim(CODE, RESPONSE),
+        Ok(String::new()),
+        "identical retry after peer already completed must succeed"
+    );
+    assert_eq!(
+        r.claim(CODE, "b64-other"),
+        Err(RendezvousError::AlreadyClaimed),
+        "different response after complete must still be refused"
     );
 }
 
@@ -119,18 +151,28 @@ fn a_duplicate_code_is_refused() {
     );
 }
 
-// @scenario: local_device_link :: a ceremony cannot grow past its two legs
+// @internal
 #[test]
-fn a_third_offer_is_refused_so_this_never_becomes_an_open_relay() {
+fn a_fifth_offer_is_refused_until_a_claimed_slot_is_read() {
     let r = offered_rendezvous();
-    r.offer("RESP".to_string(), "b64-joiner-channel".to_string())
-        .expect("second leg accepted");
+    r.offer("SLOT2".to_string(), "p2".to_string())
+        .expect("slot 2 accepted");
+    r.offer("SLOT3".to_string(), "p3".to_string())
+        .expect("slot 3 accepted");
+    r.offer("SLOT4".to_string(), "p4".to_string())
+        .expect("slot 4 accepted");
 
     assert_eq!(
-        r.offer("THIRD".to_string(), "b64-stranger".to_string()),
+        r.offer("FIFTH".to_string(), "b64-stranger".to_string()),
         Err(RendezvousError::AlreadyOffered),
-        "a ceremony has two legs; a third caller must not get a slot"
+        "a ceremony holds at most four live slots"
     );
+
+    // Claiming and completing one slot frees room for the next pull offer.
+    r.claim("SLOT2", "resp2").expect("claim slot 2");
+    assert_eq!(r.complete("SLOT2"), Ok(Some("resp2".to_string())));
+    r.offer("FIFTH".to_string(), "p5".to_string())
+        .expect("freed slot accepts the next offer");
 }
 
 #[cfg(feature = "network-http")]
@@ -187,5 +229,29 @@ mod broker {
             matches!(err, NetworkError::RelayRejected(_)),
             "a refusal must reach the machine as a rejection, got {err:?}"
         );
+    }
+
+    // @internal
+    #[test]
+    fn local_broker_mints_distinct_codes_on_subsequent_offers() {
+        let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
+        let broker = LocalDeviceLinkBroker::new(CODE.to_string(), rendezvous);
+
+        let first = broker
+            .exchange_offer(OFFERED, None)
+            .expect("initial offer accepted");
+        let second = broker
+            .exchange_offer("", None)
+            .expect("second offer accepted");
+        let third = broker
+            .exchange_offer("", None)
+            .expect("third offer accepted");
+
+        assert_eq!(first, CODE);
+        assert_ne!(second, first);
+        assert_ne!(third, first);
+        assert_ne!(third, second);
+        assert_eq!(second.len(), 32);
+        assert_eq!(third.len(), 32);
     }
 }

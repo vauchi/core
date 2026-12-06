@@ -14,9 +14,11 @@
  *   - both screens show a code derived from the link key and that nonce
  *     (types.rs `derive_confirmation_code`); the user compares them and
  *     confirms on the existing device;
- *   - the existing device then sends the master seed, encrypted with the
- *     link key (initiator.rs `build_response`, response.rs), and the new
- *     device adopts it (api/vauchi/identity.rs `adopt_device_link_response`).
+ *   - the existing device then sends the control response containing the
+ *     master seed and a fresh 32-byte channel key `~ck`, encrypted under
+ *     a key derived from the link key (`channel.rs`, `initiator.rs`),
+ *     and transfers snapshot parts encrypted under `~ck`; the new device
+ *     adopts after receiving the parts (`api/vauchi/identity.rs`).
  *
  * The QR travels by camera, so only the device in the user's hand reads
  * it, unless someone photographs the screen: `Leak_qr`. The relay and
@@ -30,12 +32,14 @@
  * `initiator_agreement` holds only for an attacker without the link key.
  *
  * Out of scope: expiry and the proximity-proof timestamp, refusals, the
- * device registry and sync payload, the broker codes.
+ * device registry and sync payload layout, the broker codes.
  *
  * Run: tamarin-prover --prove device_link.spthy
  *   The two qr_leak_* lemmas are exists-trace on purpose: they find the
  *   attacks a photographed QR allows against a relay the threat model
  *   assumes compromised (docs/src/about/security.md).
+ *   Prove `part_secrecy` can fail: add -DPARTS_IN_CLEAR, and `part_secrecy`
+ *   must be falsified (parts sent without the channel key leak to the relay).
  * Honest relay: tamarin-prover --prove -DHONEST_RELAY device_link.spthy
  *   (a photographed QR alone keeps the seed: the confirmation code is
  *   what stops the attacker's own request). Prove it can fail: add
@@ -110,22 +114,28 @@ rule Joiner_scan:
 
 rule Initiator_confirm:
   let code = h(<'vauchi-device-link-confirm-code-v1', lk, n>)
+      ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
   [ Initiator(sid, A, seed, lk)
   , RelayRequest(sid, senc(<'request', name, n>, lk), channel)
   , JoinerCode(sid, joiner_code)
+  , Fr(~ck)
   ]
   --[ CompareCodes(code, joiner_code)
     , Release(sid, A, seed, n)
     ]->
-  [ RelayResponse(sid, senc(<'response', seed>, lk), channel) ]
-
-rule Joiner_adopt:
-  [ Joiner(sid, B, pk_a, lk)
-  , RelayResponse(sid, senc(<'response', seed>, lk), 'joiner')
+  [ RelayResponse(sid, senc(<'response', seed, ~ck>, ctrl_key), channel)
+  , InitiatorChannel(sid, A, seed, ~ck)
   ]
-  --[ Adopt(sid, B, pk_a, seed) ]->
-  [ ]
+
+rule Joiner_receive_control:
+  let ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
+  in
+  [ Joiner(sid, B, pk_a, lk)
+  , RelayResponse(sid, senc(<'response', seed, ck>, ctrl_key), 'joiner')
+  ]
+  -->
+  [ JoinerChannel(sid, B, pk_a, seed, ck) ]
 #else
 /* The new device scans the QR and sends its request. */
 rule Joiner_scan:
@@ -142,31 +152,76 @@ rule Joiner_scan:
   ]
 
 /* A request arrives; the user compares the two codes and confirms; the
-   existing device sends the seed. */
+   existing device sends the control response (seed + fresh channel key). */
 rule Initiator_confirm:
   let code = h(<'vauchi-device-link-confirm-code-v1', lk, n>)
+      ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
   [ Initiator(sid, A, seed, lk)
   , In(senc(<'request', name, n>, lk))
   , JoinerCode(sid, joiner_code)
+  , Fr(~ck)
   ]
   --[ CompareCodes(code, joiner_code)
     , Release(sid, A, seed, n)
     ]->
-  [ Out(senc(<'response', seed>, lk)) ]
+  [ Out(senc(<'response', seed, ~ck>, ctrl_key))
+  , InitiatorChannel(sid, A, seed, ~ck)
+  ]
 
-/* The new device adopts whatever seed the link key decrypts. */
+rule Joiner_receive_control:
+  let ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
+  in
+  [ Joiner(sid, B, pk_a, lk)
+  , In(senc(<'response', seed, ck>, ctrl_key))
+  ]
+  -->
+  [ JoinerChannel(sid, B, pk_a, seed, ck) ]
+#endif
+
+/* The existing device sends each snapshot part under the channel key, and the
+   new device adopts once it receives the part. -DPARTS_IN_CLEAR sends the part
+   unencrypted as a failing control for `part_secrecy`. */
+#ifdef PARTS_IN_CLEAR
+rule Initiator_send_part:
+  [ InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
+  --[ ReleasePart(sid, A, seed, ~part) ]->
+  [ Out(<'part', ~part>) ]
+
 rule Joiner_adopt:
-  [ Joiner(sid, B, pk_a, lk), In(senc(<'response', seed>, lk)) ]
-  --[ Adopt(sid, B, pk_a, seed) ]->
+  [ JoinerChannel(sid, B, pk_a, seed, ck)
+  , In(<'part', part>)
+  ]
+  --[ Adopt(sid, B, pk_a, seed)
+    , AdoptPart(sid, B, pk_a, part)
+    ]->
+  [ ]
+#else
+rule Initiator_send_part:
+  let part_key = h(<'vauchi-device-link-part-v1', ck>)
+  in
+  [ InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
+  --[ ReleasePart(sid, A, seed, ~part) ]->
+  [ Out(senc(<'part', ~part>, part_key)) ]
+
+rule Joiner_adopt:
+  let part_key = h(<'vauchi-device-link-part-v1', ck>)
+  in
+  [ JoinerChannel(sid, B, pk_a, seed, ck)
+  , In(senc(<'part', part>, part_key))
+  ]
+  --[ Adopt(sid, B, pk_a, seed)
+    , AdoptPart(sid, B, pk_a, part)
+    ]->
   [ ]
 #endif
 
-/* Sanity: a link can complete with no QR leaked. */
+/* Sanity: a link with snapshot parts can complete with no QR leaked. */
 lemma executable:
   exists-trace
-  "Ex sid A B s n #i #j.
-     Release(sid, A, s, n) @ i & Adopt(sid, B, pk(s), s) @ j
+  "Ex sid A B s n p #i #j #k.
+     Release(sid, A, s, n) @ i & ReleasePart(sid, A, s, p) @ k
+     & Adopt(sid, B, pk(s), s) @ j & AdoptPart(sid, B, pk(s), p) @ j
      & not (Ex sid2 pk #l. LeakQr(sid2, pk) @ l)"
 
 /* The seed stays secret unless a link QR of that identity was
@@ -176,6 +231,15 @@ lemma seed_secrecy:
   "All sid A s n #i.
      Release(sid, A, s, n) @ i
      ==> not (Ex #k. K(s) @ k)
+         | (Ex sid2 #l. LeakQr(sid2, pk(s)) @ l)"
+
+/* Snapshot parts stay secret wherever the seed does (vauchi/private#1528,
+   Slice 9a). Falsified with -DPARTS_IN_CLEAR. */
+// @claim: S15
+lemma part_secrecy:
+  "All sid A s p #i.
+     ReleasePart(sid, A, s, p) @ i
+     ==> not (Ex #k. K(p) @ k)
          | (Ex sid2 #l. LeakQr(sid2, pk(s)) @ l)"
 
 /* The existing device sends the seed only for the request the scanning

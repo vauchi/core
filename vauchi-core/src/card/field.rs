@@ -156,6 +156,29 @@ impl ContactField {
         }
     }
 
+    /// Reconstructs a field from its raw parts without re-normalizing, for
+    /// lossless boundary re-encoding (vauchi/private#1528).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn from_raw_parts(
+        id: String,
+        field_type: FieldType,
+        label: String,
+        value: String,
+        updated_at: u64,
+        note: Option<String>,
+        network_id: Option<String>,
+    ) -> Self {
+        ContactField {
+            id,
+            field_type,
+            label,
+            value,
+            updated_at,
+            note,
+            network_id,
+        }
+    }
+
     /// Builder: name the network of a social field. Other field types
     /// have no network, so the id is ignored for them.
     pub fn with_network_id(mut self, network_id: &str) -> Self {

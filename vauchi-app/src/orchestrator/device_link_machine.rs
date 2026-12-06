@@ -41,15 +41,20 @@ use std::path::PathBuf;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
-use vauchi_core::api::{AuthSession, DeviceSyncOrchestrator};
+use vauchi_core::api::{AuthSession, DeviceLinkFinalizeError, DeviceSyncOrchestrator};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkJoinInvitation, DeviceLinkRefusalReason, DeviceLinkRequest,
     ExchangeError, ProximityProof,
 };
 use vauchi_core::identity::DeviceNumber;
+use vauchi_core::network::NetworkError;
 use vauchi_core::storage::Storage;
 
+use super::device_link_channel::{
+    ClaimOutcome, HostChannelState, HostChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
+    classify_claim_result,
+};
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
 
 /// Persistence handle the machine uses to save the updated device
@@ -119,6 +124,12 @@ enum State {
         proof: ProximityProof,
         sender_token: String,
     },
+    SendingLegacyResponse {
+        claim: PendingClaim,
+        device_name: String,
+        device_number: DeviceNumber,
+    },
+    TransferringParts(Box<HostChannelState>),
     Completed,
     Failed,
     Cancelled,
@@ -132,6 +143,7 @@ pub struct DeviceLinkInitiatorMachine {
     relay_timeout_secs: u64,
     deadline_unix: u64,
     confirm_deadline_unix: Option<u64>,
+    retry_not_before: Option<u64>,
     persistence: Option<DeviceLinkPersistence>,
     local_rendezvous: Option<String>,
     built_under: AuthSession,
@@ -157,6 +169,7 @@ impl DeviceLinkInitiatorMachine {
             relay_timeout_secs,
             deadline_unix: 0,
             confirm_deadline_unix: None,
+            retry_not_before: None,
             persistence,
             local_rendezvous: None,
             built_under,
@@ -169,7 +182,9 @@ impl DeviceLinkInitiatorMachine {
             State::CreatingOffer => InitiatorPhase::Preparing,
             State::AwaitingClaim { .. } => InitiatorPhase::AwaitingClaim,
             State::AwaitingConfirmation { .. } => InitiatorPhase::AwaitingConfirmation,
-            State::Finalizing { .. } => InitiatorPhase::Finalizing,
+            State::Finalizing { .. }
+            | State::SendingLegacyResponse { .. }
+            | State::TransferringParts(_) => InitiatorPhase::Finalizing,
             State::Completed => InitiatorPhase::Completed,
             State::Failed => InitiatorPhase::Failed,
             State::Cancelled => InitiatorPhase::Cancelled,
@@ -238,6 +253,9 @@ impl DeviceLinkInitiatorMachine {
         if session != self.built_under && !finished {
             return self.cancel(broker);
         }
+        if !finished && self.retry_not_before.is_some_and(|t| now < t) {
+            return InitiatorEvent::None;
+        }
         // `State::Failed` is a transient placeholder; every arm
         // reassigns `self.state` before returning.
         match std::mem::replace(&mut self.state, State::Failed) {
@@ -252,6 +270,11 @@ impl DeviceLinkInitiatorMachine {
                 match broker.exchange_complete(&broker_code) {
                     Ok(Some(claim_b64)) => self.on_claim(broker, &claim_b64, now),
                     Ok(None) => {
+                        self.state = State::AwaitingClaim { broker_code };
+                        InitiatorEvent::None
+                    }
+                    Err(NetworkError::RateLimited { retry_after_secs }) => {
+                        self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
                         self.state = State::AwaitingClaim { broker_code };
                         InitiatorEvent::None
                     }
@@ -284,7 +307,11 @@ impl DeviceLinkInitiatorMachine {
             // The joiner stops waiting when the QR expires, so a link
             // finished later would register a device that never received
             // the seed (vauchi/private#808).
-            State::Finalizing { .. } if now >= self.initiator.qr().expires_at() => {
+            State::Finalizing { .. }
+            | State::SendingLegacyResponse { .. }
+            | State::TransferringParts(_)
+                if now >= self.initiator.qr().expires_at() =>
+            {
                 self.state = State::Failed;
                 InitiatorEvent::Failed {
                     reason: "qr_expired".to_string(),
@@ -294,7 +321,13 @@ impl DeviceLinkInitiatorMachine {
                 request,
                 proof,
                 sender_token,
-            } => self.finalize(broker, &request, &proof, &sender_token, now),
+            } => self.finalize(broker, request, proof, sender_token, now),
+            State::SendingLegacyResponse {
+                claim,
+                device_name,
+                device_number,
+            } => self.send_legacy_response(broker, claim, device_name, device_number, now),
+            State::TransferringParts(channel) => self.advance_channel(broker, channel, now),
             terminal => {
                 self.state = terminal;
                 InitiatorEvent::None
@@ -424,6 +457,11 @@ impl DeviceLinkInitiatorMachine {
                     expires_at_unix,
                 }
             }
+            Err(NetworkError::RateLimited { retry_after_secs }) => {
+                self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
+                self.state = State::CreatingOffer;
+                InitiatorEvent::None
+            }
             Err(e) => {
                 self.state = State::Failed;
                 InitiatorEvent::Failed {
@@ -476,61 +514,182 @@ impl DeviceLinkInitiatorMachine {
         }
     }
 
-    /// `confirm_link` + persist registry + `send_response` over the
-    /// relay → `Completed`.
+    /// `confirm_link` + persist registry + send control response (and serve
+    /// pulled snapshot parts when persistence is attached) → `Completed`.
     fn finalize(
         &mut self,
         broker: &dyn DeviceLinkBroker,
-        request: &DeviceLinkRequest,
-        proof: &ProximityProof,
-        sender_token: &str,
+        request: DeviceLinkRequest,
+        proof: ProximityProof,
+        sender_token: String,
         now: u64,
     ) -> InitiatorEvent {
         // Contacts, notes, stamps, and own-card entries made before this link
         // predate the new device in the registry, so device sync never journals
-        // them for it. Reading the snapshot, confirming the link, and saving
-        // the updated device registry run under one SQLite write transaction so
-        // no concurrent edit can land between snapshot and registry (T38).
-        let finalized = match &self.persistence {
-            Some(ctx) => Storage::open(&ctx.storage_path, ctx.storage_key.clone())
-                .map_err(|error| format!("sync payload: {error}"))
-                .and_then(|storage| {
-                    DeviceSyncOrchestrator::finalize_device_link(
-                        &storage,
-                        &self.initiator,
+        // them for it. Reading the snapshot, verifying the link ceiling,
+        // confirming the link, and saving the updated device registry run under
+        // one SQLite write transaction so no concurrent edit can land between
+        // snapshot and registry (T38) and an oversized phone lists nothing (T41).
+        if let Some(ctx) = self.persistence.clone() {
+            let initial_pull_code = match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
+                Ok(code) => code,
+                Err(NetworkError::RateLimited { retry_after_secs }) => {
+                    self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
+                    self.state = State::Finalizing {
                         request,
                         proof,
+                        sender_token,
+                    };
+                    return InitiatorEvent::None;
+                }
+                Err(e) => {
+                    self.state = State::Failed;
+                    return InitiatorEvent::Failed {
+                        reason: format!("relay offer failed: {e}"),
+                    };
+                }
+            };
+            let finalized = Storage::open(&ctx.storage_path, ctx.storage_key)
+                .map_err(|error| DeviceLinkFinalizeError::SyncPayload(error.to_string()))
+                .and_then(|storage| {
+                    DeviceSyncOrchestrator::finalize_device_link_channel(
+                        &storage,
+                        &self.initiator,
+                        &request,
+                        &proof,
                         now,
+                        initial_pull_code,
                     )
-                    .map_err(|error| error.to_string())
-                }),
-            None => self
-                .initiator
-                .confirm_link(request, proof, now)
-                .map_err(|error| format!("confirm_link: {error}")),
-        };
-        let (encrypted_response, _registry, device_info) = match finalized {
-            Ok(triple) => triple,
-            Err(reason) => {
-                self.state = State::Failed;
-                return InitiatorEvent::Failed { reason };
-            }
-        };
+                });
+            let channel_out = match finalized {
+                Ok(out) => out,
+                Err(DeviceLinkFinalizeError::SnapshotTooLarge) => {
+                    return self.refuse(
+                        broker,
+                        &sender_token,
+                        DeviceLinkRefusalReason::SnapshotTooLarge,
+                        "snapshot_too_large",
+                    );
+                }
+                Err(error) => {
+                    self.state = State::Failed;
+                    return InitiatorEvent::Failed {
+                        reason: error.to_string(),
+                    };
+                }
+            };
+            let channel = Box::new(HostChannelState::new(
+                channel_out.prepared_parts,
+                channel_out.device_info.device_name().to_string(),
+                channel_out.device_info.device_number(),
+                sender_token,
+                BASE64.encode(&channel_out.encrypted_control_response),
+            ));
+            return self.advance_channel(broker, channel, now);
+        }
 
-        match broker.exchange_claim(sender_token, &BASE64.encode(&encrypted_response)) {
-            Ok(_) => {
-                let event = InitiatorEvent::Completed {
-                    device_name: device_info.device_name().to_string(),
-                    device_number: device_info.device_number(),
-                };
+        let (encrypted_response, _registry, device_info) =
+            match self.initiator.confirm_link(&request, &proof, now) {
+                Ok(triple) => triple,
+                Err(error) => {
+                    self.state = State::Failed;
+                    return InitiatorEvent::Failed {
+                        reason: format!("confirm_link: {error}"),
+                    };
+                }
+            };
+        let claim = PendingClaim::new(sender_token, BASE64.encode(&encrypted_response));
+        self.send_legacy_response(
+            broker,
+            claim,
+            device_info.device_name().to_string(),
+            device_info.device_number(),
+            now,
+        )
+    }
+
+    fn send_legacy_response(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        mut claim: PendingClaim,
+        device_name: String,
+        device_number: DeviceNumber,
+        now: u64,
+    ) -> InitiatorEvent {
+        match classify_claim_result(
+            broker.exchange_claim(&claim.code, &claim.payload_b64),
+            claim.retried,
+        ) {
+            ClaimOutcome::Stored => {
                 self.state = State::Completed;
-                event
+                InitiatorEvent::Completed {
+                    device_name,
+                    device_number,
+                }
             }
-            Err(e) => {
+            ClaimOutcome::RateLimited(wait) => {
+                self.retry_not_before = Some(now.saturating_add(wait));
+                self.state = State::SendingLegacyResponse {
+                    claim,
+                    device_name,
+                    device_number,
+                };
+                InitiatorEvent::None
+            }
+            ClaimOutcome::RetryTransport(reason) => {
+                claim.retried = true;
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    self.state = State::Failed;
+                    return InitiatorEvent::Failed {
+                        reason: format!("send_response: {reason}"),
+                    };
+                }
+                self.state = State::SendingLegacyResponse {
+                    claim,
+                    device_name,
+                    device_number,
+                };
+                InitiatorEvent::None
+            }
+            ClaimOutcome::Fatal(reason) => {
                 self.state = State::Failed;
                 InitiatorEvent::Failed {
-                    reason: format!("send_response: {e}"),
+                    reason: format!("send_response: {reason}"),
                 }
+            }
+        }
+    }
+
+    fn advance_channel(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        mut channel: Box<HostChannelState>,
+        now: u64,
+    ) -> InitiatorEvent {
+        match channel.advance(
+            broker,
+            now,
+            self.relay_timeout_secs,
+            &mut self.retry_not_before,
+        ) {
+            HostChannelStep::Pending => {
+                self.state = State::TransferringParts(channel);
+                InitiatorEvent::None
+            }
+            HostChannelStep::Completed {
+                device_name,
+                device_number,
+            } => {
+                self.state = State::Completed;
+                InitiatorEvent::Completed {
+                    device_name,
+                    device_number,
+                }
+            }
+            HostChannelStep::Failed(reason) => {
+                self.state = State::Failed;
+                InitiatorEvent::Failed { reason }
             }
         }
     }
@@ -550,365 +709,5 @@ fn decode_claim(claim_b64: &str) -> Result<(Vec<u8>, String), String> {
 // the in-crate DeviceLinkBroker fake and decode pub(crate) ClaimPayload —
 // neither is reachable from the tests/ integration crate.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::sync::OnceLock;
-
-    use proptest::prelude::*;
-    use vauchi_core::api::AuthMode;
-    use vauchi_core::exchange::{DeviceLinkInitiator, DeviceLinkQR, DeviceLinkResponder};
-    use vauchi_core::identity::{DeviceRegistry, Identity};
-    use vauchi_core::network::NetworkError;
-
-    use crate::orchestrator::device_link_relay::ClaimPayload;
-
-    const NOW: u64 = 1_700_000_000;
-    const TIMEOUT: u64 = 300;
-
-    fn create_test_registry(identity: &Identity) -> DeviceRegistry {
-        let device_info = identity.device_info();
-        let master_seed = [0x42u8; 32];
-        DeviceRegistry::new(
-            device_info.to_registered(&master_seed),
-            identity.signing_keypair(),
-        )
-    }
-
-    fn build_initiator(name: &str, seed: u8) -> DeviceLinkInitiator {
-        let identity = Identity::create(name, 0);
-        let registry = create_test_registry(&identity);
-        DeviceLinkInitiator::new([seed; 32], &identity, registry, NOW)
-    }
-
-    fn test_normal() -> AuthSession {
-        static SESSION: OnceLock<AuthSession> = OnceLock::new();
-        *SESSION.get_or_init(|| AuthSession::fresh(AuthMode::Normal))
-    }
-
-    fn machine(initiator: DeviceLinkInitiator) -> DeviceLinkInitiatorMachine {
-        DeviceLinkInitiatorMachine::new(initiator, "id".to_string(), TIMEOUT, None, test_normal())
-    }
-
-    /// Build the base64 claim payload a real responder would deposit,
-    /// paired to `initiator`'s QR (real crypto — no mocking, ADR-002).
-    fn responder_claim_b64(initiator: &DeviceLinkInitiator, response_code: &str) -> String {
-        let scanned = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).unwrap();
-        let mut responder =
-            DeviceLinkResponder::from_qr(scanned, "New Phone".to_string(), NOW).unwrap();
-        let encrypted_request = responder.create_request(NOW).unwrap();
-        let claim = ClaimPayload {
-            request: encrypted_request,
-            response_code: response_code.to_string(),
-        };
-        BASE64.encode(serde_json::to_vec(&claim).unwrap())
-    }
-
-    /// Scriptable [`DeviceLinkBroker`] fake.
-    struct FakeBroker {
-        offer_code: String,
-        complete_queue: RefCell<VecDeque<Result<Option<String>, NetworkError>>>,
-        calls: RefCell<Vec<&'static str>>,
-    }
-
-    impl FakeBroker {
-        fn new(offer_code: &str) -> Self {
-            Self {
-                offer_code: offer_code.to_string(),
-                complete_queue: RefCell::new(VecDeque::new()),
-                calls: RefCell::new(Vec::new()),
-            }
-        }
-        fn push_complete(&self, r: Result<Option<String>, NetworkError>) {
-            self.complete_queue.borrow_mut().push_back(r);
-        }
-    }
-
-    impl DeviceLinkBroker for FakeBroker {
-        fn exchange_offer(&self, _p: &str, _e: Option<u64>) -> Result<String, NetworkError> {
-            self.calls.borrow_mut().push("offer");
-            Ok(self.offer_code.clone())
-        }
-        fn exchange_claim(&self, _c: &str, _r: &str) -> Result<String, NetworkError> {
-            self.calls.borrow_mut().push("claim");
-            Ok(String::new())
-        }
-        fn exchange_complete(&self, _c: &str) -> Result<Option<String>, NetworkError> {
-            self.calls.borrow_mut().push("complete");
-            self.complete_queue
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or(Ok(None))
-        }
-    }
-
-    // ── new() does no I/O; the first advance posts the offer ───────
-
-    // @internal
-    #[test]
-    fn new_starts_in_preparing_without_touching_the_relay() {
-        let broker = FakeBroker::new("B");
-        let m = machine(build_initiator("Alice", 0x11));
-        assert_eq!(m.phase(), InitiatorPhase::Preparing);
-        assert!(
-            broker.calls.borrow().is_empty(),
-            "new() must not call the relay"
-        );
-    }
-
-    // @internal
-    #[test]
-    fn first_advance_creates_offer_and_emits_qr_ready() {
-        let initiator = build_initiator("Alice", 0x11);
-        let expected_qr = initiator.qr().to_data_string();
-        let expected_expiry = initiator.qr().expires_at();
-        let broker = FakeBroker::new("BROKER123");
-        let mut m = machine(initiator);
-
-        let event = m.advance(&broker, NOW, test_normal());
-
-        assert_eq!(
-            event,
-            InitiatorEvent::QrReady {
-                qr_data: expected_qr,
-                expires_at_unix: expected_expiry,
-            }
-        );
-        assert_eq!(m.phase(), InitiatorPhase::AwaitingClaim);
-        assert_eq!(*broker.calls.borrow(), vec!["offer"]);
-    }
-
-    // @internal
-    #[test]
-    fn join_invitation_available_after_first_advance() {
-        let initiator = build_initiator("Alice", 0x11);
-        let expected_qr = initiator.qr().to_data_string();
-        let broker = FakeBroker::new("BROKER123");
-        let mut m = machine(initiator);
-
-        assert!(
-            m.join_invitation().is_none(),
-            "invitation unavailable before offer"
-        );
-        let _ = m.advance(&broker, NOW, test_normal());
-
-        let invitation = m
-            .join_invitation()
-            .expect("invitation available after offer is posted");
-        assert_eq!(invitation.qr_data, expected_qr);
-        assert_eq!(invitation.broker_code, "BROKER123");
-        assert!(invitation.relay_url.is_none());
-
-        let parsed_url = DeviceLinkJoinInvitation::parse_url(&invitation.to_url())
-            .expect("round-trips through URL");
-        assert_eq!(parsed_url, invitation);
-    }
-
-    // @internal
-    #[test]
-    fn cancel_is_absorbing() {
-        let broker = FakeBroker::new("B");
-        let mut m = machine(build_initiator("Alice", 0x11));
-
-        assert_eq!(m.cancel(&broker), InitiatorEvent::None);
-        assert_eq!(m.phase(), InitiatorPhase::Cancelled);
-        // Even a past-deadline advance must not resurrect the machine.
-        let _ = m.advance(&broker, NOW + TIMEOUT + 10_000, test_normal());
-        assert_eq!(m.phase(), InitiatorPhase::Cancelled);
-    }
-
-    // ── Relay / confirm / deny transitions ─────────────────────────
-
-    // @internal
-    #[test]
-    fn advance_emits_qr_expired_at_deadline() {
-        let broker = FakeBroker::new("B");
-        let mut m = machine(build_initiator("Alice", 0x11));
-
-        let _ = m.advance(&broker, NOW, test_normal()); // offer → deadline = NOW + TIMEOUT
-        assert_eq!(m.phase(), InitiatorPhase::AwaitingClaim);
-        let event = m.advance(&broker, NOW + TIMEOUT + 1, test_normal());
-        assert_eq!(
-            event,
-            InitiatorEvent::Failed {
-                reason: "qr_expired".to_string()
-            }
-        );
-        assert_eq!(m.phase(), InitiatorPhase::Failed);
-    }
-
-    // @internal
-    #[test]
-    fn claim_then_confirm_manual_completes() {
-        let initiator = build_initiator("Alice", 0x11);
-        let claim_b64 = responder_claim_b64(&initiator, "RESP_CODE");
-        let broker = FakeBroker::new("B");
-        broker.push_complete(Ok(Some(claim_b64)));
-        let mut m = machine(initiator);
-
-        let _ = m.advance(&broker, NOW, test_normal()); // offer
-        let e1 = m.advance(&broker, NOW + 1, test_normal()); // poll → claim
-        let code = match e1 {
-            InitiatorEvent::ConfirmationRequired {
-                confirmation_code, ..
-            } => confirmation_code,
-            other => panic!("expected ConfirmationRequired, got {other:?}"),
-        };
-        assert_eq!(m.phase(), InitiatorPhase::AwaitingConfirmation);
-
-        let _ = m.confirm_manual(&broker, code, NOW + 2, test_normal());
-        let e3 = m.advance(&broker, NOW + 3, test_normal());
-        assert!(
-            matches!(e3, InitiatorEvent::Completed { .. }),
-            "expected Completed, got {e3:?}"
-        );
-        assert_eq!(m.phase(), InitiatorPhase::Completed);
-    }
-
-    /// The joiner stops waiting when the QR expires
-    /// (2026-08-14-device-link-host-never-shows-the-confirmation-code), so
-    /// the host must not finish after that: it would list a device that
-    /// never received the seed while the joiner says the QR expired. Found
-    /// by the Quint model of both machines (vauchi/private#808).
-    // @internal
-    #[test]
-    fn the_host_does_not_complete_a_link_after_the_qr_expired() {
-        let initiator = build_initiator("Alice", 0x11);
-        let qr_expires_at = initiator.qr().expires_at();
-        let claim_b64 = responder_claim_b64(&initiator, "RESP_CODE");
-        let broker = FakeBroker::new("B");
-        broker.push_complete(Ok(Some(claim_b64)));
-        let mut m = machine(initiator);
-
-        let _ = m.advance(&broker, NOW, test_normal());
-        let code = match m.advance(&broker, qr_expires_at - 30, test_normal()) {
-            InitiatorEvent::ConfirmationRequired {
-                confirmation_code, ..
-            } => confirmation_code,
-            other => panic!("expected ConfirmationRequired, got {other:?}"),
-        };
-
-        // Inside the host's 60-second confirmation window, past the QR.
-        let _ = m.confirm_manual(&broker, code, qr_expires_at + 10, test_normal());
-        let event = m.advance(&broker, qr_expires_at + 11, test_normal());
-
-        assert_eq!(
-            event,
-            InitiatorEvent::Failed {
-                reason: "qr_expired".to_string()
-            }
-        );
-        assert_eq!(m.phase(), InitiatorPhase::Failed);
-        assert!(
-            !broker.calls.borrow().contains(&"claim"),
-            "no response may reach the relay after the QR expired"
-        );
-    }
-
-    /// The headline claim of ADR-070 Phase 1: a whole ceremony runs with
-    /// no relay in it. Uses the real rendezvous rather than `FakeBroker`,
-    /// so the claim genuinely travels initiator → rendezvous → initiator,
-    /// and real crypto throughout (ADR-002 — nothing mocked).
-    ///
-    /// If the local broker stopped wiring through, the claim would never
-    /// reach the machine and the second advance would not be
-    /// `ConfirmationRequired`.
-    // @internal
-    #[test]
-    fn a_whole_ceremony_runs_against_a_local_broker_with_no_relay() {
-        use crate::orchestrator::local_rendezvous::{
-            LocalDeviceLinkBroker, SingleCeremonyRendezvous,
-        };
-        use std::sync::Arc;
-
-        let initiator = build_initiator("Alice", 0x11);
-        let claim_b64 = responder_claim_b64(&initiator, "RESP_CODE");
-        let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
-        let broker = LocalDeviceLinkBroker::new("LOCAL".to_string(), Arc::clone(&rendezvous));
-        let mut m = machine(initiator);
-
-        // The offer lands in the local rendezvous; no relay is reachable.
-        let e0 = m.advance(&broker, NOW, test_normal());
-        assert!(
-            matches!(e0, InitiatorEvent::QrReady { .. }),
-            "expected QrReady, got {e0:?}"
-        );
-
-        // The joiner opens its response channel, whose code it embeds in
-        // the claim below. The initiator claims *that* in `Finalizing` to
-        // deliver its response — the second leg of the ceremony.
-        rendezvous
-            .offer("RESP_CODE".to_string(), "b64-joiner-channel".to_string())
-            .expect("joiner opens its response channel");
-
-        // The joiner deposits its claim through the same rendezvous — the
-        // step the relay would otherwise have brokered.
-        rendezvous
-            .claim("LOCAL", &claim_b64)
-            .expect("joiner claims the ceremony");
-
-        let e1 = m.advance(&broker, NOW + 1, test_normal());
-        let code = match e1 {
-            InitiatorEvent::ConfirmationRequired {
-                confirmation_code, ..
-            } => confirmation_code,
-            other => panic!("expected ConfirmationRequired, got {other:?}"),
-        };
-
-        let _ = m.confirm_manual(&broker, code, NOW + 2, test_normal());
-        let e3 = m.advance(&broker, NOW + 3, test_normal());
-        assert!(
-            matches!(e3, InitiatorEvent::Completed { .. }),
-            "expected Completed, got {e3:?}"
-        );
-        assert_eq!(m.phase(), InitiatorPhase::Completed);
-    }
-
-    // @internal
-    #[test]
-    fn deny_fails_with_user_denied() {
-        let initiator = build_initiator("Alice", 0x11);
-        let claim_b64 = responder_claim_b64(&initiator, "RESP_CODE");
-        let broker = FakeBroker::new("B");
-        broker.push_complete(Ok(Some(claim_b64)));
-        let mut m = machine(initiator);
-
-        let _ = m.advance(&broker, NOW, test_normal()); // offer
-        let _ = m.advance(&broker, NOW + 1, test_normal()); // poll → claim
-        assert_eq!(m.phase(), InitiatorPhase::AwaitingConfirmation);
-        let event = m.deny(&broker);
-        assert_eq!(
-            event,
-            InitiatorEvent::Failed {
-                reason: "user_denied".to_string()
-            }
-        );
-        assert_eq!(m.phase(), InitiatorPhase::Failed);
-    }
-
-    // CC-13 stateful property: qr_expired fires exactly at the deadline
-    // boundary while awaiting a claim, for any over-shoot.
-    proptest! {
-        // @internal
-        #[test]
-        fn qr_expired_at_deadline_boundary(overshoot in 1u64..100_000) {
-            let broker = FakeBroker::new("B");
-            broker.push_complete(Ok(None));
-            let mut m = machine(build_initiator("Alice", 0x33));
-
-            let _ = m.advance(&broker, NOW, test_normal()); // offer → deadline = NOW + TIMEOUT
-
-            // Just before the deadline: poll returns None, still awaiting.
-            let before = m.advance(&broker, NOW + TIMEOUT - 1, test_normal());
-            prop_assert_eq!(before, InitiatorEvent::None);
-            prop_assert_eq!(m.phase(), InitiatorPhase::AwaitingClaim);
-
-            // At/after the deadline: qr_expired, terminal.
-            let after = m.advance(&broker, NOW + TIMEOUT + overshoot, test_normal());
-            prop_assert_eq!(after, InitiatorEvent::Failed { reason: "qr_expired".to_string() });
-            prop_assert_eq!(m.phase(), InitiatorPhase::Failed);
-        }
-    }
-}
+#[path = "device_link_machine_tests.rs"]
+mod tests;

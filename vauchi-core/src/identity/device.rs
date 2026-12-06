@@ -23,11 +23,14 @@ use crate::crypto::{HKDF, Signature, SigningKeyPair};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+mod broadcast_parts;
 mod capability;
 mod linked_index;
 mod number;
 mod reconcile;
 mod restored_index;
+
+pub(crate) use broadcast_parts::RegistryBroadcastParts;
 use capability::append_device_capabilities;
 pub use linked_index::LINKED_DEVICE_INDEXES;
 pub use number::{DeviceNumber, DeviceNumberField};

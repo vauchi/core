@@ -11,6 +11,7 @@ use crate::crypto::SigningKeyPair;
 use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegisteredDevice};
 
 use super::super::ExchangeError;
+use super::channel::{DeviceLinkControlResponse, LinkSnapshotManifest, validate_device_name};
 use super::qr::DeviceLinkQR;
 use super::refusal::{DeviceLinkRefusalReason, encrypt_refusal};
 use super::request::DeviceLinkRequest;
@@ -83,9 +84,7 @@ impl DeviceLinkInitiator {
     ) -> Result<(DeviceLinkConfirmation, DeviceLinkRequest), ExchangeError> {
         let request = DeviceLinkRequest::decrypt(encrypted_request, self.qr.link_key())?;
 
-        if request.device_name.is_empty() {
-            return Err(ExchangeError::InvalidQRFormat);
-        }
+        validate_device_name(&request.device_name)?;
         // Before the code is shown, so the user is never asked to confirm a
         // link that `build_response` would refuse (vauchi/private#671).
         refuse_a_taken_device_name(&self.registry, &request.device_name)?;
@@ -143,6 +142,38 @@ impl DeviceLinkInitiator {
         self.build_response(request, Some(sync_payload_json), proof, now)
     }
 
+    /// After the user confirms the link, creates the encrypted
+    /// [`DeviceLinkControlResponse`] carrying the master seed, bounded signed
+    /// device registry, and [`LinkSnapshotManifest`] (vauchi/private#1528).
+    ///
+    /// Returns `Err(ExchangeError::SnapshotTooLarge)` if the updated registry
+    /// exceeds the broadcast JSON cap, before any caller persists it.
+    pub fn confirm_link_control(
+        &self,
+        request: &DeviceLinkRequest,
+        manifest: LinkSnapshotManifest,
+        proof: &ProximityProof,
+        now: u64,
+    ) -> Result<(Vec<u8>, DeviceRegistry, DeviceInfo), ExchangeError> {
+        let (device_number, updated_registry, new_device) = validate_and_register(
+            &self.registry,
+            &self.master_seed,
+            self.qr.link_key(),
+            request,
+            proof,
+            now,
+        )?;
+        let response = DeviceLinkControlResponse::new(
+            self.master_seed,
+            self.display_name.clone(),
+            device_number,
+            updated_registry.clone(),
+            manifest,
+        )?;
+        let encrypted_response = response.encrypt(self.qr.link_key())?;
+        Ok((encrypted_response, updated_registry, new_device))
+    }
+
     /// Internal helper to build the response from a validated request.
     ///
     /// Validates the proximity proof cryptographically before releasing the
@@ -156,63 +187,16 @@ impl DeviceLinkInitiator {
         proof: &ProximityProof,
         now: u64,
     ) -> Result<(Vec<u8>, DeviceRegistry, DeviceInfo), ExchangeError> {
-        refuse_a_taken_device_name(&self.registry, &request.device_name)?;
-        refuse_an_unusable_device_key(
+        build_legacy_response(
             &self.registry,
             &self.master_seed,
-            &request.device_signing_public_key,
-        )?;
-
-        let confirmation_code = derive_confirmation_code(
+            &self.display_name,
             self.qr.link_key(),
-            &request.nonce,
-            &request.device_signing_public_key,
-        );
-        validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
-
-        let device_number = linked_device_number(&self.registry, &self.master_seed);
-
-        let new_device_info = DeviceInfo::derive(
-            &self.master_seed,
-            device_number,
-            request.device_name.clone(),
+            request,
+            sync_payload_json,
+            proof,
             now,
-        );
-
-        let mut updated_registry = self.registry.clone();
-        let signing_key = SigningKeyPair::from_seed(&self.master_seed);
-        updated_registry
-            .add_device(
-                linked_device_entry(&new_device_info, &self.master_seed, request),
-                &signing_key,
-            )
-            .map_err(|_| ExchangeError::CryptoError)?;
-
-        let response = match sync_payload_json {
-            Some(payload) => DeviceLinkResponse::with_sync_payload(
-                self.master_seed,
-                self.display_name.clone(),
-                device_number,
-                updated_registry.clone(),
-                payload.to_string(),
-            ),
-            None => DeviceLinkResponse::new(
-                self.master_seed,
-                self.display_name.clone(),
-                device_number,
-                updated_registry.clone(),
-            ),
-        };
-
-        let encrypted_response = response.encrypt(self.qr.link_key())?;
-        let new_device = DeviceInfo::derive(
-            &self.master_seed,
-            device_number,
-            request.device_name.clone(),
-            now,
-        );
-
-        Ok((encrypted_response, updated_registry, new_device))
+        )
     }
 }
 
@@ -267,9 +251,7 @@ impl DeviceLinkInitiatorRestored {
     ) -> Result<(DeviceLinkConfirmation, DeviceLinkRequest), ExchangeError> {
         let request = DeviceLinkRequest::decrypt(encrypted_request, self.qr.link_key())?;
 
-        if request.device_name.is_empty() {
-            return Err(ExchangeError::InvalidQRFormat);
-        }
+        validate_device_name(&request.device_name)?;
         // Before the code is shown, so the user is never asked to confirm a
         // link that `build_response` would refuse (vauchi/private#671).
         refuse_a_taken_device_name(&self.registry, &request.device_name)?;
@@ -329,63 +311,16 @@ impl DeviceLinkInitiatorRestored {
         proof: &ProximityProof,
         now: u64,
     ) -> Result<(Vec<u8>, DeviceRegistry, DeviceInfo), ExchangeError> {
-        refuse_a_taken_device_name(&self.registry, &request.device_name)?;
-        refuse_an_unusable_device_key(
+        build_legacy_response(
             &self.registry,
             &self.master_seed,
-            &request.device_signing_public_key,
-        )?;
-
-        let confirmation_code = derive_confirmation_code(
+            &self.display_name,
             self.qr.link_key(),
-            &request.nonce,
-            &request.device_signing_public_key,
-        );
-        validate_proximity_proof(self.qr.link_key(), proof, &confirmation_code, now)?;
-
-        let device_number = linked_device_number(&self.registry, &self.master_seed);
-
-        let new_device_info = DeviceInfo::derive(
-            &self.master_seed,
-            device_number,
-            request.device_name.clone(),
+            request,
+            sync_payload_json,
+            proof,
             now,
-        );
-
-        let mut updated_registry = self.registry.clone();
-        let signing_key = SigningKeyPair::from_seed(&self.master_seed);
-        updated_registry
-            .add_device(
-                linked_device_entry(&new_device_info, &self.master_seed, request),
-                &signing_key,
-            )
-            .map_err(|_| ExchangeError::CryptoError)?;
-
-        let response = match sync_payload_json {
-            Some(payload) => DeviceLinkResponse::with_sync_payload(
-                self.master_seed,
-                self.display_name.clone(),
-                device_number,
-                updated_registry.clone(),
-                payload.to_string(),
-            ),
-            None => DeviceLinkResponse::new(
-                self.master_seed,
-                self.display_name.clone(),
-                device_number,
-                updated_registry.clone(),
-            ),
-        };
-
-        let encrypted_response = response.encrypt(self.qr.link_key())?;
-        let new_device = DeviceInfo::derive(
-            &self.master_seed,
-            device_number,
-            request.device_name.clone(),
-            now,
-        );
-
-        Ok((encrypted_response, updated_registry, new_device))
+        )
     }
 }
 
@@ -393,6 +328,74 @@ impl Drop for DeviceLinkInitiatorRestored {
     fn drop(&mut self) {
         self.master_seed.zeroize();
     }
+}
+
+/// Validates a link request and proximity proof, then derives the joining
+/// device's number and signs it into a cloned registry.
+fn validate_and_register(
+    registry: &DeviceRegistry,
+    master_seed: &[u8; 32],
+    link_key: &[u8; 32],
+    request: &DeviceLinkRequest,
+    proof: &ProximityProof,
+    now: u64,
+) -> Result<(DeviceNumber, DeviceRegistry, DeviceInfo), ExchangeError> {
+    validate_device_name(&request.device_name)?;
+    refuse_a_taken_device_name(registry, &request.device_name)?;
+    refuse_an_unusable_device_key(registry, master_seed, &request.device_signing_public_key)?;
+
+    let confirmation_code =
+        derive_confirmation_code(link_key, &request.nonce, &request.device_signing_public_key);
+    validate_proximity_proof(link_key, proof, &confirmation_code, now)?;
+
+    let device_number = linked_device_number(registry, master_seed);
+    let new_device =
+        DeviceInfo::derive(master_seed, device_number, request.device_name.clone(), now);
+
+    let mut updated_registry = registry.clone();
+    let signing_key = SigningKeyPair::from_seed(master_seed);
+    updated_registry
+        .add_device(
+            linked_device_entry(&new_device, master_seed, request),
+            &signing_key,
+        )
+        .map_err(|_| ExchangeError::CryptoError)?;
+
+    Ok((device_number, updated_registry, new_device))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_legacy_response(
+    registry: &DeviceRegistry,
+    master_seed: &[u8; 32],
+    display_name: &str,
+    link_key: &[u8; 32],
+    request: &DeviceLinkRequest,
+    sync_payload_json: Option<&str>,
+    proof: &ProximityProof,
+    now: u64,
+) -> Result<(Vec<u8>, DeviceRegistry, DeviceInfo), ExchangeError> {
+    let (device_number, updated_registry, new_device) =
+        validate_and_register(registry, master_seed, link_key, request, proof, now)?;
+
+    let response = match sync_payload_json {
+        Some(payload) => DeviceLinkResponse::with_sync_payload(
+            *master_seed,
+            display_name.to_string(),
+            device_number,
+            updated_registry.clone(),
+            payload.to_string(),
+        ),
+        None => DeviceLinkResponse::new(
+            *master_seed,
+            display_name.to_string(),
+            device_number,
+            updated_registry.clone(),
+        ),
+    };
+
+    let encrypted_response = response.encrypt(link_key)?;
+    Ok((encrypted_response, updated_registry, new_device))
 }
 
 /// The new device's registry entry: its derived keys, the signing key its

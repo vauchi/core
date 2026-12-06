@@ -29,11 +29,12 @@ fn ceremony(seed: u8) -> (DeviceLinkInitiator, DeviceLinkResponder) {
     (initiator, responder)
 }
 
-const REASONS: [DeviceLinkRefusalReason; 4] = [
+const REASONS: [DeviceLinkRefusalReason; 5] = [
     DeviceLinkRefusalReason::Declined,
     DeviceLinkRefusalReason::ConfirmationTimedOut,
     DeviceLinkRefusalReason::DeviceNameTaken,
     DeviceLinkRefusalReason::Cancelled,
+    DeviceLinkRefusalReason::SnapshotTooLarge,
 ];
 
 // @internal

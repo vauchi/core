@@ -168,9 +168,9 @@ pub use send_phase::{SendPhase, SyncResult};
 // Sync Application Services
 pub use sync::{
     CardUpdateError, CardUpdateResult, DeviceLinkFinalizeError, DeviceSyncOrchestrator,
-    FinalizedDeviceLink, ReceiveOutcome, ReceivedAlert, RegistryReplyNeeded, SyncError,
-    SyncManager, build_device_sync_envelopes, process_card_updates, process_single_card_update,
-    process_single_card_update_for_device,
+    FinalizedDeviceLink, FinalizedDeviceLinkChannel, ReceiveOutcome, ReceivedAlert,
+    RegistryReplyNeeded, SyncError, SyncManager, build_device_sync_envelopes, process_card_updates,
+    process_single_card_update, process_single_card_update_for_device,
 };
 
 // App Password / Duress PIN

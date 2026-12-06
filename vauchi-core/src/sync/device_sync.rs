@@ -22,8 +22,11 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+mod compact_snapshot;
+mod compact_types;
 mod payload;
 
+pub use compact_snapshot::COMPACT_SNAPSHOT_VERSION;
 pub use payload::DeviceSyncPayload;
 
 pub(crate) mod stamp_groups;

@@ -192,6 +192,11 @@ pub enum ExchangeError {
 
     #[error("Hardware failure ({transport}): {error}")]
     HardwareFailure { transport: String, error: String },
+
+    /// A device-link snapshot exceeded the part ceiling, uncompressed memory
+    /// bound, or control-response device-list size cap (vauchi/private#1528).
+    #[error("Device-link snapshot exceeds transfer ceiling")]
+    SnapshotTooLarge,
 }
 
 impl ExchangeError {
@@ -256,6 +261,10 @@ impl ExchangeError {
                 "NFC" => "NFC encountered an error. Try using QR code instead.",
                 _ => "A hardware error occurred. Please try a different exchange method.",
             },
+
+            Self::SnapshotTooLarge => {
+                "Your address book is too large to copy in one link. Shorten long notes or remove old items and try again."
+            }
 
             Self::InvalidSignature
             | Self::IdentityMismatch

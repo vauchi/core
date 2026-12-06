@@ -74,9 +74,12 @@ fn scheduling_then_cancelling_from_the_privacy_screen_reaches_my_tablet() {
     engine.navigate_to(AppScreen::Privacy);
     let _ = press(&mut engine, "cancel_deletion");
 
+    // DeletionScheduled and DeletionCancelled share the `deletion:state`
+    // conflict key, so cancelling before sync coalesces over the pending
+    // schedule item (#1486 slice 5a).
     assert_eq!(
         (after_schedule, journaled(&engine, &tablet)),
-        (vec!["scheduled"], vec!["scheduled", "cancelled"])
+        (vec!["scheduled"], vec!["cancelled"])
     );
 }
 

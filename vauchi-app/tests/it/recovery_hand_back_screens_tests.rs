@@ -138,8 +138,9 @@ enum Change {
 }
 
 /// The commands for the hardware shell from the change on, while the phone
-/// connects and its link reports ready: what the radio shows.
-fn hand_back_then(change: Change) -> Vec<Command> {
+/// connects and its link reports ready: what the radio does, and the
+/// delays of the wakeups asked for.
+fn hand_back_then(change: Change) -> (Vec<Command>, Vec<u32>) {
     const APP_PIN: &str = "app-password-123";
     const DURESS_PIN: &str = "112233";
     let mut owner = lost();
@@ -180,23 +181,39 @@ fn hand_back_then(change: Change) -> Vec<Command> {
     .into_iter()
     .flat_map(|event| engine.dispatch(event).unwrap())
     .filter(|command| command.target() == CommandTarget::Hardware)
-    .collect()
+    .fold(
+        (Vec::new(), Vec::new()),
+        |(mut radio, mut wakeups), command| {
+            match command {
+                Command::ScheduleWakeup { delay_millis, .. } => wakeups.push(delay_millis),
+                command => radio.push(command),
+            }
+            (radio, wakeups)
+        },
+    )
 }
 
 // @internal — ADR-080, vauchi/private#1536: a duress session looks like a guardian that keeps nothing.
 #[test]
 fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
-    let left = hand_back_then(Change::LeaveTheScreen);
-    assert!(
-        left.contains(&Command::BleStopAdvertising),
-        "leaving the screen stops advertising; {left:#?}"
+    let (left, left_wakeups) = hand_back_then(Change::LeaveTheScreen);
+    assert_eq!(
+        left,
+        [Command::BleStopAdvertising],
+        "leaving the screen stops advertising and writes nothing"
     );
 
-    let under_duress = hand_back_then(Change::DuressUnlock);
+    let (under_duress, duress_wakeups) = hand_back_then(Change::DuressUnlock);
 
     assert_eq!(
         under_duress, left,
         "a duress unlock must end the hand-back before a piece leaves, and \
-         the radio must show what it shows when the guardian leaves the screen"
+         the radio must do what it does when the guardian leaves the screen"
+    );
+    assert_eq!(
+        (left_wakeups, duress_wakeups),
+        (vec![1], vec![30_000]),
+        "the next wakeup follows the profile in front, not the hand-back: \
+         the real one has a sync due at once, the mask no one to sync with"
     );
 }

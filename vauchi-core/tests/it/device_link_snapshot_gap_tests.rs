@@ -124,12 +124,36 @@ fn a_delayed_older_visibility_change_from_a_sibling_does_not_replace_the_snapsho
 // concurrent note deletion on another handle either commits before the
 // snapshot (leaving it out) or waits for commit and is journaled for the
 // newly listed tablet. In every interleaving both devices end with None.
+fn prepare_link_handshake(
+    phone: &Vauchi,
+    now: u64,
+) -> (
+    vauchi_core::exchange::DeviceLinkInitiator,
+    vauchi_core::exchange::DeviceLinkResponder,
+    vauchi_core::exchange::DeviceLinkRequest,
+    vauchi_core::exchange::ProximityProof,
+) {
+    use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
+
+    let initiator = phone.device_link_initiator().expect("initiator");
+    let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
+    let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), now).expect("scan");
+    let (confirmation, request) = initiator
+        .prepare_confirmation(&responder.create_request(now).expect("request"))
+        .expect("confirmation");
+    let proof = ProximityProof::manual_confirmation(
+        initiator.qr().link_key(),
+        &confirmation.confirmation_code,
+        now,
+    );
+    (initiator, responder, request, proof)
+}
+
 // @internal
 #[test]
 fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
     use std::sync::{Arc, Barrier};
     use vauchi_core::api::{DeviceSyncOrchestrator, VauchiConfig};
-    use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
 
     for round in 0..8 {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -164,17 +188,7 @@ fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
             .expect("note");
 
         let now = setup.storage().clock().unix_seconds();
-        let initiator = setup.device_link_initiator().expect("initiator");
-        let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
-        let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), now).expect("scan");
-        let (confirmation, request) = initiator
-            .prepare_confirmation(&responder.create_request(now).expect("request"))
-            .expect("confirmation");
-        let proof = ProximityProof::manual_confirmation(
-            initiator.qr().link_key(),
-            &confirmation.confirmation_code,
-            now,
-        );
+        let (initiator, responder, request, proof) = prepare_link_handshake(&setup, now);
 
         let barrier = Arc::new(Barrier::new(2));
         let writer_barrier = Arc::clone(&barrier);
@@ -233,24 +247,13 @@ fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
 #[test]
 fn a_commit_fault_during_finalize_device_link_rolls_back_the_registry_and_retry_succeeds() {
     use vauchi_core::api::DeviceSyncOrchestrator;
-    use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ProximityProof};
 
     let (phone, bob) = phone_with_bob();
     phone
         .add_personal_note(&bob, "met at the station")
         .expect("note");
     let now = phone.storage().clock().unix_seconds();
-    let initiator = phone.device_link_initiator().expect("initiator");
-    let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
-    let mut responder = DeviceLinkResponder::from_qr(qr, "Tablet".into(), now).expect("scan");
-    let (confirmation, request) = initiator
-        .prepare_confirmation(&responder.create_request(now).expect("request"))
-        .expect("confirmation");
-    let proof = ProximityProof::manual_confirmation(
-        initiator.qr().link_key(),
-        &confirmation.confirmation_code,
-        now,
-    );
+    let (initiator, responder, request, proof) = prepare_link_handshake(&phone, now);
 
     phone.storage().arm_commit_fault();
     let failed = DeviceSyncOrchestrator::finalize_device_link(

@@ -451,7 +451,12 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         "{asked:?}"
     );
     before_confirm(&mut phone.vauchi);
-    let _ = host.confirm_manual(confirmation_code, at, phone.vauchi.auth_session());
+    let _ = host.confirm_manual(
+        &host_broker,
+        confirmation_code,
+        at,
+        phone.vauchi.auth_session(),
+    );
     let host_event = host.advance(&host_broker, at, phone.vauchi.auth_session());
     let mut joiner_event = joiner.advance(&joiner_broker, at);
     if joiner_event == ResponderEvent::None {

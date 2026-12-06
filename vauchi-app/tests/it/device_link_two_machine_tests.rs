@@ -121,7 +121,7 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
     );
 
     // 4. The user confirms on the host, which releases the response.
-    let _ = host.confirm_manual(host_code, NOW, test_normal());
+    let _ = host.confirm_manual(&broker, host_code, NOW, test_normal());
     let completed = host.advance(&broker, NOW, test_normal());
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
@@ -201,7 +201,7 @@ fn both_machines_complete_a_link_over_a_local_rendezvous() {
     };
     assert_eq!(host_code, joiner_code, "the codes must agree off-relay too");
 
-    let _ = host.confirm_manual(host_code, NOW, test_normal());
+    let _ = host.confirm_manual(&host_broker, host_code, NOW, test_normal());
     let completed = host.advance(&host_broker, NOW, test_normal());
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
@@ -297,7 +297,7 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
         "the codes must agree across a transport, not just in-process"
     );
 
-    let _ = host.confirm_manual(host_code, NOW, test_normal());
+    let _ = host.confirm_manual(&host_broker, host_code, NOW, test_normal());
     let completed = host.advance(&host_broker, NOW, test_normal());
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
@@ -522,7 +522,7 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
         host.advance(&broker, now, test_normal()),
         InitiatorEvent::ConfirmationRequired { .. }
     ));
-    let _ = host.confirm_manual(confirmation_code, now, test_normal());
+    let _ = host.confirm_manual(&broker, confirmation_code, now, test_normal());
     let completed = host.advance(&broker, now, test_normal());
     assert!(
         matches!(completed, InitiatorEvent::Completed { .. }),
@@ -741,7 +741,7 @@ fn confirm_manual_with_stale_auth_session_cancels_without_finalizing() {
         other => panic!("expected ConfirmationRequired, got {other:?}"),
     };
 
-    let _ = host.confirm_manual(code, NOW + 3, after_roundtrip);
+    let _ = host.confirm_manual(&broker, code, NOW + 3, after_roundtrip);
     assert_eq!(
         host.phase(),
         InitiatorPhase::Cancelled,
@@ -752,4 +752,9 @@ fn confirm_manual_with_stale_auth_session_cancels_without_finalizing() {
         InitiatorEvent::None
     );
     assert_eq!(host.phase(), InitiatorPhase::Cancelled);
+    let told = joiner.advance(&broker, NOW + 5);
+    assert!(
+        matches!(&told, ResponderEvent::Failed { reason } if reason == "cancelled"),
+        "stale confirm_manual must tell the joiner the ceremony was cancelled; got {told:?}"
+    );
 }

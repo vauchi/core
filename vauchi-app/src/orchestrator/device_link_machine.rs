@@ -304,10 +304,12 @@ impl DeviceLinkInitiatorMachine {
 
     /// User confirmed via matching codes (manual path). Builds the
     /// proximity proof and moves to `Finalizing`; the relay send
-    /// happens on the next [`advance`](Self::advance). Refuses without
-    /// staging `Finalizing` if `session` no longer matches `built_under`.
+    /// happens on the next [`advance`](Self::advance). Cancels (and notifies
+    /// the joiner on `broker`) without staging `Finalizing` if `session` no
+    /// longer matches `built_under`.
     pub fn confirm_manual(
         &mut self,
+        broker: &dyn DeviceLinkBroker,
         confirmation_code: String,
         at: u64,
         session: AuthSession,
@@ -317,7 +319,7 @@ impl DeviceLinkInitiatorMachine {
                 self.state,
                 State::Completed | State::Failed | State::Cancelled
             ) {
-                self.state = State::Cancelled;
+                return self.cancel(broker);
             }
             return InitiatorEvent::None;
         }
@@ -756,7 +758,7 @@ mod tests {
         };
         assert_eq!(m.phase(), InitiatorPhase::AwaitingConfirmation);
 
-        let _ = m.confirm_manual(code, NOW + 2, test_normal());
+        let _ = m.confirm_manual(&broker, code, NOW + 2, test_normal());
         let e3 = m.advance(&broker, NOW + 3, test_normal());
         assert!(
             matches!(e3, InitiatorEvent::Completed { .. }),
@@ -789,7 +791,7 @@ mod tests {
         };
 
         // Inside the host's 60-second confirmation window, past the QR.
-        let _ = m.confirm_manual(code, qr_expires_at + 10, test_normal());
+        let _ = m.confirm_manual(&broker, code, qr_expires_at + 10, test_normal());
         let event = m.advance(&broker, qr_expires_at + 11, test_normal());
 
         assert_eq!(
@@ -855,7 +857,7 @@ mod tests {
             other => panic!("expected ConfirmationRequired, got {other:?}"),
         };
 
-        let _ = m.confirm_manual(code, NOW + 2, test_normal());
+        let _ = m.confirm_manual(&broker, code, NOW + 2, test_normal());
         let e3 = m.advance(&broker, NOW + 3, test_normal());
         assert!(
             matches!(e3, InitiatorEvent::Completed { .. }),

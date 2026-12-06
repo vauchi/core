@@ -71,11 +71,13 @@ impl AppEngine {
         // undo_delete_contact removed: delete is now irrevocable (InlineConfirm).
 
         if let Some(contact_id) = action_id.strip_prefix("undo_archive_contact:") {
+            if self.pending_contact_undo.take().is_none() {
+                return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
+            }
             // best-effort undo: user can retry by archiving again if this
             // failed; the navigation below shows the actual state
             #[allow(clippy::let_underscore_must_use)]
             let _ = self.vauchi.unarchive_contact(contact_id);
-            self.pending_contact_undo = None;
             self.engine_cache.remove(&AppScreen::Contacts);
             let screen = self.navigate_to(AppScreen::ContactDetail {
                 contact_id: contact_id.to_string(),

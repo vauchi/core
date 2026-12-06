@@ -132,3 +132,35 @@ fn emergency_wipe_and_instance_replacement_invalidate_auth_session() {
         "a freshly constructed Vauchi instance must carry a distinct AuthSession"
     );
 }
+
+// @internal
+#[test]
+fn in_memory_and_unauthenticated_emergency_wipes_rotate_auth_session() {
+    // Review F2: in-memory wipe must rotate AuthSession.
+    let mut mem = Vauchi::in_memory().expect("in-memory vauchi");
+    mem.create_identity("Alice").expect("identity");
+    let mem_before = mem.auth_session();
+    assert_eq!(mem_before.mode(), AuthMode::Unauthenticated);
+    mem.perform_emergency_wipe(true).expect("in-memory wipe");
+    assert_ne!(
+        mem.auth_session(),
+        mem_before,
+        "in-memory wipe starting in Unauthenticated mode must still rotate AuthSession"
+    );
+
+    // RT-F6: file-backed wipe starting in Unauthenticated mode must rotate
+    // generation (not pass merely because mode changed from Normal).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = VauchiConfig::with_profile_directory(dir.path().to_path_buf())
+        .with_storage_key(SymmetricKey::generate());
+    let mut file_vauchi = Vauchi::new(config).expect("file vauchi");
+    file_vauchi.create_identity("Alice").expect("identity");
+    let file_before = file_vauchi.auth_session();
+    assert_eq!(file_before.mode(), AuthMode::Unauthenticated);
+    file_vauchi.perform_emergency_wipe(true).expect("file wipe");
+    assert_ne!(
+        file_vauchi.auth_session(),
+        file_before,
+        "file-backed wipe starting in Unauthenticated mode must rotate AuthSession generation"
+    );
+}

@@ -152,6 +152,7 @@ impl AppEngine {
     /// Only when the person turned on "Remember where I met people":
     /// recording location is opt-in (vauchi/private#1220).
     pub fn request_exchange_location(&mut self, contact_id: String) {
+        self.end_sessions_from_another_auth_mode();
         if !self.vauchi.config().remember_where_met {
             return;
         }

@@ -56,7 +56,7 @@ impl AppEngine {
         self.glance_scanned = None;
         self.clear_pending_profile_state();
 
-        let left_session = self.screen.is_session_screen();
+        let left_session = self.screen.is_session_screen() || self.screen.carries_profile_data();
         if left_session {
             self.screen = AppScreen::MyInfo;
             self.nav_history.clear();
@@ -113,6 +113,19 @@ impl AppEngine {
         self.contextual_actions.clear();
         let dismissed = self.dismiss_open_overlay();
         self.pending_commands.extend(dismissed);
+        while self.event_rx.try_recv().is_ok() {}
+    }
+
+    /// Finishes `dispatch` when `correlate_file_event` dropped the event (e.g.
+    /// a stale `FilePickCompleted` after a session change): still emits a
+    /// `ReplaceSurface` if the session change replaced the screen unseen.
+    pub(super) fn finish_correlated_rejection(
+        &mut self,
+        change: AuthModeChange,
+    ) -> Vec<vauchi_core::Command> {
+        let mut commands = self.drain_pending_commands();
+        self.re_present_a_screen_replaced_unseen(change, &mut commands);
+        self.route_to_shells(commands)
     }
 
     /// If an auth-mode change just left a session screen and the incoming

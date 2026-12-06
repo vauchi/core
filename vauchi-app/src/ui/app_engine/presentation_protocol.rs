@@ -132,6 +132,7 @@ impl AppEngine {
 
     /// Return the complete initial renderer state as one ordered command batch.
     pub fn initial_commands(&mut self) -> Result<Vec<Command>, AppPresentationError> {
+        self.end_sessions_from_another_auth_mode();
         self.absorb_applied_content();
         self.in_foreground = true;
         self.refresh_content_snapshot();
@@ -168,7 +169,7 @@ impl AppEngine {
             return Ok(self.route_to_shells(commands));
         }
         let Some(event) = self.correlate_file_event(event) else {
-            return Ok(self.drain_pending_commands());
+            return Ok(self.finish_correlated_rejection(mode_change));
         };
         let at = (self.screen.screen_id(), self.surface_revision);
         let mut commands = self
@@ -893,16 +894,14 @@ impl AppEngine {
             if let Some(held) = self.held_for_unlock.take() {
                 return self.dispatch_event(held);
             }
+            if !self.is_locked() {
+                return Ok(Vec::new());
+            }
             let outcome = self
                 .vauchi_mut()
                 .biometric_unlock_check()
                 .map_err(|error| AppPresentationError::Authentication(error.to_string()))?;
-            // Any outcome but a plain unlock keeps the password gate, so an
-            // outcome added later fails closed.
             let unlocked = matches!(outcome, vauchi_core::BiometricUnlockOutcome::Unlocked);
-            if !self.is_locked() {
-                return Ok(Vec::new());
-            }
             return self.leave_lock_after_biometric_unlock(unlocked);
         }
         // BLE handshake machine gate, shared by every envelope that can

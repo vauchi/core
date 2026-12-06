@@ -102,6 +102,7 @@ impl AppEngine {
     /// together in the canonical command batch.
     pub fn on_wakeup(&mut self) -> Vec<PendingNotification> {
         let before = self.current_screen();
+        self.end_sessions_from_another_auth_mode();
         self.run_pending_restore();
         self.sync_if_due();
         let notifications = self.poll_notifications();

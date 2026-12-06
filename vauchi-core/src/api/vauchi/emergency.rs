@@ -267,7 +267,10 @@ impl ProfileEngine {
             }
             // An in-memory database ends with the process; there is no file
             // or directory to shred, and its parent is not ours to delete.
-            None => self.clear_in_memory_data()?,
+            None => {
+                self.clear_in_memory_data()?;
+                self.enter_auth_mode(AuthMode::Unauthenticated);
+            }
         }
         self.identity = None;
         Ok(())

@@ -203,6 +203,13 @@ impl AppScreen {
         )
     }
 
+    /// Screens whose `AppScreen` variant carries embedded copies of profile
+    /// text (names, field values, private notes) that rebuilding in place
+    /// under another auth session would redisplay (vauchi/private#1538).
+    pub(super) fn carries_profile_data(&self) -> bool {
+        matches!(self, Self::ContactMerge { .. } | Self::FormDialog { .. })
+    }
+
     /// Canonical navigation-level string ID for this screen.
     ///
     /// Used by CABI to convert between `AppScreen` and the string IDs

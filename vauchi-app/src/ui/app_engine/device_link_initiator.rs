@@ -201,7 +201,12 @@ impl AppEngine {
         let session = self.vauchi.auth_session();
         let event = match (result, self.device_link_initiator.as_mut()) {
             (ActionResult::DeviceLinkConfirmManual { code }, Some(holder)) => {
-                Some(holder.machine.confirm_manual(code.clone(), now, session))
+                Some(holder.machine.confirm_manual(
+                    holder.transport.as_ref(),
+                    code.clone(),
+                    now,
+                    session,
+                ))
             }
             (ActionResult::DeviceLinkDeny, Some(holder)) => {
                 Some(holder.machine.deny(holder.transport.as_ref()))

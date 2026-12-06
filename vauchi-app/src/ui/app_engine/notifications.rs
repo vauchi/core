@@ -21,6 +21,7 @@ impl AppEngine {
     ///
     /// Frontends should call this after receiving an event callback.
     pub fn drain_pending_notifications(&mut self) -> Vec<PendingNotification> {
+        self.end_sessions_from_another_auth_mode();
         self.collect_notifications()
     }
 

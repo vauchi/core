@@ -60,6 +60,16 @@ pub struct DeviceSyncPayload {
     /// `#[serde(default)]` for payloads from older devices.
     #[serde(default)]
     pub recovery_rekey: Option<RecoveryRekeySyncData>,
+    /// The owner's personal note on each contact: contact id, then the
+    /// note's text (vauchi/private#1486). `#[serde(default)]` for payloads
+    /// from older devices.
+    #[serde(default)]
+    pub personal_notes: BTreeMap<String, String>,
+    /// The owner's notes on contacts' fields: contact id, then field id,
+    /// then the note's text (vauchi/private#1486). `#[serde(default)]` for
+    /// payloads from older devices.
+    #[serde(default)]
+    pub field_notes: BTreeMap<String, BTreeMap<String, String>>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -79,6 +89,8 @@ impl DeviceSyncPayload {
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
+            personal_notes: BTreeMap::new(),
+            field_notes: BTreeMap::new(),
             version: 0,
         }
     }
@@ -116,6 +128,8 @@ impl DeviceSyncPayload {
             contact_device_registries: Vec::new(),
             contact_activations: Vec::new(),
             recovery_rekey: None,
+            personal_notes: BTreeMap::new(),
+            field_notes: BTreeMap::new(),
             version,
         }
     }
@@ -173,6 +187,20 @@ impl DeviceSyncPayload {
     #[must_use]
     pub fn with_recovery_rekey(mut self, recovery_rekey: Option<RecoveryRekeySyncData>) -> Self {
         self.recovery_rekey = recovery_rekey;
+        self
+    }
+
+    /// Attaches the owner's personal notes and field notes.
+    #[must_use]
+    pub fn with_notes(
+        mut self,
+        (personal_notes, field_notes): (
+            BTreeMap<String, String>,
+            BTreeMap<String, BTreeMap<String, String>>,
+        ),
+    ) -> Self {
+        self.personal_notes = personal_notes;
+        self.field_notes = field_notes;
         self
     }
 

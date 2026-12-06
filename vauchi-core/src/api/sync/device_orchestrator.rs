@@ -376,6 +376,10 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             )
             .with_contact_device_registries(contact_device_registries)
             .with_contact_activations(contact_activations)
+            .with_notes(
+                super::note_snapshot::note_snapshot(self.storage, &contacts)
+                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
+            )
             .with_recovery_rekey(
                 super::rekey_snapshot::rekey_snapshot(self.storage)
                     .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
@@ -557,6 +561,13 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             super::visibility_override_snapshot::restore_visibility_overrides(
                 self.storage,
                 &payload.contact_visibility_overrides,
+            )
+            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+
+            super::note_snapshot::restore_notes(
+                self.storage,
+                &payload.personal_notes,
+                &payload.field_notes,
             )
             .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 

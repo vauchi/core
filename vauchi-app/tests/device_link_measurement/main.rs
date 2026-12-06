@@ -57,6 +57,7 @@ use flate2::write::DeflateEncoder;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::identity::DeviceRegistry;
+use vauchi_core::limits::{MAX_FIELD_NOTE_CHARS, MAX_PERSONAL_NOTE_CHARS};
 use vauchi_core::sync::DeviceSyncPayload;
 
 use address_book::{Devices, Notes, Person, notes_of, own_devices, person_with, stamp_map, stamps};
@@ -311,6 +312,32 @@ fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
          slice 9a uses: move the cap, not the owner's 2,000",
         measured.parts(),
         LINK_PART_CAP
+    );
+}
+
+/// Shape (c)'s notes stand at the store's limits, not a character short.
+// @internal
+#[test]
+fn the_longest_notes_stand_at_the_store_limits() {
+    let first = 100;
+    let short: Vec<(usize, usize, usize)> = (0..first)
+        .map(|n| person_with(n, Notes::LongestOnFirst(first), Devices::Mixed))
+        .enumerate()
+        .map(|(n, person)| {
+            let personal = person.personal_note.map_or(0, |note| note.chars().count());
+            let field = person
+                .field_note
+                .map_or(0, |(_, note)| note.chars().count());
+            (n, personal, field)
+        })
+        .filter(|&(_, personal, field)| {
+            (personal, field) != (MAX_PERSONAL_NOTE_CHARS, MAX_FIELD_NOTE_CHARS)
+        })
+        .collect();
+    assert_eq!(
+        short,
+        Vec::new(),
+        "(contact, personal note, field note) in characters, where not at the limits"
     );
 }
 

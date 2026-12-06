@@ -296,8 +296,9 @@ pub fn text(culture: &Culture, rng: &mut Rng, chars: usize, exact: bool) -> Stri
         sentence.push_str(culture.stop);
         if !out.is_empty() {
             out.push_str(culture.space);
+            count += culture.space.chars().count();
         }
-        count += sentence.chars().count() + culture.space.chars().count();
+        count += sentence.chars().count();
         out.push_str(&sentence);
     }
     match exact {

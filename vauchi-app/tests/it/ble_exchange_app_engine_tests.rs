@@ -19,6 +19,8 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
+
+use crate::common::app_engine_helpers::for_the_hardware;
 use vauchi_core::Event;
 use vauchi_core::api::Vauchi;
 // FakeClock is `#[cfg(any(test, feature = "testing"))]`; the no-feature
@@ -494,5 +496,29 @@ fn a_retry_on_the_failed_screen_starts_from_no_session() {
     assert!(
         engine.ble_handshake_session_active(),
         "the retried discovery builds a session"
+    );
+}
+
+// @internal — vauchi/private#1536: no radio work outlives the screen that asked for it.
+#[test]
+fn leaving_the_bluetooth_exchange_stops_the_scan_and_the_advertisement() {
+    let mut engine = enter_unoffered_ble_mode(vauchi_core::exchange::mode::ExchangeMode::Magic);
+    let (started, _) = for_the_hardware(engine.drain_pending_commands());
+    assert_eq!(
+        started.len(),
+        2,
+        "entering advertises and scans: {started:?}"
+    );
+
+    engine.navigate_to(AppScreen::Settings);
+    let (left, _) = for_the_hardware(engine.drain_pending_commands());
+
+    assert_eq!(
+        left,
+        [
+            vauchi_core::Command::BleStopAdvertising,
+            vauchi_core::Command::BleStopScanning
+        ],
+        "leaving stops both"
     );
 }

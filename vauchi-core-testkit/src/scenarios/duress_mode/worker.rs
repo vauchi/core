@@ -682,7 +682,13 @@ pub fn link_tablet_with_the_phone_s_state(phone: &Vauchi, tablet: &mut Vauchi) {
             .create_full_sync_payload(DeviceLinkIntent::AddDevice)
             .expect("the phone's state")
             .to_json();
-    link(phone, tablet, Some(&state), "Tablet");
+    link_tablet_with_state(phone, tablet, &state);
+}
+
+/// Links a fresh install to `phone`'s identity with `state` as the link
+/// response's snapshot, taken from the phone at some earlier moment.
+pub fn link_tablet_with_state(phone: &Vauchi, tablet: &mut Vauchi, state: &str) {
+    link(phone, tablet, Some(state), "Tablet");
 }
 
 fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>, name: &str) {

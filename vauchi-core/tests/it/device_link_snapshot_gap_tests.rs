@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Where a device linked from a snapshot ends up holding other state than
+//! the phone that linked it (vauchi/private#1486, review of slice 8):
+//! state restored without the stamps its conflict rule reads, a change
+//! made between taking the snapshot and listing the new device, and a
+//! contact the snapshot leaves out because it is archived.
+
+use std::collections::HashMap;
+
+use vauchi_core::Vauchi;
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::ContactCard;
+use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::sync::SyncItem;
+use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
+
+use crate::common::device_sync::{full_sync_json_of, tablet_joined_by_full_sync};
+use crate::common::helpers::{create_vauchi_with_identity, offline};
+use crate::common::own_devices::{carry, device_of, list_together, take_journal};
+
+const EMAIL: &str = "field-email";
+
+/// Alice's phone holding Bob, and Bob's id.
+fn phone_with_bob() -> (Vauchi, String) {
+    let phone = create_vauchi_with_identity("Alice");
+    let bob = Contact::from_exchange(
+        [7; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let id = bob.id().to_string();
+    phone.add_contact(bob).expect("Bob");
+    (phone, id)
+}
+
+/// The phone, listed with a laptop before it writes anything, and Bob.
+fn phone_and_laptop() -> (Vauchi, Vauchi, String) {
+    let (phone, bob) = phone_with_bob();
+    let mut laptop = offline(Vauchi::in_memory().expect("install"));
+    laptop
+        .set_identity(device_of(&phone, 2))
+        .expect("the laptop holds the identity");
+    list_together(&[&phone, &laptop]);
+    (phone, laptop, bob)
+}
+
+/// A tablet joins from the phone's snapshot, and the three list each other.
+fn tablet_joins(phone: &Vauchi, laptop: &Vauchi) -> Vauchi {
+    let tablet = tablet_joined_by_full_sync(phone);
+    list_together(&[phone, &tablet, laptop]);
+    tablet
+}
+
+// The laptop's change to Bob's note, made before the phone's and delivered
+// late, reaches the phone and the tablet. The phone, which stamped its own
+// change, is the control.
+// @internal
+#[test]
+#[ignore = "private#1486: the link snapshot carries no conflict stamps, so the tablet takes any delayed sibling change as the first it saw"]
+fn a_delayed_older_note_from_a_sibling_does_not_replace_the_newer_one_the_snapshot_gave() {
+    let (phone, laptop, bob) = phone_and_laptop();
+    phone.add_personal_note(&bob, "new").expect("note");
+    let tablet = tablet_joins(&phone, &laptop);
+    let older = SyncItem::PersonalNoteChanged {
+        contact_id: bob.clone(),
+        note: "old".into(),
+        timestamp: 10,
+    };
+
+    carry(&laptop, &phone, vec![older.clone()]);
+    carry(&laptop, &tablet, vec![older]);
+
+    let note = |device: &Vauchi| device.read_personal_note(&bob).expect("note");
+    assert_eq!(
+        (note(&phone), note(&tablet)),
+        (Some("new".to_string()), Some("new".to_string()))
+    );
+}
+
+// The same for a visibility override, which the snapshot has carried since
+// vauchi/private#234: the gap is the snapshot's, not the notes'.
+// @internal
+#[test]
+#[ignore = "private#1486: the link snapshot carries no conflict stamps, so the tablet takes any delayed sibling change as the first it saw"]
+fn a_delayed_older_visibility_change_from_a_sibling_does_not_replace_the_snapshot_s() {
+    let (phone, laptop, bob) = phone_and_laptop();
+    phone
+        .set_contact_visibility_override(&bob, EMAIL, false)
+        .expect("override");
+    let tablet = tablet_joins(&phone, &laptop);
+    let older = SyncItem::VisibilityChanged {
+        contact_id: bob.clone(),
+        field_id: EMAIL.into(),
+        is_visible: true,
+        timestamp: 10,
+    };
+
+    carry(&laptop, &phone, vec![older.clone()]);
+    carry(&laptop, &tablet, vec![older]);
+
+    let overrides = |device: &Vauchi| {
+        device
+            .get_contact_visibility_overrides(&bob)
+            .expect("overrides")
+    };
+    let hidden = HashMap::from([(EMAIL.to_string(), false)]);
+    assert_eq!(
+        (overrides(&phone), overrides(&tablet)),
+        (hidden.clone(), hidden)
+    );
+}
+
+// The phone takes the snapshot, the note is deleted before the phone lists
+// the tablet, so the deletion is journaled for no device; the tablet
+// adopts the snapshot and takes every item the phone kept for it.
+// @internal
+#[test]
+#[ignore = "private#1486: a change made between taking the link snapshot and listing the new device reaches neither the snapshot nor the device's journal"]
+fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
+    let (phone, bob) = phone_with_bob();
+    phone
+        .add_personal_note(&bob, "met at the station")
+        .expect("note");
+    let snapshot = full_sync_json_of(&phone);
+    phone.delete_personal_notes(&bob).expect("deleted");
+    let mut tablet = offline(Vauchi::in_memory().expect("install"));
+    link_tablet_with_state(&phone, &mut tablet, &snapshot);
+
+    carry(&phone, &tablet, take_journal(&phone, &tablet));
+
+    let note = |device: &Vauchi| device.read_personal_note(&bob).expect("note");
+    assert_eq!((note(&phone), note(&tablet)), (None, None));
+}
+
+// Bob is archived on the phone before the link, then unarchived, the
+// change carried to the tablet. The phone is the control.
+// @internal
+#[test]
+#[ignore = "private#1486: the link snapshot leaves archived contacts out (list_contacts reads archived = 0), so the tablet never holds Bob and his unarchiving names a contact it does not know"]
+fn a_contact_archived_before_the_link_shows_on_the_tablet_once_unarchived() {
+    let (phone, bob) = phone_with_bob();
+    phone.archive_contact(&bob).expect("archived");
+    let tablet = tablet_joined_by_full_sync(&phone);
+    list_together(&[&phone, &tablet]);
+    let archived = |device: &Vauchi| {
+        device
+            .list_archived_contacts()
+            .expect("archive")
+            .iter()
+            .any(|contact| contact.id() == bob)
+    };
+    let archived_at_link = (archived(&phone), archived(&tablet));
+
+    phone.unarchive_contact(&bob).expect("unarchived");
+    carry(&phone, &tablet, take_journal(&phone, &tablet));
+
+    let shown = |device: &Vauchi| device.get_contact(&bob).expect("lookup").is_some();
+    assert_eq!(
+        (archived_at_link, shown(&phone), shown(&tablet)),
+        ((true, true), true, true)
+    );
+}

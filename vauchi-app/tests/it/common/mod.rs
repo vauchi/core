@@ -19,6 +19,8 @@ pub use vauchi_core_testkit::{
 #[allow(dead_code)]
 pub mod app_engine_helpers;
 pub mod presentation_flow;
+#[cfg(feature = "network-http")]
+pub mod relay_like_broker;
 
 /// The testkit's helpers plus the theme helpers, which read vauchi-app.
 pub mod helpers {

@@ -77,6 +77,9 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     // V62 received safety-alert facts
     ("safety_alert_facts", "signed_payload_encrypted"),
     ("device_sync_state", "state_json_encrypted"),
+    // V122 coalesced pending journal and parked out-of-order sync items
+    ("device_sync_pending", "item_encrypted"),
+    ("device_sync_parked", "item_encrypted"),
     ("visibility_labels", "contacts_json_encrypted"),
     ("visibility_labels", "visible_fields_json_encrypted"),
     // V15 medium-priority
@@ -318,6 +321,12 @@ impl Storage {
 
         self.rekey_device_sync_state(old_key, new_key)?;
         report("device_sync_state");
+
+        self.rekey_nullable_column(old_key, new_key, "device_sync_pending", "item_encrypted")?;
+        report("device_sync_pending");
+
+        self.rekey_nullable_column(old_key, new_key, "device_sync_parked", "item_encrypted")?;
+        report("device_sync_parked");
 
         self.rekey_visibility_labels(old_key, new_key, "visibility_labels")?;
         report("visibility_labels");

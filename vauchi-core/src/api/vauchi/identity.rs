@@ -507,54 +507,67 @@ impl ProfileEngine {
 
     /// Updates the user's own contact card.
     pub fn update_own_card(&self, card: &ContactCard) -> VauchiResult<Vec<String>> {
-        let old_card = self.storage.own_card().load()?;
-        let manager = ContactManager::new(&self.storage, self.events.clone())
-            .with_own_card(self.storage.own_card());
-        let changed_labels = manager.update_own_card(card)?;
-        // Journaled by entry id: two entries may share a label (private#649).
-        let ts = self.now_timestamp();
-        let old_fields = old_card
-            .as_ref()
-            .map(|old| old.fields())
-            .unwrap_or_default();
-        let mut journaled = false;
-        for field in card.fields() {
-            let unchanged = old_fields.iter().any(|old| same_content(old, field))
-                && old_card.as_ref().is_some_and(|old| {
-                    explicit_visibility(old, field.id()) == explicit_visibility(card, field.id())
-                });
-            if !unchanged {
-                self.journal_own_field(card, field.id(), ts);
-                journaled = true;
+        self.run_with_staged_sync_many(|| {
+            let old_card = self.storage.own_card().load()?;
+            let manager = ContactManager::new(&self.storage, self.events.clone())
+                .with_own_card(self.storage.own_card());
+            let changed_labels = manager.update_own_card(card)?;
+            // Journaled by entry id: two entries may share a label (private#649).
+            let ts = self.now_timestamp();
+            let old_fields = old_card
+                .as_ref()
+                .map(|old| old.fields())
+                .unwrap_or_default();
+            let mut items = Vec::new();
+            for field in card.fields() {
+                let unchanged = old_fields.iter().any(|old| same_content(old, field))
+                    && old_card.as_ref().is_some_and(|old| {
+                        explicit_visibility(old, field.id())
+                            == explicit_visibility(card, field.id())
+                    });
+                if !unchanged {
+                    items.push(crate::sync::SyncItem::CardFieldSynced {
+                        field: field.clone(),
+                        field_visibility: explicit_visibility(card, field.id()),
+                        timestamp: ts,
+                    });
+                }
             }
-        }
-        for old_field in old_fields {
-            if !card
-                .fields()
-                .iter()
-                .any(|field| field.id() == old_field.id())
-            {
-                self.journal_own_field_removed(old_field, ts);
-                journaled = true;
+            for old_field in old_fields {
+                if !card
+                    .fields()
+                    .iter()
+                    .any(|field| field.id() == old_field.id())
+                {
+                    items.push(crate::sync::SyncItem::CardFieldRemoved {
+                        field_label: old_field.label().to_string(),
+                        field_id: Some(old_field.id().to_string()),
+                        timestamp: ts,
+                    });
+                }
             }
-        }
-        // A visibility-only change also reaches contacts.
-        if journaled || !changed_labels.is_empty() {
-            self.mark_own_card_repropagate()?;
-        }
-        Ok(changed_labels)
+            // A visibility-only change also reaches contacts.
+            if !items.is_empty() || !changed_labels.is_empty() {
+                self.mark_own_card_repropagate()?;
+            }
+            Ok((changed_labels, items))
+        })
     }
 
-    /// Journals an own-card field, with its explicit visibility, for the
-    /// owner's other devices.
-    pub(super) fn journal_own_field(&self, card: &ContactCard, field_id: &str, timestamp: u64) {
-        if let Some(field) = card.fields().iter().find(|field| field.id() == field_id) {
-            self.record_sync_item(crate::sync::SyncItem::CardFieldSynced {
+    /// Builds the sync item for an own-card field with its explicit visibility.
+    pub(super) fn own_field_sync_item(
+        card: &ContactCard,
+        field_id: &str,
+        timestamp: u64,
+    ) -> Option<crate::sync::SyncItem> {
+        card.fields()
+            .iter()
+            .find(|field| field.id() == field_id)
+            .map(|field| crate::sync::SyncItem::CardFieldSynced {
                 field: field.clone(),
                 field_visibility: explicit_visibility(card, field_id),
                 timestamp,
-            });
-        }
+            })
     }
 
     /// Adds a field to the user's own card. New entries default to hidden;
@@ -563,31 +576,22 @@ impl ProfileEngine {
     /// fallback, so "unruled" stays unambiguous — Decision 2,
     /// 2026-07-05-ungrouped-contacts-default-open).
     pub fn add_own_field(&self, field: ContactField) -> VauchiResult<()> {
-        let field_id = field.id().to_string();
-        let manager = ContactManager::new(&self.storage, self.events.clone())
-            .with_own_card(self.storage.own_card());
-        manager.add_field_to_own_card(field)?;
-        if self.load_settings_flags()?.new_field_default_visible {
-            self.set_own_field_public(&field_id)?;
-        }
-        self.mark_own_card_repropagate()?;
-        let card = self.initialized_own_card()?;
-        let synced_field = card
-            .fields()
-            .iter()
-            .find(|current| current.id() == field_id)
-            .cloned()
-            .ok_or_else(|| VauchiError::InvalidState("own field was not saved".into()))?;
-        let field_visibility = card
-            .field_visibility()
-            .contains(&field_id)
-            .then(|| card.field_visibility().get(&field_id).clone());
-        self.record_sync_item(crate::sync::SyncItem::CardFieldSynced {
-            field: synced_field,
-            field_visibility,
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let field_id = field.id().to_string();
+            let manager = ContactManager::new(&self.storage, self.events.clone())
+                .with_own_card(self.storage.own_card());
+            manager.add_field_to_own_card(field)?;
+            if self.load_settings_flags()?.new_field_default_visible {
+                let mut card = self.initialized_own_card()?;
+                card.field_visibility_mut().set_everyone(&field_id);
+                self.storage.own_card().save(&card)?;
+            }
+            self.mark_own_card_repropagate()?;
+            let card = self.initialized_own_card()?;
+            let item = Self::own_field_sync_item(&card, &field_id, self.now_timestamp())
+                .ok_or_else(|| VauchiError::InvalidState("own field was not saved".into()))?;
+            Ok(((), Some(item)))
+        })
     }
 
     /// Removes a field from the user's own card by label.
@@ -606,26 +610,20 @@ impl ProfileEngine {
 
     /// Removes a field from the user's own card by field ID.
     pub fn remove_own_field_by_id(&self, field_id: &str) -> VauchiResult<bool> {
-        let manager = ContactManager::new(&self.storage, self.events.clone())
-            .with_own_card(self.storage.own_card());
-        let Some(label) = manager.remove_field_by_id_from_own_card(field_id)? else {
-            return Ok(false);
-        };
-        self.mark_own_card_repropagate()?;
-        self.journal_own_field_removed_by(label, field_id, self.now_timestamp());
-        Ok(true)
-    }
-
-    fn journal_own_field_removed(&self, field: &ContactField, timestamp: u64) {
-        self.journal_own_field_removed_by(field.label().to_string(), field.id(), timestamp);
-    }
-
-    fn journal_own_field_removed_by(&self, label: String, field_id: &str, timestamp: u64) {
-        self.record_sync_item(crate::sync::SyncItem::CardFieldRemoved {
-            field_label: label,
-            field_id: Some(field_id.to_string()),
-            timestamp,
-        });
+        self.run_with_staged_sync(|| {
+            let manager = ContactManager::new(&self.storage, self.events.clone())
+                .with_own_card(self.storage.own_card());
+            let Some(label) = manager.remove_field_by_id_from_own_card(field_id)? else {
+                return Ok((false, None));
+            };
+            self.mark_own_card_repropagate()?;
+            let item = crate::sync::SyncItem::CardFieldRemoved {
+                field_label: label,
+                field_id: Some(field_id.to_string()),
+                timestamp: self.now_timestamp(),
+            };
+            Ok((true, Some(item)))
+        })
     }
 
     /// Marks the own card dirty so the next sync tick repropagates it to
@@ -654,18 +652,20 @@ impl ProfileEngine {
     /// `Everyone`/`Nobody`). The toggle governs what every contact sees
     /// (field-centric model), so the change arms repropagation.
     pub fn set_field_shown(&self, field_id: &str, shown: bool) -> VauchiResult<()> {
-        let mut card = self
-            .storage
-            .own_card()
-            .load()?
-            .ok_or_else(|| VauchiError::InvalidState("No own card found".into()))?;
-        card.set_field_shown(field_id, shown);
-        self.storage.own_card().save(&card)?;
-        self.mark_own_card_repropagate()?;
-        // The apps' "Visible to all contacts" toggle lands here; the owner's
-        // other devices must agree on it (private#649).
-        self.journal_own_field(&card, field_id, self.now_timestamp());
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut card = self
+                .storage
+                .own_card()
+                .load()?
+                .ok_or_else(|| VauchiError::InvalidState("No own card found".into()))?;
+            card.set_field_shown(field_id, shown);
+            self.storage.own_card().save(&card)?;
+            self.mark_own_card_repropagate()?;
+            // The apps' "Visible to all contacts" toggle lands here; the owner's
+            // other devices must agree on it (private#649).
+            let item = Self::own_field_sync_item(&card, field_id, self.now_timestamp());
+            Ok(((), item))
+        })
     }
 
     // === Backup Reminder Operations ===

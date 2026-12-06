@@ -102,30 +102,35 @@ fn tag_mutations_journal_complete_state_for_linked_devices() {
     let bob = add_contact(&wb, "Bob");
     let (registry, tablet_id) = link_tablet(&wb);
 
-    let tag = wb.add_tag_to_contact(&bob, "work").unwrap();
-    wb.remove_tag_from_contact(&tag.id, &bob).unwrap();
-    assert!(wb.delete_tag(&tag.id).unwrap());
+    let pending_now = || {
+        DeviceSyncOrchestrator::load(
+            wb.storage(),
+            wb.identity().unwrap().create_device_info(0),
+            registry.clone(),
+        )
+        .unwrap()
+        .pending_for_device(&tablet_id)
+        .to_vec()
+    };
 
-    let orchestrator = DeviceSyncOrchestrator::load(
-        wb.storage(),
-        wb.identity().unwrap().create_device_info(0),
-        registry,
-    )
-    .unwrap();
-    let pending = orchestrator.pending_for_device(&tablet_id);
+    let tag = wb.add_tag_to_contact(&bob, "work").unwrap();
     assert!(matches!(
-        pending.first(),
-        Some(SyncItem::TagChanged { tag_data, .. })
-            if tag_data.id == tag.id && tag_data.contact_ids == [bob]
+        pending_now().as_slice(),
+        [SyncItem::TagChanged { tag_data, .. }]
+            if tag_data.id == tag.id && tag_data.contact_ids == vec![bob.clone()]
     ));
+
+    wb.remove_tag_from_contact(&tag.id, &bob).unwrap();
     assert!(matches!(
-        pending.get(1),
-        Some(SyncItem::TagChanged { tag_data, .. })
+        pending_now().as_slice(),
+        [SyncItem::TagChanged { tag_data, .. }]
             if tag_data.id == tag.id && tag_data.contact_ids.is_empty()
     ));
+
+    assert!(wb.delete_tag(&tag.id).unwrap());
     assert!(matches!(
-        pending.get(2),
-        Some(SyncItem::TagDeleted { tag_id, .. }) if tag_id == &tag.id
+        pending_now().as_slice(),
+        [SyncItem::TagDeleted { tag_id, .. }] if tag_id == &tag.id
     ));
 }
 

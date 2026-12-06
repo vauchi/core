@@ -72,8 +72,10 @@ pub(super) struct ConcealedDuress {
     pub(super) owed_cover: crate::reminders::OwnCardRepropagateState,
     /// Cover a mask engine's edits owe the owner's other devices, journaled
     /// by the real engine when it next runs (ADR-080 point 5, amended
-    /// 2026-11-09): random bytes, each the length of an edit's item.
-    pub(super) owed_journal_cover: Vec<crate::sync::SyncItem>,
+    /// 2026-11-09): random bytes, each the length of an edit's item, keyed by
+    /// the originating item's conflict key so same-key edits coalesce like
+    /// real pending items (ADR-032 S14, vauchi/private#1486).
+    pub(super) owed_journal_cover: Vec<(String, crate::sync::SyncItem)>,
     /// The branch a duress session set duress up under, while `enabled`.
     pub(super) unlock: crate::emergency::DuressUnlock,
 }

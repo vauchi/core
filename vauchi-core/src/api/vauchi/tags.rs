@@ -24,18 +24,18 @@ fn normalise_name(name: &str) -> &str {
 }
 
 impl ProfileEngine {
-    fn record_tag_change(&self, tag: &Tag) {
-        self.record_sync_item(crate::sync::SyncItem::TagChanged {
+    fn tag_changed_sync_item(&self, tag: &Tag) -> crate::sync::SyncItem {
+        crate::sync::SyncItem::TagChanged {
             tag_data: crate::sync::device_sync::TagSyncData::from_tag(tag),
             timestamp: self.clock.unix_seconds(),
-        });
+        }
     }
 
-    fn record_tag_deletion(&self, tag_id: &str) {
-        self.record_sync_item(crate::sync::SyncItem::TagDeleted {
+    fn tag_deleted_sync_item(&self, tag_id: &str) -> crate::sync::SyncItem {
+        crate::sync::SyncItem::TagDeleted {
             tag_id: tag_id.to_string(),
             timestamp: self.clock.unix_seconds(),
-        });
+        }
     }
 
     /// Lists all tags in the owner's vocabulary, oldest first.
@@ -53,19 +53,21 @@ impl ProfileEngine {
         if name.is_empty() {
             return Err(VauchiError::InvalidState("Tag name cannot be empty".into()));
         }
-        let tag = self.storage.tags().create_tag(name)?;
-        self.record_tag_change(&tag);
-        Ok(tag)
+        self.run_with_staged_sync(|| {
+            let tag = self.storage.tags().create_tag(name)?;
+            let item = self.tag_changed_sync_item(&tag);
+            Ok((tag, Some(item)))
+        })
     }
 
     /// Deletes a tag from the vocabulary. Tagged contacts simply lose the tag.
     /// Returns `true` if the tag existed.
     pub fn delete_tag(&self, tag_id: &str) -> VauchiResult<bool> {
-        let deleted = self.storage.tags().delete_tag(tag_id)?;
-        if deleted {
-            self.record_tag_deletion(tag_id);
-        }
-        Ok(deleted)
+        self.run_with_staged_sync(|| {
+            let deleted = self.storage.tags().delete_tag(tag_id)?;
+            let item = deleted.then(|| self.tag_deleted_sync_item(tag_id));
+            Ok((deleted, item))
+        })
     }
 
     /// Returns the existing tag whose name matches `name` (trimmed,
@@ -102,34 +104,38 @@ impl ProfileEngine {
             return Err(VauchiError::ContactNotFound(contact_id.to_string()));
         }
 
-        let tag = match self.find_tag_by_name(name)? {
-            Some(existing) => existing,
-            None => self.storage.tags().create_tag(name)?,
-        };
-        self.storage.tags().add_to_tag(&tag.id, contact_id)?;
+        self.run_with_staged_sync(|| {
+            let tag = match self.find_tag_by_name(name)? {
+                Some(existing) => existing,
+                None => self.storage.tags().create_tag(name)?,
+            };
+            self.storage.tags().add_to_tag(&tag.id, contact_id)?;
 
-        // Return the up-to-date tag (with the new membership reflected).
-        let tag = self
-            .storage
-            .tags()
-            .get_tag(&tag.id)?
-            .ok_or_else(|| VauchiError::NotFound("Tag vanished after creation".into()))?;
-        self.record_tag_change(&tag);
-        Ok(tag)
+            // Return the up-to-date tag (with the new membership reflected).
+            let tag = self
+                .storage
+                .tags()
+                .get_tag(&tag.id)?
+                .ok_or_else(|| VauchiError::NotFound("Tag vanished after creation".into()))?;
+            let item = self.tag_changed_sync_item(&tag);
+            Ok((tag, Some(item)))
+        })
     }
 
     /// Removes a tag from a contact. Idempotent. Errors if the tag does not
     /// exist. The tag itself stays in the vocabulary (use [`ProfileEngine::delete_tag`]
     /// to remove it entirely).
     pub fn remove_tag_from_contact(&self, tag_id: &str, contact_id: &str) -> VauchiResult<()> {
-        self.storage.tags().remove_from_tag(tag_id, contact_id)?;
-        let tag = self
-            .storage
-            .tags()
-            .get_tag(tag_id)?
-            .ok_or_else(|| VauchiError::NotFound(format!("tag: {tag_id}")))?;
-        self.record_tag_change(&tag);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage.tags().remove_from_tag(tag_id, contact_id)?;
+            let tag = self
+                .storage
+                .tags()
+                .get_tag(tag_id)?
+                .ok_or_else(|| VauchiError::NotFound(format!("tag: {tag_id}")))?;
+            let item = self.tag_changed_sync_item(&tag);
+            Ok(((), Some(item)))
+        })
     }
 
     /// Returns the tags applied to a given contact, oldest first.
@@ -227,25 +233,27 @@ impl ProfileEngine {
         tag_id: &str,
         visible_fields: Vec<String>,
     ) -> VauchiResult<String> {
-        let tag = self
-            .storage
-            .tags()
-            .get_tag(tag_id)?
-            .ok_or_else(|| VauchiError::NotFound(format!("tag: {tag_id}")))?;
+        self.run_with_staged_sync_many(|| {
+            let tag = self
+                .storage
+                .tags()
+                .get_tag(tag_id)?
+                .ok_or_else(|| VauchiError::NotFound(format!("tag: {tag_id}")))?;
 
-        let now = self.clock.unix_seconds();
-        let mut group = self.storage.labels().create_group(&tag.name)?;
-        for contact_id in &tag.contact_ids {
-            group.add_contact(contact_id, now);
-        }
-        group.set_visible_fields(visible_fields.into_iter().collect(), now);
-        self.storage.labels().save_group(&group)?;
-        self.record_group_change(&group);
+            let now = self.clock.unix_seconds();
+            let mut group = self.storage.labels().create_group(&tag.name)?;
+            for contact_id in &tag.contact_ids {
+                group.add_contact(contact_id, now);
+            }
+            group.set_visible_fields(visible_fields.into_iter().collect(), now);
+            self.storage.labels().save_group(&group)?;
+            let group_item = Self::group_changed_sync_item(&group);
 
-        // Replace: consume the tag now that the group is fully persisted.
-        self.storage.tags().delete_tag(tag_id)?;
-        self.record_tag_deletion(tag_id);
+            // Replace: consume the tag in the same transaction.
+            self.storage.tags().delete_tag(tag_id)?;
+            let tag_item = self.tag_deleted_sync_item(tag_id);
 
-        Ok(group.id().to_string())
+            Ok((group.id().to_string(), vec![group_item, tag_item]))
+        })
     }
 }

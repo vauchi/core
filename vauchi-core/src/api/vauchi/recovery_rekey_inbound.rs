@@ -90,8 +90,11 @@ impl ProfileEngine {
         // meeting's relationship: the old one folds into it and nothing is
         // answered (D21).
         if self.storage.contacts().load_contact(&new_id)?.is_some() {
-            self.storage.fold_contact_into(&contact_id, &new_id)?;
-            self.record_contact_rekeyed(&contact_id, &new_id)?;
+            self.run_with_staged_sync(|| {
+                self.storage.fold_contact_into(&contact_id, &new_id)?;
+                let item = self.contact_rekeyed_sync_item(&contact_id, &new_id)?;
+                Ok(((), item))
+            })?;
             return Ok(RekeyOfferTaken::Accepted { contact_id: new_id });
         }
         let contact = self
@@ -115,7 +118,7 @@ impl ProfileEngine {
         let answer = RekeyAnswer::create(identity, *exchange.public_key(), *offer.exchange_key());
         let ratchet = DoubleRatchetState::initialize_responder(&shared, exchange);
         let now = self.clock.unix_seconds();
-        self.storage.with_savepoint(|| -> VauchiResult<()> {
+        self.run_with_staged_sync(|| {
             self.storage.move_contact_id(&contact_id, &new_id)?;
             let mut moved = self
                 .storage
@@ -132,9 +135,9 @@ impl ProfileEngine {
             self.storage
                 .recovery()
                 .keep_rekey_answer(&new_id, &answer.encode(), &old_shared)?;
-            Ok(())
+            let item = self.contact_rekeyed_sync_item(&contact_id, &new_id)?;
+            Ok(((), item))
         })?;
-        self.record_contact_rekeyed(&contact_id, &new_id)?;
         Ok(RekeyOfferTaken::Accepted { contact_id: new_id })
     }
 

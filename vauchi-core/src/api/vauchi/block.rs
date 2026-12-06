@@ -33,57 +33,74 @@ impl ProfileEngine {
         id: &str,
         wipe_their_copy: bool,
     ) -> VauchiResult<BlockReport> {
-        self.storage
-            .contacts()
-            .load_contact(id)?
-            .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
-        let wipe_queued = wipe_their_copy
-            && !self.in_duress_mode()
-            && self.queue_final_empty_card_for_contact(id).is_ok();
+        let report = self.run_with_staged_sync(|| {
+            self.storage
+                .contacts()
+                .load_contact(id)?
+                .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
+            let wipe_queued = wipe_their_copy
+                && !self.in_duress_mode()
+                && self.queue_final_empty_card_for_contact(id).is_ok();
 
-        let groups = self.get_groups_for_contact(id)?;
-        for group in &groups {
-            self.remove_contact_from_group(group.id(), id)?;
-        }
+            let groups = self.get_groups_for_contact(id)?;
+            for group in &groups {
+                self.remove_contact_from_group(group.id(), id)?;
+            }
 
-        let mut contact = self
-            .storage
-            .contacts()
-            .load_contact(id)?
-            .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
-        contact.block();
-        self.storage.contacts().save_contact(&contact)?;
+            let mut contact = self
+                .storage
+                .contacts()
+                .load_contact(id)?
+                .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
+            contact.block();
+            self.storage.contacts().save_contact(&contact)?;
+            let removed_from_emergency_contacts = self.remove_from_emergency_contacts(id)?;
+            Ok((
+                BlockReport {
+                    wipe_queued,
+                    groups_left: groups.len(),
+                    removed_from_emergency_contacts,
+                },
+                Some(crate::sync::SyncItem::ContactBlocked {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })?;
         self.events.dispatch(VauchiEvent::ContactBlocked {
             contact_id: id.to_string(),
         });
-        self.record_sync_item(crate::sync::SyncItem::ContactBlocked {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        let removed_from_emergency_contacts = self.remove_from_emergency_contacts(id)?;
-        Ok(BlockReport {
-            wipe_queued,
-            groups_left: groups.len(),
-            removed_from_emergency_contacts,
-        })
+        Ok(report)
     }
 
     /// Unblocks a contact.
     pub fn unblock_contact(&self, id: &str) -> VauchiResult<()> {
-        let mut contact = self
+        // Notice-core's `prepare_runtime` opens its own transaction; mark
+        // passed-over pairs before starting the contact+journal transaction.
+        let initial = self
             .storage
             .contacts()
             .load_contact(id)?
             .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
-        self.mark_before_unblock(&contact)?;
-        contact.unblock();
-        self.storage.contacts().save_contact(&contact)?;
+        self.mark_before_unblock(&initial)?;
+        self.run_with_staged_sync(|| {
+            let mut contact = self
+                .storage
+                .contacts()
+                .load_contact(id)?
+                .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
+            contact.unblock();
+            self.storage.contacts().save_contact(&contact)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactUnblocked {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })?;
         self.events.dispatch(VauchiEvent::ContactUnblocked {
             contact_id: id.to_string(),
-        });
-        self.record_sync_item(crate::sync::SyncItem::ContactUnblocked {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
         });
         Ok(())
     }

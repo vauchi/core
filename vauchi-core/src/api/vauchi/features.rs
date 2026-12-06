@@ -465,8 +465,10 @@ impl ProfileEngine {
             .load_group(label_id)
             .map(|g| g.contacts().iter().cloned().collect())
             .unwrap_or_default();
-        self.storage.labels().delete_group(label_id)?;
-        self.record_group_deletion(label_id);
+        self.run_with_staged_sync(|| {
+            self.storage.labels().delete_group(label_id)?;
+            Ok(((), Some(self.group_deleted_sync_item(label_id))))
+        })?;
         for contact_id in &members {
             self.repropagate_or_defer(contact_id)?;
         }

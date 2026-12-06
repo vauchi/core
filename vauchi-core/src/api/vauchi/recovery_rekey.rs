@@ -173,7 +173,7 @@ impl ProfileEngine {
             return Ok(RekeyAnswerTaken::Dropped);
         };
         let now = self.clock.unix_seconds();
-        self.storage.with_savepoint(|| -> VauchiResult<()> {
+        self.run_with_staged_sync(|| {
             contact
                 .adopt_exchange_shared_key(shared.clone(), now)
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
@@ -182,10 +182,10 @@ impl ProfileEngine {
             ratchets.delete_ratchet_states_for_contact(&contact_id)?;
             ratchets.save_ratchet_state(&contact_id, &ratchet, true)?;
             self.storage.recovery().clear_rekey_pending(&contact_id)?;
-            Ok(())
+            self.mark_own_card_repropagate()?;
+            let item = self.rekey_settled_sync_item(&contact_id)?;
+            Ok(((), item))
         })?;
-        self.record_rekey_settled(&contact_id)?;
-        self.mark_own_card_repropagate()?;
         Ok(RekeyAnswerTaken::Completed { contact_id })
     }
 

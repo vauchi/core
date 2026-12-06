@@ -63,9 +63,9 @@ use crate::sync::device_sync::{FieldStamp, InterDeviceSyncState, SyncItem, Versi
 /// local version vector, conflict-resolution field timestamps, resumable sync
 /// and batch checkpoints, and per-contact last-sync timestamps.
 pub struct SyncStore<'a> {
-    conn: &'a Connection,
-    key: &'a SymmetricKey,
-    clock: &'a Arc<dyn Clock>,
+    pub(super) conn: &'a Connection,
+    pub(super) key: &'a SymmetricKey,
+    pub(super) clock: &'a Arc<dyn Clock>,
 }
 
 impl Storage {
@@ -86,7 +86,7 @@ impl Storage {
 }
 
 impl SyncStore<'_> {
-    fn now_secs(&self) -> u64 {
+    pub(super) fn now_secs(&self) -> u64 {
         self.clock.unix_seconds()
     }
 
@@ -187,13 +187,17 @@ impl SyncStore<'_> {
         Ok(states)
     }
 
-    /// Deletes inter-device sync state for a specific device.
+    /// Deletes inter-device sync state (and any queued pending items) for a specific device.
     pub fn delete_device_sync_state(&self, device_id: &[u8; 32]) -> Result<bool, StorageError> {
+        let pending = self.conn.execute(
+            "DELETE FROM device_sync_pending WHERE device_id = ?1",
+            params![device_id.as_slice()],
+        )?;
         let rows = self.conn.execute(
             "DELETE FROM device_sync_state WHERE device_id = ?1",
             params![device_id.as_slice()],
         )?;
-        Ok(rows > 0)
+        Ok(rows > 0 || pending > 0)
     }
 
     /// Records that this device has read `scope`'s mailboxes to exhaustion
@@ -640,17 +644,23 @@ impl SyncStore<'_> {
             "DELETE FROM resync_honored WHERE contact_id = ?1",
             params![contact_id],
         )?;
+        self.conn.execute(
+            "DELETE FROM device_sync_parked WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
         Ok(())
     }
 
     /// Clears the sync-owned tables wiped during device reset / unlink.
     ///
     /// Owns the sync-table portion of `Storage::wipe_device_data`
-    /// (`device_sync_state`, `device_sync_checkpoints`,
-    /// `sync_field_timestamps`); the device-info row is dropped by the
-    /// device domain.
+    /// (`device_sync_state`, `device_sync_pending`, `device_sync_parked`,
+    /// `device_sync_checkpoints`, `sync_field_timestamps`); the device-info
+    /// row is dropped by the device domain.
     pub fn wipe_for_device_reset(&self) -> Result<(), StorageError> {
         self.conn.execute("DELETE FROM device_sync_state", [])?;
+        self.conn.execute("DELETE FROM device_sync_pending", [])?;
+        self.conn.execute("DELETE FROM device_sync_parked", [])?;
         self.conn
             .execute("DELETE FROM device_sync_checkpoints", [])?;
         self.conn.execute("DELETE FROM sync_field_timestamps", [])?;

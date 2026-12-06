@@ -20,6 +20,9 @@ use crate::sync::device_sync::{
 
 /// Domain separation for device-to-device encryption key derivation.
 mod ordering;
+mod pending;
+
+use pending::DevicePending;
 
 const DEVICE_SYNC_INFO: &[u8] = b"Vauchi_DeviceSync";
 
@@ -34,8 +37,10 @@ pub struct DeviceSyncOrchestrator<'a> {
     current_device: DeviceInfo,
     /// Device registry (all linked devices).
     registry: DeviceRegistry,
-    /// Per-device sync state (device_id -> sync state).
+    /// Per-device sync state (device_id -> receive floors and sync cursor).
     device_states: HashMap<[u8; 32], InterDeviceSyncState>,
+    /// Coalesced unsent items per sibling, backed by `device_sync_pending`.
+    pending: HashMap<[u8; 32], DevicePending>,
     /// Local version vector for causality tracking.
     version_vector: VersionVector,
     /// Last-write stamp per field for conflict resolution: `(timestamp,
@@ -64,6 +69,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             current_device,
             registry,
             device_states,
+            pending: HashMap::new(),
             version_vector: VersionVector::new(),
             field_timestamps: HashMap::new(),
         }
@@ -92,6 +98,17 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         for state in stored_states {
             self.device_states.insert(*state.device_id(), state);
         }
+
+        // Load coalesced pending items from `device_sync_pending` (slice 5a).
+        let stored_pending = self
+            .storage
+            .sync()
+            .load_all_pending_items()
+            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+        self.pending = stored_pending
+            .into_iter()
+            .map(|(id, rows)| (id, DevicePending::from_rows(rows)))
+            .collect();
 
         // Load version vector if exists
         if let Some(vector) = self
@@ -132,8 +149,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     /// the local version vector.
     pub fn record_local_change(&mut self, item: SyncItem) -> Result<(), DeviceSyncError> {
         self.state_transaction(|current| {
-            current.stage_local_change(item)?;
-            current.persist_staged_state()
+            let (key, item, sequence) = current.stage_local_change(item)?;
+            current.persist_pending_change(&key, &item, sequence)
         })
     }
 
@@ -179,26 +196,20 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .device()
                 .save_device_registry(registry)
                 .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
-            current.stage_local_change(item)?;
-            current.persist_staged_state()
+            let (key, item, sequence) = current.stage_local_change(item)?;
+            current.persist_pending_change(&key, &item, sequence)
         })
     }
 
-    fn stage_local_change(&mut self, item: SyncItem) -> Result<(), DeviceSyncError> {
+    fn stage_local_change(
+        &mut self,
+        item: SyncItem,
+    ) -> Result<(String, SyncItem, u64), DeviceSyncError> {
         let sequence = self
             .version_vector
             .get(self.current_device.device_id())
             .checked_add(1)
             .ok_or_else(|| DeviceSyncError::Serialization("device sequence exhausted".into()))?;
-        if self
-            .device_states
-            .values()
-            .any(|state| state.pending_items().len() >= 10_000)
-        {
-            return Err(DeviceSyncError::Serialization(
-                "device pending queue limit exceeded".into(),
-            ));
-        }
         // Track the last-write stamp for conflict resolution: this device
         // originated the change, so stamp it with our device id (ADR-020).
         let key = Self::conflict_key(&item);
@@ -206,24 +217,32 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             timestamp: item.timestamp(),
             device_id: *self.current_device.device_id(),
         };
-        self.field_timestamps.insert(key, stamp);
+        self.field_timestamps.insert(key.clone(), stamp);
 
         // Increment our version
         self.version_vector
             .increment(self.current_device.device_id());
 
-        // Queue item for all other devices
-        for state in self.device_states.values_mut() {
-            state.queue_ordered_item(item.clone(), sequence);
+        // Coalesce item per conflict key for all other devices
+        for device_id in self.device_states.keys().copied() {
+            self.pending
+                .entry(device_id)
+                .or_default()
+                .upsert(key.clone(), item.clone(), sequence);
         }
-        Ok(())
+        Ok((key, item, sequence))
     }
 
-    fn persist_staged_state(&self) -> Result<(), DeviceSyncError> {
-        for state in self.device_states.values() {
+    fn persist_pending_change(
+        &self,
+        conflict_key: &str,
+        item: &SyncItem,
+        sequence: u64,
+    ) -> Result<(), DeviceSyncError> {
+        for device_id in self.device_states.keys() {
             self.storage
                 .sync()
-                .save_device_sync_state(state)
+                .upsert_pending_item(device_id, conflict_key, sequence, item)
                 .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
         }
         self.storage
@@ -238,9 +257,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Returns pending sync items for a specific device.
     pub fn pending_for_device(&self, device_id: &[u8; 32]) -> &[SyncItem] {
-        self.device_states
+        self.pending
             .get(device_id)
-            .map(|s| s.pending_items())
+            .map(DevicePending::items)
             .unwrap_or(&[])
     }
 
@@ -251,9 +270,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Returns all device IDs that have pending items.
     pub fn devices_with_pending(&self) -> Vec<[u8; 32]> {
-        self.device_states
+        self.pending
             .iter()
-            .filter(|(_, state)| !state.pending_items().is_empty())
+            .filter(|(_, pending)| !pending.is_empty())
             .map(|(id, _)| *id)
             .collect()
     }
@@ -265,6 +284,14 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         version: u64,
     ) -> Result<(), DeviceSyncError> {
         self.state_transaction(|current| {
+            if let Some(pending) = current.pending.get_mut(device_id) {
+                pending.mark_synced(version);
+            }
+            current
+                .storage
+                .sync()
+                .delete_pending_up_to(device_id, version)
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
             if let Some(state) = current.device_states.get_mut(device_id) {
                 state.mark_synced(version);
                 current
@@ -379,6 +406,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     pub fn apply_full_sync(&mut self, payload: DeviceSyncPayload) -> Result<(), DeviceSyncError> {
         let storage = self.storage;
         let states = self.device_states.clone();
+        let pending = self.pending.clone();
         let stamps = self.field_timestamps.clone();
         let vector = self.version_vector.clone();
         let result = storage.with_transaction(|| {
@@ -585,6 +613,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         });
         if result.is_err() {
             self.device_states = states;
+            self.pending = pending;
             self.field_timestamps = stamps;
             self.version_vector = vector;
         }
@@ -616,6 +645,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     /// Removes a device from tracking (called after device revocation).
     pub fn remove_device(&mut self, device_id: &[u8; 32]) -> Result<(), DeviceSyncError> {
         self.device_states.remove(device_id);
+        self.pending.remove(device_id);
         self.storage
             .sync()
             .delete_device_sync_state(device_id)
@@ -700,109 +730,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     }
 
     /// Generates a conflict key for a SyncItem.
-    ///
-    /// Items with the same key are considered conflicting (only one can win).
-    /// Items with different keys are independent and can both be applied.
-    fn conflict_key(item: &SyncItem) -> String {
-        match item {
-            SyncItem::ContactAdded { contact_data, .. } => format!("contact:{}", contact_data.id),
-            SyncItem::ContactRemoved { contact_id, .. } => format!("contact:{}", contact_id),
-            SyncItem::ContactCardUpdated { contact_id, .. } => {
-                format!("contact_card:{}", contact_id)
-            }
-            SyncItem::ContactRekeyed { rekey, .. } => {
-                format!("contact_rekey:{}", rekey.old_contact_id)
-            }
-            SyncItem::RekeySettled { settled, .. } => {
-                format!("rekey_settled:{}", settled.contact_id)
-            }
-            SyncItem::DeviceRegistryChanged { .. } => "device_registry".to_string(),
-            SyncItem::ContactRegistryReceived { contact_id, .. } => {
-                format!("contact_registry:{}", contact_id)
-            }
-            SyncItem::ContactActivationChanged { contact_id, .. } => {
-                format!("contact_activation:{}", contact_id)
-            }
-            SyncItem::CardUpdated { field_label, .. } => format!("field:{}", field_label),
-            // Keyed by entry id: two entries may share a label (private#649).
-            // Items from older devices (CardUpdated, an id-less removal) keep
-            // their label key, so during a mixed-version rollout they are not
-            // ordered against id-keyed writes; accepted, as no current
-            // version sends them.
-            SyncItem::CardFieldSynced { field, .. } => format!("field:{}", field.id()),
-            SyncItem::CardFieldRemoved {
-                field_id: Some(field_id),
-                ..
-            } => format!("field:{}", field_id),
-            SyncItem::CardFieldRemoved { field_label, .. } => format!("field:{}", field_label),
-            SyncItem::VisibilityChanged {
-                contact_id,
-                field_id,
-                ..
-            }
-            | SyncItem::VisibilityOverrideRemoved {
-                contact_id,
-                field_id,
-                ..
-            } => format!("visibility:{}:{}", contact_id, field_id),
-            SyncItem::GroupChanged { group_data, .. } => {
-                format!("group:{}", group_data.id)
-            }
-            SyncItem::GroupDeleted { group_id, .. } => format!("group:{}", group_id),
-            SyncItem::TagChanged { tag_data, .. } => format!("tag:{}", tag_data.id),
-            SyncItem::TagDeleted { tag_id, .. } => format!("tag:{}", tag_id),
-            // Each cover is its own key: it conflicts with nothing and
-            // shadows nothing (ADR-032, private#811).
-            SyncItem::Cover { filler, .. } => format!("cover:{}", filler),
-            SyncItem::ContactTrustChanged { contact_id, .. } => {
-                format!("trust:{}", contact_id)
-            }
-            SyncItem::DeletionScheduled { .. } | SyncItem::DeletionCancelled { .. } => {
-                "deletion:state".to_string()
-            }
-            SyncItem::WipeThisDevice { .. } => "deletion:wipe_this_device".to_string(),
-            SyncItem::PersonalNoteChanged { contact_id, .. }
-            | SyncItem::PersonalNoteRemoved { contact_id, .. } => {
-                format!("personal_note:{}", contact_id)
-            }
-            SyncItem::ContactFieldNoteChanged {
-                contact_id,
-                field_id,
-                ..
-            } => {
-                format!("field_note:{}:{}", contact_id, field_id)
-            }
-            SyncItem::ProposalTrustChanged { contact_id, .. } => {
-                format!("proposal_trust:{}", contact_id)
-            }
-            SyncItem::ImportedContactAdded { contact_data, .. } => {
-                format!("imported_contact:{}", contact_data.id)
-            }
-            SyncItem::ImportedContactUpdated { contact_data, .. } => {
-                format!("imported_contact:{}", contact_data.id)
-            }
-            SyncItem::ImportedContactRemoved { contact_id, .. } => {
-                format!("imported_contact:{}", contact_id)
-            }
-            SyncItem::ContactArchived { contact_id, .. } => {
-                format!("archive:{}", contact_id)
-            }
-            SyncItem::ContactUnarchived { contact_id, .. } => {
-                format!("archive:{}", contact_id)
-            }
-            SyncItem::ContactIgnored { contact_id, .. } => {
-                format!("ignore:{}", contact_id)
-            }
-            SyncItem::ContactUnignored { contact_id, .. } => {
-                format!("ignore:{}", contact_id)
-            }
-            SyncItem::ContactBlocked { contact_id, .. } => {
-                format!("block:{}", contact_id)
-            }
-            SyncItem::ContactUnblocked { contact_id, .. } => {
-                format!("block:{}", contact_id)
-            }
-        }
+    pub(crate) fn conflict_key(item: &SyncItem) -> String {
+        pending::conflict_key(item)
     }
 
     /// Creates a sync message containing all pending items for a target device.

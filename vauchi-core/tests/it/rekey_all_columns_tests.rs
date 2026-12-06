@@ -275,6 +275,33 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
     )
     .unwrap();
 
+    // ── device_sync_pending & device_sync_parked (v122) ──────
+    let key_hash_blob: Vec<u8> = vec![0xABu8; 32];
+    conn.execute(
+        "INSERT INTO device_sync_pending \
+         (device_id, key_hash, sequence, item_encrypted, updated_at) \
+         VALUES (?1, ?2, 1, ?3, ?4)",
+        params![
+            device_id_blob,
+            key_hash_blob,
+            enc("device_sync_pending", "item_encrypted"),
+            now,
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO device_sync_parked \
+         (contact_id, key_hash, item_encrypted, parked_at) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![
+            CONTACT_ID,
+            key_hash_blob,
+            enc("device_sync_parked", "item_encrypted"),
+            now,
+        ],
+    )
+    .unwrap();
+
     // ── visibility_labels with name + hmac ─────────────────────
     let label_name_plain = fx("visibility_labels", "name_encrypted");
     conn.execute(
@@ -773,6 +800,30 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
     assert_eq!(
         decrypt(new_key, &blob).unwrap(),
         fx("device_sync_state", "state_json_encrypted")
+    );
+
+    let key_hash_blob: Vec<u8> = vec![0xABu8; 32];
+    let pending_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT item_encrypted FROM device_sync_pending WHERE device_id = ?1 AND key_hash = ?2",
+            params![&device_id_blob, &key_hash_blob],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(new_key, &pending_blob).unwrap(),
+        fx("device_sync_pending", "item_encrypted")
+    );
+    let parked_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT item_encrypted FROM device_sync_parked WHERE contact_id = ?1 AND key_hash = ?2",
+            params![CONTACT_ID, &key_hash_blob],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(new_key, &parked_blob).unwrap(),
+        fx("device_sync_parked", "item_encrypted")
     );
 
     // ── visibility_labels ───────────────────────────────────

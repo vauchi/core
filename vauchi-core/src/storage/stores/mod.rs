@@ -46,6 +46,7 @@ mod replay;
 mod retry;
 mod safety_alert;
 mod sync;
+mod sync_journal;
 mod tag;
 mod ux;
 
@@ -87,5 +88,8 @@ pub use replay::ReplayStore;
 pub use retry::RetryStore;
 pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlertFact};
 pub use sync::{ReceiveCheckpoint, ReceiveScope, SyncStore};
+pub use sync_journal::{
+    MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE, ParkedSyncItem,
+};
 pub use tag::TagStore;
 pub use ux::UxStore;

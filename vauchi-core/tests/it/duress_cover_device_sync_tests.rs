@@ -109,10 +109,12 @@ fn a_duress_edit_journals_cover_of_the_real_item_s_length_for_the_other_device()
     let (normal, normal_registry, tablet) = alice(APP_PASSWORD, AuthMode::Normal);
     let (mut duress, duress_registry, duress_tablet) = alice(DURESS_PIN, AuthMode::Duress);
     for wb in [&normal, &duress] {
-        let field = ContactField::new(FieldType::Phone, "Phone", "+41 79 000 00 00", 0);
-        let field_id = field.id().to_string();
-        wb.add_own_field(field).unwrap();
-        assert!(wb.remove_own_field_by_id(&field_id).unwrap());
+        let kept = ContactField::new(FieldType::Email, "Email", "alice@example.invalid", 0);
+        wb.add_own_field(kept).unwrap();
+        let removed = ContactField::new(FieldType::Phone, "Phone", "+41 79 000 00 00", 0);
+        let removed_id = removed.id().to_string();
+        wb.add_own_field(removed).unwrap();
+        assert!(wb.remove_own_field_by_id(&removed_id).unwrap());
     }
 
     back_to_the_real_profile(&mut duress);
@@ -179,8 +181,10 @@ fn a_duress_session_never_journals_a_non_cover_item() {
 }
 
 fn edit_tags_and_groups(wb: &Vauchi) {
+    let _kept_tag = wb.create_tag("Friends").unwrap();
     let tag = wb.create_tag("Work").unwrap();
     assert!(wb.delete_tag(&tag.id).unwrap());
+    let _kept_group = wb.create_group("Colleagues").unwrap();
     let group = wb.create_group("Family").unwrap();
     wb.delete_group(group.id()).unwrap();
 }

@@ -25,18 +25,22 @@ impl ProfileEngine {
     /// for linked devices — otherwise the note stays device-local and the
     /// owner-private state diverges (RG-10).
     pub fn add_personal_note(&self, contact_id: &str, note_text: &str) -> VauchiResult<()> {
-        if self.storage.contacts().load_contact(contact_id)?.is_none() {
-            return Err(VauchiError::ContactNotFound(contact_id.to_string()));
-        }
-        self.storage
-            .contacts()
-            .save_personal_notes(contact_id, note_text.as_bytes())?;
-        self.record_sync_item(crate::sync::SyncItem::PersonalNoteChanged {
-            contact_id: contact_id.to_string(),
-            note: note_text.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            if self.storage.contacts().load_contact(contact_id)?.is_none() {
+                return Err(VauchiError::ContactNotFound(contact_id.to_string()));
+            }
+            self.storage
+                .contacts()
+                .save_personal_notes(contact_id, note_text.as_bytes())?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::PersonalNoteChanged {
+                    contact_id: contact_id.to_string(),
+                    note: note_text.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Reads the personal note for a contact.
@@ -75,12 +79,16 @@ impl ProfileEngine {
 
     /// Deletes personal notes for a contact and journals a tombstone for linked devices.
     pub fn delete_personal_notes(&self, contact_id: &str) -> VauchiResult<()> {
-        self.storage.contacts().delete_personal_notes(contact_id)?;
-        self.record_sync_item(crate::sync::SyncItem::PersonalNoteRemoved {
-            contact_id: contact_id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage.contacts().delete_personal_notes(contact_id)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::PersonalNoteRemoved {
+                    contact_id: contact_id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     // === Contact Nickname Operations ===

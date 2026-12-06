@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 121] = [
+const MIGRATIONS: [Migration; 122] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -895,7 +895,84 @@ const MIGRATIONS: [Migration; 121] = [
         name: "notice_runtime",
         action: MigrationAction::Sql(MIGRATION_V121_NOTICE_RUNTIME),
     },
+    Migration {
+        version: 122,
+        name: "device_sync_pending_and_parked",
+        action: MigrationAction::Callback(migrate_v122_device_sync_pending_and_parked),
+    },
 ];
+
+/// v122 (vauchi/private#1486, slice 5a): durable coalesced pending journal per
+/// sibling (`device_sync_pending`) and bounded parked-item table for changes
+/// that arrive before their contact (`device_sync_parked`). Legacy
+/// `device_sync_state.pending_items` are emptied while `last_sync_version`,
+/// `received_sequences`, `version_vector`, and `sync_field_timestamps` stay
+/// intact (R10).
+fn migrate_v122_device_sync_pending_and_parked(
+    conn: &Connection,
+    key: &SymmetricKey,
+) -> Result<(), StorageError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS device_sync_pending (
+            device_id BLOB NOT NULL CHECK (length(device_id) = 32),
+            key_hash BLOB NOT NULL CHECK (length(key_hash) = 32),
+            sequence INTEGER NOT NULL CHECK (sequence > 0),
+            item_encrypted BLOB NOT NULL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (device_id, key_hash)
+        );
+        CREATE INDEX IF NOT EXISTS idx_device_sync_pending_order
+            ON device_sync_pending(device_id, sequence);
+        CREATE TABLE IF NOT EXISTS device_sync_parked (
+            contact_id TEXT NOT NULL,
+            key_hash BLOB NOT NULL CHECK (length(key_hash) = 32),
+            item_encrypted BLOB NOT NULL,
+            parked_at INTEGER NOT NULL,
+            PRIMARY KEY (contact_id, key_hash)
+        );",
+    )?;
+
+    let mut stmt =
+        conn.prepare("SELECT device_id, state_json_encrypted, state_json FROM device_sync_state")?;
+    let rows: Vec<(Vec<u8>, Option<Vec<u8>>, String)> = stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+
+    for (device_id, encrypted, plaintext) in rows {
+        let json = if let Some(enc) = encrypted
+            && !enc.is_empty()
+        {
+            let plain = crate::crypto::decrypt(key, &enc)
+                .map_err(|e| StorageError::Migration(format!("v122 decrypt sync state: {e}")))?;
+            String::from_utf8(plain)
+                .map_err(|e| StorageError::Migration(format!("v122 utf8 sync state: {e}")))?
+        } else if !plaintext.is_empty() {
+            plaintext
+        } else {
+            continue;
+        };
+
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&json) else {
+            continue;
+        };
+        let Some(obj) = value.as_object_mut() else {
+            continue;
+        };
+        obj.insert("pending_items".into(), serde_json::json!([]));
+        obj.remove("pending_sequences");
+
+        let updated = serde_json::to_string(&value)
+            .map_err(|e| StorageError::Migration(format!("v122 serialize sync state: {e}")))?;
+        let re_encrypted = encrypt_and_verify(key, updated.as_bytes(), "device_sync_state")?;
+        conn.execute(
+            "UPDATE device_sync_state SET state_json_encrypted = ?1, state_json = '' WHERE device_id = ?2",
+            rusqlite::params![re_encrypted, device_id],
+        )?;
+    }
+
+    Ok(())
+}
 
 const MIGRATION_V121_NOTICE_RUNTIME: &str = "
 CREATE TABLE IF NOT EXISTS notice_runtime (

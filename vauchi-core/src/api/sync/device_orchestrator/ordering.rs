@@ -18,12 +18,12 @@ impl DeviceSyncOrchestrator<'_> {
         &self,
         target: &[u8; 32],
     ) -> Result<Vec<Vec<u8>>, DeviceSyncError> {
-        let Some(state) = self.device_states.get(target) else {
+        let Some(pending) = self.pending.get(target) else {
             return Ok(Vec::new());
         };
         ordering::batches(
-            state.pending_items(),
-            state.pending_sequences(),
+            pending.items(),
+            pending.sequences(),
             self.current_device.device_id(),
             target,
         )
@@ -77,6 +77,7 @@ impl DeviceSyncOrchestrator<'_> {
         operation: impl FnOnce(&mut Self) -> Result<T, DeviceSyncError>,
     ) -> Result<T, DeviceSyncError> {
         let states = self.device_states.clone();
+        let pending = self.pending.clone();
         let stamps = self.field_timestamps.clone();
         let vector = self.version_vector.clone();
         let storage = self.storage;
@@ -87,6 +88,7 @@ impl DeviceSyncOrchestrator<'_> {
         });
         if result.is_err() {
             self.device_states = states;
+            self.pending = pending;
             self.field_timestamps = stamps;
             self.version_vector = vector;
         }

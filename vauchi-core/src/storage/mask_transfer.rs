@@ -187,6 +187,8 @@ impl Storage {
              DELETE FROM device_signing_key;
              DELETE FROM device_info;
              DELETE FROM device_sync_state;
+             DELETE FROM device_sync_pending;
+             DELETE FROM device_sync_parked;
              DELETE FROM device_sync_checkpoints;
              DELETE FROM sync_checkpoints;
              DELETE FROM contact_sync_timestamps;

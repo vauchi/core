@@ -8,28 +8,32 @@ use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
 
 impl ProfileEngine {
-    pub(crate) fn record_group_change(&self, group: &crate::contact::Group) {
-        self.record_sync_item(crate::sync::SyncItem::GroupChanged {
+    pub(crate) fn group_changed_sync_item(group: &crate::contact::Group) -> crate::sync::SyncItem {
+        crate::sync::SyncItem::GroupChanged {
             group_data: crate::sync::GroupSyncData::from_group(group),
             timestamp: group.modified_at(),
-        });
+        }
     }
 
-    /// Journals the current state of every group a deleted contact was in,
-    /// so linked devices converge on the membership-free state (private#854).
-    pub(crate) fn record_groups_left(&self, groups: &[crate::contact::Group]) -> VauchiResult<()> {
+    /// Builds sync items for every group a deleted contact was in, so linked
+    /// devices converge on the membership-free state (private#854).
+    pub(crate) fn groups_left_sync_items(
+        &self,
+        groups: &[crate::contact::Group],
+    ) -> VauchiResult<Vec<crate::sync::SyncItem>> {
+        let mut items = Vec::with_capacity(groups.len());
         for group in groups {
             let updated = self.storage.labels().load_group(group.id())?;
-            self.record_group_change(&updated);
+            items.push(Self::group_changed_sync_item(&updated));
         }
-        Ok(())
+        Ok(items)
     }
 
-    pub(crate) fn record_group_deletion(&self, group_id: &str) {
-        self.record_sync_item(crate::sync::SyncItem::GroupDeleted {
+    pub(crate) fn group_deleted_sync_item(&self, group_id: &str) -> crate::sync::SyncItem {
+        crate::sync::SyncItem::GroupDeleted {
             group_id: group_id.to_string(),
             timestamp: self.clock.unix_seconds(),
-        });
+        }
     }
 
     // === Visibility Labels ===
@@ -41,16 +45,20 @@ impl ProfileEngine {
 
     /// Creates a new visibility label.
     pub fn create_group(&self, name: &str) -> VauchiResult<crate::contact::Group> {
-        let group = self.storage.labels().create_group(name)?;
-        self.record_group_change(&group);
-        Ok(group)
+        self.run_with_staged_sync(|| {
+            let group = self.storage.labels().create_group(name)?;
+            let item = Self::group_changed_sync_item(&group);
+            Ok((group, Some(item)))
+        })
     }
 
     /// Renames a visibility label.
     pub fn rename_group(&self, label_id: &str, new_name: &str) -> VauchiResult<()> {
-        self.storage.labels().rename_group(label_id, new_name)?;
-        self.record_group_change(&self.storage.labels().load_group(label_id)?);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage.labels().rename_group(label_id, new_name)?;
+            let updated = self.storage.labels().load_group(label_id)?;
+            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+        })
     }
 
     /// Sets or clears the per-group display name override.
@@ -63,13 +71,14 @@ impl ProfileEngine {
         label_id: &str,
         name_override: Option<&str>,
     ) -> VauchiResult<()> {
-        let mut label = self.storage.labels().load_group(label_id)?;
-        label
-            .set_display_name_override(name_override, self.clock.unix_seconds())
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        self.storage.labels().save_group(&label)?;
-        self.record_group_change(&label);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut label = self.storage.labels().load_group(label_id)?;
+            label
+                .set_display_name_override(name_override, self.clock.unix_seconds())
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            self.storage.labels().save_group(&label)?;
+            Ok(((), Some(Self::group_changed_sync_item(&label))))
+        })
     }
 
     /// Sets or clears the per-group bio override (ADR-054 D2).
@@ -81,13 +90,14 @@ impl ProfileEngine {
         label_id: &str,
         bio_override: Option<&str>,
     ) -> VauchiResult<()> {
-        let mut label = self.storage.labels().load_group(label_id)?;
-        label
-            .set_bio_override(bio_override, self.clock.unix_seconds())
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        self.storage.labels().save_group(&label)?;
-        self.record_group_change(&label);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut label = self.storage.labels().load_group(label_id)?;
+            label
+                .set_bio_override(bio_override, self.clock.unix_seconds())
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            self.storage.labels().save_group(&label)?;
+            Ok(((), Some(Self::group_changed_sync_item(&label))))
+        })
     }
 
     /// Sets or clears the per-group avatar override (WebP, ADR-042).
@@ -100,13 +110,14 @@ impl ProfileEngine {
         label_id: &str,
         avatar_override: Option<&[u8]>,
     ) -> VauchiResult<()> {
-        let mut label = self.storage.labels().load_group(label_id)?;
-        label
-            .set_avatar_override(avatar_override, self.clock.unix_seconds())
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        self.storage.labels().save_group(&label)?;
-        self.record_group_change(&label);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut label = self.storage.labels().load_group(label_id)?;
+            label
+                .set_avatar_override(avatar_override, self.clock.unix_seconds())
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            self.storage.labels().save_group(&label)?;
+            Ok(((), Some(Self::group_changed_sync_item(&label))))
+        })
     }
 
     /// Deletes a visibility label.
@@ -125,30 +136,30 @@ impl ProfileEngine {
     /// transitioning, delete all labels in a single operation or re-assign
     /// fields before deletion.
     pub fn delete_group(&self, label_id: &str) -> VauchiResult<()> {
-        // Load the label before deletion to capture its visible fields
-        let label = self.storage.labels().load_group(label_id)?;
-        let visible_fields = label.visible_fields().clone();
+        self.run_with_staged_sync(|| {
+            // Load the label before deletion to capture its visible fields
+            let label = self.storage.labels().load_group(label_id)?;
+            let visible_fields = label.visible_fields().clone();
 
-        // Delete the label from storage
-        self.storage.labels().delete_group(label_id)?;
+            // Delete the label from storage
+            self.storage.labels().delete_group(label_id)?;
 
-        // Check if this was the last label. Not in duress mode: the
-        // migration writes the real card (#468).
-        let remaining_labels = self.storage.labels().load_all_groups()?;
-        if !self.in_duress_mode() && remaining_labels.is_empty() && !visible_fields.is_empty() {
-            // Transitioning to no-group mode:
-            // Migrate visible fields from the deleted label to field_visibility
-            if let Some(mut card) = self.storage.contacts().load_own_card()? {
-                for field_id in &visible_fields {
-                    card.set_field_shown(field_id, true);
+            // Check if this was the last label. Not in duress mode: the
+            // migration writes the real card (#468).
+            let remaining_labels = self.storage.labels().load_all_groups()?;
+            if !self.in_duress_mode() && remaining_labels.is_empty() && !visible_fields.is_empty() {
+                // Transitioning to no-group mode:
+                // Migrate visible fields from the deleted label to field_visibility
+                if let Some(mut card) = self.storage.contacts().load_own_card()? {
+                    for field_id in &visible_fields {
+                        card.set_field_shown(field_id, true);
+                    }
+                    self.storage.contacts().save_own_card(&card)?;
                 }
-                self.storage.contacts().save_own_card(&card)?;
             }
-        }
 
-        self.record_group_deletion(label_id);
-
-        Ok(())
+            Ok(((), Some(self.group_deleted_sync_item(label_id))))
+        })
     }
 
     /// Gets a visibility label by ID.
@@ -174,20 +185,24 @@ impl ProfileEngine {
 
     /// Adds a contact to a visibility label.
     pub fn add_contact_to_group(&self, label_id: &str, contact_id: &str) -> VauchiResult<()> {
-        self.storage
-            .labels()
-            .add_contact_to_group(label_id, contact_id)?;
-        self.record_group_change(&self.storage.labels().load_group(label_id)?);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage
+                .labels()
+                .add_contact_to_group(label_id, contact_id)?;
+            let updated = self.storage.labels().load_group(label_id)?;
+            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+        })
     }
 
     /// Removes a contact from a visibility label.
     pub fn remove_contact_from_group(&self, label_id: &str, contact_id: &str) -> VauchiResult<()> {
-        self.storage
-            .labels()
-            .remove_contact_from_group(label_id, contact_id)?;
-        self.record_group_change(&self.storage.labels().load_group(label_id)?);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage
+                .labels()
+                .remove_contact_from_group(label_id, contact_id)?;
+            let updated = self.storage.labels().load_group(label_id)?;
+            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+        })
     }
 
     /// Gets all labels that contain a specific contact.
@@ -208,11 +223,13 @@ impl ProfileEngine {
         field_id: &str,
         is_visible: bool,
     ) -> VauchiResult<()> {
-        self.storage
-            .labels()
-            .set_group_field_visibility(label_id, field_id, is_visible)?;
-        self.record_group_change(&self.storage.labels().load_group(label_id)?);
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage
+                .labels()
+                .set_group_field_visibility(label_id, field_id, is_visible)?;
+            let updated = self.storage.labels().load_group(label_id)?;
+            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+        })
     }
 
     /// Sets a per-contact visibility override for a field.
@@ -227,18 +244,23 @@ impl ProfileEngine {
         field_id: &str,
         is_visible: bool,
     ) -> VauchiResult<()> {
-        self.storage
-            .labels()
-            .save_contact_override(contact_id, field_id, is_visible)?;
-        self.record_sync_item(crate::sync::SyncItem::VisibilityChanged {
-            contact_id: contact_id.to_string(),
-            field_id: field_id.to_string(),
-            is_visible,
-            timestamp: self.now_timestamp(),
-        });
-        // What this contact may see changed; the next tick sends the field
-        // or its removal (private#691).
-        self.mark_own_card_repropagate()
+        self.run_with_staged_sync(|| {
+            self.storage
+                .labels()
+                .save_contact_override(contact_id, field_id, is_visible)?;
+            // What this contact may see changed; the next tick sends the field
+            // or its removal (private#691).
+            self.mark_own_card_repropagate()?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::VisibilityChanged {
+                    contact_id: contact_id.to_string(),
+                    field_id: field_id.to_string(),
+                    is_visible,
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Removes a per-contact visibility override.
@@ -250,15 +272,20 @@ impl ProfileEngine {
         contact_id: &str,
         field_id: &str,
     ) -> VauchiResult<()> {
-        self.storage
-            .labels()
-            .delete_contact_override(contact_id, field_id)?;
-        self.record_sync_item(crate::sync::SyncItem::VisibilityOverrideRemoved {
-            contact_id: contact_id.to_string(),
-            field_id: field_id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        self.mark_own_card_repropagate()
+        self.run_with_staged_sync(|| {
+            self.storage
+                .labels()
+                .delete_contact_override(contact_id, field_id)?;
+            self.mark_own_card_repropagate()?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::VisibilityOverrideRemoved {
+                    contact_id: contact_id.to_string(),
+                    field_id: field_id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Marks an own-card field as part of the **public base** — visible to an
@@ -266,36 +293,40 @@ impl ProfileEngine {
     /// per-contact control is `set_field_*` (overrides, Layer C).
     /// (2026-06-14 visibility layering.)
     pub fn set_own_field_public(&self, field_id: &str) -> VauchiResult<()> {
-        let mut card = self
-            .storage
-            .own_card()
-            .load()?
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        card.field_visibility_mut().set_everyone(field_id);
-        self.storage.own_card().save(&card)?;
-        // A public-base change is what ungrouped contacts may see — arm the
-        // repropagation marker so the next sync pass sends the grant/revoke.
-        self.mark_own_card_repropagate()?;
-        // And the owner's other devices must agree on it (private#649).
-        self.journal_own_field(&card, field_id, self.now_timestamp());
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut card = self
+                .storage
+                .own_card()
+                .load()?
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            card.field_visibility_mut().set_everyone(field_id);
+            self.storage.own_card().save(&card)?;
+            // A public-base change is what ungrouped contacts may see — arm the
+            // repropagation marker so the next sync pass sends the grant/revoke.
+            self.mark_own_card_repropagate()?;
+            // And the owner's other devices must agree on it (private#649).
+            let item = Self::own_field_sync_item(&card, field_id, self.now_timestamp());
+            Ok(((), item))
+        })
     }
 
     /// Removes an own-card field from the **public base** — hidden from an
     /// ungrouped contact, so leaving a granting group revokes it. Still visible
     /// to grouped contacts via their groups (and to anyone via an override).
     pub fn set_own_field_private(&self, field_id: &str) -> VauchiResult<()> {
-        let mut card = self
-            .storage
-            .own_card()
-            .load()?
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        card.field_visibility_mut().set_nobody(field_id);
-        self.storage.own_card().save(&card)?;
-        // See set_own_field_public: arm the marker so the revoke propagates.
-        self.mark_own_card_repropagate()?;
-        self.journal_own_field(&card, field_id, self.now_timestamp());
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let mut card = self
+                .storage
+                .own_card()
+                .load()?
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            card.field_visibility_mut().set_nobody(field_id);
+            self.storage.own_card().save(&card)?;
+            // See set_own_field_public: arm the marker so the revoke propagates.
+            self.mark_own_card_repropagate()?;
+            let item = Self::own_field_sync_item(&card, field_id, self.now_timestamp());
+            Ok(((), item))
+        })
     }
 
     /// Gets all per-contact visibility overrides for a contact.
@@ -453,17 +484,21 @@ impl ProfileEngine {
             ));
         }
 
-        let field_id = self.resolve_own_field_id(field_label)?;
-        let new_visible = !self.get_effective_field_visibility(contact_id, &field_id)?;
-        self.storage
-            .labels()
-            .save_contact_override(contact_id, &field_id, new_visible)?;
-        self.record_sync_item(crate::sync::SyncItem::VisibilityChanged {
-            contact_id: contact_id.to_string(),
-            field_id: field_id.clone(),
-            is_visible: new_visible,
-            timestamp: self.now_timestamp(),
-        });
-        Ok(new_visible)
+        self.run_with_staged_sync(|| {
+            let field_id = self.resolve_own_field_id(field_label)?;
+            let new_visible = !self.get_effective_field_visibility(contact_id, &field_id)?;
+            self.storage
+                .labels()
+                .save_contact_override(contact_id, &field_id, new_visible)?;
+            Ok((
+                new_visible,
+                Some(crate::sync::SyncItem::VisibilityChanged {
+                    contact_id: contact_id.to_string(),
+                    field_id,
+                    is_visible: new_visible,
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 }

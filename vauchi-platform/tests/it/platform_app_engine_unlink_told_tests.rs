@@ -100,14 +100,10 @@ fn unlinking_a_device_in_the_app_tells_the_devices_that_stay() {
         phone
             .storage()
             .sync()
-            .load_device_sync_state(device)
-            .expect("sync state")
-            .is_some_and(|state| {
-                state
-                    .pending_items()
-                    .iter()
-                    .any(|item| matches!(item, SyncItem::DeviceRegistryChanged { .. }))
-            })
+            .load_pending_items_for_device(device)
+            .expect("pending items")
+            .iter()
+            .any(|(_, item, _)| matches!(item, SyncItem::DeviceRegistryChanged { .. }))
     };
     assert_eq!(
         (

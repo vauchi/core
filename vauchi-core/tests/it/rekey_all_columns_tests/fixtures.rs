@@ -75,6 +75,16 @@ pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
             "state_json_encrypted",
             b"{\"vector\":1}",
         ),
+        (
+            "device_sync_pending",
+            "item_encrypted",
+            b"{\"conflict_key\":\"field:email\"}",
+        ),
+        (
+            "device_sync_parked",
+            "item_encrypted",
+            b"{\"conflict_key\":\"block:c1\"}",
+        ),
         ("visibility_labels", "contacts_json_encrypted", b"[\"c1\"]"),
         (
             "visibility_labels",

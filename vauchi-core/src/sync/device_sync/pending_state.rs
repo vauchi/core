@@ -141,14 +141,6 @@ impl InterDeviceSyncState {
             received_sequences: raw.received_sequences,
         })
     }
-    pub(crate) fn queue_ordered_item(&mut self, item: SyncItem, sequence: u64) {
-        self.pending_items.push(item);
-        self.pending_sequences.push(Some(sequence));
-    }
-
-    pub(crate) fn pending_sequences(&self) -> &[Option<u64>] {
-        &self.pending_sequences
-    }
 
     pub(crate) fn received_sequence(&self, key: &str) -> Option<u64> {
         self.received_sequences.get(key).copied()

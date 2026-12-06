@@ -192,13 +192,38 @@ fn applying_synced_unignore_clears_flag_and_dispatches() {
 
 // @scenario: release_privacy_multidevice_certification :: Ignoring a contact removes attention but keeps continuity
 #[test]
-fn applying_synced_ignore_for_unknown_contact_is_skipped_not_fatal() {
+fn applying_synced_ignore_for_unknown_contact_parks_until_contact_arrives() {
     let (wb, _) = vauchi_with_contact("Bob");
+    let carol = Contact::from_exchange(
+        [0xCBu8; 32],
+        ContactCard::new("Carol"),
+        SymmetricKey::generate(),
+        1_700_000_000,
+    );
+    let carol_id = carol.id().to_string();
+
     let applied = wb
         .apply_sync_items(vec![SyncItem::ContactIgnored {
-            contact_id: "nonexistent".to_string(),
-            timestamp: 1_700_000_000,
+            contact_id: carol_id.clone(),
+            timestamp: 1_700_000_010,
         }])
         .unwrap();
-    assert_eq!(applied, 1, "skip is non-fatal, matching archive");
+    assert_eq!(applied, 1, "parking an absent contact's ignore settles it");
+    assert!(wb.get_contact(&carol_id).unwrap().is_none());
+
+    let contact_data = vauchi_core::sync::ContactSyncData::from_contact(&carol).unwrap();
+    wb.apply_sync_items(vec![SyncItem::ContactAdded {
+        contact_data,
+        timestamp: 1_700_000_000,
+    }])
+    .unwrap();
+
+    let restored = wb
+        .get_contact(&carol_id)
+        .unwrap()
+        .expect("Carol exists once ContactAdded applies");
+    assert!(
+        restored.is_ignored(),
+        "parked ignore must apply when Carol subsequently arrives"
+    );
 }

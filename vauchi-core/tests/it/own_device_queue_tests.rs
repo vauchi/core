@@ -67,7 +67,6 @@ fn add_an_email(phone: &Vauchi, device: &Vauchi) -> (bool, bool, bool) {
 // when the item's write fails and when the queue is full.
 // @scenario: sync_updates :: Sync survives app restart
 #[test]
-#[ignore = "private#1486: an edit is saved first and its item journaled after, best effort, so a failed or refused journal loses the item and keeps the edit; slice 5a commits a change with its item and drops the queue limit"]
 fn an_edit_is_kept_with_its_item_or_not_at_all() {
     let devices = own_devices(1);
     let (phone, tablet) = (&devices[0], &devices[1]);
@@ -88,7 +87,6 @@ fn an_edit_is_kept_with_its_item_or_not_at_all() {
 // tablet, linking another device, removing this phone.
 // @scenario: device_management :: Unlink a device remotely
 #[test]
-#[ignore = "private#1486: a device-list change is staged in the queue that refuses its 10,001st item, so it fails once any queue is full; slice 5a removes the refusal"]
 fn a_full_queue_for_another_device_does_not_block_removing_it() {
     let full = || {
         let devices = own_devices(1);

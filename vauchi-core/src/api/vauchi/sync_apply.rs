@@ -1,0 +1,720 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Own-device sync item application, out-of-order parking, and contact-arrival
+//! draining (vauchi/private#1486, slice 5a).
+
+use crate::api::sync::DeviceSyncOrchestrator;
+use crate::card::ContactField;
+use crate::sync::device_sync::{FieldStamp, SyncItem};
+
+use super::super::error::{VauchiError, VauchiResult};
+use super::super::events::{EventOrigin, VauchiEvent};
+use super::ProfileEngine;
+
+const MAX_DRAIN_DEPTH: u8 = 4;
+
+enum ApplyOutcome {
+    Applied(Vec<VauchiEvent>),
+    /// Permanent domain rejection (e.g., forged registry signature) that will
+    /// never succeed on retry; does not count as applied and does not fail the
+    /// batch.
+    SkippedDomainRejection,
+}
+
+impl ProfileEngine {
+    /// Applies a list of sync items received from another device.
+    ///
+    /// Each item runs inside a SQLite transaction. Contact-scoped items whose
+    /// contact has not arrived yet are parked in `device_sync_parked` and
+    /// drained atomically when the contact arrives (`ContactAdded`,
+    /// `ImportedContactAdded`, or `ContactRekeyed`); a removal drops any parked
+    /// items for that contact. Storage and cap errors propagate instead of
+    /// counting a failed item as settled (vauchi/private#1486, slice 5a).
+    pub fn apply_sync_items(&self, items: Vec<SyncItem>) -> VauchiResult<usize> {
+        let mut applied = 0;
+
+        for item in items {
+            // Notice-core's `prepare_runtime` opens its own transaction; mark
+            // passed-over pairs before opening the per-item SQLite transaction.
+            if let SyncItem::ContactUnblocked { ref contact_id, .. } = item
+                && let Some(stored) = self.storage.contacts().load_contact(contact_id)?
+            {
+                self.mark_before_unblock(&stored)?;
+            }
+            let outcome = self
+                .storage
+                .with_transaction(|| self.apply_single_sync_item(item, 0))?;
+            if let ApplyOutcome::Applied(events) = outcome {
+                applied += 1;
+                for event in events {
+                    self.events.dispatch(event);
+                }
+            }
+        }
+
+        Ok(applied)
+    }
+
+    fn apply_single_sync_item(&self, item: SyncItem, depth: u8) -> VauchiResult<ApplyOutcome> {
+        let event = sync_item_event(&item);
+        match item {
+            SyncItem::ContactAdded { .. }
+            | SyncItem::ContactRemoved { .. }
+            | SyncItem::ContactCardUpdated { .. }
+            | SyncItem::ContactRekeyed { .. }
+            | SyncItem::RekeySettled { .. }
+            | SyncItem::ImportedContactAdded { .. }
+            | SyncItem::ImportedContactUpdated { .. }
+            | SyncItem::ImportedContactRemoved { .. } => {
+                self.apply_contact_lifecycle_item(item, event, depth)
+            }
+            SyncItem::ContactTrustChanged { .. }
+            | SyncItem::ProposalTrustChanged { .. }
+            | SyncItem::PersonalNoteChanged { .. }
+            | SyncItem::PersonalNoteRemoved { .. }
+            | SyncItem::ContactFieldNoteChanged { .. }
+            | SyncItem::ContactArchived { .. }
+            | SyncItem::ContactUnarchived { .. }
+            | SyncItem::ContactIgnored { .. }
+            | SyncItem::ContactUnignored { .. }
+            | SyncItem::ContactBlocked { .. }
+            | SyncItem::ContactUnblocked { .. }
+            | SyncItem::ContactRegistryReceived { .. }
+            | SyncItem::ContactActivationChanged { .. } => {
+                self.apply_contact_scoped_item(item, event)
+            }
+            SyncItem::CardUpdated { .. }
+            | SyncItem::CardFieldSynced { .. }
+            | SyncItem::CardFieldRemoved { .. } => self.apply_own_card_item(item, event),
+            SyncItem::DeviceRegistryChanged {
+                ref registry_json, ..
+            } => match self.apply_owner_registry_changed(registry_json) {
+                Ok(()) => Ok(ApplyOutcome::Applied(event.into_iter().collect())),
+                Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
+                Err(err) => Err(err),
+            },
+            SyncItem::VisibilityChanged { .. }
+            | SyncItem::VisibilityOverrideRemoved { .. }
+            | SyncItem::GroupChanged { .. }
+            | SyncItem::GroupDeleted { .. }
+            | SyncItem::TagChanged { .. }
+            | SyncItem::TagDeleted { .. }
+            | SyncItem::Cover { .. }
+            | SyncItem::DeletionScheduled { .. }
+            | SyncItem::WipeThisDevice { .. }
+            | SyncItem::DeletionCancelled { .. } => self.apply_profile_metadata_item(item, event),
+        }
+    }
+
+    fn apply_contact_lifecycle_item(
+        &self,
+        item: SyncItem,
+        event: Option<VauchiEvent>,
+        depth: u8,
+    ) -> VauchiResult<ApplyOutcome> {
+        match item {
+            SyncItem::ContactAdded { contact_data, .. } => {
+                let contact = contact_data
+                    .to_contact()
+                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                let contact_id = contact.id().to_string();
+                self.storage.contacts().save_contact(&contact)?;
+                let mut events: Vec<VauchiEvent> = event.into_iter().collect();
+                events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
+                Ok(ApplyOutcome::Applied(events))
+            }
+            SyncItem::ImportedContactAdded { contact_data, .. } => {
+                let contact = contact_data.to_contact()?;
+                let contact_id = contact.id().to_string();
+                self.storage.contacts().save_contact(&contact)?;
+                let mut events: Vec<VauchiEvent> = event.into_iter().collect();
+                events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
+                Ok(ApplyOutcome::Applied(events))
+            }
+            SyncItem::ImportedContactUpdated { contact_data, .. } => {
+                let contact = contact_data.to_contact()?;
+                self.storage.contacts().save_contact(&contact)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactRemoved { ref contact_id, .. }
+            | SyncItem::ImportedContactRemoved { ref contact_id, .. } => {
+                self.storage.delete_contact(contact_id)?;
+                self.storage
+                    .sync()
+                    .drop_parked_items_for_contact(contact_id)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactCardUpdated {
+                ref contact_id,
+                ref card_json,
+                timestamp,
+            } => {
+                let Some(mut contact) = self.storage.contacts().load_contact(contact_id)? else {
+                    return self.park_for_absent_contact(contact_id, &item);
+                };
+                let card: crate::card::ContactCard =
+                    serde_json::from_str(card_json).map_err(|error| {
+                        VauchiError::InvalidState(format!(
+                            "invalid device-synced contact card: {error}"
+                        ))
+                    })?;
+                contact.update_card(card, timestamp);
+                self.storage.contacts().save_contact(&contact)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactRekeyed {
+                ref rekey,
+                timestamp,
+            } => {
+                let old_id = rekey.old_contact_id.as_str();
+                let new_id = hex::encode(rekey.new_public_key.as_bytes());
+                if self.storage.contacts().load_contact(old_id)?.is_none()
+                    && self.storage.contacts().load_contact(&new_id)?.is_none()
+                {
+                    return self.park_for_absent_contact(old_id, &item);
+                }
+                self.apply_contact_rekeyed(rekey, timestamp)?;
+                let mut events: Vec<VauchiEvent> = event.into_iter().collect();
+                events.extend(self.drain_parked_for_contact(&new_id, depth + 1)?);
+                Ok(ApplyOutcome::Applied(events))
+            }
+            SyncItem::RekeySettled { ref settled, .. } => {
+                if self
+                    .storage
+                    .contacts()
+                    .load_contact(&settled.contact_id)?
+                    .is_none()
+                {
+                    return self.park_for_absent_contact(&settled.contact_id, &item);
+                }
+                self.apply_rekey_settled(settled)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            _ => unreachable!("dispatched only for contact lifecycle variants"),
+        }
+    }
+
+    fn apply_contact_scoped_item(
+        &self,
+        item: SyncItem,
+        event: Option<VauchiEvent>,
+    ) -> VauchiResult<ApplyOutcome> {
+        let Some(contact_id) = contact_scoped_id(&item) else {
+            unreachable!("dispatched only for contact-scoped variants");
+        };
+        if self.storage.contacts().load_contact(contact_id)?.is_none() {
+            return self.park_for_absent_contact(contact_id, &item);
+        }
+
+        match item {
+            SyncItem::ContactRegistryReceived {
+                ref contact_id,
+                ref registry_json,
+                ref pins,
+                ..
+            } => match self.apply_contact_registry_received(contact_id, registry_json, pins) {
+                Ok(()) => Ok(ApplyOutcome::Applied(event.into_iter().collect())),
+                Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
+                Err(err) => Err(err),
+            },
+            SyncItem::ContactActivationChanged {
+                ref contact_id,
+                ref push_nonce,
+                pushed_version,
+                our_version_acked,
+                peer_version_held,
+                ..
+            } => {
+                self.apply_contact_activation_changed(
+                    contact_id,
+                    push_nonce,
+                    pushed_version,
+                    our_version_acked,
+                    peer_version_held,
+                )?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactTrustChanged {
+                ref contact_id,
+                recovery_trusted,
+                ..
+            } => {
+                let mut contact = self
+                    .storage
+                    .contacts()
+                    .load_contact(contact_id)?
+                    .ok_or_else(|| VauchiError::ContactNotFound(contact_id.clone()))?;
+                contact
+                    .set_recovery_trusted(recovery_trusted)
+                    .map_err(VauchiError::from)?;
+                self.storage.contacts().save_contact(&contact)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ProposalTrustChanged {
+                ref contact_id,
+                proposal_trusted,
+                ..
+            } => {
+                let mut contact = self
+                    .storage
+                    .contacts()
+                    .load_contact(contact_id)?
+                    .ok_or_else(|| VauchiError::ContactNotFound(contact_id.clone()))?;
+                contact
+                    .set_proposal_trusted(proposal_trusted)
+                    .map_err(VauchiError::from)?;
+                self.storage.contacts().save_contact(&contact)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::PersonalNoteChanged {
+                ref contact_id,
+                ref note,
+                ..
+            } => {
+                // Plain text, encrypted at rest by the storage layer: the
+                // one note format (private#452).
+                self.storage
+                    .contacts()
+                    .save_personal_notes(contact_id, note.as_bytes())?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::PersonalNoteRemoved { ref contact_id, .. } => {
+                self.storage.contacts().delete_personal_notes(contact_id)?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactFieldNoteChanged {
+                ref contact_id,
+                ref field_id,
+                ref note,
+                ..
+            } => {
+                if note.is_empty() {
+                    self.storage
+                        .field_notes()
+                        .delete_contact_field_note(contact_id, field_id)?;
+                } else {
+                    self.storage.field_notes().save_contact_field_note(
+                        contact_id,
+                        field_id,
+                        note.as_bytes(),
+                    )?;
+                }
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::ContactArchived {
+                ref contact_id,
+                timestamp,
+                ..
+            } => self.mutate_present_contact(contact_id, event, |c| c.archive(timestamp)),
+            SyncItem::ContactUnarchived { ref contact_id, .. } => {
+                self.mutate_present_contact(contact_id, event, |c| c.unarchive())
+            }
+            SyncItem::ContactIgnored {
+                ref contact_id,
+                timestamp,
+                ..
+            } => self.mutate_present_contact(contact_id, event, |c| c.ignore(timestamp)),
+            SyncItem::ContactUnignored { ref contact_id, .. } => {
+                self.mutate_present_contact(contact_id, event, |c| c.unignore())
+            }
+            SyncItem::ContactBlocked { ref contact_id, .. } => {
+                let outcome = self.mutate_present_contact(contact_id, event, |c| c.block())?;
+                let _ = self.remove_from_emergency_contacts(contact_id)?;
+                Ok(outcome)
+            }
+            SyncItem::ContactUnblocked { ref contact_id, .. } => {
+                self.mutate_present_contact(contact_id, event, |c| c.unblock())
+            }
+            _ => unreachable!("dispatched only for contact-scoped variants"),
+        }
+    }
+
+    fn apply_own_card_item(
+        &self,
+        item: SyncItem,
+        event: Option<VauchiEvent>,
+    ) -> VauchiResult<ApplyOutcome> {
+        match item {
+            SyncItem::CardUpdated {
+                ref field_label,
+                ref new_value,
+                ..
+            } => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                let field_id = card
+                    .fields()
+                    .iter()
+                    .find(|f| f.label() == field_label)
+                    .map(|f| f.id().to_string());
+                if let Some(id) = field_id {
+                    card.update_field_value(&id, new_value, self.clock.unix_seconds())
+                        .map_err(VauchiError::from)?;
+                } else {
+                    let field = ContactField::new(
+                        crate::card::FieldType::Custom,
+                        field_label,
+                        new_value,
+                        self.clock.unix_seconds(),
+                    );
+                    card.add_field(field).map_err(VauchiError::from)?;
+                }
+                self.storage.contacts().save_own_card(&card)?;
+                self.mark_own_card_repropagate()?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::CardFieldSynced {
+                ref field,
+                ref field_visibility,
+                ..
+            } => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                let mut synced_field = field.clone();
+                if let Some(existing) = card
+                    .fields()
+                    .iter()
+                    .find(|existing| existing.id() == synced_field.id())
+                    && synced_field.updated_at() <= existing.updated_at()
+                {
+                    // `process_incoming` has already selected this equal-time
+                    // write by the ADR-020 device-id tie-break. Advance its
+                    // field clock so the resolved winner also dominates delayed
+                    // re-propagation deltas on peer cards.
+                    let value = synced_field.value().to_string();
+                    synced_field.set_value(&value, existing.updated_at().saturating_add(1));
+                }
+                card.add_field(synced_field.clone())
+                    .map_err(VauchiError::from)?;
+                match field_visibility {
+                    Some(crate::visibility::FieldVisibility::Everyone) => {
+                        card.field_visibility_mut().set_everyone(synced_field.id());
+                    }
+                    Some(crate::visibility::FieldVisibility::Contacts(contacts)) => {
+                        card.field_visibility_mut()
+                            .set_contacts(synced_field.id(), contacts.clone());
+                    }
+                    Some(crate::visibility::FieldVisibility::Nobody) => {
+                        card.field_visibility_mut().set_nobody(synced_field.id());
+                    }
+                    None => card.field_visibility_mut().remove(synced_field.id()),
+                }
+                self.storage.contacts().save_own_card(&card)?;
+                self.mark_own_card_repropagate()?;
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            SyncItem::CardFieldRemoved {
+                ref field_label,
+                ref field_id,
+                ..
+            } => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                if let Some(field_id) = card
+                    .fields()
+                    .iter()
+                    .find(|field| match field_id {
+                        Some(id) => field.id() == id,
+                        None => field.label() == field_label,
+                    })
+                    .map(|field| field.id().to_string())
+                {
+                    card.remove_field(&field_id).map_err(VauchiError::from)?;
+                    self.storage.contacts().save_own_card(&card)?;
+                }
+                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+            }
+            _ => unreachable!("dispatched only for own-card variants"),
+        }
+    }
+
+    fn apply_profile_metadata_item(
+        &self,
+        item: SyncItem,
+        event: Option<VauchiEvent>,
+    ) -> VauchiResult<ApplyOutcome> {
+        match item {
+            SyncItem::VisibilityChanged {
+                ref contact_id,
+                ref field_id,
+                is_visible,
+                ..
+            } => {
+                self.storage
+                    .labels()
+                    .save_contact_override(contact_id, field_id, is_visible)?;
+                self.mark_own_card_repropagate()?;
+            }
+            SyncItem::VisibilityOverrideRemoved {
+                ref contact_id,
+                ref field_id,
+                ..
+            } => {
+                self.storage
+                    .labels()
+                    .delete_contact_override(contact_id, field_id)?;
+                self.mark_own_card_repropagate()?;
+            }
+            SyncItem::GroupChanged { ref group_data, .. } => {
+                self.storage.labels().save_group(&group_data.to_group())?;
+            }
+            SyncItem::GroupDeleted { ref group_id, .. } => {
+                self.storage.labels().delete_group(group_id)?;
+            }
+            SyncItem::TagChanged { ref tag_data, .. } => {
+                self.storage.tags().save_tag(&tag_data.to_tag())?;
+            }
+            SyncItem::TagDeleted { ref tag_id, .. } => {
+                let _ = self.storage.tags().delete_tag(tag_id)?;
+            }
+            SyncItem::Cover { .. } => {}
+            SyncItem::DeletionScheduled {
+                scheduled_at,
+                execute_at,
+                erase_guardian_set,
+                wipe_other_devices,
+                ..
+            } => {
+                let state = crate::storage::DeletionState::Scheduled {
+                    scheduled_at,
+                    execute_at,
+                    erase_guardian_set,
+                    wipe_other_devices,
+                };
+                self.storage.consent().save_deletion_state(&state)?;
+            }
+            SyncItem::WipeThisDevice { .. } => {
+                // The wipe needs `&mut self`; it runs once the items
+                // are applied (`apply_pending_wipe`, #916).
+                self.wipe_requested
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            SyncItem::DeletionCancelled { .. } => {
+                self.storage
+                    .consent()
+                    .save_deletion_state(&crate::storage::DeletionState::None)?;
+            }
+            _ => unreachable!("dispatched only for profile metadata variants"),
+        }
+        Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+    }
+
+    fn mutate_present_contact(
+        &self,
+        contact_id: &str,
+        event: Option<VauchiEvent>,
+        change: impl FnOnce(&mut crate::contact::Contact),
+    ) -> VauchiResult<ApplyOutcome> {
+        let mut contact = self
+            .storage
+            .contacts()
+            .load_contact(contact_id)?
+            .ok_or_else(|| VauchiError::ContactNotFound(contact_id.to_string()))?;
+        change(&mut contact);
+        self.storage.contacts().save_contact(&contact)?;
+        Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+    }
+
+    fn park_for_absent_contact(
+        &self,
+        contact_id: &str,
+        item: &SyncItem,
+    ) -> VauchiResult<ApplyOutcome> {
+        let key = DeviceSyncOrchestrator::conflict_key(item);
+        let stamps = self.storage.sync().load_field_timestamps()?;
+        let stamp = stamps.get(&key).copied().or(Some(FieldStamp {
+            timestamp: item.timestamp(),
+            device_id: [0u8; 32],
+        }));
+        self.storage
+            .sync()
+            .park_sync_item(contact_id, &key, stamp, item)?;
+        Ok(ApplyOutcome::Applied(Vec::new()))
+    }
+
+    fn drain_parked_for_contact(
+        &self,
+        contact_id: &str,
+        depth: u8,
+    ) -> VauchiResult<Vec<VauchiEvent>> {
+        if depth > MAX_DRAIN_DEPTH {
+            return Ok(Vec::new());
+        }
+        let parked = self
+            .storage
+            .sync()
+            .take_parked_items_for_contact(contact_id)?;
+        if parked.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stamps = self.storage.sync().load_field_timestamps()?;
+        let mut events = Vec::new();
+        for entry in parked {
+            if let (Some(parked_stamp), Some(current)) =
+                (entry.stamp, stamps.get(&entry.conflict_key))
+                && parked_stamp < *current
+            {
+                continue;
+            }
+            if let ApplyOutcome::Applied(mut drained) =
+                self.apply_single_sync_item(entry.item, depth)?
+            {
+                events.append(&mut drained);
+            }
+        }
+        Ok(events)
+    }
+}
+
+fn contact_scoped_id(item: &SyncItem) -> Option<&str> {
+    match item {
+        SyncItem::ContactRegistryReceived { contact_id, .. }
+        | SyncItem::ContactActivationChanged { contact_id, .. }
+        | SyncItem::ContactTrustChanged { contact_id, .. }
+        | SyncItem::ProposalTrustChanged { contact_id, .. }
+        | SyncItem::PersonalNoteChanged { contact_id, .. }
+        | SyncItem::PersonalNoteRemoved { contact_id, .. }
+        | SyncItem::ContactFieldNoteChanged { contact_id, .. }
+        | SyncItem::ContactArchived { contact_id, .. }
+        | SyncItem::ContactUnarchived { contact_id, .. }
+        | SyncItem::ContactIgnored { contact_id, .. }
+        | SyncItem::ContactUnignored { contact_id, .. }
+        | SyncItem::ContactBlocked { contact_id, .. }
+        | SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.as_str()),
+        _ => None,
+    }
+}
+
+/// Map an applied [`SyncItem`] to the screen-invalidation [`VauchiEvent`] its
+/// successful apply should dispatch.
+///
+/// Pure: no storage, no dispatch. [`ProfileEngine::apply_sync_items`] calls
+/// this before the per-item match consumes the item, then dispatches the
+/// result at the success seam so a device-synced change live-refreshes the
+/// matching screen (ADR-021/043; Gap A of
+/// `2026-06-30-sync-ui-invalidation-sibling-gaps`, same class as the `!1209`
+/// relay-receive fix).
+fn sync_item_event(item: &SyncItem) -> Option<VauchiEvent> {
+    match item {
+        SyncItem::ContactAdded { contact_data, .. } => {
+            contact_data
+                .to_contact()
+                .ok()
+                .map(|contact| VauchiEvent::ContactAdded {
+                    contact_id: contact.id().to_string(),
+                    origin: EventOrigin::Synced,
+                })
+        }
+        SyncItem::ContactRemoved { contact_id, .. } => Some(VauchiEvent::ContactRemoved {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactCardUpdated { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
+            contact_id: contact_id.clone(),
+            changed_fields: vec!["card".to_string()],
+        }),
+        SyncItem::ContactRekeyed { rekey, .. } => Some(VauchiEvent::ContactRemoved {
+            contact_id: rekey.old_contact_id.clone(),
+        }),
+        SyncItem::RekeySettled { .. }
+        | SyncItem::DeviceRegistryChanged { .. }
+        | SyncItem::ContactRegistryReceived { .. }
+        | SyncItem::ContactActivationChanged { .. } => None,
+        SyncItem::CardUpdated { field_label, .. } => Some(VauchiEvent::OwnCardUpdated {
+            changed_fields: vec![field_label.clone()],
+        }),
+        SyncItem::CardFieldSynced { field, .. } => Some(VauchiEvent::OwnCardUpdated {
+            changed_fields: vec![field.label().to_string()],
+        }),
+        SyncItem::CardFieldRemoved { field_label, .. } => Some(VauchiEvent::OwnCardUpdated {
+            changed_fields: vec![field_label.clone()],
+        }),
+        SyncItem::VisibilityChanged {
+            contact_id,
+            field_id,
+            ..
+        }
+        | SyncItem::VisibilityOverrideRemoved {
+            contact_id,
+            field_id,
+            ..
+        } => Some(VauchiEvent::VisibilityChanged {
+            contact_id: contact_id.clone(),
+            field: field_id.clone(),
+        }),
+        SyncItem::GroupChanged { group_data, .. } => Some(VauchiEvent::LabelSyncCompleted {
+            label_id: group_data.id.clone(),
+        }),
+        SyncItem::GroupDeleted { group_id, .. } => Some(VauchiEvent::LabelSyncCompleted {
+            label_id: group_id.clone(),
+        }),
+        SyncItem::TagChanged { .. } | SyncItem::TagDeleted { .. } | SyncItem::Cover { .. } => None,
+        SyncItem::ContactTrustChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
+            contact_id: contact_id.clone(),
+            changed_fields: vec!["recovery_trusted".to_string()],
+        }),
+        SyncItem::PersonalNoteChanged { contact_id, .. }
+        | SyncItem::PersonalNoteRemoved { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
+            contact_id: contact_id.clone(),
+            changed_fields: vec!["personal_note".to_string()],
+        }),
+        SyncItem::ContactFieldNoteChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
+            contact_id: contact_id.clone(),
+            changed_fields: vec!["field_note".to_string()],
+        }),
+        SyncItem::ProposalTrustChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
+            contact_id: contact_id.clone(),
+            changed_fields: vec!["proposal_trusted".to_string()],
+        }),
+        SyncItem::ImportedContactAdded { contact_data, .. } => {
+            contact_data
+                .to_contact()
+                .ok()
+                .map(|contact| VauchiEvent::ContactAdded {
+                    contact_id: contact.id().to_string(),
+                    origin: EventOrigin::Synced,
+                })
+        }
+        SyncItem::ImportedContactUpdated { contact_data, .. } => contact_data
+            .to_contact()
+            .ok()
+            .map(|contact| VauchiEvent::ContactUpdated {
+                contact_id: contact.id().to_string(),
+                changed_fields: Vec::new(),
+            }),
+        SyncItem::ImportedContactRemoved { contact_id, .. } => Some(VauchiEvent::ContactRemoved {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactArchived { contact_id, .. } => Some(VauchiEvent::ContactArchived {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactUnarchived { contact_id, .. } => Some(VauchiEvent::ContactUnarchived {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactIgnored { contact_id, .. } => Some(VauchiEvent::ContactIgnored {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactUnignored { contact_id, .. } => Some(VauchiEvent::ContactUnignored {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactBlocked { contact_id, .. } => Some(VauchiEvent::ContactBlocked {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::ContactUnblocked { contact_id, .. } => Some(VauchiEvent::ContactUnblocked {
+            contact_id: contact_id.clone(),
+        }),
+        SyncItem::DeletionScheduled { .. }
+        | SyncItem::DeletionCancelled { .. }
+        | SyncItem::WipeThisDevice { .. } => None,
+    }
+}

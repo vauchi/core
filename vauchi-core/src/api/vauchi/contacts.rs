@@ -15,7 +15,7 @@ use super::ProfileEngine;
 
 pub(super) struct ContactUpsert {
     event: VauchiEvent,
-    deferred_cover: Option<crate::sync::SyncItem>,
+    deferred_cover: Option<(String, crate::sync::SyncItem)>,
 }
 
 impl ProfileEngine {
@@ -207,30 +207,35 @@ impl ProfileEngine {
 
     /// Adds a new contact from an exchange.
     pub fn add_contact(&self, contact: Contact) -> VauchiResult<()> {
-        // Record sync before add (need contact data while we still own it)
-        if let Some(sync_data) = crate::sync::ContactSyncData::from_contact(&contact) {
-            self.record_sync_item(crate::sync::SyncItem::ContactAdded {
-                contact_data: sync_data,
-                timestamp: self.now_timestamp(),
+        self.run_with_staged_sync(|| {
+            let item = crate::sync::ContactSyncData::from_contact(&contact).map(|contact_data| {
+                crate::sync::SyncItem::ContactAdded {
+                    contact_data,
+                    timestamp: self.now_timestamp(),
+                }
             });
-        }
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.add_contact(contact)
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.add_contact(contact)?;
+            Ok(((), item))
+        })
     }
 
     /// Removes a contact by ID.
     pub fn remove_contact(&self, id: &str) -> VauchiResult<bool> {
-        let groups_left = self.get_groups_for_contact(id)?;
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        let removed = manager.remove_contact(id)?;
-        if removed {
-            self.record_sync_item(crate::sync::SyncItem::ContactRemoved {
-                contact_id: id.to_string(),
-                timestamp: self.now_timestamp(),
-            });
-            self.record_groups_left(&groups_left)?;
-        }
-        Ok(removed)
+        self.run_with_staged_sync_many(|| {
+            let groups_left = self.get_groups_for_contact(id)?;
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            let removed = manager.remove_contact(id)?;
+            let mut items = Vec::new();
+            if removed {
+                items.push(crate::sync::SyncItem::ContactRemoved {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                });
+                items.extend(self.groups_left_sync_items(&groups_left)?);
+            }
+            Ok((removed, items))
+        })
     }
 
     /// Upserts a contact and dispatches the matching screen-invalidation
@@ -246,7 +251,10 @@ impl ProfileEngine {
     /// acquired via exchange still reaches the user's other linked devices
     /// (2026-06-27-repeat-exchange-sync-propagation, journal gap).
     pub fn update_contact(&self, contact: &Contact) -> VauchiResult<()> {
-        if let Some(upsert) = self.persist_contact_upsert(contact)? {
+        let upsert = self
+            .storage
+            .with_transaction(|| self.persist_contact_upsert(contact))?;
+        if let Some(upsert) = upsert {
             self.finish_contact_upsert(upsert);
         }
         Ok(())
@@ -266,13 +274,15 @@ impl ProfileEngine {
                 deferred_cover: None,
             })),
             Err(VauchiError::ContactNotFound(_)) => {
-                let deferred_cover =
-                    crate::sync::ContactSyncData::from_contact(contact).and_then(|sync_data| {
+                let deferred_cover = match crate::sync::ContactSyncData::from_contact(contact) {
+                    Some(sync_data) => {
                         self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
                             contact_data: sync_data,
                             timestamp: self.now_timestamp(),
-                        })
-                    });
+                        })?
+                    }
+                    None => None,
+                };
                 self.storage.contacts().save_contact(contact)?;
                 Ok(Some(ContactUpsert {
                     event: VauchiEvent::contact_added(contact.id().to_string(), EventOrigin::Local),
@@ -327,14 +337,21 @@ impl ProfileEngine {
         // get the new split from the first refresh once they do, but
         // nothing records the release, so it is never sent later
         // (vauchi/private#1375).
-        self.storage.with_savepoint(|| -> VauchiResult<()> {
+        self.run_with_staged_sync(|| {
             self.storage.contacts().save_contact(&contact)?;
             self.storage.recovery().remove_guardian_group(contact_id)?;
             if self.delivers_guardian_backups() {
                 self.send_guardian_release(&contact)?;
                 self.send_guardian_backup()?;
             }
-            Ok(())
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactTrustChanged {
+                    contact_id: contact_id.to_string(),
+                    recovery_trusted: false,
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
         })?;
         self.upload_guardian_entries_best_effort();
         Ok(false)
@@ -376,26 +393,32 @@ impl ProfileEngine {
 
     /// Permanently deletes an imported contact from storage.
     pub fn hard_delete_imported_contact(&self, id: &str) -> VauchiResult<()> {
-        let groups_left = self.get_groups_for_contact(id)?;
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.hard_delete_imported_contact(id)?;
-        self.record_sync_item(crate::sync::SyncItem::ContactRemoved {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        self.record_groups_left(&groups_left)?;
-        Ok(())
+        self.run_with_staged_sync_many(|| {
+            let groups_left = self.get_groups_for_contact(id)?;
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.hard_delete_imported_contact(id)?;
+            let mut items = vec![crate::sync::SyncItem::ContactRemoved {
+                contact_id: id.to_string(),
+                timestamp: self.now_timestamp(),
+            }];
+            items.extend(self.groups_left_sync_items(&groups_left)?);
+            Ok(((), items))
+        })
     }
 
     /// Archives an exchanged contact.
     pub fn archive_contact(&self, id: &str) -> VauchiResult<()> {
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.archive_contact(id)?;
-        self.record_sync_item(crate::sync::SyncItem::ContactArchived {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.archive_contact(id)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactArchived {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Unarchives an exchanged contact and queues a catch-up so they
@@ -403,22 +426,26 @@ impl ProfileEngine {
     /// (Decision 3, 2026-07-05-ungrouped-contacts-default-open), so
     /// whatever changed while archived must be delivered now.
     pub fn unarchive_contact(&self, id: &str) -> VauchiResult<()> {
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.unarchive_contact(id)?;
-        match self.repropagate_to_contact(id) {
-            // Expected skips: no ratchet yet, nothing visible to deliver, or
-            // a responder whose first incoming message will repropagate.
-            Ok(())
-            | Err(VauchiError::NotFound(_))
-            | Err(VauchiError::InvalidState(_))
-            | Err(VauchiError::SendDeferred) => {}
-            Err(e) => return Err(e),
-        }
-        self.record_sync_item(crate::sync::SyncItem::ContactUnarchived {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.unarchive_contact(id)?;
+            match self.repropagate_to_contact(id) {
+                // Expected skips: no ratchet yet, nothing visible to deliver, or
+                // a responder whose first incoming message will repropagate.
+                Ok(())
+                | Err(VauchiError::NotFound(_))
+                | Err(VauchiError::InvalidState(_))
+                | Err(VauchiError::SendDeferred) => {}
+                Err(e) => return Err(e),
+            }
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactUnarchived {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Lists all archived contacts.
@@ -430,25 +457,33 @@ impl ProfileEngine {
     /// Ignores a contact (ADR-072). Synced to own devices only; the peer
     /// and the relay never learn of it, and updates keep flowing both ways.
     pub fn ignore_contact(&self, id: &str) -> VauchiResult<()> {
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.ignore_contact(id)?;
-        self.record_sync_item(crate::sync::SyncItem::ContactIgnored {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.ignore_contact(id)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactIgnored {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Un-ignores a contact. No catch-up is needed because nothing was
     /// withheld while ignored.
     pub fn unignore_contact(&self, id: &str) -> VauchiResult<()> {
-        let manager = ContactManager::new(&self.storage, self.events.clone());
-        manager.unignore_contact(id)?;
-        self.record_sync_item(crate::sync::SyncItem::ContactUnignored {
-            contact_id: id.to_string(),
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let manager = ContactManager::new(&self.storage, self.events.clone());
+            manager.unignore_contact(id)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactUnignored {
+                    contact_id: id.to_string(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     // === Double Ratchet Operations ===
@@ -683,17 +718,33 @@ impl ProfileEngine {
 
     // === Contact Field Notes Operations ===
 
-    /// Saves encrypted per-field notes for a contact.
+    /// Saves encrypted per-field notes for a contact and journals the change
+    /// for linked devices in the same transaction (vauchi/private#1486, G18).
     pub fn save_contact_field_note(
         &self,
         contact_id: &str,
         field_id: &str,
         note_encrypted: &[u8],
     ) -> VauchiResult<()> {
-        self.storage
-            .field_notes()
-            .save_contact_field_note(contact_id, field_id, note_encrypted)?;
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage.field_notes().save_contact_field_note(
+                contact_id,
+                field_id,
+                note_encrypted,
+            )?;
+            let note = std::str::from_utf8(note_encrypted)
+                .map_err(|e| VauchiError::InvalidState(format!("field note is not UTF-8: {e}")))?
+                .to_string();
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactFieldNoteChanged {
+                    contact_id: contact_id.to_string(),
+                    field_id: field_id.to_string(),
+                    note,
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Loads all encrypted per-field notes for a contact.
@@ -710,12 +761,24 @@ impl ProfileEngine {
             .load_contact_field_notes(contact_id)?)
     }
 
-    /// Deletes the encrypted note for a specific `(contact_id, field_id)` pair.
+    /// Deletes the encrypted note for a specific `(contact_id, field_id)` pair
+    /// and journals the removal for linked devices (empty note = deletion,
+    /// vauchi/private#1486, G18).
     pub fn delete_contact_field_note(&self, contact_id: &str, field_id: &str) -> VauchiResult<()> {
-        self.storage
-            .field_notes()
-            .delete_contact_field_note(contact_id, field_id)?;
-        Ok(())
+        self.run_with_staged_sync(|| {
+            self.storage
+                .field_notes()
+                .delete_contact_field_note(contact_id, field_id)?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactFieldNoteChanged {
+                    contact_id: contact_id.to_string(),
+                    field_id: field_id.to_string(),
+                    note: String::new(),
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// Cleans up stale soft-deleted contacts (older than 30 seconds).

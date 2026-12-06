@@ -163,6 +163,11 @@ pub enum StorageError {
     /// reset (vauchi/private#1492).
     #[error("Notice state cannot be trusted; the profile needs a reset")]
     NoticeStateUntrusted,
+
+    /// The parked own-device sync item table reached its DC-01 cap
+    /// (`scope` is `"contact"` or `"profile"`, vauchi/private#1486).
+    #[error("Parked sync item limit exceeded for {scope} (max {limit})")]
+    ParkedLimitExceeded { scope: &'static str, limit: usize },
 }
 
 impl From<rusqlite::Error> for StorageError {

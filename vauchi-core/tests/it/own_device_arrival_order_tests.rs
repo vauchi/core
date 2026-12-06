@@ -36,13 +36,15 @@ enum Change {
     Archive,
     Ignore,
     PersonalNote,
+    RecoveryTrust,
 }
 
-const CHANGES: [Change; 4] = [
+const CHANGES: [Change; 5] = [
     Change::Block,
     Change::Archive,
     Change::Ignore,
     Change::PersonalNote,
+    Change::RecoveryTrust,
 ];
 
 impl Change {
@@ -54,6 +56,14 @@ impl Change {
             Change::PersonalNote => device
                 .add_personal_note(contact_id, NOTE)
                 .expect("personal note"),
+            Change::RecoveryTrust => {
+                assert!(
+                    device
+                        .toggle_recovery_trust(contact_id)
+                        .expect("recovery trust"),
+                    "toggling recovery trust on an untrusted contact must enable it"
+                );
+            }
         }
     }
 
@@ -67,18 +77,21 @@ impl Change {
             Change::PersonalNote => {
                 device.read_personal_note(contact_id).expect("note") == Some(NOTE.into())
             }
+            Change::RecoveryTrust => contact.is_recovery_trusted(),
         })
     }
 }
 
-/// `device` adds Bob, as an exchange saves him; his contact id.
+/// `device` adds Bob, as an exchange saves him (verified so recovery trust
+/// is allowed); his contact id.
 fn adds_bob(device: &Vauchi) -> String {
-    let bob = Contact::from_exchange(
+    let mut bob = Contact::from_exchange(
         *Identity::create("Bob", 0).signing_public_key(),
         ContactCard::new("Bob"),
         SymmetricKey::generate(),
         0,
     );
+    bob.mark_fingerprint_verified().expect("verified");
     let id = bob.id().to_string();
     device.add_contact(bob).expect("Bob is added");
     id
@@ -92,7 +105,6 @@ proptest! {
     // the add among them. The phone is the control: it shows the change.
     // @scenario: release_privacy_multidevice_certification :: Faulted delivery still converges deterministically
     #[test]
-    #[ignore = "private#1486: an item whose contact is absent is skipped while its stamp is kept, so a change that arrives before its contact is lost; slice 5a parks it until the contact arrives"]
     fn a_change_that_arrives_before_its_contact_still_holds(
         change in prop::sample::select(CHANGES.to_vec()),
         arrival in prop::collection::vec(any::<u64>(), 8),
@@ -149,7 +161,6 @@ impl Restartable {
 // is the control that the block was made and carried: it shows it.
 // @scenario: release_privacy_multidevice_certification :: Faulted delivery still converges deterministically
 #[test]
-#[ignore = "private#1486: an item whose contact is absent is skipped while its stamp is kept, so C loses B's block; slice 5a parks it until the contact arrives, slice 5b carries the three devices' items"]
 fn three_devices_agree_on_a_block_made_on_a_device_that_heard_of_the_contact_second() {
     let devices = own_devices(1);
     let (a, b) = (&devices[0], &devices[1]);

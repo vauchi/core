@@ -51,6 +51,7 @@ mod reciprocity_send;
 #[cfg(feature = "network-http")]
 mod recovery;
 mod recovery_offline;
+mod sync_apply;
 pub use recovery_offline::RecoveryClaimContact;
 pub use recovery_rekey::{RekeyAnswerTaken, RekeyDelivery, RekeyWait};
 #[cfg(feature = "network-http")]
@@ -809,45 +810,42 @@ impl ProfileEngine {
     }
 
     /// Journals `item` for the owner's other devices; under duress the
-    /// caller goes through [`Vauchi::record_sync_item`], which journals
+    /// caller goes through [`ProfileEngine::stage_sync_item`], which journals
     /// cover instead.
     ///
-    /// Silently succeeds if:
-    /// - No identity is loaded
-    /// - No device registry exists
-    /// - Only one device is registered (nothing to sync to)
-    pub(super) fn journal_sync_item(&self, item: crate::sync::SyncItem) {
-        let identity = match &self.identity {
-            Some(id) => id,
-            None => return,
+    /// Succeeds as a no-op if no identity is loaded, no own registry exists,
+    /// or only one device is registered. Propagates storage and orchestrator
+    /// errors so callers roll back their mutation rather than silently
+    /// dropping the sync item (vauchi/private#1486, slice 5a).
+    pub(super) fn journal_sync_item(&self, item: crate::sync::SyncItem) -> VauchiResult<()> {
+        let Some(identity) = &self.identity else {
+            return Ok(());
         };
 
-        let registry = match self.storage.device().load_device_registry_if_own(identity) {
-            Ok(Some(r)) if r.device_count() > 1 => r,
-            _ => return,
+        let Some(registry) = self
+            .storage
+            .device()
+            .load_device_registry_if_own(identity)?
+        else {
+            return Ok(());
         };
+        if registry.device_count() <= 1 {
+            return Ok(());
+        }
 
         let mut orchestrator = crate::api::sync::DeviceSyncOrchestrator::load(
             &self.storage,
             identity.create_device_info(self.clock.unix_seconds()),
-            registry.clone(),
+            registry,
         )
-        .unwrap_or_else(|_| {
-            crate::api::sync::DeviceSyncOrchestrator::new(
-                &self.storage,
-                identity.create_device_info(self.clock.unix_seconds()),
-                registry,
-            )
-        });
+        .map_err(|error| VauchiError::InvalidState(format!("device sync load: {error}")))?;
 
-        // Best-effort — sync recording failures should not break mutations,
-        // but they must be visible: a dropped item silently desyncs the
-        // owner's devices (private#659).
         let queues = orchestrator.device_count_for_sync();
-        match orchestrator.record_local_change(item) {
-            Ok(()) => tracing::info!(queues, "[DeviceSync] journaled a change"),
-            Err(error) => tracing::warn!(%error, "[DeviceSync] journaling a change failed"),
-        }
+        orchestrator
+            .record_local_change(item)
+            .map_err(|error| VauchiError::InvalidState(format!("device sync journal: {error}")))?;
+        tracing::info!(queues, "[DeviceSync] journaled a change");
+        Ok(())
     }
 
     /// Creates a new Vauchi instance with in-memory storage (for testing).

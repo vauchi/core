@@ -26,36 +26,88 @@ impl ProfileEngine {
     ///
     /// Every mutation method (card updates, contact changes, notes,
     /// visibility) calls this, so all frontends get sync recording for free.
-    pub(crate) fn record_sync_item(&self, item: crate::sync::SyncItem) {
-        let deferred = self.stage_sync_item(item);
+    pub(crate) fn record_sync_item(&self, item: crate::sync::SyncItem) -> VauchiResult<()> {
+        let deferred = self.stage_sync_item(item)?;
         self.finish_staged_sync_item(deferred);
+        Ok(())
     }
 
     // SQLite rollback cannot undo the mask's session-only cover queue.
     pub(super) fn stage_sync_item(
         &self,
         item: crate::sync::SyncItem,
-    ) -> Option<crate::sync::SyncItem> {
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
         if !self.in_duress_mode() {
-            self.journal_sync_item(item);
-            return None;
+            self.journal_sync_item(item)?;
+            return Ok(None);
         }
-        match crate::sync::SyncItem::cover_of(&item, |bytes| self.rng.fill_bytes(bytes)) {
-            Ok(cover) if self.is_mask() => Some(cover),
-            Ok(cover) => {
-                self.journal_sync_item(cover);
-                None
-            }
-            Err(error) => {
-                tracing::warn!(%error, "[DeviceSync] sizing a cover item failed");
-                None
-            }
+        let key = crate::api::sync::DeviceSyncOrchestrator::conflict_key(&item);
+        let cover = crate::sync::SyncItem::cover_of(&item, |bytes| self.rng.fill_bytes(bytes))
+            .map_err(|error| {
+                VauchiError::InvalidState(format!("sizing a cover item failed: {error}"))
+            })?;
+        if self.is_mask() {
+            return Ok(Some((key, cover)));
         }
+        self.journal_sync_item(cover)?;
+        Ok(None)
     }
 
-    pub(super) fn finish_staged_sync_item(&self, deferred: Option<crate::sync::SyncItem>) {
-        if let Some(cover) = deferred {
-            self.concealed_duress().owed_journal_cover.push(cover);
+    /// Runs `op` and stages its optional sync item inside a single SQLite
+    /// transaction, releasing any mask-session cover only after commit
+    /// (vauchi/private#1486, slice 5a).
+    pub(super) fn run_with_staged_sync<T>(
+        &self,
+        op: impl FnOnce() -> VauchiResult<(T, Option<crate::sync::SyncItem>)>,
+    ) -> VauchiResult<T> {
+        let (value, deferred) = self.storage.with_transaction(|| {
+            let (value, item) = op()?;
+            let deferred = match item {
+                Some(item) => self.stage_sync_item(item)?,
+                None => None,
+            };
+            Ok::<_, VauchiError>((value, deferred))
+        })?;
+        self.finish_staged_sync_item(deferred);
+        Ok(value)
+    }
+
+    /// Runs `op` and stages all returned sync items inside one SQLite
+    /// transaction, releasing mask-session covers only after commit.
+    pub(super) fn run_with_staged_sync_many<T>(
+        &self,
+        op: impl FnOnce() -> VauchiResult<(T, Vec<crate::sync::SyncItem>)>,
+    ) -> VauchiResult<T> {
+        let (value, deferred) = self.storage.with_transaction(|| {
+            let (value, items) = op()?;
+            let mut deferred = Vec::new();
+            for item in items {
+                if let Some(cover) = self.stage_sync_item(item)? {
+                    deferred.push(cover);
+                }
+            }
+            Ok::<_, VauchiError>((value, deferred))
+        })?;
+        for cover in deferred {
+            self.finish_staged_sync_item(Some(cover));
+        }
+        Ok(value)
+    }
+
+    pub(super) fn finish_staged_sync_item(
+        &self,
+        deferred: Option<(String, crate::sync::SyncItem)>,
+    ) {
+        if let Some((key, cover)) = deferred {
+            let mut concealed = self.concealed_duress();
+            if let Some(pos) = concealed
+                .owed_journal_cover
+                .iter()
+                .position(|(k, _)| k == &key)
+            {
+                concealed.owed_journal_cover.remove(pos);
+            }
+            concealed.owed_journal_cover.push((key, cover));
         }
     }
 
@@ -99,8 +151,15 @@ impl ProfileEngine {
     /// Journals the cover a mask engine's edits owe the other devices.
     pub(super) fn journal_owed_cover(&self) {
         let owed = std::mem::take(&mut self.concealed_duress().owed_journal_cover);
-        for cover in owed {
-            self.journal_sync_item(cover);
+        let mut retry = Vec::new();
+        for (key, cover) in owed {
+            if let Err(error) = self.journal_sync_item(cover.clone()) {
+                tracing::warn!(%error, "[DeviceSync] journaling owed cover failed");
+                retry.push((key, cover));
+            }
+        }
+        if !retry.is_empty() {
+            self.concealed_duress().owed_journal_cover.extend(retry);
         }
     }
 

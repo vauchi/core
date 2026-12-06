@@ -16,39 +16,46 @@ impl ProfileEngine {
     /// other devices, with what it carries out when it runs: erasing the
     /// guardian set (#711), wiping the other devices (#916).
     pub fn schedule_identity_deletion(&self, choice: DeletionChoice) -> VauchiResult<()> {
-        let manager = DeletionManager::new(&self.storage);
-        manager
-            .schedule_deletion_with(choice)
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        if let DeletionState::Scheduled {
-            scheduled_at,
-            execute_at,
-            erase_guardian_set,
-            wipe_other_devices,
-        } = manager
-            .deletion_state()
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?
-        {
-            self.record_sync_item(crate::sync::SyncItem::DeletionScheduled {
-                scheduled_at,
-                execute_at,
-                erase_guardian_set,
-                wipe_other_devices,
-                timestamp: self.now_timestamp(),
-            });
-        }
-        Ok(())
+        self.run_with_staged_sync(|| {
+            let manager = DeletionManager::new(&self.storage);
+            manager
+                .schedule_deletion_with(choice)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            let item = match manager
+                .deletion_state()
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?
+            {
+                DeletionState::Scheduled {
+                    scheduled_at,
+                    execute_at,
+                    erase_guardian_set,
+                    wipe_other_devices,
+                } => Some(crate::sync::SyncItem::DeletionScheduled {
+                    scheduled_at,
+                    execute_at,
+                    erase_guardian_set,
+                    wipe_other_devices,
+                    timestamp: self.now_timestamp(),
+                }),
+                _ => None,
+            };
+            Ok(((), item))
+        })
     }
 
     /// Cancels the scheduled deletion and tells the other devices.
     pub fn cancel_identity_deletion(&self) -> VauchiResult<()> {
-        DeletionManager::new(&self.storage)
-            .cancel_deletion()
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        self.record_sync_item(crate::sync::SyncItem::DeletionCancelled {
-            timestamp: self.now_timestamp(),
-        });
-        Ok(())
+        self.run_with_staged_sync(|| {
+            DeletionManager::new(&self.storage)
+                .cancel_deletion()
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::DeletionCancelled {
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
+        })
     }
 
     /// When the scheduled deletion runs with the wipe choice (Leave
@@ -65,7 +72,7 @@ impl ProfileEngine {
         }
         self.record_sync_item(crate::sync::SyncItem::WipeThisDevice {
             timestamp: self.now_timestamp(),
-        });
+        })?;
         Ok(self.sync_once_outside_the_gate())
     }
 

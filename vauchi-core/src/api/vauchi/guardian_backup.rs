@@ -432,13 +432,20 @@ impl ProfileEngine {
                 .find(|id| !groups.iter().any(|(group_id, _)| group_id == id))
                 .ok_or_else(|| VauchiError::InvalidState("No guardian group is free".into()))?,
         };
-        self.storage.with_savepoint(|| -> VauchiResult<()> {
+        self.run_with_staged_sync(|| {
             self.storage.contacts().save_contact(&contact)?;
             self.storage
                 .recovery()
                 .set_guardian_group(contact_id, group_id)?;
             self.send_guardian_backup()?;
-            Ok(())
+            Ok((
+                (),
+                Some(crate::sync::SyncItem::ContactTrustChanged {
+                    contact_id: contact_id.to_string(),
+                    recovery_trusted: true,
+                    timestamp: self.now_timestamp(),
+                }),
+            ))
         })?;
         self.upload_guardian_entries_best_effort();
         Ok(group_id)

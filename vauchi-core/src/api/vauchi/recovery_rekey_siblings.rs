@@ -20,16 +20,18 @@ use crate::crypto::SymmetricKey;
 use crate::sync::device_sync::{ContactRekeySyncData, RekeySettledSyncData, SyncItem};
 
 impl ProfileEngine {
-    /// Journals for the siblings that the contact `old_id` is now `new_id`.
-    ///
-    /// # Errors
-    /// Storage errors; a missing or non-exchanged `new_id` journals nothing.
+    /// Builds the sibling sync item telling linked devices that `old_id` is now `new_id`.
     #[cfg(feature = "network-http")]
-    pub(super) fn record_contact_rekeyed(&self, old_id: &str, new_id: &str) -> VauchiResult<()> {
-        if let Some(item) = crate::api::sync::contact_rekeyed_item(&self.storage, old_id, new_id)? {
-            self.record_sync_item(item);
-        }
-        Ok(())
+    pub(super) fn contact_rekeyed_sync_item(
+        &self,
+        old_id: &str,
+        new_id: &str,
+    ) -> VauchiResult<Option<SyncItem>> {
+        Ok(crate::api::sync::contact_rekeyed_item(
+            &self.storage,
+            old_id,
+            new_id,
+        )?)
     }
 
     /// Applies a sibling's rekey: folds the old contact into the new
@@ -81,27 +83,25 @@ impl ProfileEngine {
         })
     }
 
-    /// Journals for the recovered identity's other devices that the
-    /// restored contact `contact_id` no longer waits, with its shared key
-    /// now (D26).
-    ///
-    /// # Errors
-    /// Storage errors; a contact without a shared key journals nothing.
-    pub(super) fn record_rekey_settled(&self, contact_id: &str) -> VauchiResult<()> {
+    /// Builds the sibling sync item telling linked devices that `contact_id`
+    /// has settled its rekey with its new shared key (D26).
+    pub(super) fn rekey_settled_sync_item(
+        &self,
+        contact_id: &str,
+    ) -> VauchiResult<Option<SyncItem>> {
         let Some(contact) = self.storage.contacts().load_contact(contact_id)? else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(shared_key) = contact.shared_key() else {
-            return Ok(());
+            return Ok(None);
         };
-        self.record_sync_item(SyncItem::RekeySettled {
+        Ok(Some(SyncItem::RekeySettled {
             settled: RekeySettledSyncData {
                 contact_id: contact_id.to_string(),
                 shared_key: *shared_key.as_bytes(),
             },
             timestamp: self.clock.unix_seconds(),
-        });
-        Ok(())
+        }))
     }
 
     /// Applies a sibling's settled rekey: a contact this device still has

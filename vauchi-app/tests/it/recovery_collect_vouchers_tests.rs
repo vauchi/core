@@ -12,6 +12,7 @@ use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, 
 use vauchi_core::VauchiConfig;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::{Contact, Identity, SymmetricKey, Vauchi};
+#[cfg(feature = "testing")]
 use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 #[cfg(feature = "testing")]

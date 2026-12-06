@@ -99,7 +99,7 @@ fn link(side: Side, change: Change) -> Outcome {
     }
 }
 
-fn ends_as_leaving_does(side: Side) {
+fn assert_ends_as_leaving_does(side: Side) {
     let left = link(side, Change::LeaveTheScreen);
     assert!(
         !left.held,
@@ -120,11 +120,11 @@ fn ends_as_leaving_does(side: Side) {
 // @internal
 #[test]
 fn a_duress_unlock_ends_a_shared_link_as_leaving_its_screen_does() {
-    ends_as_leaving_does(Side::Sharing);
+    assert_ends_as_leaving_does(Side::Sharing);
 }
 
 // @internal
 #[test]
 fn a_duress_unlock_ends_an_answered_link_as_leaving_its_screen_does() {
-    ends_as_leaving_does(Side::Answering);
+    assert_ends_as_leaving_does(Side::Answering);
 }

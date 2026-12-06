@@ -79,7 +79,7 @@ fn exchange_then(exchange: Exchange, change: Change) -> (Vec<Command>, Vec<u32>,
     (radio, wakeups, held)
 }
 
-fn ends_as_leaving_does(exchange: Exchange) {
+fn assert_ends_as_leaving_does(exchange: Exchange) {
     let (left, left_wakeups, held_after_leaving) = exchange_then(exchange, Change::LeaveTheScreen);
     assert!(
         !held_after_leaving,
@@ -106,11 +106,11 @@ fn ends_as_leaving_does(exchange: Exchange) {
 // @internal
 #[test]
 fn a_duress_unlock_ends_a_bluetooth_exchange_as_leaving_its_screen_does() {
-    ends_as_leaving_does(Exchange::Bluetooth);
+    assert_ends_as_leaving_does(Exchange::Bluetooth);
 }
 
 // @internal
 #[test]
 fn a_duress_unlock_ends_hover_as_leaving_its_screen_does() {
-    ends_as_leaving_does(Exchange::Hover);
+    assert_ends_as_leaving_does(Exchange::Hover);
 }

@@ -286,12 +286,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         &self,
         _intent: DeviceLinkIntent,
     ) -> Result<DeviceSyncPayload, DeviceSyncError> {
-        // Load contacts from storage
-        let contacts = self
-            .storage
-            .contacts()
-            .list_contacts()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+        let contacts = super::snapshot_scope::carried_contacts(self.storage)?;
 
         // Load own card from storage
         let own_card = self

@@ -34,6 +34,7 @@ mod activation_snapshot;
 mod note_snapshot;
 mod rekey_journal;
 mod rekey_snapshot;
+mod snapshot_scope;
 mod stamp_snapshot;
 mod visibility_override_snapshot;
 

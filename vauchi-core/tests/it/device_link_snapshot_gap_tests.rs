@@ -143,7 +143,6 @@ fn a_note_deleted_while_the_link_completes_is_gone_on_the_tablet_too() {
 // change carried to the tablet. The phone is the control.
 // @internal
 #[test]
-#[ignore = "private#1486: the link snapshot leaves archived contacts out (list_contacts reads archived = 0), so the tablet never holds Bob and his unarchiving names a contact it does not know"]
 fn a_contact_archived_before_the_link_shows_on_the_tablet_once_unarchived() {
     let (phone, bob) = phone_with_bob();
     phone.archive_contact(&bob).expect("archived");
@@ -345,7 +344,6 @@ fn a_stamp_naming_a_device_the_list_does_not_hold_refuses_the_snapshot() {
 // An archived contact travels with its flag and its note.
 // @internal
 #[test]
-#[ignore = "private#1528: the link snapshot leaves archived contacts out"]
 fn an_archived_contact_reaches_the_tablet_archived_with_its_note() {
     let (phone, bob) = phone_with_bob();
     phone

@@ -5,8 +5,11 @@
 //! Shared helpers for AppEngine test files.
 
 use vauchi_app::ui::{ActionResult, AppEngine, UserAction, WorkflowEngine};
-use vauchi_core::api::Vauchi;
+use vauchi_core::api::vauchi::VauchiBuilder;
+use vauchi_core::api::{Vauchi, VauchiConfig};
 use vauchi_core::{Command, Event};
+use vauchi_core_testkit::mock_relay::MockRelay;
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 /// Drive through the full onboarding flow, returning the final ActionResult.
 /// Each intermediate step is asserted to produce the expected ActionResult variant (T-12).
@@ -163,6 +166,23 @@ pub fn engine_with_password(password: &str) -> AppEngine {
         "password should be enabled after setup"
     );
     AppEngine::new(vauchi)
+}
+
+/// An onboarded engine in a fresh directory that sends straight to `mock`
+/// through the testing-only direct seam, under the test request limit.
+pub fn onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
+    config.ohttp.allow_direct = true;
+    let vauchi = VauchiBuilder::new()
+        .config(config)
+        .build()
+        .expect("build vauchi");
+    let mut engine = AppEngine::new(vauchi);
+    let _ = drive_onboarding(&mut engine);
+    (engine, dir)
 }
 
 /// Helper: enter a PIN into the lock screen engine.

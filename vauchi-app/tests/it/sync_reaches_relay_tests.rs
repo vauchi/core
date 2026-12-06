@@ -22,7 +22,6 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
-use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 struct World {
     engine: AppEngine,
@@ -40,6 +39,8 @@ fn alice_with_a_contact() -> World {
 /// Alice with one contact as the app opens her after a restart, her
 /// profile secured by `secure` before it.
 fn alice_with_a_contact_reopened(secure: impl FnOnce(&mut Vauchi)) -> World {
+    use vauchi_core_testkit::request_limit::TestRequestLimit as _;
+
     let gateway = MockRelay::start();
     gateway.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
     gateway.answer_ohttp_action("cohort_register", serde_json::json!({"status": "ok"}));

@@ -11,7 +11,6 @@
 //!   - "Card update arriving after revocation is discarded"
 //!   - "Replayed revocation for re-established contact is rejected"
 
-use crate::common::request_limit::TestRequestLimit as _;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
@@ -577,27 +576,15 @@ fn test_gdpr_deletion_revocation_shreds_at_recipient() {
 #[test]
 fn test_broadcast_identity_revocations_transmits_to_relay() {
     use crate::common::mock_relay::{CannedResponse, MockRelay};
+    use crate::common::request_limit::direct_engine;
     use base64::Engine;
-    use vauchi_core::api::VauchiConfig;
-    use vauchi_core::api::vauchi::VauchiBuilder;
 
     let mock = MockRelay::start();
     mock.queue(
         "send",
         CannedResponse::ok_json(br#"{"status":"ok","blob_id":"test-blob"}"#.to_vec()),
     );
-
-    let dir = tempfile::tempdir().expect("temp dir");
-    let db_path = dir.path().join("vauchi.db");
-    let mut config = VauchiConfig::with_storage_path(&db_path)
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let mut wb = VauchiBuilder::new()
-        .config(config)
-        .build()
-        .expect("build vauchi");
-    wb.create_identity("Alice").expect("create identity");
+    let (wb, _dir) = direct_engine(mock.url(), "Alice");
 
     // A pre-built delivery (token + base64 VRV1 blob), as DeletionResult yields.
     let revoker = Identity::create("Alice-revoked", 0);

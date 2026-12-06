@@ -27,36 +27,15 @@ use vauchi_app::ui::{
     UserAction, WorkflowEngine,
 };
 use vauchi_core::Command;
-use vauchi_core::api::VauchiConfig;
-use vauchi_core::api::vauchi::VauchiBuilder;
 use vauchi_core::exchange::link_mode::{initiator_generate, parse_exchange_deep_link};
 use vauchi_protocol::escrow::EscrowResponse;
 
-use crate::common::app_engine_helpers::drive_onboarding;
+use crate::common::app_engine_helpers::onboarded_engine_at;
 use crate::common::helpers::assert_contact_count;
 use crate::common::mock_relay::{CannedResponse, MockRelay};
-use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 fn canned(resp: &EscrowResponse) -> CannedResponse {
     CannedResponse::ok_json(serde_json::to_vec(resp).expect("serialize EscrowResponse"))
-}
-
-/// Build an onboarded engine using the explicit testing-only direct seam and
-/// isolated temp storage. Production action transports remain fail-closed.
-fn onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let db_path = dir.path().join("vauchi.db");
-    let mut config = VauchiConfig::with_storage_path(&db_path)
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let vauchi = VauchiBuilder::new()
-        .config(config)
-        .build()
-        .expect("build vauchi");
-    let mut engine = AppEngine::new(vauchi);
-    let _ = drive_onboarding(&mut engine);
-    (engine, dir)
 }
 
 /// Navigate to the consent gate for a fresh link URL, grant it, and type the

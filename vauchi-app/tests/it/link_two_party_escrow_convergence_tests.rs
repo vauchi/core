@@ -28,28 +28,10 @@ use vauchi_app::ui::{
     AppEngine, AppScreen, Component, LINK_RESPONDER_ACTION_CONFIRM_CODE,
     LINK_RESPONDER_CODE_INPUT_ID, UserAction, WorkflowEngine,
 };
-use vauchi_core::api::VauchiConfig;
-use vauchi_core::api::vauchi::VauchiBuilder;
 use vauchi_core::exchange::link_mode::parse_exchange_deep_link;
 
-use crate::common::app_engine_helpers::drive_onboarding;
+use crate::common::app_engine_helpers::onboarded_engine_at;
 use crate::common::mock_relay::MockRelay;
-use vauchi_core_testkit::request_limit::TestRequestLimit as _;
-
-fn onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let vauchi = VauchiBuilder::new()
-        .config(config)
-        .build()
-        .expect("build vauchi");
-    let mut engine = AppEngine::new(vauchi);
-    let _ = drive_onboarding(&mut engine);
-    (engine, dir)
-}
 
 fn shown_text(engine: &AppEngine, wanted: &str) -> String {
     engine

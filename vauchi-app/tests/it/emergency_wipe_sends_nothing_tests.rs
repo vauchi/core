@@ -20,7 +20,6 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::signed_gateway::{NOW, SignedGateway};
-use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 struct World {
     engine: AppEngine,
@@ -32,6 +31,8 @@ struct World {
 /// Alice with one exchanged contact, so a revocation would have somewhere
 /// to go, her requests passing through a gateway that records them.
 fn alice_with_an_exchanged_contact() -> World {
+    use vauchi_core_testkit::request_limit::TestRequestLimit as _;
+
     let gateway = MockRelay::start();
     gateway.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
     let application = MockRelay::start();

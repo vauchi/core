@@ -7,8 +7,8 @@
 #![cfg(feature = "network-http")]
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
-use crate::common::request_limit::TestRequestLimit as _;
-use vauchi_core::api::{VauchiBuilder, VauchiConfig};
+#[cfg(feature = "testing")]
+use crate::common::request_limit::direct_engine;
 use vauchi_core::network::http_transport::{HttpTransport, HttpTransportConfig};
 
 fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
@@ -147,13 +147,7 @@ fn test_crypto_hardening_relay_exchange_offer_debug_redacts_secret() {
         CannedResponse::ok_json(br#"{"status":"ok","code":"123456"}"#.to_vec()),
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
-    vauchi.create_identity("Alice").unwrap();
+    let (vauchi, _dir) = direct_engine(mock.url(), "Alice");
 
     let offer = vauchi.start_relay_exchange(Some(300)).unwrap();
     let secret_debug = format!("{:?}", offer.sas_key_material());
@@ -187,13 +181,7 @@ fn test_crypto_hardening_relay_exchange_uses_fresh_key_per_offer() {
         CannedResponse::ok_json(br#"{"status":"ok","code":"222222"}"#.to_vec()),
     );
 
-    let dir = tempfile::tempdir().unwrap();
-    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
-    vauchi.create_identity("Alice").unwrap();
+    let (vauchi, _dir) = direct_engine(mock.url(), "Alice");
 
     let first = vauchi.start_relay_exchange(Some(300)).unwrap();
     let second = vauchi.start_relay_exchange(Some(300)).unwrap();
@@ -217,21 +205,8 @@ fn test_crypto_hardening_relay_exchange_roundtrip_consumes_offer_secret() {
         CannedResponse::ok_json(br#"{"status":"ok","code":"654321"}"#.to_vec()),
     );
 
-    let alice_dir = tempfile::tempdir().unwrap();
-    let mut alice_config = VauchiConfig::with_storage_path(alice_dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    alice_config.ohttp.allow_direct = true;
-    let mut alice = VauchiBuilder::new().config(alice_config).build().unwrap();
-    alice.create_identity("Alice").unwrap();
-
-    let bob_dir = tempfile::tempdir().unwrap();
-    let mut bob_config = VauchiConfig::with_storage_path(bob_dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    bob_config.ohttp.allow_direct = true;
-    let mut bob = VauchiBuilder::new().config(bob_config).build().unwrap();
-    bob.create_identity("Bob").unwrap();
+    let (alice, _alice_dir) = direct_engine(mock.url(), "Alice");
+    let (bob, _bob_dir) = direct_engine(mock.url(), "Bob");
 
     let mut offer = alice.start_relay_exchange(Some(300)).unwrap();
     let offer_request: V2ExchangeOfferRequest =

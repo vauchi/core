@@ -223,6 +223,22 @@ fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
     Ok(peers)
 }
 
+#[cfg(feature = "testing")]
+impl ProfileEngine {
+    /// The device ids of `contact_id`'s devices this device's writer
+    /// addresses, as `peers` chooses them, for tests that must observe that
+    /// choice rather than restate its rule (vauchi/private#1486).
+    pub fn notice_peer_devices(&self, contact_id: &str) -> VauchiResult<Vec<[u8; 32]>> {
+        let Some(contact) = self.storage.contacts().load_contact(contact_id)? else {
+            return Ok(Vec::new());
+        };
+        Ok(peers(self, &contact)?
+            .into_iter()
+            .map(|peer| peer.id.peer)
+            .collect())
+    }
+}
+
 pub(super) fn digest(value: &impl Serialize) -> VauchiResult<[u8; 32]> {
     let encoded = Zeroizing::new(serde_json::to_vec(value).map_err(|_| unavailable())?);
     Ok(Sha256::digest(encoded.as_slice()).into())

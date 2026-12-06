@@ -7,10 +7,12 @@
 //! started, yes (bar lines G6 and G9 of vauchi/private#1486). Until the
 //! signed device list marks a device pending, a contact writes to every
 //! active device the list names. The relay cannot show which device a
-//! contact's record is for, so these tests read the list a contact holds,
-//! or the one a sibling would push, and apply the rule a contact's writer
-//! applies to it (`peers` in `cohort_runtime/context.rs`). Slice 7 adds its
-//! pending mark to that rule, and to `routable` here.
+//! contact's record is for, so these tests ask Bob's writer which devices
+//! it chooses (`peers` in `cohort_runtime/context.rs`, through
+//! `notice_peer_devices`), and for the list a sibling would push, which no
+//! contact holds yet, apply that rule's conditions on an entry
+//! (`routable`). Slice 7 adds its pending mark to the rule, and to
+//! `routable` here.
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
@@ -31,25 +33,12 @@ fn routable(listed: &BroadcastDevice) -> bool {
         && listed.signing_public_key.is_some()
 }
 
-/// Whether `bob` writes to `device` of the contact `alice_at_bob`: Bob holds
-/// it as an active, routable device of Alice's, with the signing key he
-/// pinned for it.
+/// Whether `bob` writes to `device` of the contact `alice_at_bob`: the
+/// device is among those Bob's writer chooses for Alice (`peers`).
 fn bob_writes_to(bob: &Vauchi, alice_at_bob: &str, device: &Vauchi) -> bool {
-    let devices = bob.storage().device();
-    let pins = devices
-        .load_contact_device_pins(alice_at_bob)
-        .expect("pins");
-    let registry = devices
-        .load_contact_device_registry(alice_at_bob)
-        .expect("registry");
-    let (Some(pins), Some(registry)) = (pins, registry) else {
-        return false;
-    };
-    registry.active_devices().iter().any(|listed| {
-        listed.device_id == device_id(device)
-            && routable(listed)
-            && pins.pinned(&listed.device_id) == listed.signing_public_key
-    })
+    bob.notice_peer_devices(alice_at_bob)
+        .expect("Bob's peers")
+        .contains(&device_id(device))
 }
 
 /// The tablet syncs once, the phone reads it and syncs, and Bob reads what

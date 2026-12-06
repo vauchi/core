@@ -18,6 +18,8 @@ pub use vauchi_core_testkit::{
 
 #[allow(dead_code)]
 pub mod app_engine_helpers;
+#[cfg(all(feature = "network-http", feature = "storage"))]
+pub mod duress_phone;
 pub mod presentation_flow;
 #[cfg(feature = "network-http")]
 pub mod relay_like_broker;

@@ -14,26 +14,20 @@
 
 #![cfg(all(feature = "network-http", feature = "storage"))]
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use vauchi_app::orchestrator::device_link_responder_machine::{
     DeviceLinkResponderMachine, ResponderEvent,
 };
 use vauchi_app::ui::{AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
-use vauchi_core::api::{AuthMode, Vauchi, VauchiConfig};
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
-use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::api::AuthMode;
 use vauchi_core::exchange::DeviceLinkJoinInvitation;
 use vauchi_core::network::HttpTransport;
 
-use vauchi_core_testkit::request_limit::{TEST_REQUEST_LIMIT_MS, TestRequestLimit as _};
+use vauchi_core_testkit::request_limit::TEST_REQUEST_LIMIT_MS;
 
+use crate::common::duress_phone::{APP_PIN, DURESS_PIN, device_at, now, phone_at};
 use crate::common::mock_relay::MockRelay;
 
 const TIMEOUT_SECS: u64 = 300;
-const APP_PIN: &str = "real-pin-2468";
-const DURESS_PIN: &str = "135791";
 
 /// Whether the person confirms the codes the phone shows.
 #[derive(Clone, Copy, Debug)]
@@ -89,54 +83,6 @@ fn on_tablet<T>(mock: &MockRelay, tablet_requests: &mut Vec<usize>, step: impl F
     let result = step();
     tablet_requests.extend(before..mock.received().len());
     result
-}
-
-struct Device {
-    _dir: tempfile::TempDir,
-    vauchi: Vauchi,
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("after 1970")
-        .as_secs()
-}
-
-fn device_at(mock: &MockRelay, file: &str) -> Device {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let mut config = VauchiConfig::with_storage_path(dir.path().join(file))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(mock.url())
-        .with_test_request_limit();
-    config.ohttp.allow_direct = true;
-    let vauchi = Vauchi::new(config).expect("engine opens");
-    Device { _dir: dir, vauchi }
-}
-
-fn phone_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
-    let Device { _dir, mut vauchi } = device_at(mock, "phone.db");
-    vauchi.create_identity("Alice").expect("identity");
-    let at = now();
-    let mut card = ContactCard::new("Bob");
-    card.add_field(ContactField::new(
-        FieldType::Phone,
-        "Mobile",
-        "+41791234567",
-        at,
-    ))
-    .expect("field");
-    let contact = Contact::from_exchange([0xB0; 32], card, SymmetricKey::generate(), at);
-    vauchi.add_contact(contact).expect("contact");
-    vauchi.setup_app_password(APP_PIN).expect("app PIN");
-    vauchi
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-        .expect("duress PIN");
-    assert_eq!(
-        vauchi.authenticate(APP_PIN).expect("unlock"),
-        AuthMode::Normal
-    );
-    (AppEngine::new(vauchi), _dir)
 }
 
 fn shown_qr(engine: &AppEngine) -> String {

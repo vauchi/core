@@ -16,11 +16,23 @@ use super::ProfileEngine;
 const MAX_DRAIN_DEPTH: u8 = 4;
 
 enum ApplyOutcome {
-    Applied(Vec<VauchiEvent>),
+    Applied {
+        events: Vec<VauchiEvent>,
+        wipe_requested: bool,
+    },
     /// Permanent domain rejection (e.g., forged registry signature) that will
     /// never succeed on retry; does not count as applied and does not fail the
     /// batch.
     SkippedDomainRejection,
+}
+
+impl ApplyOutcome {
+    fn applied(events: Vec<VauchiEvent>) -> Self {
+        Self::Applied {
+            events,
+            wipe_requested: false,
+        }
+    }
 }
 
 impl ProfileEngine {
@@ -46,7 +58,17 @@ impl ProfileEngine {
             let outcome = self
                 .storage
                 .with_transaction(|| self.apply_single_sync_item(item, 0))?;
-            if let ApplyOutcome::Applied(events) = outcome {
+            if let ApplyOutcome::Applied {
+                events,
+                wipe_requested,
+            } = outcome
+            {
+                if wipe_requested {
+                    // Only arm the in-memory wipe flag after the transaction commits
+                    // so a rolled-back WipeThisDevice cannot erase the identity.
+                    self.wipe_requested
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 applied += 1;
                 for event in events {
                     self.events.dispatch(event);
@@ -91,7 +113,7 @@ impl ProfileEngine {
             SyncItem::DeviceRegistryChanged {
                 ref registry_json, ..
             } => match self.apply_owner_registry_changed(registry_json) {
-                Ok(()) => Ok(ApplyOutcome::Applied(event.into_iter().collect())),
+                Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
                 Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
                 Err(err) => Err(err),
             },
@@ -120,10 +142,18 @@ impl ProfileEngine {
                     .to_contact()
                     .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
                 let contact_id = contact.id().to_string();
+                // A fresh re-exchange with a new shared key replaces a prior
+                // relationship (for example when remove + re-add coalesced
+                // before sync): clear old notes and ratchets first.
+                if let Some(existing) = self.storage.contacts().load_contact(&contact_id)?
+                    && !same_shared_key(existing.shared_key(), contact.shared_key())
+                {
+                    self.storage.delete_contact(&contact_id)?;
+                }
                 self.storage.contacts().save_contact(&contact)?;
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
-                Ok(ApplyOutcome::Applied(events))
+                Ok(ApplyOutcome::applied(events))
             }
             SyncItem::ImportedContactAdded { contact_data, .. } => {
                 let contact = contact_data.to_contact()?;
@@ -131,12 +161,12 @@ impl ProfileEngine {
                 self.storage.contacts().save_contact(&contact)?;
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
-                Ok(ApplyOutcome::Applied(events))
+                Ok(ApplyOutcome::applied(events))
             }
             SyncItem::ImportedContactUpdated { contact_data, .. } => {
                 let contact = contact_data.to_contact()?;
                 self.storage.contacts().save_contact(&contact)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactRemoved { ref contact_id, .. }
             | SyncItem::ImportedContactRemoved { ref contact_id, .. } => {
@@ -144,7 +174,7 @@ impl ProfileEngine {
                 self.storage
                     .sync()
                     .drop_parked_items_for_contact(contact_id)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactCardUpdated {
                 ref contact_id,
@@ -162,7 +192,7 @@ impl ProfileEngine {
                     })?;
                 contact.update_card(card, timestamp);
                 self.storage.contacts().save_contact(&contact)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactRekeyed {
                 ref rekey,
@@ -178,7 +208,7 @@ impl ProfileEngine {
                 self.apply_contact_rekeyed(rekey, timestamp)?;
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&new_id, depth + 1)?);
-                Ok(ApplyOutcome::Applied(events))
+                Ok(ApplyOutcome::applied(events))
             }
             SyncItem::RekeySettled { ref settled, .. } => {
                 if self
@@ -190,7 +220,7 @@ impl ProfileEngine {
                     return self.park_for_absent_contact(&settled.contact_id, &item);
                 }
                 self.apply_rekey_settled(settled)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             _ => unreachable!("dispatched only for contact lifecycle variants"),
         }
@@ -215,7 +245,7 @@ impl ProfileEngine {
                 ref pins,
                 ..
             } => match self.apply_contact_registry_received(contact_id, registry_json, pins) {
-                Ok(()) => Ok(ApplyOutcome::Applied(event.into_iter().collect())),
+                Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
                 Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
                 Err(err) => Err(err),
             },
@@ -234,7 +264,7 @@ impl ProfileEngine {
                     our_version_acked,
                     peer_version_held,
                 )?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactTrustChanged {
                 ref contact_id,
@@ -250,7 +280,7 @@ impl ProfileEngine {
                     .set_recovery_trusted(recovery_trusted)
                     .map_err(VauchiError::from)?;
                 self.storage.contacts().save_contact(&contact)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ProposalTrustChanged {
                 ref contact_id,
@@ -266,7 +296,7 @@ impl ProfileEngine {
                     .set_proposal_trusted(proposal_trusted)
                     .map_err(VauchiError::from)?;
                 self.storage.contacts().save_contact(&contact)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::PersonalNoteChanged {
                 ref contact_id,
@@ -278,11 +308,11 @@ impl ProfileEngine {
                 self.storage
                     .contacts()
                     .save_personal_notes(contact_id, note.as_bytes())?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::PersonalNoteRemoved { ref contact_id, .. } => {
                 self.storage.contacts().delete_personal_notes(contact_id)?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactFieldNoteChanged {
                 ref contact_id,
@@ -301,7 +331,7 @@ impl ProfileEngine {
                         note.as_bytes(),
                     )?;
                 }
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactArchived {
                 ref contact_id,
@@ -366,7 +396,7 @@ impl ProfileEngine {
                 }
                 self.storage.contacts().save_own_card(&card)?;
                 self.mark_own_card_repropagate()?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::CardFieldSynced {
                 ref field,
@@ -409,7 +439,7 @@ impl ProfileEngine {
                 }
                 self.storage.contacts().save_own_card(&card)?;
                 self.mark_own_card_repropagate()?;
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::CardFieldRemoved {
                 ref field_label,
@@ -433,7 +463,7 @@ impl ProfileEngine {
                     card.remove_field(&field_id).map_err(VauchiError::from)?;
                     self.storage.contacts().save_own_card(&card)?;
                 }
-                Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             _ => unreachable!("dispatched only for own-card variants"),
         }
@@ -444,6 +474,7 @@ impl ProfileEngine {
         item: SyncItem,
         event: Option<VauchiEvent>,
     ) -> VauchiResult<ApplyOutcome> {
+        let mut wipe_requested = false;
         match item {
             SyncItem::VisibilityChanged {
                 ref contact_id,
@@ -470,7 +501,13 @@ impl ProfileEngine {
                 self.storage.labels().save_group(&group_data.to_group())?;
             }
             SyncItem::GroupDeleted { ref group_id, .. } => {
-                self.storage.labels().delete_group(group_id)?;
+                // Creating and deleting a group while a sibling is offline
+                // coalesces to GroupDeleted; deleting an absent group is
+                // idempotent, matching TagDeleted and ContactRemoved.
+                match self.storage.labels().delete_group(group_id) {
+                    Ok(()) | Err(crate::storage::StorageError::NotFound(_)) => {}
+                    Err(err) => return Err(err.into()),
+                }
             }
             SyncItem::TagChanged { ref tag_data, .. } => {
                 self.storage.tags().save_tag(&tag_data.to_tag())?;
@@ -495,10 +532,8 @@ impl ProfileEngine {
                 self.storage.consent().save_deletion_state(&state)?;
             }
             SyncItem::WipeThisDevice { .. } => {
-                // The wipe needs `&mut self`; it runs once the items
-                // are applied (`apply_pending_wipe`, #916).
-                self.wipe_requested
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                // Propagated out of the transaction and armed only after commit.
+                wipe_requested = true;
             }
             SyncItem::DeletionCancelled { .. } => {
                 self.storage
@@ -507,7 +542,10 @@ impl ProfileEngine {
             }
             _ => unreachable!("dispatched only for profile metadata variants"),
         }
-        Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+        Ok(ApplyOutcome::Applied {
+            events: event.into_iter().collect(),
+            wipe_requested,
+        })
     }
 
     fn mutate_present_contact(
@@ -523,7 +561,7 @@ impl ProfileEngine {
             .ok_or_else(|| VauchiError::ContactNotFound(contact_id.to_string()))?;
         change(&mut contact);
         self.storage.contacts().save_contact(&contact)?;
-        Ok(ApplyOutcome::Applied(event.into_iter().collect()))
+        Ok(ApplyOutcome::applied(event.into_iter().collect()))
     }
 
     fn park_for_absent_contact(
@@ -540,7 +578,7 @@ impl ProfileEngine {
         self.storage
             .sync()
             .park_sync_item(contact_id, &key, stamp, item)?;
-        Ok(ApplyOutcome::Applied(Vec::new()))
+        Ok(ApplyOutcome::applied(Vec::new()))
     }
 
     fn drain_parked_for_contact(
@@ -563,17 +601,31 @@ impl ProfileEngine {
         for entry in parked {
             if let (Some(parked_stamp), Some(current)) =
                 (entry.stamp, stamps.get(&entry.conflict_key))
-                && parked_stamp < *current
+                && parked_stamp != *current
             {
                 continue;
             }
-            if let ApplyOutcome::Applied(mut drained) =
-                self.apply_single_sync_item(entry.item, depth)?
+            if let ApplyOutcome::Applied {
+                events: mut drained,
+                ..
+            } = self.apply_single_sync_item(entry.item, depth)?
             {
                 events.append(&mut drained);
             }
         }
         Ok(events)
+    }
+}
+
+fn same_shared_key(
+    a: Option<&crate::crypto::SymmetricKey>,
+    b: Option<&crate::crypto::SymmetricKey>,
+) -> bool {
+    use subtle::ConstantTimeEq;
+    match (a, b) {
+        (Some(ka), Some(kb)) => bool::from(ka.as_bytes().ct_eq(kb.as_bytes())),
+        (None, None) => true,
+        _ => false,
     }
 }
 

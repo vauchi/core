@@ -818,6 +818,14 @@ impl ProfileEngine {
     /// errors so callers roll back their mutation rather than silently
     /// dropping the sync item (vauchi/private#1486, slice 5a).
     pub(super) fn journal_sync_item(&self, item: crate::sync::SyncItem) -> VauchiResult<()> {
+        self.journal_sync_item_under_key(item, None)
+    }
+
+    pub(super) fn journal_sync_item_under_key(
+        &self,
+        item: crate::sync::SyncItem,
+        pending_key: Option<String>,
+    ) -> VauchiResult<()> {
         let Some(identity) = &self.identity else {
             return Ok(());
         };
@@ -841,8 +849,11 @@ impl ProfileEngine {
         .map_err(|error| VauchiError::InvalidState(format!("device sync load: {error}")))?;
 
         let queues = orchestrator.device_count_for_sync();
-        orchestrator
-            .record_local_change(item)
+        let record = match pending_key {
+            Some(key) => orchestrator.record_local_change_under_key(item, key),
+            None => orchestrator.record_local_change(item),
+        };
+        record
             .map_err(|error| VauchiError::InvalidState(format!("device sync journal: {error}")))?;
         tracing::info!(queues, "[DeviceSync] journaled a change");
         Ok(())

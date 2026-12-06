@@ -195,6 +195,7 @@ impl SyncStore<'_> {
                 && let Ok(current) = serde_json::from_slice::<ParkedSyncItem>(&plain)
                 && let (Some(incoming), Some(held)) = (stamp, current.stamp)
                 && incoming < held
+                && incoming.device_id != held.device_id
             {
                 return Ok(());
             }

@@ -148,8 +148,20 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     /// Queues the SyncItem for all other linked devices and increments
     /// the local version vector.
     pub fn record_local_change(&mut self, item: SyncItem) -> Result<(), DeviceSyncError> {
+        let key = Self::conflict_key(&item);
+        self.record_local_change_under_key(item, key)
+    }
+
+    /// Records a local change coalesced under a caller-supplied local pending
+    /// key (used by duress cover so repeated cover flushes for the same field
+    /// coalesce in `device_sync_pending` without colliding with real keys).
+    pub(crate) fn record_local_change_under_key(
+        &mut self,
+        item: SyncItem,
+        conflict_key: String,
+    ) -> Result<(), DeviceSyncError> {
         self.state_transaction(|current| {
-            let (key, item, sequence) = current.stage_local_change(item)?;
+            let (key, item, sequence) = current.stage_local_change(item, conflict_key)?;
             current.persist_pending_change(&key, &item, sequence)
         })
     }
@@ -196,7 +208,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .device()
                 .save_device_registry(registry)
                 .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
-            let (key, item, sequence) = current.stage_local_change(item)?;
+            let key = Self::conflict_key(&item);
+            let (key, item, sequence) = current.stage_local_change(item, key)?;
             current.persist_pending_change(&key, &item, sequence)
         })
     }
@@ -204,6 +217,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     fn stage_local_change(
         &mut self,
         item: SyncItem,
+        key: String,
     ) -> Result<(String, SyncItem, u64), DeviceSyncError> {
         let sequence = self
             .version_vector
@@ -212,12 +226,12 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .ok_or_else(|| DeviceSyncError::Serialization("device sequence exhausted".into()))?;
         // Track the last-write stamp for conflict resolution: this device
         // originated the change, so stamp it with our device id (ADR-020).
-        let key = Self::conflict_key(&item);
+        let stamp_key = Self::conflict_key(&item);
         let stamp = FieldStamp {
             timestamp: item.timestamp(),
             device_id: *self.current_device.device_id(),
         };
-        self.field_timestamps.insert(key.clone(), stamp);
+        self.field_timestamps.insert(stamp_key, stamp);
 
         // Increment our version
         self.version_vector
@@ -823,17 +837,13 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 continue;
             }
 
-            // Find the device's public key from the registry
+            // Find the device's public key from the registry. A revoked device
+            // that still has a lingering pending row must not abort envelopes
+            // for the active siblings (review F2).
             let active = self.registry.active_devices();
-            let device = active
-                .iter()
-                .find(|d| &d.device_id == device_id)
-                .ok_or_else(|| {
-                    DeviceSyncError::Encryption(format!(
-                        "Device {} not found in registry",
-                        hex::encode(device_id)
-                    ))
-                })?;
+            let Some(device) = active.iter().find(|d| &d.device_id == device_id) else {
+                continue;
+            };
 
             for payload_bytes in self.pending_batches(device_id)? {
                 let ciphertext =

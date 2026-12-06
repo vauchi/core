@@ -614,3 +614,219 @@ fn migration_v122_empties_legacy_pending_items_and_preserves_stamps_and_vectors(
         .unwrap();
     assert_eq!((pending_count, parked_count), (0, 0));
 }
+
+// Redteam F1: a failed commit on WipeThisDevice must not leave wipe_requested armed.
+// @internal
+#[test]
+fn failed_wipe_commit_does_not_arm_pending_wipe() {
+    let mut devices = own_devices(1);
+    let tablet = &mut devices[1];
+    tablet.storage().arm_commit_fault();
+    let result = tablet.apply_sync_items(vec![SyncItem::WipeThisDevice { timestamp: 1 }]);
+    assert!(result.is_err(), "injected commit fault must fail apply");
+    assert!(
+        !tablet.apply_pending_wipe().expect("apply_pending_wipe"),
+        "a rolled-back WipeThisDevice must not leave wipe_requested armed"
+    );
+    assert!(
+        tablet.identity().is_some(),
+        "identity must survive a failed WipeThisDevice commit"
+    );
+}
+
+// Review F5 / Redteam F4: creating and deleting a group while a sibling is offline
+// coalesces to GroupDeleted; applying it on a sibling that never saw the group must
+// be idempotent and not block later items in the batch.
+// @internal
+#[test]
+fn deleting_never_seen_group_is_idempotent_and_does_not_block_later_items() {
+    let devices = own_devices(1);
+    let (phone, tablet) = (&devices[0], &devices[1]);
+
+    let group = phone.create_group("Transient").unwrap();
+    phone.delete_group(group.id()).unwrap();
+    phone.create_tag("after").unwrap();
+
+    let batch = take_journal(phone, tablet);
+    tablet
+        .apply_sync_items(batch)
+        .expect("GroupDeleted for an absent group must be idempotent");
+    let tags: Vec<String> = tablet
+        .list_tags()
+        .unwrap()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(tags, vec!["after"]);
+}
+
+// Review F7: same sender's higher-sequence edit with a backward clock step must
+// replace the older parked item and win when the contact arrives.
+// @internal
+#[test]
+fn parked_same_sender_higher_sequence_with_lower_timestamp_wins_on_drain() {
+    let devices = own_devices(1);
+    let (phone, tablet) = (&devices[0], &devices[1]);
+    let sender_id = device_id(phone);
+
+    let bob = Contact::from_exchange(
+        *Identity::create("Bob", 0).signing_public_key(),
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let bob_id = bob.id().to_string();
+
+    let first = orchestrator(tablet)
+        .process_ordered_items_for_testing(
+            vec![(
+                SyncItem::PersonalNoteChanged {
+                    contact_id: bob_id.clone(),
+                    note: "old note".into(),
+                    timestamp: 200,
+                },
+                Some(10),
+            )],
+            &sender_id,
+        )
+        .unwrap();
+    tablet.apply_sync_items(first).unwrap();
+
+    let second = orchestrator(tablet)
+        .process_ordered_items_for_testing(
+            vec![(
+                SyncItem::PersonalNoteChanged {
+                    contact_id: bob_id.clone(),
+                    note: "newer seq lower clock".into(),
+                    timestamp: 190,
+                },
+                Some(11),
+            )],
+            &sender_id,
+        )
+        .unwrap();
+    assert_eq!(second.len(), 1, "higher sequence from same sender accepted");
+    tablet.apply_sync_items(second).unwrap();
+
+    let add = SyncItem::ContactAdded {
+        contact_data: ContactSyncData::from_contact(&bob).unwrap(),
+        timestamp: 50,
+    };
+    tablet.apply_sync_items(vec![add]).unwrap();
+
+    assert_eq!(
+        tablet.read_personal_note(&bob_id).unwrap().as_deref(),
+        Some("newer seq lower clock"),
+        "higher-sequence note must survive parking and win on contact arrival"
+    );
+}
+
+// Review F4 / Redteam F5: removing and re-exchanging a contact before syncing
+// coalesces to ContactAdded; the sibling must clear the old relationship's notes.
+// @internal
+#[test]
+fn re_exchanging_removed_contact_clears_old_notes_on_sibling_even_when_coalesced() {
+    let devices = own_devices(1);
+    let (phone, tablet) = (&devices[0], &devices[1]);
+    let bob_pk = *Identity::create("Bob", 0).signing_public_key();
+    let bob_first = Contact::from_exchange(
+        bob_pk,
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        10,
+    );
+    let bob_id = bob_first.id().to_string();
+    phone.add_contact(bob_first).unwrap();
+    phone
+        .add_personal_note(&bob_id, "old relationship note")
+        .unwrap();
+    carry(phone, tablet, take_journal(phone, tablet));
+    assert_eq!(
+        tablet.read_personal_note(&bob_id).unwrap().as_deref(),
+        Some("old relationship note")
+    );
+
+    // Offline remove + fresh re-exchange with the same public key.
+    assert!(phone.remove_contact(&bob_id).unwrap());
+    let bob_second = Contact::from_exchange(
+        bob_pk,
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        20,
+    );
+    phone.add_contact(bob_second).unwrap();
+    carry(phone, tablet, take_journal(phone, tablet));
+
+    assert_eq!(
+        tablet.read_personal_note(&bob_id).unwrap(),
+        None,
+        "re-exchanging after removal must clear the old relationship's note on the sibling"
+    );
+}
+
+// Review F2: a lingering pending row for a revoked device must not prevent
+// build_outbound_envelopes from building envelopes for active siblings.
+// @internal
+#[test]
+fn revoked_device_pending_row_does_not_block_outbound_envelopes_for_active_siblings() {
+    let devices = own_devices(2);
+    let (phone, _tablet, laptop) = (&devices[0], &devices[1], &devices[2]);
+
+    phone
+        .add_own_field(ContactField::new(
+            FieldType::Email,
+            "Email",
+            "alice@example.invalid",
+            0,
+        ))
+        .unwrap();
+    phone.revoke_device(1).expect("revoke tablet");
+
+    let envelopes = orchestrator(phone)
+        .build_outbound_envelopes(phone.identity().unwrap())
+        .expect("revoked tablet's pending row must not abort active siblings' envelopes");
+    assert!(
+        envelopes.iter().any(|raw| {
+            let env: vauchi_core::api::sync::device_orchestrator::SyncEnvelope =
+                serde_json::from_slice(raw).expect("envelope");
+            env.target_device_id == device_id(laptop)
+        }),
+        "active laptop must still receive its outbound envelope"
+    );
+}
+
+// Review F6: duress covers for the same field coalesce across flushes in
+// device_sync_pending, matching normal mode's single coalesced pending entry.
+// @internal
+#[test]
+fn duress_cover_coalesces_across_flushes_for_same_field_key() {
+    use vauchi_core::api::AuthMode;
+
+    let mut devices = own_devices(1);
+    let tablet_id = device_id(&devices[1]);
+    let phone = &mut devices[0];
+    phone.setup_app_password("my-pin-1234").unwrap();
+    phone
+        .setup_duress_pin_with_biometric_unlock("654321")
+        .unwrap();
+
+    let field = ContactField::new(FieldType::Phone, "Phone", "+41 79 000 00 00", 0);
+    let field_id = field.id().to_string();
+
+    assert_eq!(phone.authenticate("654321").unwrap(), AuthMode::Duress);
+    phone.add_own_field(field).unwrap();
+    // First unlock flushes cover #1 into device_sync_pending.
+    assert_eq!(phone.authenticate("my-pin-1234").unwrap(), AuthMode::Normal);
+    assert_eq!(orchestrator(phone).pending_for_device(&tablet_id).len(), 1);
+
+    // Second duress session removes the same field and flushes cover #2.
+    assert_eq!(phone.authenticate("654321").unwrap(), AuthMode::Duress);
+    assert!(phone.remove_own_field_by_id(&field_id).unwrap());
+    assert_eq!(phone.authenticate("my-pin-1234").unwrap(), AuthMode::Normal);
+
+    assert_eq!(
+        orchestrator(phone).pending_for_device(&tablet_id).len(),
+        1,
+        "second duress flush for the same field must coalesce in device_sync_pending"
+    );
+}

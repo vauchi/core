@@ -49,7 +49,7 @@ impl ProfileEngine {
         if self.is_mask() {
             return Ok(Some((key, cover)));
         }
-        self.journal_sync_item(cover)?;
+        self.journal_sync_item_under_key(cover, Some(format!("duress_cover:{key}")))?;
         Ok(None)
     }
 
@@ -153,7 +153,9 @@ impl ProfileEngine {
         let owed = std::mem::take(&mut self.concealed_duress().owed_journal_cover);
         let mut retry = Vec::new();
         for (key, cover) in owed {
-            if let Err(error) = self.journal_sync_item(cover.clone()) {
+            if let Err(error) =
+                self.journal_sync_item_under_key(cover.clone(), Some(format!("duress_cover:{key}")))
+            {
                 tracing::warn!(%error, "[DeviceSync] journaling owed cover failed");
                 retry.push((key, cover));
             }

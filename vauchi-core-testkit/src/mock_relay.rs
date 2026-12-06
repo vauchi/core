@@ -31,15 +31,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::mock_relay_wire::{read_request, write_response};
-
-/// The wall time one request between a test's client and this relay may
-/// take. Tests that drive a fake clock assert nothing about wall time, yet
-/// the production default (10 s) failed them whenever a loaded runner
-/// stalled every test at once, for 17 s and 33 s on the coverage runner
-/// (vauchi/private#1527). Ten minutes is past nextest's slow-timeout
-/// termination (3 x 60 s), so a request that truly hangs is ended by
-/// nextest, which names the test.
-pub const FAKE_CLOCK_REQUEST_LIMIT_MS: u64 = 600_000;
+use crate::request_limit::TEST_REQUEST_LIMIT_MS;
 
 /// One programmed response for a single `/v2/<action>` POST.
 #[derive(Clone, Debug)]
@@ -895,7 +887,7 @@ fn serve_ohttp_async(
 }
 
 fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io::Result<()> {
-    let limit = Duration::from_millis(FAKE_CLOCK_REQUEST_LIMIT_MS);
+    let limit = Duration::from_millis(TEST_REQUEST_LIMIT_MS);
     stream.set_read_timeout(Some(limit))?;
     stream.set_write_timeout(Some(limit))?;
 

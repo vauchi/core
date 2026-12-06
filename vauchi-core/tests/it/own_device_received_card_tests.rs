@@ -121,12 +121,31 @@ fn records_since(relays: &Relays, mark: usize) -> Vec<(String, usize)> {
     records
 }
 
+/// How many items the phone has journaled for its other devices: its own
+/// entry in the version vector it stores.
+fn journaled(phone: &Vauchi, phone_id: &[u8; 32]) -> u64 {
+    phone
+        .storage()
+        .sync()
+        .load_version_vector()
+        .expect("version vector")
+        .map_or(0, |vector| vector.get(phone_id))
+}
+
+/// What a relay and the phone's other devices can tell of a reception:
+/// each sync's cohort records, and how many items the phone journaled.
+#[derive(Debug, PartialEq)]
+struct Trace {
+    ticks: Vec<Vec<(String, usize)>>,
+    journaled: u64,
+}
+
 /// The phone, unlocked with `credential`, receives Bob's edit, then syncs
-/// twice, the tablet reading after each: what the phone wrote in those two
-/// syncs, and whether the tablet, which holds Bob from the link, then shows
-/// the edit.
-fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Vec<(String, usize)>, Option<bool>) {
+/// twice, the tablet reading after each: the trace of those two syncs, and
+/// whether the tablet, which holds Bob from the link, then shows the edit.
+fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Trace, Option<bool>) {
     let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let phone_id = device_id(&alice.phone);
     alice
         .phone
         .setup_app_password(APP_PIN)
@@ -142,22 +161,45 @@ fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Vec<(String, usiz
         &alice.relays,
         "3@bob.invalid",
     );
-    let mut written = Vec::new();
+    let before = journaled(&alice.phone, &phone_id);
+    let mut ticks = Vec::new();
     for _ in 0..2 {
         let mark = alice.relays.mark();
         sync(&mut alice.phone);
-        written.extend(records_since(&alice.relays, mark));
+        ticks.push(records_since(&alice.relays, mark));
         alice.relays.deliver_since(mark);
         sync(&mut alice.tablet);
     }
-    written.sort();
+    let trace = Trace {
+        ticks,
+        journaled: journaled(&alice.phone, &phone_id) - before,
+    };
     let shown = on_card(&alice.tablet, &alice.met.b_at_a, "3@bob.invalid");
-    (written, shown)
+    (trace, shown)
 }
 
-// T17, under duress: the same reception writes records of the same classes
-// and sizes as the real one, and the tablet learns nothing real from them.
-// The real reception is the control: its tablet shows the edit.
+/// Each tick's records as (class, length): count.
+fn counted(trace: &Trace) -> Vec<std::collections::BTreeMap<(String, usize), usize>> {
+    trace
+        .ticks
+        .iter()
+        .map(|tick| {
+            let mut counts = std::collections::BTreeMap::new();
+            for record in tick {
+                *counts.entry(record.clone()).or_insert(0) += 1;
+            }
+            counts
+        })
+        .collect()
+}
+
+// T17, under duress: the same reception writes, tick by tick, records of
+// the same classes and sizes as the real one, and journals as many items
+// for the other devices (a cover in place of the card), and the tablet
+// learns nothing real from them. Fixed slots fill a tick whether or not
+// the cover was journaled, so the journal count is what fails when only
+// the cover is left out. The real reception is the control: its tablet
+// shows the edit.
 // @scenario: duress_mode :: Duress mode sync is real but carries nothing real
 #[test]
 #[ignore = "private#1486: nothing passes a received card on to the other devices, so not even the real reception reaches the tablet; slice 5b passes it on, as cover under duress"]
@@ -165,19 +207,14 @@ fn a_card_received_under_duress_is_passed_on_as_cover_of_the_same_size() {
     let (real, real_tablet) = a_reception_passed_on(APP_PIN, AuthMode::Normal);
     let (duress, duress_tablet) = a_reception_passed_on(DURESS_PIN, AuthMode::Duress);
 
-    let counted = |records: &[(String, usize)]| {
-        let mut counts = std::collections::BTreeMap::new();
-        for record in records {
-            *counts.entry(record.clone()).or_insert(0) += 1;
-        }
-        counts
-    };
     assert_eq!(
         (real_tablet, duress_tablet, duress == real),
         (Some(true), Some(false), true),
-        "records (class, length): count, for the real reception {:?}, under duress {:?}",
+        "per tick, records (class, length): count, and items journaled: real {:?} {}, under duress {:?} {}",
         counted(&real),
-        counted(&duress)
+        real.journaled,
+        counted(&duress),
+        duress.journaled
     );
 }
 

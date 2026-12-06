@@ -23,7 +23,11 @@ impl AppEngine {
         self.cancel_ble_handshake_session();
         self.cancel_multi_stage_session();
         #[cfg(all(feature = "network-http", feature = "storage"))]
-        self.cancel_device_link_session();
+        {
+            self.cancel_device_link_session();
+            self.link_initiator = None;
+            self.link_responder = None;
+        }
         self.glance_display_qr = None;
         self.glance_display_nonce = None;
         self.glance_scanned = None;

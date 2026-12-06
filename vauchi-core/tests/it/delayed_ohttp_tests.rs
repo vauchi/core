@@ -15,6 +15,7 @@ use base64::Engine;
 use std::sync::{Arc, Mutex};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::network::http_transport::MAX_PENDING_POLLS;
 use vauchi_core::network::{
@@ -24,8 +25,6 @@ use vauchi_core::network::{
 };
 use vauchi_protocol::ohttp_key::window_of;
 use vauchi_protocol::v2::FetchedBlob;
-
-const TIMEOUT_MS: u64 = 2_000;
 
 fn token() -> String {
     "ab".repeat(32)
@@ -48,7 +47,10 @@ fn gateway_relay() -> MockRelay {
 }
 
 fn transport(mock: &MockRelay) -> HttpTransport {
-    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), TIMEOUT_MS));
+    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     http.set_ohttp(OhttpClient::new(mock.ohttp_key_config()).expect("key config"));
     http
 }
@@ -322,7 +324,10 @@ fn a_refused_post_is_an_error() {
 #[test]
 fn a_delayed_request_needs_ohttp() {
     let mock = gateway_relay();
-    let http = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), TIMEOUT_MS));
+    let http = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
 
     let error = http
         .post_delayed_fetch(&[token()])

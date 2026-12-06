@@ -7,6 +7,7 @@
 #![cfg(feature = "network-http")]
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 use vauchi_core::api::{VauchiBuilder, VauchiConfig};
 use vauchi_core::network::http_transport::{HttpTransport, HttpTransportConfig};
 
@@ -147,8 +148,9 @@ fn test_crypto_hardening_relay_exchange_offer_debug_redacts_secret() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let mut config =
-        VauchiConfig::with_storage_path(dir.path().join("vauchi.db")).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
     vauchi.create_identity("Alice").unwrap();
@@ -186,8 +188,9 @@ fn test_crypto_hardening_relay_exchange_uses_fresh_key_per_offer() {
     );
 
     let dir = tempfile::tempdir().unwrap();
-    let mut config =
-        VauchiConfig::with_storage_path(dir.path().join("vauchi.db")).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
     vauchi.create_identity("Alice").unwrap();
@@ -216,14 +219,16 @@ fn test_crypto_hardening_relay_exchange_roundtrip_consumes_offer_secret() {
 
     let alice_dir = tempfile::tempdir().unwrap();
     let mut alice_config = VauchiConfig::with_storage_path(alice_dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url());
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     alice_config.ohttp.allow_direct = true;
     let mut alice = VauchiBuilder::new().config(alice_config).build().unwrap();
     alice.create_identity("Alice").unwrap();
 
     let bob_dir = tempfile::tempdir().unwrap();
     let mut bob_config = VauchiConfig::with_storage_path(bob_dir.path().join("vauchi.db"))
-        .with_relay_url(mock.url());
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     bob_config.ohttp.allow_direct = true;
     let mut bob = VauchiBuilder::new().config(bob_config).build().unwrap();
     bob.create_identity("Bob").unwrap();

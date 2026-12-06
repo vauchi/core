@@ -11,6 +11,7 @@ use vauchi_core::network::{
 };
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 
 /// An identity switched offline, with the two relays it is configured for
 /// and the directory that holds its database.
@@ -21,7 +22,8 @@ fn an_offline_identity() -> (MockRelay, MockRelay, tempfile::TempDir, Vauchi) {
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Offline").expect("identity");
     vauchi.config_mut().offline = true;

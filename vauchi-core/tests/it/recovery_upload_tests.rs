@@ -14,6 +14,7 @@ use vauchi_core::recovery::{RecoveryProof, RecoveryVoucher, VerificationResult};
 use vauchi_core::{Vauchi, VauchiConfig, VauchiError};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 
 /// A replacement identity holding three vouchers for `old`, talking to a
 /// relay that accepts one proof upload.
@@ -22,9 +23,10 @@ fn replacement_ready_to_upload(relay: &MockRelay, old: &Identity) -> (Vauchi, te
         "recovery_store",
         CannedResponse::ok_json(br#"{"status":"ok"}"#.to_vec()),
     );
-    let mut config = VauchiConfig::default().with_relay_url(relay.url());
+    let mut config = VauchiConfig::default()
+        .with_relay_url(relay.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
-    config.relay.connect_timeout_ms = 2_000;
     let dir = tempfile::tempdir().unwrap();
     config.storage_path = dir.path().join("replacement.db");
     let mut replacement = Vauchi::new(config).unwrap();

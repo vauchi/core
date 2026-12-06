@@ -22,6 +22,7 @@ use vauchi_core::sleeper::FakeSleeper;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 struct Client {
@@ -54,7 +55,8 @@ fn client(outer: &MockRelay, application: &MockRelay, db: &Path, key: &Symmetric
     let config = VauchiConfig::with_storage_path(db)
         .with_storage_key(key.clone())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let sleeper = Arc::new(FakeSleeper::new());
     let clock = FakeClock::new(std::time::UNIX_EPOCH + Duration::from_secs(NOW)).shared();
     let mut vauchi = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)

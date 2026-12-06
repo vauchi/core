@@ -16,6 +16,7 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::relay_installs::{Install, Relays, sync};
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
@@ -40,7 +41,8 @@ fn phone_with_a_tablet(online: bool) -> Phone {
     let config = VauchiConfig::with_profile_directory(dir.path())
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer_url);
+        .with_ohttp_relay_url(outer_url)
+        .with_test_request_limit();
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Alice").expect("identity");
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));

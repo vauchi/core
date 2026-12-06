@@ -8,6 +8,7 @@
 use vauchi_core::{Vauchi, VauchiSyncOutcome};
 
 use crate::mock_relay::MockRelay;
+use crate::request_limit::TEST_REQUEST_LIMIT_MS;
 
 pub const BACKUP_PASSWORD: &str = "correct-horse-battery-staple";
 
@@ -20,6 +21,7 @@ pub struct OfflineBackup {
 fn point_at(vauchi: &mut Vauchi, application: &MockRelay, outer: &MockRelay) {
     vauchi.config_mut().relay.server_url = application.url();
     vauchi.config_mut().relay.ohttp_relay_url = Some(outer.url());
+    vauchi.config_mut().relay.connect_timeout_ms = TEST_REQUEST_LIMIT_MS;
 }
 
 impl OfflineBackup {

@@ -24,6 +24,7 @@ use vauchi_core::api::{Vauchi, VauchiConfig};
 use vauchi_core::{
     ActionSpec, Command, Event, OverlayKind, OverlaySpec, PresentationNode, SurfaceId,
 };
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 const MORE: &str = "More";
 const MY_CARD: &str = "My Card";
@@ -151,8 +152,9 @@ fn re_presented(commands: &[Command]) -> bool {
 /// Ada with Bob as a contact and a relay that answers nothing: the
 /// heartbeat's first sync fails, and the sync chip changes with it.
 fn ada_with_a_contact(mock: &MockRelay, dir: &tempfile::TempDir) -> AppEngine {
-    let mut config =
-        VauchiConfig::with_storage_path(dir.path().join("vauchi.db")).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
     vauchi.create_identity("Ada").unwrap();

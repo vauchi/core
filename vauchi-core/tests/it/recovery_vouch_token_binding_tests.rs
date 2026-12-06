@@ -15,6 +15,7 @@ use vauchi_core::recovery::{RecoveryClaim, sealed_box};
 use vauchi_core::{Vauchi, VauchiConfig, VauchiError};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 
 struct Helper {
     vauchi: Vauchi,
@@ -24,9 +25,10 @@ struct Helper {
 }
 
 fn helper_of_alice(relay: &MockRelay) -> Helper {
-    let mut config = VauchiConfig::default().with_relay_url(relay.url());
+    let mut config = VauchiConfig::default()
+        .with_relay_url(relay.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
-    config.relay.connect_timeout_ms = 2_000;
     let dir = tempfile::tempdir().unwrap();
     config.storage_path = dir.path().join("helper.db");
     let mut vauchi = Vauchi::new(config).unwrap();

@@ -11,6 +11,7 @@
 //!   - "Card update arriving after revocation is discarded"
 //!   - "Replayed revocation for re-established contact is rejected"
 
+use crate::common::request_limit::TestRequestLimit as _;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
@@ -588,7 +589,9 @@ fn test_broadcast_identity_revocations_transmits_to_relay() {
 
     let dir = tempfile::tempdir().expect("temp dir");
     let db_path = dir.path().join("vauchi.db");
-    let mut config = VauchiConfig::with_storage_path(&db_path).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(&db_path)
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut wb = VauchiBuilder::new()
         .config(config)

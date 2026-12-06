@@ -16,6 +16,7 @@ use vauchi_protocol::escrow::EscrowMessage;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use crate::common::signed_gateway::{NOW, SignedGateway, signed_response};
 
 const WINDOW: u64 = 20_367;
@@ -26,7 +27,10 @@ fn clock() -> std::sync::Arc<dyn vauchi_core::clock::Clock> {
 }
 
 fn transport(mock: &MockRelay) -> HttpTransport {
-    HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), 2_000))
+    HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ))
 }
 
 fn paths(mock: &MockRelay) -> Vec<String> {

@@ -12,11 +12,13 @@ use vauchi_core::api::VauchiConfig;
 use vauchi_core::api::{LinkExchange, LinkExchangeProgress, VauchiBuilder};
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 
 fn user_at(mock: &MockRelay, name: &str) -> (vauchi_core::Vauchi, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let mut config =
-        VauchiConfig::with_storage_path(dir.path().join("vauchi.db")).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut vauchi = VauchiBuilder::new().config(config).build().expect("build");
     vauchi.create_identity(name).expect("identity");

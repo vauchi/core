@@ -10,6 +10,7 @@ use vauchi_core::storage::DeletionState;
 use vauchi_core::{Vauchi, VauchiConfig};
 
 use crate::recording_relay::recording_relay;
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 /// Runs a deletion scheduled with `erase_guardian_set` and returns the
 /// purges the relay received and the identity's public key.
@@ -18,9 +19,10 @@ fn execute_scheduled_deletion(erase_guardian_set: bool) -> (Vec<serde_json::Valu
     let dir = tempfile::tempdir().unwrap();
     // A profile directory, as every app install has: Leave Vauchi ends in
     // the emergency wipe, which needs one (#1420).
-    let mut config = VauchiConfig::with_profile_directory(dir.path()).with_relay_url(&relay_url);
+    let mut config = VauchiConfig::with_profile_directory(dir.path())
+        .with_relay_url(&relay_url)
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
-    config.relay.connect_timeout_ms = 2_000;
     let mut vauchi = Vauchi::new(config).unwrap();
     vauchi.create_identity("Alice").unwrap();
     let public_key = hex::encode(vauchi.identity().unwrap().signing_public_key());

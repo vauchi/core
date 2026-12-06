@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::common::linked_peer::link_contacts;
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::{TEST_REQUEST_LIMIT_MS, TestRequestLimit as _};
 use crate::common::signed_gateway::{DAY, NOW, SignedGateway};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
@@ -48,7 +49,8 @@ fn open(
     let config = VauchiConfig::with_storage_path(install.dir.path().join("vauchi.db"))
         .with_storage_key(install.key.clone())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut client = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)
         .unwrap()
         .with_sleeper(Arc::new(FakeSleeper::new()));
@@ -226,7 +228,10 @@ fn a_client_offline_100_days_catches_up_in_bounded_steps() {
     assert_eq!(checkpoint(&alice, &application), Some(today));
 
     // The relay no longer holds the envelope: Alice acknowledged it.
-    let mut probe = HttpTransport::new(HttpTransportConfig::for_testing(outer.url(), 2_000));
+    let mut probe = HttpTransport::new(HttpTransportConfig::for_testing(
+        outer.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     probe.set_ohttp(OhttpClient::new(outer.ohttp_key_config()).unwrap());
     let old_token = token_hex(&compute_mailbox_token(
         linked.shared_secret.as_bytes(),
@@ -307,7 +312,10 @@ fn a_revocation_sent_while_offline_lands_after_the_share_and_survives_a_restart(
     }
 
     assert_eq!(fields(&alice), Vec::<String>::new());
-    let mut probe = HttpTransport::new(HttpTransportConfig::for_testing(outer.url(), 2_000));
+    let mut probe = HttpTransport::new(HttpTransportConfig::for_testing(
+        outer.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     probe.set_ohttp(OhttpClient::new(outer.ohttp_key_config()).unwrap());
     let alice_pk = *alice.identity().unwrap().signing_public_key();
     for day in [share_day, revoke_day] {
@@ -654,7 +662,8 @@ fn a_long_catch_up_is_paced_after_the_burst() {
     let config = VauchiConfig::with_storage_path(install.dir.path().join("vauchi.db"))
         .with_storage_key(install.key.clone())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut alice = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)
         .unwrap()
         .with_monotonic(monotonic.clone())

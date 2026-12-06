@@ -17,6 +17,7 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::accept_cohort_writes;
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 const BACKGROUND_MIN: Duration = Duration::from_secs(60);
@@ -29,7 +30,8 @@ fn connected_client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, temp
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Background").expect("identity");
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));

@@ -24,6 +24,7 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::recovered_phone::recovered;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::SignedGateway;
 
 // @internal
@@ -40,7 +41,8 @@ fn a_sync_with_rekey_offers_due_sends_nothing_outside_cohort_slots() {
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(gateway.url());
+        .with_ohttp_relay_url(gateway.url())
+        .with_test_request_limit();
     let clock = Arc::new(FakeClock::new(SystemTime::now()));
     let mut phone = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)
         .unwrap()

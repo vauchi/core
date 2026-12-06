@@ -10,15 +10,17 @@ use vauchi_core::crypto::{PublicKey, Signature};
 use vauchi_core::{Vauchi, VauchiConfig, VauchiError};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 
 fn identity_on(relay: &MockRelay) -> (Vauchi, tempfile::TempDir) {
     relay.queue(
         "purge",
         CannedResponse::ok_json(br#"{"status":"ok","blobs_deleted":0}"#.to_vec()),
     );
-    let mut config = VauchiConfig::default().with_relay_url(relay.url());
+    let mut config = VauchiConfig::default()
+        .with_relay_url(relay.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
-    config.relay.connect_timeout_ms = 2_000;
     let dir = tempfile::tempdir().unwrap();
     config.storage_path = dir.path().join("deleting.db");
     let mut vauchi = Vauchi::new(config).unwrap();
@@ -119,7 +121,9 @@ fn each_purge_carries_a_fresh_token() {
 #[test]
 fn without_an_identity_nothing_is_sent() {
     let relay = MockRelay::start();
-    let mut config = VauchiConfig::default().with_relay_url(relay.url());
+    let mut config = VauchiConfig::default()
+        .with_relay_url(relay.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let dir = tempfile::tempdir().unwrap();
     config.storage_path = dir.path().join("empty.db");

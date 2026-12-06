@@ -34,11 +34,13 @@ use vauchi_core::exchange::link_mode::parse_exchange_deep_link;
 
 use crate::common::app_engine_helpers::drive_onboarding;
 use crate::common::mock_relay::MockRelay;
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 fn onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let mut config =
-        VauchiConfig::with_storage_path(dir.path().join("vauchi.db")).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let vauchi = VauchiBuilder::new()
         .config(config)

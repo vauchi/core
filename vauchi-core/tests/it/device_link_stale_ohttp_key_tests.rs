@@ -30,6 +30,7 @@
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_protocol::escrow::EscrowMessage;
 use vauchi_protocol::ohttp_key::window_of;
@@ -49,7 +50,10 @@ fn stale_signed_transport(mock: &MockRelay) -> HttpTransport {
     let gateway = SignedGateway::new(0x31);
     let today = window_of(NOW);
     mock.queue("ohttp-key-signed", gateway.response(today));
-    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), 2_000));
+    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     transport
         .set_signed_ohttp(
             gateway.anchor(),
@@ -146,7 +150,10 @@ fn a_successful_exchange_does_not_refetch_the_key() {
         br#"{"status":"ok","code":"123456"}"#.to_vec(),
     ));
 
-    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), 2_000));
+    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     transport.set_ohttp(test_ohttp_client());
 
     let _ = transport.exchange_offer("b64-offer-payload", Some(300));
@@ -168,7 +175,10 @@ fn an_unanchored_transport_fails_closed_without_fetching_a_key() {
     let mock = MockRelay::start();
     mock.set_default(CannedResponse::status(400));
 
-    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), 2_000));
+    let mut transport = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     transport.set_ohttp(test_ohttp_client());
 
     let result = transport.exchange_offer("b64-offer-payload", Some(300));

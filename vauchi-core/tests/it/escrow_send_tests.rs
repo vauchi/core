@@ -15,9 +15,13 @@ use vauchi_core::network::http_transport::{HttpTransport, HttpTransportConfig};
 use vauchi_protocol::escrow::{EscrowMessage, EscrowResponse};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 
 fn transport_pointing_at(mock: &MockRelay) -> HttpTransport {
-    HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), 2_000))
+    HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ))
 }
 
 fn canned(resp: &EscrowResponse) -> CannedResponse {

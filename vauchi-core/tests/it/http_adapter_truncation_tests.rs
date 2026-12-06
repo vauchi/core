@@ -7,6 +7,7 @@
 //! arrived (vauchi/private#522).
 
 use super::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use vauchi_core::network::{
     HttpTransport, HttpTransportAdapter, HttpTransportConfig, MessageEnvelope, MessagePayload,
     PROTOCOL_VERSION, ProxyConfig, RegisterMailbox, Transport, TransportConfig,
@@ -19,7 +20,7 @@ fn adapter_with_a_token(relay: &MockRelay) -> HttpTransportAdapter {
 fn adapter_with_tokens(relay: &MockRelay, count: usize) -> HttpTransportAdapter {
     let mut adapter = HttpTransportAdapter::new(HttpTransport::new(HttpTransportConfig {
         relay_url: relay.url(),
-        timeout_ms: 5_000,
+        timeout_ms: TEST_REQUEST_LIMIT_MS,
         proxy: ProxyConfig::None,
         allow_direct: true,
         pinned_certs: vec![],

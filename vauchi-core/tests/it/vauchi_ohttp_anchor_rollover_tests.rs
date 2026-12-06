@@ -17,6 +17,7 @@ use vauchi_core::{SymmetricKey, Vauchi, VauchiConfig};
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{DAY, NOW, SignedGateway, rollover_response};
 
 const SIGNED: &str = "/v2/ohttp-key-signed";
@@ -53,7 +54,8 @@ impl Stack {
     fn open_with(&self, config: VauchiConfig) -> Vauchi {
         let config = config
             .with_storage_key(self.storage_key.clone())
-            .with_ohttp_relay_url(self.outer.url());
+            .with_ohttp_relay_url(self.outer.url())
+            .with_test_request_limit();
         let clock: Arc<dyn Clock> = self.clock.clone();
         let mut vauchi =
             Vauchi::new_with(config, clock, vauchi_core::rng::OsSecureRng::shared(), None)

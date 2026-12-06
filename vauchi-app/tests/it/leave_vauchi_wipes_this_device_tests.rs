@@ -13,6 +13,7 @@ use vauchi_core::storage::DeletionState;
 use vauchi_core::{AuthMode, Vauchi, VauchiConfig};
 
 use crate::recording_relay::recording_relay;
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 const APP_PIN: &str = "real-pin-2468";
 const DURESS_PIN: &str = "135791";
@@ -35,9 +36,9 @@ impl Install {
     fn open(&self) -> Vauchi {
         let mut config = VauchiConfig::with_profile_directory(self.dir.path())
             .with_storage_key(self.key.clone())
-            .with_relay_url(&self.relay_url);
+            .with_relay_url(&self.relay_url)
+            .with_test_request_limit();
         config.ohttp.allow_direct = true;
-        config.relay.connect_timeout_ms = 2_000;
         Vauchi::new(config).unwrap()
     }
 }

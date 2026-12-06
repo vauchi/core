@@ -13,6 +13,7 @@ use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 fn client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, tempfile::TempDir) {
@@ -20,7 +21,8 @@ fn client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, tempfile::Temp
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut vauchi = Vauchi::new(config).unwrap();
     vauchi.create_identity("Content").unwrap();
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).unwrap());
@@ -128,7 +130,8 @@ fn content_is_never_fetched_without_ohttp() {
     let dir = tempfile::tempdir().unwrap();
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url());
+        .with_relay_url(application.url())
+        .with_test_request_limit();
     let vauchi = Vauchi::new(config).unwrap();
 
     let result = vauchi

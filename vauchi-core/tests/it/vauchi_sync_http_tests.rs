@@ -15,6 +15,7 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 
 /// Build a valid OHTTP key using the ohttp crate's server-side KeyConfig.
 ///
@@ -49,7 +50,8 @@ fn vauchi_with_split_relays(
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application_relay.url())
-        .with_ohttp_relay_url(outer_relay.url());
+        .with_ohttp_relay_url(outer_relay.url())
+        .with_test_request_limit();
     (Vauchi::new(config).expect("create Vauchi"), dir)
 }
 
@@ -314,7 +316,8 @@ fn test_relay_transport_rejects_custom_relay_without_outer_hop() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application_relay.url());
+        .with_relay_url(application_relay.url())
+        .with_test_request_limit();
     let vauchi = Vauchi::new(config).expect("create Vauchi");
     let transport = vauchi.build_relay_transport(&application_relay.url(), 1_000);
 
@@ -339,7 +342,8 @@ fn test_connect_rejects_custom_relay_without_outer_hop() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application_relay.url());
+        .with_relay_url(application_relay.url())
+        .with_test_request_limit();
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi
         .create_identity("Test User")
@@ -367,7 +371,8 @@ fn test_relay_transport_rejects_explicit_same_outer_hop() {
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application_relay.url())
-        .with_ohttp_relay_url(format!("{}/gateway", application_relay.url()));
+        .with_ohttp_relay_url(format!("{}/gateway", application_relay.url()))
+        .with_test_request_limit();
     let vauchi = Vauchi::new(config).expect("create Vauchi");
     let transport = vauchi.build_relay_transport(&application_relay.url(), 1_000);
 

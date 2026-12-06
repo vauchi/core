@@ -16,11 +16,14 @@ use vauchi_core::{Command, Event, VauchiError};
 use vauchi_protocol::escrow::{EscrowMessage, EscrowResponse};
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 
 fn vauchi_pointing_at(mock: &MockRelay) -> (vauchi_core::Vauchi, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let db_path = dir.path().join("vauchi.db");
-    let mut config = VauchiConfig::with_storage_path(&db_path).with_relay_url(mock.url());
+    let mut config = VauchiConfig::with_storage_path(&db_path)
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let mut wb = VauchiBuilder::new()
         .config(config)
@@ -230,7 +233,8 @@ fn escrow_sends_nothing_when_no_ohttp_key_resolves() {
     // populate the in-memory field or the storage cache.
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_relay_url(application_relay.url())
-        .with_ohttp_relay_url(outer_relay.url());
+        .with_ohttp_relay_url(outer_relay.url())
+        .with_test_request_limit();
 
     let mut wb = VauchiBuilder::new()
         .config(config)

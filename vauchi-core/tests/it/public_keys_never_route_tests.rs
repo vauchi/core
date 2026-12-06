@@ -17,6 +17,7 @@ use base64::Engine as _;
 
 use crate::common::cohort_relay::{accept_cohort_writes, cohort_meet, serve_publication_since};
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
@@ -37,7 +38,8 @@ fn client(
     let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     let mut client = Vauchi::new_with(config, clock, OsSecureRng::shared(), None)
         .unwrap()
         .with_sleeper(Arc::new(FakeSleeper::new()));

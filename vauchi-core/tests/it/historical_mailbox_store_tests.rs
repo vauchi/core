@@ -13,6 +13,7 @@ use vauchi_core::network::{HttpTransport, HttpTransportConfig, NetworkError, Oht
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use crate::common::signed_gateway::{DAY, NOW, SignedGateway};
 
 fn mailbox_stack() -> (MockRelay, HttpTransport, Arc<FakeClock>) {
@@ -20,7 +21,10 @@ fn mailbox_stack() -> (MockRelay, HttpTransport, Arc<FakeClock>) {
     let clock = Arc::new(FakeClock::new(UNIX_EPOCH + Duration::from_secs(NOW)));
     relay.enable_ohttp_gateway(&SignedGateway::new(0x51), window_of(NOW));
     relay.enable_gateway_mailboxes(clock.clone(), 2);
-    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(relay.url(), 2_000));
+    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(
+        relay.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     http.set_ohttp(OhttpClient::new(relay.ohttp_key_config()).unwrap());
     (relay, http, clock)
 }

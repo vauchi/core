@@ -23,6 +23,7 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{accept_cohort_writes, serve_publication_since};
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 struct Pair {
@@ -45,7 +46,8 @@ fn client(
     let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
         .with_storage_key(SymmetricKey::generate())
         .with_relay(application.url(), SignedGateway::new(0x41).anchor())
-        .with_ohttp_relay_url(outer.url());
+        .with_ohttp_relay_url(outer.url())
+        .with_test_request_limit();
     config.offline = offline;
     let mut vauchi = Vauchi::new_with(config, clock.clone(), OsSecureRng::shared(), None)
         .expect("create Vauchi");

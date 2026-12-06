@@ -12,6 +12,7 @@ use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, 
 use vauchi_core::VauchiConfig;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::{Contact, Identity, SymmetricKey, Vauchi};
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
 #[cfg(feature = "testing")]
 use crate::recording_relay::recording_relay;
@@ -78,9 +79,10 @@ fn claimant() -> Claimant {
 #[cfg(feature = "testing")]
 fn claimant_with_relay(relay_url: &str) -> (Claimant, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = VauchiConfig::default().with_relay_url(relay_url);
+    let mut config = VauchiConfig::default()
+        .with_relay_url(relay_url)
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
-    config.relay.connect_timeout_ms = 2_000;
     config.storage_path = dir.path().join("new-device.db");
     (claimant_on(Vauchi::new(config).unwrap()), dir)
 }

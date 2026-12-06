@@ -23,6 +23,7 @@ use crate::common::helpers::create_vauchi_with_identity;
 use crate::common::lost_phone::{designate_guardians, lost};
 use crate::common::meeting::{deliver, meet, signing_pk};
 use crate::common::mock_relay::MockRelay;
+use crate::common::request_limit::{TEST_REQUEST_LIMIT_MS, TestRequestLimit as _};
 use crate::common::two_recipient::{Recipient, add_recipient, receive};
 
 const NOW: u64 = 1_700_000_000;
@@ -49,6 +50,7 @@ impl Relays {
             .with_storage_key(key.clone())
             .with_relay_url(self.application.url())
             .with_ohttp_relay_url(self.outer.url())
+            .with_test_request_limit()
     }
 
     /// Takes `engine` out of the test kit's offline mode, onto these relays.
@@ -57,6 +59,7 @@ impl Relays {
         config.offline = false;
         config.relay.server_url = self.application.url();
         config.relay.ohttp_relay_url = Some(self.outer.url());
+        config.relay.connect_timeout_ms = TEST_REQUEST_LIMIT_MS;
     }
 
     fn requests(&self) -> usize {

@@ -18,6 +18,7 @@ use vauchi_core::{SymmetricKey, Vauchi, VauchiConfig};
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::{CannedResponse, MockRelay};
+use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{DAY, NOW, SignedGateway};
 
 struct Stack {
@@ -47,7 +48,8 @@ impl Stack {
         let config = VauchiConfig::with_storage_path(db(self.dir.path()))
             .with_storage_key(self.storage_key.clone())
             .with_relay(self.application.url(), anchor)
-            .with_ohttp_relay_url(self.outer.url());
+            .with_ohttp_relay_url(self.outer.url())
+            .with_test_request_limit();
         let clock: Arc<dyn Clock> = self.clock.clone();
         let mut vauchi =
             Vauchi::new_with(config, clock, vauchi_core::rng::OsSecureRng::shared(), None)

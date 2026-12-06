@@ -20,9 +20,8 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::notice_pair::*;
+use crate::common::request_limit::TEST_REQUEST_LIMIT_MS;
 use crate::common::signed_gateway::{NOW, SignedGateway};
-
-const TIMEOUT_MS: u64 = 2_000;
 
 fn gateway() -> MockRelay {
     let mock = MockRelay::start();
@@ -31,7 +30,10 @@ fn gateway() -> MockRelay {
 }
 
 fn over_ohttp(mock: &MockRelay) -> HttpTransport {
-    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), TIMEOUT_MS));
+    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     http.set_ohttp(OhttpClient::new(mock.ohttp_key_config()).expect("key config"));
     http
 }
@@ -95,7 +97,10 @@ fn a_sessions_slots_go_to_the_relay_as_numbered_cohort_writes_over_ohttp() {
 #[test]
 fn cohort_writes_never_go_direct() {
     let mock = MockRelay::start();
-    let http = HttpTransport::new(HttpTransportConfig::for_testing(mock.url(), TIMEOUT_MS));
+    let http = HttpTransport::new(HttpTransportConfig::for_testing(
+        mock.url(),
+        TEST_REQUEST_LIMIT_MS,
+    ));
     let mut p = pair();
     let written = Session::default().write(&mut [], &mut [&mut p.receiver], &mut [], FAST, START);
     let request = written

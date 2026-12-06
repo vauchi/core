@@ -12,6 +12,7 @@
 //! dropped at the next unlock. The real configuration stays behind the
 //! storage reads used by `authenticate` and the biometric PIN decision.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use crate::api::error::{VauchiError, VauchiResult};
@@ -19,6 +20,47 @@ use crate::card::ContactCard;
 use crate::contact::place::ExchangeLocation;
 
 use super::{AuthMode, ProfileEngine};
+
+static NEXT_AUTH_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+pub(super) fn next_auth_generation() -> u64 {
+    NEXT_AUTH_GENERATION.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Opaque token identifying one authentication session on a [`super::Vauchi`]
+/// instance (vauchi/private#1538, ADR-080).
+///
+/// Two `AuthSession` values compare equal only when they belong to the same
+/// foreground profile session with no intervening authentication transition,
+/// seal, mask handoff, profile wipe, or `Vauchi` instance replacement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuthSession {
+    mode: AuthMode,
+    generation: u64,
+}
+
+impl AuthSession {
+    pub(super) fn new(mode: AuthMode, generation: u64) -> Self {
+        Self { mode, generation }
+    }
+
+    /// Mints a fresh, globally distinct session token for `mode`.
+    ///
+    /// Because the generation comes from a process-wide monotonic counter,
+    /// callers cannot forge a token equal to an active `Vauchi` session; this
+    /// exists for standalone machine tests that run without a `Vauchi` handle.
+    pub fn fresh(mode: AuthMode) -> Self {
+        Self {
+            mode,
+            generation: next_auth_generation(),
+        }
+    }
+
+    /// The authentication mode active when this token was issued.
+    pub fn mode(self) -> AuthMode {
+        self.mode
+    }
+}
 
 #[derive(Default)]
 pub(super) struct ConcealedDuress {
@@ -65,7 +107,15 @@ impl ProfileEngine {
     /// it made (card, groups, tags, places) persists in the duress twins.
     pub(super) fn enter_auth_mode(&mut self, mode: AuthMode) {
         self.auth_mode = mode;
+        self.auth_generation = next_auth_generation();
         self.reset_concealed_duress();
+    }
+
+    /// Invalidates any prior session token when foreground ownership returns
+    /// from the mask engine, even if a subsequent unlock attempt fails
+    /// (vauchi/private#1538).
+    pub(super) fn bump_auth_generation(&mut self) {
+        self.auth_generation = next_auth_generation();
     }
 
     /// Exchange locations live on the real contact rows, which a duress

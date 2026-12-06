@@ -157,6 +157,7 @@ pub enum AuthMode {
 }
 
 pub use crate::emergency::{BiometricUnlockOutcome, DuressUnlock, WeakCredential};
+pub use duress_concealment::AuthSession;
 
 /// Outcome of a `Vauchi::sync()` call.
 #[derive(Debug)]
@@ -421,6 +422,7 @@ pub struct ProfileEngine {
     events: Arc<EventDispatcher>,
     secure_storage: Option<Arc<dyn SecureStorage>>,
     auth_mode: AuthMode,
+    auth_generation: u64,
     /// What duress mode shows of the duress and decoy setup (#462).
     concealed_duress: duress_concealment::ConcealedDuressCell,
     /// Explicit-time seam (Phase 1 / Task 1.1 of the pure-functional-core
@@ -644,6 +646,7 @@ impl ProfileEngine {
             events,
             secure_storage,
             auth_mode: AuthMode::Unauthenticated,
+            auth_generation: duress_concealment::next_auth_generation(),
             concealed_duress: Default::default(),
             clock,
             rng,
@@ -887,6 +890,7 @@ impl ProfileEngine {
             events,
             secure_storage: None,
             auth_mode: AuthMode::Unauthenticated,
+            auth_generation: duress_concealment::next_auth_generation(),
             concealed_duress: Default::default(),
             clock,
             rng,
@@ -927,6 +931,7 @@ impl ProfileEngine {
             events: Arc::new(EventDispatcher::new()),
             secure_storage: None,
             auth_mode: AuthMode::Unauthenticated,
+            auth_generation: duress_concealment::next_auth_generation(),
             concealed_duress: Default::default(),
             clock: self.clock.clone(),
             rng: self.rng.clone(),

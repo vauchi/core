@@ -288,7 +288,7 @@ impl ProfileEngine {
         self.config.storage_key = None;
         self.shown = None;
         self.session_password = None;
-        self.auth_mode = AuthMode::Unauthenticated;
+        self.enter_auth_mode(AuthMode::Unauthenticated);
         Ok(())
     }
 

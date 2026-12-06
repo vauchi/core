@@ -41,7 +41,7 @@ use std::path::PathBuf;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
-use vauchi_core::api::{AuthMode, DeviceSyncOrchestrator};
+use vauchi_core::api::{AuthSession, DeviceSyncOrchestrator};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkJoinInvitation, DeviceLinkRefusalReason, DeviceLinkRequest,
@@ -134,21 +134,21 @@ pub struct DeviceLinkInitiatorMachine {
     confirm_deadline_unix: Option<u64>,
     persistence: Option<DeviceLinkPersistence>,
     local_rendezvous: Option<String>,
-    built_under: AuthMode,
+    built_under: AuthSession,
 }
 
 impl DeviceLinkInitiatorMachine {
     /// Construct the machine in `Preparing` — **no relay I/O**. The
     /// offer is posted on the first [`advance`](Self::advance), so the
     /// caller (navigation/action thread) never blocks on the network.
-    /// `built_under` is the authentication mode whose identity the
+    /// `built_under` is the authentication session whose identity the
     /// initiator holds.
     pub fn new(
         initiator: DeviceLinkInitiator,
         identity_id: String,
         relay_timeout_secs: u64,
         persistence: Option<DeviceLinkPersistence>,
-        built_under: AuthMode,
+        built_under: AuthSession,
     ) -> Self {
         Self {
             initiator,
@@ -218,25 +218,24 @@ impl DeviceLinkInitiatorMachine {
     /// `user_confirm_timeout`. In `Finalizing`: `confirm_link` +
     /// persist + `send_response` → `Completed`.
     ///
-    /// `mode` is the authentication mode as of this step. In any other
-    /// mode than the one the machine was built under, the step ends a
-    /// ceremony still under way as [`cancel`](Self::cancel) does, before it reads storage
-    /// or sends anything: a duress unlock after the codes were confirmed
-    /// must not release the identity the machine holds (ADR-080,
-    /// vauchi/private#1530). The mode cannot change within a step, so one
-    /// check covers the release that follows it. A finished ceremony keeps
-    /// its outcome.
+    /// `session` is the authentication session as of this step. In any other
+    /// session than the one the machine was built under (including after a
+    /// `Normal -> Duress -> Normal` sequence between steps, vauchi/private#1538),
+    /// the step ends a ceremony still under way as [`cancel`](Self::cancel)
+    /// does, before it reads storage or sends anything: a duress unlock after
+    /// the codes were confirmed must not release the identity the machine holds
+    /// (ADR-080, vauchi/private#1530). A finished ceremony keeps its outcome.
     pub fn advance(
         &mut self,
         broker: &dyn DeviceLinkBroker,
         now: u64,
-        mode: AuthMode,
+        session: AuthSession,
     ) -> InitiatorEvent {
         let finished = matches!(
             self.state,
             State::Completed | State::Failed | State::Cancelled
         );
-        if mode != self.built_under && !finished {
+        if session != self.built_under && !finished {
             return self.cancel(broker);
         }
         // `State::Failed` is a transient placeholder; every arm
@@ -305,8 +304,23 @@ impl DeviceLinkInitiatorMachine {
 
     /// User confirmed via matching codes (manual path). Builds the
     /// proximity proof and moves to `Finalizing`; the relay send
-    /// happens on the next [`advance`](Self::advance).
-    pub fn confirm_manual(&mut self, confirmation_code: String, at: u64) -> InitiatorEvent {
+    /// happens on the next [`advance`](Self::advance). Refuses without
+    /// staging `Finalizing` if `session` no longer matches `built_under`.
+    pub fn confirm_manual(
+        &mut self,
+        confirmation_code: String,
+        at: u64,
+        session: AuthSession,
+    ) -> InitiatorEvent {
+        if session != self.built_under {
+            if !matches!(
+                self.state,
+                State::Completed | State::Failed | State::Cancelled
+            ) {
+                self.state = State::Cancelled;
+            }
+            return InitiatorEvent::None;
+        }
         match std::mem::replace(&mut self.state, State::Failed) {
             State::AwaitingConfirmation {
                 request,
@@ -539,8 +553,10 @@ mod tests {
 
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::sync::OnceLock;
 
     use proptest::prelude::*;
+    use vauchi_core::api::AuthMode;
     use vauchi_core::exchange::{DeviceLinkInitiator, DeviceLinkQR, DeviceLinkResponder};
     use vauchi_core::identity::{DeviceRegistry, Identity};
     use vauchi_core::network::NetworkError;
@@ -565,14 +581,13 @@ mod tests {
         DeviceLinkInitiator::new([seed; 32], &identity, registry, NOW)
     }
 
+    fn test_normal() -> AuthSession {
+        static SESSION: OnceLock<AuthSession> = OnceLock::new();
+        *SESSION.get_or_init(|| AuthSession::fresh(AuthMode::Normal))
+    }
+
     fn machine(initiator: DeviceLinkInitiator) -> DeviceLinkInitiatorMachine {
-        DeviceLinkInitiatorMachine::new(
-            initiator,
-            "id".to_string(),
-            TIMEOUT,
-            None,
-            AuthMode::Normal,
-        )
+        DeviceLinkInitiatorMachine::new(initiator, "id".to_string(), TIMEOUT, None, test_normal())
     }
 
     /// Build the base64 claim payload a real responder would deposit,
@@ -650,7 +665,7 @@ mod tests {
         let broker = FakeBroker::new("BROKER123");
         let mut m = machine(initiator);
 
-        let event = m.advance(&broker, NOW, AuthMode::Normal);
+        let event = m.advance(&broker, NOW, test_normal());
 
         assert_eq!(
             event,
@@ -675,7 +690,7 @@ mod tests {
             m.join_invitation().is_none(),
             "invitation unavailable before offer"
         );
-        let _ = m.advance(&broker, NOW, AuthMode::Normal);
+        let _ = m.advance(&broker, NOW, test_normal());
 
         let invitation = m
             .join_invitation()
@@ -698,7 +713,7 @@ mod tests {
         assert_eq!(m.cancel(&broker), InitiatorEvent::None);
         assert_eq!(m.phase(), InitiatorPhase::Cancelled);
         // Even a past-deadline advance must not resurrect the machine.
-        let _ = m.advance(&broker, NOW + TIMEOUT + 10_000, AuthMode::Normal);
+        let _ = m.advance(&broker, NOW + TIMEOUT + 10_000, test_normal());
         assert_eq!(m.phase(), InitiatorPhase::Cancelled);
     }
 
@@ -710,9 +725,9 @@ mod tests {
         let broker = FakeBroker::new("B");
         let mut m = machine(build_initiator("Alice", 0x11));
 
-        let _ = m.advance(&broker, NOW, AuthMode::Normal); // offer → deadline = NOW + TIMEOUT
+        let _ = m.advance(&broker, NOW, test_normal()); // offer → deadline = NOW + TIMEOUT
         assert_eq!(m.phase(), InitiatorPhase::AwaitingClaim);
-        let event = m.advance(&broker, NOW + TIMEOUT + 1, AuthMode::Normal);
+        let event = m.advance(&broker, NOW + TIMEOUT + 1, test_normal());
         assert_eq!(
             event,
             InitiatorEvent::Failed {
@@ -731,8 +746,8 @@ mod tests {
         broker.push_complete(Ok(Some(claim_b64)));
         let mut m = machine(initiator);
 
-        let _ = m.advance(&broker, NOW, AuthMode::Normal); // offer
-        let e1 = m.advance(&broker, NOW + 1, AuthMode::Normal); // poll → claim
+        let _ = m.advance(&broker, NOW, test_normal()); // offer
+        let e1 = m.advance(&broker, NOW + 1, test_normal()); // poll → claim
         let code = match e1 {
             InitiatorEvent::ConfirmationRequired {
                 confirmation_code, ..
@@ -741,8 +756,8 @@ mod tests {
         };
         assert_eq!(m.phase(), InitiatorPhase::AwaitingConfirmation);
 
-        let _ = m.confirm_manual(code, NOW + 2);
-        let e3 = m.advance(&broker, NOW + 3, AuthMode::Normal);
+        let _ = m.confirm_manual(code, NOW + 2, test_normal());
+        let e3 = m.advance(&broker, NOW + 3, test_normal());
         assert!(
             matches!(e3, InitiatorEvent::Completed { .. }),
             "expected Completed, got {e3:?}"
@@ -765,8 +780,8 @@ mod tests {
         broker.push_complete(Ok(Some(claim_b64)));
         let mut m = machine(initiator);
 
-        let _ = m.advance(&broker, NOW, AuthMode::Normal);
-        let code = match m.advance(&broker, qr_expires_at - 30, AuthMode::Normal) {
+        let _ = m.advance(&broker, NOW, test_normal());
+        let code = match m.advance(&broker, qr_expires_at - 30, test_normal()) {
             InitiatorEvent::ConfirmationRequired {
                 confirmation_code, ..
             } => confirmation_code,
@@ -774,8 +789,8 @@ mod tests {
         };
 
         // Inside the host's 60-second confirmation window, past the QR.
-        let _ = m.confirm_manual(code, qr_expires_at + 10);
-        let event = m.advance(&broker, qr_expires_at + 11, AuthMode::Normal);
+        let _ = m.confirm_manual(code, qr_expires_at + 10, test_normal());
+        let event = m.advance(&broker, qr_expires_at + 11, test_normal());
 
         assert_eq!(
             event,
@@ -813,7 +828,7 @@ mod tests {
         let mut m = machine(initiator);
 
         // The offer lands in the local rendezvous; no relay is reachable.
-        let e0 = m.advance(&broker, NOW, AuthMode::Normal);
+        let e0 = m.advance(&broker, NOW, test_normal());
         assert!(
             matches!(e0, InitiatorEvent::QrReady { .. }),
             "expected QrReady, got {e0:?}"
@@ -832,7 +847,7 @@ mod tests {
             .claim("LOCAL", &claim_b64)
             .expect("joiner claims the ceremony");
 
-        let e1 = m.advance(&broker, NOW + 1, AuthMode::Normal);
+        let e1 = m.advance(&broker, NOW + 1, test_normal());
         let code = match e1 {
             InitiatorEvent::ConfirmationRequired {
                 confirmation_code, ..
@@ -840,8 +855,8 @@ mod tests {
             other => panic!("expected ConfirmationRequired, got {other:?}"),
         };
 
-        let _ = m.confirm_manual(code, NOW + 2);
-        let e3 = m.advance(&broker, NOW + 3, AuthMode::Normal);
+        let _ = m.confirm_manual(code, NOW + 2, test_normal());
+        let e3 = m.advance(&broker, NOW + 3, test_normal());
         assert!(
             matches!(e3, InitiatorEvent::Completed { .. }),
             "expected Completed, got {e3:?}"
@@ -858,8 +873,8 @@ mod tests {
         broker.push_complete(Ok(Some(claim_b64)));
         let mut m = machine(initiator);
 
-        let _ = m.advance(&broker, NOW, AuthMode::Normal); // offer
-        let _ = m.advance(&broker, NOW + 1, AuthMode::Normal); // poll → claim
+        let _ = m.advance(&broker, NOW, test_normal()); // offer
+        let _ = m.advance(&broker, NOW + 1, test_normal()); // poll → claim
         assert_eq!(m.phase(), InitiatorPhase::AwaitingConfirmation);
         let event = m.deny(&broker);
         assert_eq!(
@@ -881,15 +896,15 @@ mod tests {
             broker.push_complete(Ok(None));
             let mut m = machine(build_initiator("Alice", 0x33));
 
-            let _ = m.advance(&broker, NOW, AuthMode::Normal); // offer → deadline = NOW + TIMEOUT
+            let _ = m.advance(&broker, NOW, test_normal()); // offer → deadline = NOW + TIMEOUT
 
             // Just before the deadline: poll returns None, still awaiting.
-            let before = m.advance(&broker, NOW + TIMEOUT - 1, AuthMode::Normal);
+            let before = m.advance(&broker, NOW + TIMEOUT - 1, test_normal());
             prop_assert_eq!(before, InitiatorEvent::None);
             prop_assert_eq!(m.phase(), InitiatorPhase::AwaitingClaim);
 
             // At/after the deadline: qr_expired, terminal.
-            let after = m.advance(&broker, NOW + TIMEOUT + overshoot, AuthMode::Normal);
+            let after = m.advance(&broker, NOW + TIMEOUT + overshoot, test_normal());
             prop_assert_eq!(after, InitiatorEvent::Failed { reason: "qr_expired".to_string() });
             prop_assert_eq!(m.phase(), InitiatorPhase::Failed);
         }

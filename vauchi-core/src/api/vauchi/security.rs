@@ -121,6 +121,16 @@ impl ProfileEngine {
         self.auth_mode
     }
 
+    /// Returns an opaque token for the current authentication session
+    /// (vauchi/private#1538, ADR-080).
+    ///
+    /// Changes on every authentication transition, profile seal, mask handoff,
+    /// emergency wipe, or `Vauchi` instance replacement, so a `Normal ->
+    /// Duress -> Normal` sequence between engine steps never compares equal.
+    pub fn auth_session(&self) -> super::AuthSession {
+        super::AuthSession::new(self.auth_mode, self.auth_generation)
+    }
+
     /// Authenticates with a password.
     ///
     /// Loads the password configuration from storage, verifies the password,

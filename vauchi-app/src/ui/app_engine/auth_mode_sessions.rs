@@ -31,11 +31,11 @@ impl AppEngine {
     /// an active session screen for `MyInfo` (clearing back history) or
     /// rebuilds a non-session screen in place under the new mode.
     pub(super) fn end_sessions_from_another_auth_mode(&mut self) -> AuthModeChange {
-        let mode = self.vauchi.auth_mode();
-        if mode == self.sessions_auth_mode {
+        let session = self.vauchi.auth_session();
+        if session == self.sessions_auth_session {
             return AuthModeChange::Unchanged;
         }
-        self.sessions_auth_mode = mode;
+        self.sessions_auth_session = session;
         // The outgoing screen's engine is replaced below: run its exit hook
         // once so it releases radio/display state as leaving the screen does.
         let exited = self.engine.screen_exited();

@@ -182,7 +182,7 @@ pub use emergency::BroadcastResult;
 
 // Vauchi
 pub use vauchi::{
-    ArrivalsWhileSealed, AuthMode, BIOMETRIC_UNLOCK_MIN_DURATION, BackupProgress,
+    ArrivalsWhileSealed, AuthMode, AuthSession, BIOMETRIC_UNLOCK_MIN_DURATION, BackupProgress,
     BiometricUnlockOutcome, DeviceInfo, DeviceLinkResult, DeviceRemoval, DuressUnlock,
     ExchangeQrData, GroupDraft, HandBackRestoreStatus, ImportResult, ImportWarning,
     InPersonHandBack, ProfileEngine, RecoveryClaimContact, RecoveryReadiness, RekeyAnswerTaken,

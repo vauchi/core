@@ -161,8 +161,8 @@ pub use sync::{CardDelta, DeltaError, FieldChange, SyncState};
 pub mod api;
 #[cfg(feature = "network-rustls")]
 pub use api::{
-    AppPasswordConfig, AuthMode, AuthResult, BIOMETRIC_UNLOCK_MIN_DURATION, BackupProgress,
-    BroadcastResult, ConsentStatus, DeviceSyncOrchestrator, GroupDraft, HandlerId,
+    AppPasswordConfig, AuthMode, AuthResult, AuthSession, BIOMETRIC_UNLOCK_MIN_DURATION,
+    BackupProgress, BroadcastResult, ConsentStatus, DeviceSyncOrchestrator, GroupDraft, HandlerId,
     InPersonHandBack, RecoveryClaimContact, RecoveryReadiness, SearchFacets, SetupProgress,
     SyncError, SyncManager, Vauchi, VauchiBuilder, VauchiConfig, VauchiError, VauchiEvent,
     VauchiResult, VauchiSyncOutcome, validate_duress_pin,

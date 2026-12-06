@@ -431,9 +431,9 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         "alice".to_string(),
         TIMEOUT_SECS,
         Some(phone.persistence.clone()),
-        phone.vauchi.auth_mode(),
+        phone.vauchi.auth_session(),
     );
-    let offered = host.advance(&host_broker, at, phone.vauchi.auth_mode());
+    let offered = host.advance(&host_broker, at, phone.vauchi.auth_session());
     assert!(
         matches!(offered, InitiatorEvent::QrReady { .. }),
         "{offered:?}"
@@ -445,14 +445,14 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     else {
         panic!("the joiner must post its request");
     };
-    let asked = host.advance(&host_broker, at, phone.vauchi.auth_mode());
+    let asked = host.advance(&host_broker, at, phone.vauchi.auth_session());
     assert!(
         matches!(asked, InitiatorEvent::ConfirmationRequired { .. }),
         "{asked:?}"
     );
     before_confirm(&mut phone.vauchi);
-    let _ = host.confirm_manual(confirmation_code, at);
-    let host_event = host.advance(&host_broker, at, phone.vauchi.auth_mode());
+    let _ = host.confirm_manual(confirmation_code, at, phone.vauchi.auth_session());
+    let host_event = host.advance(&host_broker, at, phone.vauchi.auth_session());
     let mut joiner_event = joiner.advance(&joiner_broker, at);
     if joiner_event == ResponderEvent::None {
         joiner_event = joiner.advance(&joiner_broker, at + TIMEOUT_SECS);

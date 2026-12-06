@@ -151,6 +151,7 @@ impl Vauchi {
         // Still in duress mode here: the real engine runs again, so it
         // queues what the session's edits owe before the unlock decides.
         self.foreground.queue_owed_cover_of(&mut mask_engine);
+        self.foreground.bump_auth_generation();
         Ok(())
     }
 }

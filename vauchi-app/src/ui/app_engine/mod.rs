@@ -311,8 +311,8 @@ pub struct AppEngine {
     /// unlock of the real profile, so a sealed profile shows nothing
     /// before (vauchi/private#1503).
     start_up_work_pending: bool,
-    /// The auth mode the cached engines and sessions were built under.
-    sessions_auth_mode: vauchi_core::api::AuthMode,
+    /// The auth session the cached engines and sessions were built under.
+    sessions_auth_session: vauchi_core::api::AuthSession,
     /// A backup export is waiting on the opt-in OS check (ADR-080 point 7).
     pending_backup_presence: bool,
     /// Glance (one-sided QR) OOB state. `glance_display_nonce` is the nonce
@@ -590,7 +590,7 @@ impl AppEngine {
                 .expect("AppScreen identifiers are valid presentation identifiers"),
         );
 
-        let sessions_auth_mode = vauchi.auth_mode();
+        let sessions_auth_session = vauchi.auth_session();
         Self {
             vauchi,
             screen,
@@ -654,7 +654,7 @@ impl AppEngine {
             storage_shredded: false,
             session_locked,
             start_up_work_pending: session_locked,
-            sessions_auth_mode,
+            sessions_auth_session,
             pending_backup_presence: false,
             glance_display_nonce: None,
             glance_scanned: None,

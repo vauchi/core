@@ -103,7 +103,7 @@ impl AppEngine {
             identity_id,
             QR_WINDOW_SECS,
             Some(persistence),
-            self.vauchi.auth_mode(),
+            self.vauchi.auth_session(),
         );
 
         // Host the ceremony ourselves when the shell has told us where we
@@ -177,9 +177,11 @@ impl AppEngine {
     /// Returns true if the device-linking screen changed.
     pub(crate) fn advance_device_link_session(&mut self) -> bool {
         let now = self.vauchi.clock().unix_seconds();
-        let mode = self.vauchi.auth_mode();
+        let session = self.vauchi.auth_session();
         let event = match self.device_link_initiator.as_mut() {
-            Some(holder) => holder.machine.advance(holder.transport.as_ref(), now, mode),
+            Some(holder) => holder
+                .machine
+                .advance(holder.transport.as_ref(), now, session),
             None => return false,
         };
         // Only transitions, never the idle tick: this runs every ~30s on any
@@ -196,9 +198,10 @@ impl AppEngine {
     /// machine inputs (confirm / deny / retry).
     pub(super) fn dispatch_device_link_side_effects(&mut self, result: &ActionResult) {
         let now = self.vauchi.clock().unix_seconds();
+        let session = self.vauchi.auth_session();
         let event = match (result, self.device_link_initiator.as_mut()) {
             (ActionResult::DeviceLinkConfirmManual { code }, Some(holder)) => {
-                Some(holder.machine.confirm_manual(code.clone(), now))
+                Some(holder.machine.confirm_manual(code.clone(), now, session))
             }
             (ActionResult::DeviceLinkDeny, Some(holder)) => {
                 Some(holder.machine.deny(holder.transport.as_ref()))
@@ -360,7 +363,7 @@ mod tests {
             identity_id,
             QR_WINDOW_SECS,
             None,
-            app.vauchi.auth_mode(),
+            app.vauchi.auth_session(),
         );
         app.device_link_initiator = Some(DeviceLinkInitiatorHolder {
             machine,

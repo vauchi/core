@@ -16,6 +16,7 @@ fn _flame_install() {
 
 #[allow(dead_code)]
 mod aead_tag_byte_tests;
+mod auth_session_tests;
 mod cohort_client_tests;
 mod common;
 mod contact_import_scenario_tests;

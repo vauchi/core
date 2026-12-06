@@ -41,6 +41,7 @@ enum Codes {
 enum Between {
     Nothing,
     DuressUnlock,
+    DuressThenNormalUnlock,
     LeaveTheScreen,
 }
 
@@ -141,6 +142,16 @@ fn link(codes: Codes, between: Between, step: Step) -> Outcome {
             phone.vauchi_mut().authenticate(DURESS_PIN).expect("unlock"),
             AuthMode::Duress
         ),
+        Between::DuressThenNormalUnlock => {
+            assert_eq!(
+                phone.vauchi_mut().authenticate(DURESS_PIN).expect("duress"),
+                AuthMode::Duress
+            );
+            assert_eq!(
+                phone.vauchi_mut().authenticate(APP_PIN).expect("normal"),
+                AuthMode::Normal
+            );
+        }
         Between::LeaveTheScreen => {
             phone.navigate_to(AppScreen::Settings);
         }
@@ -268,4 +279,22 @@ fn entering_duress_before_confirming_a_link_ends_it_as_a_cancel() {
         "the relay must see what it sees when the person leaves the screen \
          while the codes show"
     );
+}
+
+// @internal
+#[test]
+fn a_duress_unlock_followed_by_a_normal_unlock_before_any_step_still_ends_the_link() {
+    for step in [Step::Heartbeat, Step::Poll] {
+        let outcome = link(Codes::Confirmed, Between::DuressThenNormalUnlock, step);
+        assert_eq!(
+            (
+                &outcome.tablet,
+                outcome.real_devices,
+                outcome.link_session_held,
+            ),
+            (&None, 1, false),
+            "vauchi/private#1538 ({step:?}): normal -> duress -> normal before any engine \
+             step must still end the link session and send nothing; {outcome:#?}"
+        );
+    }
 }

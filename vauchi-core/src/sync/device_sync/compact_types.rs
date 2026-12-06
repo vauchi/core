@@ -178,6 +178,16 @@ pub(super) struct CompactActivation {
     pub(super) peer_version_held: Option<u64>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct CompactContactExtras {
+    pub(super) personal_note: Option<String>,
+    pub(super) field_notes: Vec<(CompactHex, String)>,
+    pub(super) visibility_overrides: Vec<(CompactHex, bool)>,
+    pub(super) exchange_location: Option<(f64, f64, Option<String>)>,
+    pub(super) stamps: Vec<(String, u64, u32)>,
+    pub(super) received_sequences: Vec<(String, Vec<(u32, u64)>)>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct CompactContact {
     pub(super) public_key: [u8; 32],
@@ -195,12 +205,7 @@ pub(super) struct CompactContact {
     pub(super) exchange_transport: ExchangeTransport,
     pub(super) registry: Option<CompactContactRegistry>,
     pub(super) activation: Option<CompactActivation>,
-    pub(super) personal_note: Option<String>,
-    pub(super) field_notes: Vec<(CompactHex, String)>,
-    pub(super) visibility_overrides: Vec<(CompactHex, bool)>,
-    pub(super) exchange_location: Option<(f64, f64, Option<String>)>,
-    pub(super) stamps: Vec<(String, u64, u32)>,
-    pub(super) received_sequences: Vec<(String, Vec<(u32, u64)>)>,
+    pub(super) extras: CompactContactExtras,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -212,12 +217,7 @@ pub(super) struct CompactImportedContact {
     pub(super) imported_at: u64,
     pub(super) original_uid: Option<String>,
     pub(super) flags: u8,
-    pub(super) personal_note: Option<String>,
-    pub(super) field_notes: Vec<(CompactHex, String)>,
-    pub(super) visibility_overrides: Vec<(CompactHex, bool)>,
-    pub(super) exchange_location: Option<(f64, f64, Option<String>)>,
-    pub(super) stamps: Vec<(String, u64, u32)>,
-    pub(super) received_sequences: Vec<(String, Vec<(u32, u64)>)>,
+    pub(super) extras: CompactContactExtras,
 }
 
 #[derive(Serialize, Deserialize)]

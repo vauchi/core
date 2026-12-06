@@ -526,7 +526,7 @@ fn run_t62_case(
     path: Path,
     label: &str,
     target: DropTarget,
-) {
+) -> (usize, usize) {
     // Fresh phone copy for each run so device_name "Tablet" is untaken.
     let mut run_phone = clone_phone(phone);
 
@@ -595,16 +595,11 @@ fn run_t62_case(
         outcome.joiner_traffic.requests,
         outcome.host_traffic.claims.len(),
     );
-    assert_eq!(dropped, 1, "{path:?} {label}: fault must have fired once");
     assert!(
         outcome.agrees() && outcome.adopted == Some(Ok(n_contacts)),
         "{path:?} {label}: 40-part link must complete despite lost claim answer; {outcome:#?}"
     );
-    assert!(
-        outcome.host_traffic.claims.len() > MAX_LINK_PARTS,
-        "expected control + 40 part claims, got {}",
-        outcome.host_traffic.claims.len()
-    );
+    (dropped, outcome.host_traffic.claims.len())
 }
 
 /// T62: a 40-part link completes on both LAN and the relay stand-in despite a
@@ -622,7 +617,12 @@ fn forty_parts_link_on_lan_and_through_the_relay_stand_in_despite_a_lost_claim_a
             ("phone_return_R", DropTarget::PhoneReturnChannel),
             ("phone_part_claim", DropTarget::PhonePart),
         ] {
-            run_t62_case(&phone, n_contacts, at, path, label, target);
+            let (dropped, claims) = run_t62_case(&phone, n_contacts, at, path, label, target);
+            assert_eq!(dropped, 1, "{path:?} {label}: fault must have fired once");
+            assert!(
+                claims > MAX_LINK_PARTS,
+                "{path:?} {label}: expected control + 40 part claims, got {claims}"
+            );
         }
     }
 }

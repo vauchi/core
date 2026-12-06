@@ -163,15 +163,8 @@ impl DeviceLinkResponse {
         let mut reader = ByteReader::new(data);
         let invalid = || ExchangeError::InvalidQRFormat;
 
-        read_link_version(&mut reader)?;
-        let master_seed: [u8; 32] = reader.array().ok_or_else(invalid)?;
-        let display_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
-            .map_err(|_| invalid())?;
-        let device_number = DeviceNumber::from_link_field(reader.array().ok_or_else(invalid)?)
-            .ok_or(ExchangeError::UnsupportedDeviceNumber)?;
-        let registry_json = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
-            .map_err(|_| invalid())?;
-        let registry = DeviceRegistry::from_json(&registry_json).map_err(|_| invalid())?;
+        let (master_seed, display_name, device_number, registry) =
+            read_response_header(&mut reader, None)?;
 
         let sync_payload_json = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
             .map_err(|_| invalid())?;
@@ -188,7 +181,32 @@ impl DeviceLinkResponse {
             device_signing_seed: None,
         })
     }
+}
 
+/// Reads the shared link-response header `(master_seed, display_name,
+/// device_number, registry)` from `reader`, optionally enforcing
+/// `max_registry_bytes` before UTF-8/JSON parsing.
+pub(super) fn read_response_header(
+    reader: &mut ByteReader<'_>,
+    max_registry_bytes: Option<usize>,
+) -> Result<([u8; 32], String, DeviceNumber, DeviceRegistry), ExchangeError> {
+    let invalid = || ExchangeError::InvalidQRFormat;
+    read_link_version(reader)?;
+    let master_seed: [u8; 32] = reader.array().ok_or_else(invalid)?;
+    let display_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
+        .map_err(|_| invalid())?;
+    let device_number = DeviceNumber::from_link_field(reader.array().ok_or_else(invalid)?)
+        .ok_or(ExchangeError::UnsupportedDeviceNumber)?;
+    let registry_slice = reader.prefixed().ok_or_else(invalid)?;
+    if max_registry_bytes.is_some_and(|cap| registry_slice.len() > cap) {
+        return Err(ExchangeError::SnapshotTooLarge);
+    }
+    let registry_json = String::from_utf8(registry_slice.to_vec()).map_err(|_| invalid())?;
+    let registry = DeviceRegistry::from_json(&registry_json).map_err(|_| invalid())?;
+    Ok((master_seed, display_name, device_number, registry))
+}
+
+impl DeviceLinkResponse {
     /// Encrypts the response using the link key.
     pub fn encrypt(&self, link_key: &[u8; 32]) -> Result<Vec<u8>, ExchangeError> {
         let key = SymmetricKey::from_bytes(*link_key);

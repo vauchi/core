@@ -44,8 +44,8 @@ use crate::identity::{DeviceNumber, DeviceRegistry};
 use crate::sync::DeviceSyncPayload;
 
 use super::super::ExchangeError;
-use super::response::DeviceLinkResponse;
-use super::types::{DEVICE_LINK_VERSION, read_link_version};
+use super::response::{DeviceLinkResponse, read_response_header};
+use super::types::DEVICE_LINK_VERSION;
 
 /// Deflated snapshot bytes carried per link part.
 pub const LINK_PART_PAYLOAD_BYTES: usize = 49_000;
@@ -287,18 +287,8 @@ impl DeviceLinkControlResponse {
         let mut reader = ByteReader::new(data);
         let invalid = || ExchangeError::InvalidQRFormat;
 
-        read_link_version(&mut reader)?;
-        let master_seed: [u8; 32] = reader.array().ok_or_else(invalid)?;
-        let display_name = String::from_utf8(reader.prefixed().ok_or_else(invalid)?.to_vec())
-            .map_err(|_| invalid())?;
-        let device_number = DeviceNumber::from_link_field(reader.array().ok_or_else(invalid)?)
-            .ok_or(ExchangeError::UnsupportedDeviceNumber)?;
-        let registry_slice = reader.prefixed().ok_or_else(invalid)?;
-        if registry_slice.len() > MAX_REGISTRY_BROADCAST_JSON_BYTES {
-            return Err(ExchangeError::SnapshotTooLarge);
-        }
-        let registry_json = String::from_utf8(registry_slice.to_vec()).map_err(|_| invalid())?;
-        let registry = DeviceRegistry::from_json(&registry_json).map_err(|_| invalid())?;
+        let (master_seed, display_name, device_number, registry) =
+            read_response_header(&mut reader, Some(MAX_REGISTRY_BROADCAST_JSON_BYTES))?;
 
         let part_count = u16::from_le_bytes(reader.array().ok_or_else(invalid)?);
         let snapshot_uncompressed_len = u32::from_le_bytes(reader.array().ok_or_else(invalid)?);

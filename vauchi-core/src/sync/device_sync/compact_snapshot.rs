@@ -26,10 +26,10 @@ use crate::visibility::{FieldVisibility, VisibilityRules};
 
 use super::compact_types::{
     Bytes64, CompactActivation, CompactBroadcast, CompactBroadcastDevice, CompactBroadcastOrRaw,
-    CompactCard, CompactCardOrRaw, CompactContact, CompactContactRegistry, CompactDeviceSig,
-    CompactField, CompactHex, CompactImportedContact, CompactOrphanRegistry, CompactSigner,
-    CompactSnapshot, CompactVisibility, CompactVisibilityRulesOrRaw, SequenceEntries, SequenceMap,
-    StampEntries, StampMap,
+    CompactCard, CompactCardOrRaw, CompactContact, CompactContactExtras, CompactContactRegistry,
+    CompactDeviceSig, CompactField, CompactHex, CompactImportedContact, CompactOrphanRegistry,
+    CompactSigner, CompactSnapshot, CompactVisibility, CompactVisibilityRulesOrRaw, SequenceMap,
+    StampMap,
 };
 use super::{
     ContactActivationSyncData, ContactDeviceRegistrySyncData, ContactExchangeLocation,
@@ -470,36 +470,7 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
                 exchange_transport: c.exchange_transport,
                 registry,
                 activation,
-                personal_note: if first {
-                    buckets.personal_notes.remove(&c.id)
-                } else {
-                    None
-                },
-                field_notes: if first {
-                    buckets.take_field_notes(&c.id)
-                } else {
-                    Vec::new()
-                },
-                visibility_overrides: if first {
-                    buckets.take_overrides(&c.id)
-                } else {
-                    Vec::new()
-                },
-                exchange_location: if first {
-                    buckets.take_location(&c.id)
-                } else {
-                    None
-                },
-                stamps: if first {
-                    buckets.take_stamps(&c.id)
-                } else {
-                    Vec::new()
-                },
-                received_sequences: if first {
-                    buckets.take_sequences(&c.id)
-                } else {
-                    Vec::new()
-                },
+                extras: take_contact_extras(&mut buckets, &c.id, first),
             }
         })
         .collect();
@@ -517,36 +488,7 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
                 imported_at: c.imported_at,
                 original_uid: c.original_uid.clone(),
                 flags: pack_imported_flags(c),
-                personal_note: if first {
-                    buckets.personal_notes.remove(&c.id)
-                } else {
-                    None
-                },
-                field_notes: if first {
-                    buckets.take_field_notes(&c.id)
-                } else {
-                    Vec::new()
-                },
-                visibility_overrides: if first {
-                    buckets.take_overrides(&c.id)
-                } else {
-                    Vec::new()
-                },
-                exchange_location: if first {
-                    buckets.take_location(&c.id)
-                } else {
-                    None
-                },
-                stamps: if first {
-                    buckets.take_stamps(&c.id)
-                } else {
-                    Vec::new()
-                },
-                received_sequences: if first {
-                    buckets.take_sequences(&c.id)
-                } else {
-                    Vec::new()
-                },
+                extras: take_contact_extras(&mut buckets, &c.id, first),
             }
         })
         .collect();
@@ -603,6 +545,24 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
     }
 }
 
+fn take_contact_extras(
+    buckets: &mut PerContactBuckets,
+    contact_id: &str,
+    first: bool,
+) -> CompactContactExtras {
+    if !first {
+        return CompactContactExtras::default();
+    }
+    CompactContactExtras {
+        personal_note: buckets.personal_notes.remove(contact_id),
+        field_notes: buckets.take_field_notes(contact_id),
+        visibility_overrides: buckets.take_overrides(contact_id),
+        exchange_location: buckets.take_location(contact_id),
+        stamps: buckets.take_stamps(contact_id),
+        received_sequences: buckets.take_sequences(contact_id),
+    }
+}
+
 struct RestoredMaps {
     locations: Vec<ContactExchangeLocation>,
     overrides: BTreeMap<String, BTreeMap<String, bool>>,
@@ -612,17 +572,8 @@ struct RestoredMaps {
     received_sequences: SequenceMap,
 }
 
-struct ContactMapInput {
-    personal_note: Option<String>,
-    field_notes: Vec<(CompactHex, String)>,
-    overrides: Vec<(CompactHex, bool)>,
-    location: Option<(f64, f64, Option<String>)>,
-    stamps: StampEntries,
-    sequences: SequenceEntries,
-}
-
 impl RestoredMaps {
-    fn insert_contact(&mut self, id: &str, input: ContactMapInput) {
+    fn insert_contact(&mut self, id: &str, input: CompactContactExtras) {
         if let Some(note) = input.personal_note {
             self.personal_notes.insert(id.to_string(), note);
         }
@@ -636,17 +587,17 @@ impl RestoredMaps {
                     .collect(),
             );
         }
-        if !input.overrides.is_empty() {
+        if !input.visibility_overrides.is_empty() {
             self.overrides.insert(
                 id.to_string(),
                 input
-                    .overrides
+                    .visibility_overrides
                     .into_iter()
                     .map(|(k, v)| (k.decode(), v))
                     .collect(),
             );
         }
-        if let Some((latitude, longitude, place_id)) = input.location {
+        if let Some((latitude, longitude, place_id)) = input.exchange_location {
             self.locations.push(ContactExchangeLocation {
                 contact_id: id.to_string(),
                 latitude,
@@ -664,9 +615,11 @@ impl RestoredMaps {
                     .collect(),
             );
         }
-        if !input.sequences.is_empty() {
-            self.received_sequences
-                .insert(id.to_string(), input.sequences.into_iter().collect());
+        if !input.received_sequences.is_empty() {
+            self.received_sequences.insert(
+                id.to_string(),
+                input.received_sequences.into_iter().collect(),
+            );
         }
     }
 }
@@ -709,17 +662,7 @@ fn expand_compact_snapshot(snap: CompactSnapshot) -> Result<DeviceSyncPayload, D
                 peer_version_held: act.peer_version_held,
             });
         }
-        maps.insert_contact(
-            &id,
-            ContactMapInput {
-                personal_note: c.personal_note,
-                field_notes: c.field_notes,
-                overrides: c.visibility_overrides,
-                location: c.exchange_location,
-                stamps: c.stamps,
-                sequences: c.received_sequences,
-            },
-        );
+        maps.insert_contact(&id, c.extras);
         contacts.push(ContactSyncData {
             id,
             public_key: IdentityKey::from(c.public_key),
@@ -742,17 +685,7 @@ fn expand_compact_snapshot(snap: CompactSnapshot) -> Result<DeviceSyncPayload, D
     for c in snap.imported_contacts {
         let id = c.id.decode();
         let card_json = decode_card_json(c.card)?;
-        maps.insert_contact(
-            &id,
-            ContactMapInput {
-                personal_note: c.personal_note,
-                field_notes: c.field_notes,
-                overrides: c.visibility_overrides,
-                location: c.exchange_location,
-                stamps: c.stamps,
-                sequences: c.received_sequences,
-            },
-        );
+        maps.insert_contact(&id, c.extras);
         imported_contacts.push(ImportedContactSyncData {
             id,
             display_name: c.display_name,

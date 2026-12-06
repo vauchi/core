@@ -138,10 +138,20 @@ enum Change {
     LeaveTheScreen,
 }
 
-/// The commands for the hardware shell from the change on, while the phone
-/// connects and its link reports ready: what the radio does, and the
-/// delays of the wakeups asked for.
-fn hand_back_then(change: Change) -> (Vec<Command>, Vec<u32>) {
+/// What the shells are told from the change on, while the phone connects
+/// and its link reports ready.
+struct AfterTheChange {
+    /// The commands for the radio.
+    radio: Vec<Command>,
+    /// The delays of the wakeups asked for.
+    wakeups: Vec<u32>,
+    /// Whether the display still shows the share after the heartbeat that
+    /// follows the change: the last surface sent carries it, or none was
+    /// sent and the one shown before stays.
+    shows_the_share: bool,
+}
+
+fn hand_back_then(change: Change) -> AfterTheChange {
     const APP_PIN: &str = "app-password-123";
     const DURESS_PIN: &str = "112233";
     let mut owner = lost();
@@ -160,48 +170,93 @@ fn hand_back_then(change: Change) -> (Vec<Command>, Vec<u32>) {
         value: APP_PIN.into(),
     });
     let _ = press(&mut engine, "confirm_pin");
-    assert!(shows_a_qr(&engine), "the hand-back advertises its share");
+    let share = engine
+        .current_screen()
+        .components
+        .into_iter()
+        .find_map(|component| match component {
+            Component::QrCode { data, .. } => Some(data),
+            _ => None,
+        })
+        .expect("the hand-back shows its share");
     let _ = engine.dispatch(Event::WakeupFired).unwrap();
+    let shown = engine.initial_commands().unwrap();
+    let (surface_id, back) = shown
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::SetContextBar {
+                surface_id, bar, ..
+            } => bar
+                .back
+                .as_ref()
+                .map(|back| (surface_id.clone(), back.interaction_id.clone())),
+            _ => None,
+        })
+        .expect("the hand-back offers Back");
 
-    match change {
-        Change::DuressUnlock => assert_eq!(
-            engine.vauchi_mut().authenticate(DURESS_PIN).unwrap(),
-            AuthMode::Duress
-        ),
-        Change::LeaveTheScreen => drop(engine.navigate_to(AppScreen::Settings)),
-    }
+    let mut sent = match change {
+        Change::DuressUnlock => {
+            assert_eq!(
+                engine.vauchi_mut().authenticate(DURESS_PIN).unwrap(),
+                AuthMode::Duress
+            );
+            Vec::new()
+        }
+        Change::LeaveTheScreen => engine
+            .dispatch(Event::ActionActivated {
+                surface_id,
+                interaction_id: back,
+            })
+            .unwrap(),
+    };
+    sent.extend(engine.dispatch(Event::WakeupFired).unwrap());
+    let last_surface = sent
+        .iter()
+        .rev()
+        .find(|command| matches!(command, Command::ReplaceSurface { .. }));
+    let shows_the_share =
+        last_surface.is_none_or(|surface| format!("{surface:?}").contains(&share));
     let link = "phone-link".to_string();
     let events = [
-        Event::WakeupFired,
         Event::BleConnected {
             device_id: link.clone(),
             direction: BleLinkDirection::Inbound,
         },
         Event::BleGattReady { device_id: link },
     ];
-    for_the_hardware(
+    sent.extend(
         events
             .into_iter()
             .flat_map(|event| engine.dispatch(event).unwrap()),
-    )
+    );
+    let (radio, wakeups) = for_the_hardware(sent);
+    AfterTheChange {
+        radio,
+        wakeups,
+        shows_the_share,
+    }
 }
 
 // @internal — ADR-080, vauchi/private#1536: a duress session looks like a guardian that keeps nothing.
 #[test]
 fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
-    let (left, left_wakeups) = hand_back_then(Change::LeaveTheScreen);
+    let left = hand_back_then(Change::LeaveTheScreen);
     assert_eq!(
-        left,
-        [Command::BleStopAdvertising],
-        "leaving the screen stops advertising and writes nothing"
+        (&left.radio, left.shows_the_share),
+        (&vec![Command::BleStopAdvertising], false),
+        "leaving the screen stops advertising, writes nothing and takes the \
+         share off the display"
     );
 
-    let (under_duress, duress_wakeups) = hand_back_then(Change::DuressUnlock);
+    let under_duress = hand_back_then(Change::DuressUnlock);
 
     assert_eq!(
-        under_duress, left,
-        "a duress unlock must end the hand-back before a piece leaves, and \
-         the radio must do what it does when the guardian leaves the screen"
+        (&under_duress.radio, under_duress.shows_the_share),
+        (&left.radio, false),
+        "a duress unlock must end the hand-back before a piece leaves, take \
+         the share off the display, and the radio must do what it does when \
+         the guardian leaves the screen"
     );
     // Only a build with `network-http` schedules syncs; without it both
     // profiles ask for the idle beat.
@@ -211,7 +266,7 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
         30_000
     };
     assert_eq!(
-        (left_wakeups, duress_wakeups),
+        (left.wakeups, under_duress.wakeups),
         (vec![real_profile_wakeup], vec![30_000]),
         "the next wakeup follows the profile in front, not the hand-back: \
          the real one has a sync due at once, the mask no one to sync with"

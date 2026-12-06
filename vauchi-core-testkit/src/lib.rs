@@ -44,6 +44,7 @@ pub mod cohort_relay;
 pub mod cohort_store;
 #[allow(dead_code)]
 pub mod device_sync;
+mod escrow_store;
 #[allow(dead_code)]
 pub mod field_validation_helpers;
 #[allow(dead_code)]

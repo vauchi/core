@@ -65,12 +65,10 @@ struct Outcome {
     tablet: Option<Result<usize, String>>,
     /// Devices the real profile lists afterwards.
     real_devices: usize,
-    /// The phone's exchange requests as the relay saw them: the action and
-    /// the body's length.
-    phone_sent: Vec<(String, usize)>,
-    /// The tablet's exchange actions. Their lengths vary from run to run:
-    /// the tablet's request travels as a JSON array of byte values.
-    tablet_sent: Vec<String>,
+    /// Every request the relay received, in order: method, path and the
+    /// body's length. The tablet's lengths are `None`: they vary from run
+    /// to run, as its request travels as a JSON array of byte values.
+    relay_saw: Vec<(String, String, Option<usize>)>,
     /// The joiner's last event.
     tablet_event: ResponderEvent,
     link_session_held: bool,
@@ -78,10 +76,9 @@ struct Outcome {
 
 impl Outcome {
     fn claims(&self) -> usize {
-        let phone = self.phone_sent.iter().map(|(path, _)| path);
-        phone
-            .chain(&self.tablet_sent)
-            .filter(|path| *path == "/v2/exchange_claim")
+        self.relay_saw
+            .iter()
+            .filter(|(_, path, _)| path == "/v2/exchange_claim")
             .count()
     }
 }
@@ -222,20 +219,19 @@ fn link(codes: Codes, between: Between, step: Step) -> Outcome {
             .map(|()| tablet.vauchi.list_contacts().expect("contacts").len())
     });
     phone.vauchi_mut().authenticate(APP_PIN).expect("unlock");
-    let (tablet_sent, phone_sent): (Vec<_>, Vec<_>) = mock
+    let relay_saw = mock
         .received()
         .into_iter()
         .enumerate()
-        .filter(|(_, request)| request.path.starts_with("/v2/exchange_"))
-        .partition(|(n, _)| tablet_requests.contains(n));
+        .map(|(n, request)| {
+            let length = (!tablet_requests.contains(&n)).then_some(request.body.len());
+            (request.method, request.path, length)
+        })
+        .collect();
     Outcome {
         tablet: tablet_contacts,
         real_devices: phone.vauchi().list_devices().expect("devices").len(),
-        phone_sent: phone_sent
-            .into_iter()
-            .map(|(_, request)| (request.path, request.body.len()))
-            .collect(),
-        tablet_sent: tablet_sent.into_iter().map(|(_, r)| r.path).collect(),
+        relay_saw,
         tablet_event,
         link_session_held,
     }
@@ -261,8 +257,7 @@ fn entering_duress_after_confirming_a_link_sends_nothing_real_through_the_engine
          profile list no new device; {under_duress:#?}"
     );
     assert_eq!(
-        (&under_duress.phone_sent, &under_duress.tablet_sent),
-        (&left.phone_sent, &left.tablet_sent),
+        under_duress.relay_saw, left.relay_saw,
         "the relay must see what it sees when the person leaves the screen \
          after confirming"
     );
@@ -323,8 +318,7 @@ fn entering_duress_before_confirming_a_link_ends_it_as_a_cancel() {
          and send nothing real; {under_duress:#?}"
     );
     assert_eq!(
-        (&under_duress.phone_sent, &under_duress.tablet_sent),
-        (&left.phone_sent, &left.tablet_sent),
+        under_duress.relay_saw, left.relay_saw,
         "the relay must see what it sees when the person leaves the screen \
          while the codes show"
     );

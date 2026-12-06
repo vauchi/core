@@ -45,19 +45,9 @@ impl ProfileEngine {
     /// carries an extra layer under the contact's shared key; the AEAD tag
     /// tells it apart from plain text, so it still reads.
     pub fn read_personal_note(&self, contact_id: &str) -> VauchiResult<Option<String>> {
-        let Some(stored) = self.storage.contacts().load_personal_notes(contact_id)? else {
+        let Some(text) = crate::api::sync::personal_note_text(&self.storage, contact_id)? else {
             return Ok(None);
         };
-        let legacy = self
-            .storage
-            .contacts()
-            .load_contact(contact_id)?
-            .and_then(|contact| {
-                contact
-                    .shared_key()
-                    .and_then(|key| crate::crypto::decrypt(key, &stored).ok())
-            });
-        let text = legacy.unwrap_or(stored);
         Ok(Some(String::from_utf8(text).map_err(|e| {
             VauchiError::Configuration(format!("Note is not valid UTF-8: {}", e))
         })?))

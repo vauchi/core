@@ -464,8 +464,8 @@ pub fn stamps(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> Sta
 }
 
 /// The notes as the payload's `with_notes` takes them.
-pub fn notes_of(
-    people: &[Person],
+pub fn notes_of<'a>(
+    people: impl IntoIterator<Item = &'a Person>,
 ) -> (
     BTreeMap<String, String>,
     BTreeMap<String, BTreeMap<String, String>>,

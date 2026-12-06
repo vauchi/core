@@ -17,11 +17,15 @@ use vauchi_core::sync::{ContactDeviceRegistrySyncData, FieldStamp};
 
 use crate::address_book::{Devices, Notes, Stamps, stamps};
 use crate::{
-    Book, CONTACTS, Measured, PART_POSTED, PLANNED_PART_CAP, TOMBSTONES, UPPER_BOUND, largest_within,
+    Book, CONTACTS, Measured, PART_POSTED, PLANNED_PART_CAP, TOMBSTONES, UPPER_BOUND,
+    largest_within,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
+    /// What today's link sends: no archived contact, no stamp map, no
+    /// picture references (`Book::todays_link`).
+    TodaysLink,
     /// Today's serialization, with the stamp map and the picture
     /// references M1 appends.
     Today,
@@ -135,17 +139,17 @@ pub fn table(mixed: &Book) {
         println!("contact device lists, {name}: {}", device_list_shape(book));
     }
     println!(
-        "encoding | contacts | snapshot bytes | deflated bytes | ratio | parts of 49,000 | \
+        "encoding | contacts in the book | snapshot bytes | deflated bytes | ratio | parts of 49,000 | \
          up from phone, padded | down to tablet, padded | largest realistic in 32 parts"
     );
     let rows = [
         (
-            "(b) today's format, mixed device lists",
+            "(b) planned, today's serialization, mixed device lists",
             mixed,
             Encoding::Today,
         ),
         (
-            "(b1) today's format, one device a contact",
+            "(b1) planned, today's serialization, one device a contact",
             &one,
             Encoding::Today,
         ),
@@ -180,8 +184,14 @@ pub fn table(mixed: &Book) {
             Encoding::GroupedDeviceIndex,
         ),
     ];
+    let todays_link = Measured::encoded(mixed, CONTACTS, Encoding::TodaysLink);
     let mut deflated = Vec::new();
-    for (name, book, encoding) in rows {
+    let today_row = (
+        "(t) today's link: the 1,800 not archived, no stamp map, no picture references",
+        mixed,
+        Encoding::TodaysLink,
+    );
+    for (name, book, encoding) in std::iter::once(today_row).chain(rows) {
         let measured = Measured::encoded(book, CONTACTS, encoding);
         let posted = measured.parts() * PART_POSTED;
         println!(
@@ -193,7 +203,9 @@ pub fn table(mixed: &Book) {
             measured.parts(),
             largest_within(book, PLANNED_PART_CAP, encoding),
         );
-        deflated.push(measured.deflated);
+        if encoding != Encoding::TodaysLink {
+            deflated.push(measured.deflated);
+        }
     }
     println!(
         "(e3) not measured: no binary serializer is a dependency the test can reach \
@@ -219,6 +231,12 @@ pub fn table(mixed: &Book) {
             stamps.len()
         );
     }
+    assert!(
+        todays_link.deflated < deflated[0],
+        "today's link leaves out what the planned snapshot adds: {} and {}",
+        todays_link.deflated,
+        deflated[0]
+    );
     assert!(
         deflated[2] < deflated[0] && deflated[4] < deflated[2] && deflated[6] < deflated[4],
         "each candidate must be smaller than the one before it: {deflated:?}"

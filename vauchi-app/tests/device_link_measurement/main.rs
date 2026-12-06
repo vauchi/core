@@ -38,6 +38,15 @@
 //! signatures come from real key derivation; shared keys from the system
 //! RNG; picture hashes and tombstone ids are 32 random bytes in hex.
 //!
+//! Three kinds of row. "Today's link" is what the link sends now
+//! (`create_full_sync_payload`): the contacts that are not archived and
+//! their notes, every contact's device list and activation, no stamp map,
+//! no picture references. "Planned" is the snapshot as slice 9a will send
+//! it, all 2,000 contacts with the archived tenth (plan G24), the stamp map
+//! and the picture references, written in today's serialization; the
+//! asserted part count is that row's. "Candidate" rows write the planned
+//! snapshot in an encoding not built yet (`encodings.rs`).
+//!
 //! Deflate is `flate2` at its default level, already Core's and the app's
 //! dependency. The bounded decompress allocates the declared length once
 //! and refuses a stream that yields one byte more.
@@ -124,6 +133,9 @@ impl Book {
     /// As `snapshot`, with the contact device lists, the stamp map and the
     /// picture references written in `encoding`.
     fn encoded(&self, n: usize, left_out: Option<Piece>, encoding: Encoding) -> String {
+        if encoding == Encoding::TodaysLink {
+            return self.todays_link(n);
+        }
         let people = &self.people[..n];
         let keep = |piece| left_out != Some(piece);
         let today = encoding == Encoding::Today;
@@ -175,6 +187,25 @@ impl Book {
         }
         out.push('}');
         out
+    }
+}
+
+impl Book {
+    /// What today's link sends for the first `n` contacts
+    /// (`create_full_sync_payload`): the contacts that are not archived
+    /// (`list_contacts` reads `archived = 0`) and their notes
+    /// (`note_snapshot` walks those contacts), every contact's device list
+    /// and activation (neither store filters by archive), no stamp map and
+    /// no picture references.
+    fn todays_link(&self, n: usize) -> String {
+        let people = &self.people[..n];
+        let kept: Vec<&Person> = people.iter().filter(|p| !p.contact.is_archived()).collect();
+        let contacts: Vec<Contact> = kept.iter().map(|p| p.contact.clone()).collect();
+        DeviceSyncPayload::new(&contacts, &self.own_card, 1)
+            .with_contact_activations(people.iter().map(|p| p.activation.clone()).collect())
+            .with_contact_device_registries(people.iter().map(|p| p.registry.clone()).collect())
+            .with_notes(notes_of(kept))
+            .to_json()
     }
 }
 
@@ -257,6 +288,8 @@ const HEADER: &str = "shape | contacts | snapshot JSON bytes | deflated bytes | 
                       parts of 49,000 | deflated bytes a contact | peak bytes of bounded \
                       inflate | up from phone, padded | down to tablet, padded";
 
+/// The asserted row: the planned snapshot of 2,000 realistic contacts in
+/// today's serialization, not today's link and not a candidate encoding.
 // @internal
 #[test]
 fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
@@ -273,7 +306,10 @@ fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
         deflated: compressed.len(),
     };
     println!("{HEADER}");
-    println!("{}", measured.row("realistic", Some(peak)));
+    println!(
+        "{}",
+        measured.row("planned, realistic, today's serialization", Some(peak))
+    );
     for piece in [
         Piece::Stamps,
         Piece::ContactDeviceLists,
@@ -308,8 +344,8 @@ fn a_realistic_two_thousand_contact_link_fits_its_part_count() {
     );
     assert!(
         measured.parts() <= LINK_PART_CAP,
-        "2,000 realistic contacts need {} parts of {PART_BYTES} bytes, more than the {} \
-         slice 9a uses: move the cap, not the owner's 2,000",
+        "the planned snapshot of 2,000 realistic contacts needs {} parts of {PART_BYTES} \
+         bytes, more than the {} slice 9a uses: move the cap, not the owner's 2,000",
         measured.parts(),
         LINK_PART_CAP
     );
@@ -365,6 +401,10 @@ fn the_same_seeds_give_the_same_snapshot() {
 #[test]
 #[ignore = "private#1528: measurement; prints the link compression table"]
 fn link_compression_table() {
+    println!(
+        "the planned snapshot (archived contacts, stamp map, picture references) in \
+         today's serialization"
+    );
     println!("{HEADER}");
     let shapes = [
         ("(a) no notes", Notes::None),

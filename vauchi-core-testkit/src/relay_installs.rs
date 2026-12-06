@@ -9,7 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
-use crate::mock_relay::MockRelay;
+use crate::mock_relay::{FAKE_CLOCK_REQUEST_LIMIT_MS, MockRelay};
 use crate::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
@@ -130,9 +130,11 @@ impl Install {
     /// The install opened, or the error it opened with, such as a profile
     /// the notice rollback guard refuses (vauchi/private#1492).
     pub fn try_open(&self, relays: &Relays) -> vauchi_core::api::VauchiResult<Vauchi> {
-        let mut config = VauchiConfig::with_profile_directory(self.dir.path())
-            .with_relay_url(relays.application.url())
-            .with_ohttp_relay_url(relays.outer.url());
+        let mut config = on_fake_clock(
+            VauchiConfig::with_profile_directory(self.dir.path())
+                .with_relay_url(relays.application.url())
+                .with_ohttp_relay_url(relays.outer.url()),
+        );
         if self.keychain.is_none() {
             config = config.with_storage_key(self.key.clone());
         }
@@ -151,6 +153,13 @@ impl Install {
             .set_ohttp_key_for_testing(OhttpClient::new(relays.outer.ohttp_key_config()).unwrap());
         Ok(client)
     }
+}
+
+/// `config` for a client on a fake clock: its relay requests may take
+/// [`FAKE_CLOCK_REQUEST_LIMIT_MS`] of wall time.
+pub fn on_fake_clock(mut config: VauchiConfig) -> VauchiConfig {
+    config.relay.connect_timeout_ms = FAKE_CLOCK_REQUEST_LIMIT_MS;
+    config
 }
 
 /// Syncs now, past the timing gate, and asserts the sync reported no error.

@@ -25,6 +25,7 @@ use vauchi_core::sync::registry_activation::ActivationState;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
+use crate::common::relay_installs::on_fake_clock;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 struct Meeting {
@@ -60,10 +61,12 @@ fn meeting() -> Meeting {
     let clock = Arc::new(FakeClock::new(
         SystemTime::UNIX_EPOCH + Duration::from_secs(NOW),
     ));
-    let config = VauchiConfig::with_storage_path(directory.path().join("profile.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(gateway.url());
+    let config = on_fake_clock(
+        VauchiConfig::with_storage_path(directory.path().join("profile.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(gateway.url()),
+    );
     let monotonic = Arc::new(FakeMonotonicClock::new());
     let mut alice = Vauchi::new_with(config.clone(), clock.clone(), OsSecureRng::shared(), None)
         .unwrap()
@@ -71,10 +74,12 @@ fn meeting() -> Meeting {
         .with_sleeper(Arc::new(FakeSleeper::new()));
     alice.create_identity("Alice").unwrap();
     alice.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).unwrap());
-    let bob_config = VauchiConfig::with_storage_path(directory.path().join("bob.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(gateway.url());
+    let bob_config = on_fake_clock(
+        VauchiConfig::with_storage_path(directory.path().join("bob.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(gateway.url()),
+    );
     let mut bob = Vauchi::new_with(
         bob_config.clone(),
         clock.clone(),

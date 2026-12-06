@@ -37,6 +37,7 @@ use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{Met, cohort_meet};
 use crate::common::mock_relay::MockRelay;
+use crate::common::relay_installs::on_fake_clock;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 const HOUR: u64 = 3_600;
@@ -167,10 +168,12 @@ fn client(
     (sleeper, keychain): (Arc<FakeSleeper>, Option<&Arc<Keychain>>),
 ) -> (Vauchi, VauchiConfig) {
     let dir = tempfile::tempdir().unwrap();
-    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url());
+    let config = on_fake_clock(
+        VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(outer.url()),
+    );
     let mut client = Vauchi::new_with(
         config.clone(),
         clock.clone(),

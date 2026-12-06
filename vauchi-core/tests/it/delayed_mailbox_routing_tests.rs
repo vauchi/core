@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::common::mock_relay::MockRelay;
+use crate::common::mock_relay::{FAKE_CLOCK_REQUEST_LIMIT_MS, MockRelay};
 use crate::common::signed_gateway::{NOW, SignedGateway};
 use vauchi_core::network::OhttpClient;
 use vauchi_core::network::{
@@ -23,7 +23,10 @@ fn adapter(
     delayed: Option<Arc<std::sync::Mutex<DelayedRequests>>>,
     token: String,
 ) -> HttpTransportAdapter {
-    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(outer.url(), 2_000));
+    let mut http = HttpTransport::new(HttpTransportConfig::for_testing(
+        outer.url(),
+        FAKE_CLOCK_REQUEST_LIMIT_MS,
+    ));
     http.set_ohttp(OhttpClient::new(outer.ohttp_key_config()).unwrap());
     let mut adapter = HttpTransportAdapter::new(http);
     if let Some(delayed) = delayed {

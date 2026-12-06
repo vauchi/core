@@ -14,9 +14,11 @@ fn a_phone_that_never_synced_unlocked_makes_no_locked_requests() {
     let gateway = MockRelay::start();
     let application = MockRelay::start();
     let directory = tempfile::tempdir().unwrap();
-    let config = VauchiConfig::with_storage_path(directory.path().join("profile.db"))
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(gateway.url());
+    let config = on_fake_clock(
+        VauchiConfig::with_storage_path(directory.path().join("profile.db"))
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(gateway.url()),
+    );
     let clock = Arc::new(FakeClock::new(
         SystemTime::UNIX_EPOCH + Duration::from_secs(NOW),
     ));

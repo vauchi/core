@@ -323,7 +323,7 @@ fn both_machines_complete_a_link_over_a_socket_with_no_relay() {
             sleeper: SystemSleeper::shared(),
         },
         Duration::from_secs(30),
-        Duration::from_millis(200),
+        HOST_ANSWERS_TIMEOUT,
     )
     .expect("host binds");
 
@@ -411,7 +411,7 @@ fn a_local_invitation_routes_the_joiner_to_the_peer_not_the_relay() {
             sleeper: SystemSleeper::shared(),
         },
         Duration::from_secs(30),
-        Duration::from_millis(200),
+        HOST_ANSWERS_TIMEOUT,
     )
     .expect("host binds");
 

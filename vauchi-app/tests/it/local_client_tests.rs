@@ -27,7 +27,9 @@ use vauchi_core::sleeper::SystemSleeper;
 const OFFERED: &str = "b64-initiator-payload";
 const RESPONSE: &str = "b64-joiner-payload";
 // The timeout is not what the host-answers tests assert, and a loaded CI host
-// has taken over 500 ms for a loopback connect.
+// has taken over 500 ms for a loopback connect. The host's own read timeout
+// runs from accept until the joiner has sent its whole request, so a joiner
+// descheduled after connecting loses the request if that is short too.
 const HOST_ANSWERS_TIMEOUT: Duration = Duration::from_secs(10);
 // Kept short so the tests whose subject is a timeout stay fast.
 const SHORT_TIMEOUT: Duration = Duration::from_millis(500);
@@ -41,7 +43,7 @@ fn host() -> LocalRendezvousListener {
             sleeper: SystemSleeper::shared(),
         },
         Duration::from_secs(30),
-        Duration::from_millis(150),
+        HOST_ANSWERS_TIMEOUT,
     )
     .expect("host binds")
 }
@@ -125,7 +127,7 @@ fn a_peer_that_accepts_but_never_answers_times_out() {
     let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("binds");
     let addr = silent.local_addr().expect("has an address");
 
-    let err = short_timeout_broker_for(addr)
+    let err = RemoteRendezvousBroker::new(addr, HOST_ANSWERS_TIMEOUT, SHORT_TIMEOUT)
         .exchange_offer(OFFERED, None)
         .expect_err("a silent peer must not stall the ceremony forever");
 

@@ -695,12 +695,13 @@ impl WorkflowEngine for BleExchangeEngine {
     }
 
     fn screen_exited(&mut self) -> Vec<Command> {
-        let mut commands = Vec::with_capacity(2);
+        let mut commands = Vec::with_capacity(3);
         if self.mode == ExchangeMode::Glance {
             commands.push(Command::SetScreenBrightness { level: None });
         }
         if self.started {
             commands.push(Command::BleStopAdvertising);
+            commands.push(Command::BleStopScanning);
         }
         commands
     }

@@ -21,7 +21,7 @@ use vauchi_core::sync::{ContactSyncData, FieldStamp, SyncItem};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
 use crate::common::device_sync::{
-    full_sync_json_of, tablet_given_full_sync, tablet_joined_by_full_sync,
+    apply_link_snapshot, full_sync_json_of, tablet_given_full_sync, tablet_joined_by_full_sync,
 };
 use crate::common::helpers::{create_vauchi_with_identity, offline};
 use crate::common::own_devices::{carry, device_of, list_together, take_journal};
@@ -360,5 +360,154 @@ fn an_archived_contact_reaches_the_tablet_archived_with_its_note() {
             tablet.read_personal_note(&bob).expect("note"),
         ),
         (vec![bob.as_str()], Some("met at the station".to_string()))
+    );
+}
+
+// T40. Applied over an earlier snapshot, as a second link of one install
+// would, the snapshot replaces what it carries: a contact the phone
+// deleted in between is gone on the tablet too.
+// @internal
+#[test]
+#[ignore = "private#1528: a snapshot only adds, so one applied over another keeps a contact deleted between them"]
+fn a_contact_deleted_between_two_applies_of_one_snapshot_is_gone_on_the_tablet() {
+    let (phone, bob) = phone_with_bob();
+    let tablet = tablet_joined_by_full_sync(&phone);
+    let linked = shown(&tablet, &bob);
+    assert!(phone.remove_contact(&bob).expect("removed"));
+
+    apply_link_snapshot(&phone, &tablet, &full_sync_json_of(&phone)).expect("applied again");
+
+    assert_eq!(
+        (linked, shown(&phone, &bob), shown(&tablet, &bob)),
+        (true, false, false)
+    );
+}
+
+fn shown(device: &Vauchi, id: &str) -> bool {
+    device
+        .list_contacts()
+        .expect("contacts")
+        .iter()
+        .any(|contact| contact.id() == id)
+}
+
+/// The tags, groups, places, overrides and exchange locations `device`
+/// holds, by id.
+fn owner_state(device: &Vauchi, bob: &str) -> [Vec<String>; 5] {
+    let mut groups: Vec<String> = (device.list_groups().expect("groups").iter())
+        .map(|group| group.id().to_string())
+        .collect();
+    groups.sort();
+    [
+        (device.list_tags().expect("tags").into_iter())
+            .map(|tag| tag.id)
+            .collect(),
+        groups,
+        (device.list_places().expect("places").into_iter())
+            .map(|place| place.id)
+            .collect(),
+        (device
+            .get_contact_visibility_overrides(bob)
+            .expect("overrides"))
+        .into_keys()
+        .collect(),
+        (device
+            .storage()
+            .list_exchange_locations()
+            .expect("locations"))
+        .into_iter()
+        .map(|(contact_id, _)| contact_id)
+        .collect(),
+    ]
+}
+
+// The same for every other kind the snapshot carries.
+// @internal
+#[test]
+#[ignore = "private#1528: a snapshot only adds, so one applied over another keeps what the phone deleted between them"]
+fn every_kind_deleted_between_two_applies_is_gone_on_the_tablet() {
+    let (phone, bob) = phone_with_bob();
+    let tag = phone.create_tag("met abroad").expect("tag").id;
+    let group = phone.create_group("Choir").expect("group").id().to_string();
+    let place = (phone.create_named_place("Station", 46.0, 7.0))
+        .expect("place")
+        .id;
+    phone
+        .set_contact_visibility_override(&bob, EMAIL, false)
+        .expect("override");
+    phone
+        .set_exchange_location(&bob, 46.0, 7.0)
+        .expect("location");
+    let tablet = tablet_joined_by_full_sync(&phone);
+    let linked = owner_state(&tablet, &bob);
+    phone.delete_tag(&tag).expect("tag deleted");
+    phone.delete_group(&group).expect("group deleted");
+    phone.delete_place(&place).expect("place deleted");
+    phone
+        .remove_contact_visibility_override(&bob, EMAIL)
+        .expect("override removed");
+    phone
+        .storage()
+        .delete_exchange_location(&bob)
+        .expect("location removed");
+
+    apply_link_snapshot(&phone, &tablet, &full_sync_json_of(&phone)).expect("applied again");
+
+    assert_eq!(
+        (linked.map(|ids| ids.len()), owner_state(&tablet, &bob)),
+        ([1; 5], owner_state(&phone, &bob)),
+        "each kind held once linked, then as the phone holds it"
+    );
+}
+
+/// What `full_sync_json_of` wrote on Core `4910c5eb0`, before the snapshot
+/// carried stamps or archived contacts: Bob ([7; 32]) with a note and an
+/// override.
+const PAYLOAD_FROM_AN_OLDER_BUILD: &str = r#"{"contacts":[{"id":"0707070707070707070707070707070707070707070707070707070707070707","public_key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=","display_name":"Bob","card_json":"{\"schema_version\":1,\"id\":\"a9648737fff37d71a146ff656a311f44\",\"display_name\":\"Bob\",\"fields\":[]}","shared_key":"mX7XivIrq8/U7MGRbKC8jpmkQ70NQKDdtnMDF8qHREI=","exchange_timestamp":0,"fingerprint_verified":false,"visibility_rules_json":"{\"rules\":{}}","recovery_trusted":false,"blocked":false,"hidden":false,"favorite":false,"archived_at":null,"ignored_at":null,"exchange_transport":"qr"}],"imported_contacts":[],"own_card_json":"{\"schema_version\":1,\"id\":\"726047a1145f5920e99da9cf3e933617\",\"display_name\":\"Alice\",\"fields\":[]}","tags":[],"groups":[],"places":[],"exchange_locations":[],"contact_visibility_overrides":{"0707070707070707070707070707070707070707070707070707070707070707":{"field-email":false}},"contact_device_registries":[],"contact_activations":[],"recovery_rekey":null,"personal_notes":{"0707070707070707070707070707070707070707070707070707070707070707":"met at the station"},"field_notes":{},"version":0}"#;
+
+// A payload from an older build says nothing of stamps or archived
+// contacts, so applied over a complete one it adds what it carries and
+// deletes nothing.
+// @internal
+#[test]
+fn a_payload_from_an_older_build_decodes_and_deletes_nothing() {
+    let phone = create_vauchi_with_identity("Alice");
+    let carol = Contact::from_exchange(
+        [8; 32],
+        ContactCard::new("Carol"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let carol_id = carol.id().to_string();
+    phone.add_contact(carol).expect("Carol");
+    let stamps = HashMap::from([(
+        format!("contact:{carol_id}"),
+        FieldStamp {
+            timestamp: 1_780_000_000,
+            device_id: [0; 32],
+        },
+    )]);
+    phone
+        .storage()
+        .sync()
+        .save_field_timestamps(&stamps)
+        .expect("stamps");
+    let tablet = tablet_joined_by_full_sync(&phone);
+    let bob = "07".repeat(32);
+
+    apply_link_snapshot(&phone, &tablet, PAYLOAD_FROM_AN_OLDER_BUILD).expect("applied");
+
+    assert_eq!(
+        (
+            shown(&tablet, &carol_id),
+            shown(&tablet, &bob),
+            tablet.read_personal_note(&bob).expect("note"),
+            tablet
+                .storage()
+                .sync()
+                .load_field_timestamps()
+                .expect("stamps"),
+        ),
+        (true, true, Some("met at the station".to_string()), stamps)
     );
 }

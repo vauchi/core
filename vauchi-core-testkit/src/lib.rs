@@ -60,6 +60,7 @@ mod mailbox_store;
 #[allow(dead_code)]
 pub mod meeting;
 pub mod mock_relay;
+mod mock_relay_wire;
 #[allow(dead_code)]
 pub mod per_device;
 #[allow(dead_code)]

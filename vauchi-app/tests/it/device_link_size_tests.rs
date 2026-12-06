@@ -29,6 +29,9 @@ use vauchi_app::orchestrator::device_link_responder_machine::{
 use vauchi_app::orchestrator::local_client::RemoteRendezvousBroker;
 use vauchi_app::orchestrator::local_listener::{ListenerRuntime, LocalRendezvousListener};
 use vauchi_app::orchestrator::local_rendezvous::{LocalDeviceLinkBroker, SingleCeremonyRendezvous};
+use vauchi_app::orchestrator::local_wire::{
+    LocalRequest, LocalResponse, encode_request, encode_response,
+};
 use vauchi_core::api::{AuthMode, Vauchi, VauchiConfig};
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType, MAX_AVATAR_SIZE};
@@ -89,7 +92,11 @@ enum Path {
     Socket,
 }
 
-/// The calls one machine made on its broker and the bytes they carried.
+/// The calls one machine made on its broker and the bytes they carried:
+/// on a socket the request and reply frames as written to the wire, a
+/// pending poll included; on the relay and on the host's in-process
+/// rendezvous the payload and code strings each call carries, without the
+/// HTTP request or anything around them.
 #[derive(Debug, Default, Clone)]
 struct Traffic {
     requests: usize,
@@ -244,6 +251,8 @@ fn avatar_at_cap() -> Vec<u8> {
 /// Passes every call through and counts what crossed.
 struct Counted<'a> {
     inner: &'a dyn DeviceLinkBroker,
+    /// Count the socket's frames rather than the strings.
+    framed: bool,
     traffic: Mutex<Traffic>,
 }
 
@@ -251,7 +260,35 @@ impl<'a> Counted<'a> {
     fn new(inner: &'a dyn DeviceLinkBroker) -> Self {
         Self {
             inner,
+            framed: false,
             traffic: Mutex::default(),
+        }
+    }
+
+    /// For a joiner on a socket: each call is one request frame up and one
+    /// reply frame down, both written by `local_wire`'s encoders, which
+    /// the client and the listener use.
+    fn framed(inner: &'a dyn DeviceLinkBroker) -> Self {
+        Self {
+            framed: true,
+            ..Self::new(inner)
+        }
+    }
+
+    /// Bytes up and down for `request`, answered by `reply` (`None` when
+    /// no reply frame arrived), or the strings' lengths when not framed.
+    fn crossed(
+        &self,
+        request: LocalRequest,
+        reply: Option<LocalResponse>,
+        strings: (usize, usize),
+    ) -> (usize, usize) {
+        match self.framed {
+            true => (
+                encode_request(&request).len(),
+                reply.map_or(0, |reply| encode_response(&reply).len()),
+            ),
+            false => strings,
         }
     }
 
@@ -267,10 +304,34 @@ impl<'a> Counted<'a> {
     }
 }
 
+/// The reply frame behind an `Err` from the socket client: a refusal is
+/// one `Error` frame (`local_wire`, `refusal`); any other error read no
+/// frame this test can rebuild.
+fn refusal_frame(error: &NetworkError) -> Option<LocalResponse> {
+    match error {
+        NetworkError::InvalidMessage(m) if m == "rendezvous refused the request" => {
+            Some(LocalResponse::Error {
+                error: "refused".into(),
+            })
+        }
+        _ => None,
+    }
+}
+
 impl DeviceLinkBroker for Counted<'_> {
     fn exchange_offer(&self, payload: &str, expires: Option<u64>) -> Result<String, NetworkError> {
         let answer = self.inner.exchange_offer(payload, expires);
-        self.count(payload.len(), answer.as_ref().map_or(0, String::len));
+        let (up, down) = self.crossed(
+            LocalRequest::ExchangeOffer {
+                payload: payload.into(),
+            },
+            match &answer {
+                Ok(code) => Some(LocalResponse::Offered { code: code.clone() }),
+                Err(e) => refusal_frame(e),
+            },
+            (payload.len(), answer.as_ref().map_or(0, String::len)),
+        );
+        self.count(up, down);
         answer
     }
 
@@ -281,14 +342,40 @@ impl DeviceLinkBroker for Counted<'_> {
             .claims
             .push(response.len());
         let answer = self.inner.exchange_claim(code, response);
-        self.count(response.len(), answer.as_ref().map_or(0, String::len));
+        let (up, down) = self.crossed(
+            LocalRequest::ExchangeClaim {
+                code: code.into(),
+                response: response.into(),
+            },
+            match &answer {
+                Ok(payload) => Some(LocalResponse::Claimed {
+                    payload: payload.clone(),
+                }),
+                Err(e) => refusal_frame(e),
+            },
+            (
+                code.len() + response.len(),
+                answer.as_ref().map_or(0, String::len),
+            ),
+        );
+        self.count(up, down);
         answer
     }
 
     fn exchange_complete(&self, code: &str) -> Result<Option<String>, NetworkError> {
         let answer = self.inner.exchange_complete(code);
-        let down = answer.as_ref().ok().and_then(Option::as_ref);
-        self.count(0, down.map_or(0, String::len));
+        let returned = answer.as_ref().ok().and_then(Option::as_ref);
+        let (up, down) = self.crossed(
+            LocalRequest::ExchangeComplete { code: code.into() },
+            match &answer {
+                Ok(response) => Some(LocalResponse::Polled {
+                    response: response.clone(),
+                }),
+                Err(e) => refusal_frame(e),
+            },
+            (code.len(), returned.map_or(0, String::len)),
+        );
+        self.count(up, down);
         answer
     }
 }
@@ -333,7 +420,10 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         None => (&relay, &relay),
     };
     let host_broker = Counted::new(host_side);
-    let joiner_broker = Counted::new(joiner_side);
+    let joiner_broker = match path {
+        Path::Relay => Counted::new(joiner_side),
+        Path::Socket => Counted::framed(joiner_side),
+    };
 
     let initiator = phone.vauchi.device_link_initiator().expect("initiator");
     let mut host = DeviceLinkInitiatorMachine::new(
@@ -568,12 +658,14 @@ fn link_size_table() {
 
     let baseline = link(&mut phone_with(ORDINARY, 10), Path::Relay);
     println!(
-        "traffic for 10 ordinary contacts over the relay: host {:?}, joiner {:?}",
+        "traffic for 10 ordinary contacts over the relay, the payload and code strings \
+         without the HTTP around them: host {:?}, joiner {:?}",
         baseline.host_traffic, baseline.joiner_traffic
     );
     let baseline = link(&mut phone_with(ORDINARY, 10), Path::Socket);
     println!(
-        "traffic for 10 ordinary contacts over a socket: host {:?}, joiner {:?}",
+        "traffic for 10 ordinary contacts over a socket: host, in process with no wire, \
+         the strings {:?}; joiner, the frames on the wire {:?}",
         baseline.host_traffic, baseline.joiner_traffic
     );
 }

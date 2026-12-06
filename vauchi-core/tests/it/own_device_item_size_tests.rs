@@ -6,7 +6,9 @@
 //! kind included, and a later change is not held behind a large one (bar
 //! line G16 of vauchi/private#1486). Measured on Core `ce8581259` as the
 //! items serialize today: a contact with the largest card 67,055 bytes, a
-//! personal note of 1,000 four-byte characters 4,138, a registry of ten
+//! personal note of 1,000 U+0001 characters 6,138 (JSON writes each as a
+//! six-byte escape, more than any character takes unescaped; 1,000
+//! four-byte characters give 4,138), a registry of ten
 //! devices 4,038; the ordered stream carries 3,860 bytes of payload in one
 //! message, and a device publishes two 512-byte content records a fast
 //! tick. The half of G16 that the block arrives before the large items is
@@ -71,7 +73,9 @@ fn link_up_to_the_most_devices(phone: &Vauchi) {
         .expect("linked");
 }
 
-const NOTE_CHAR: &str = "\u{1F600}";
+/// The character whose note serializes longest: the store takes it as
+/// text, and JSON escapes it as `\u0001`.
+const NOTE_CHAR: &str = "\u{1}";
 
 // T16: the phone meets Carol, whose card is at the limit, writes the
 // longest note on her, lists ten devices, then blocks her: the block is the

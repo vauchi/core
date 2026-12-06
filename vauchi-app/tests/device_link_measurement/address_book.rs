@@ -413,8 +413,13 @@ pub fn own_devices() -> (DeviceRegistry, Vec<[u8; 32]>) {
 
 /// The stamp map as `save_field_timestamps` stores it: five stamped keys a
 /// contact (contact, card, registry, activation, and archive, note or one
-/// field's visibility) and `tombstones` removed contacts. The phone wrote
-/// most stamps; the other nine devices the rest. The store's map is a
+/// field's visibility), `tombstones` removed contacts, and the owner's
+/// `device_registry`, a key of no contact. The phone wrote most stamps;
+/// the other nine devices the rest; one in twenty name the zero id a
+/// legacy map loads with (`storage/stores/sync.rs`), which no device list
+/// holds. That share is kept small because a zero id deflates far better
+/// than a real one: more of them would shrink the snapshot, and the count
+/// is meant as an upper bound. The store's map is a
 /// `HashMap`, so its keys leave in hash order; a fixed hasher keeps that
 /// order and makes it the same in every run.
 pub fn stamp_map(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> String {
@@ -429,9 +434,10 @@ pub fn stamps(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> Sta
     let mut rng = Rng::new(0x57A_3B5);
     let stamp = |rng: &mut Rng| FieldStamp {
         timestamp: rng.at(),
-        device_id: match rng.percent(60) {
-            true => devices[0],
-            false => *rng.pick(devices),
+        device_id: match rng.below(100) {
+            0..=4 => [0; 32],
+            5..=64 => devices[0],
+            _ => *rng.pick(devices),
         },
     };
     let mut map = Stamps::default();
@@ -453,6 +459,7 @@ pub fn stamps(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> Sta
             stamp(&mut rng),
         );
     }
+    map.insert("device_registry".to_string(), stamp(&mut rng));
     map
 }
 

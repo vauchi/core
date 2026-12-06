@@ -15,8 +15,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 use vauchi_core::sync::{ContactDeviceRegistrySyncData, FieldStamp};
 
-use crate::address_book::{Devices, Notes, Stamps};
-use crate::{Book, CONTACTS, Measured, PART_POSTED, PLANNED_PART_CAP, UPPER_BOUND, largest_within};
+use crate::address_book::{Devices, Notes, Stamps, stamps};
+use crate::{
+    Book, CONTACTS, Measured, PART_POSTED, PLANNED_PART_CAP, TOMBSTONES, UPPER_BOUND, largest_within,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
@@ -203,12 +205,19 @@ pub fn table(mixed: &Book) {
         holds_bytes(&today["contact_device_registries"]) && holds_bytes(&today["field_timestamps"]),
         "today's device lists and stamps write byte arrays, which the candidates rewrite"
     );
+    let stamps = stamps(&mixed.people[..CONTACTS], &mixed.device_ids, TOMBSTONES);
     for encoding in [
         Encoding::Base64,
         Encoding::Base64DeviceIndex,
         Encoding::GroupedDeviceIndex,
     ] {
         assert_compacted(mixed, encoding);
+        let written = stamp_map(&stamps, &mixed.device_ids, encoding);
+        assert!(
+            read_stamps(&written, &mixed.device_ids, encoding) == stamps,
+            "{encoding:?} must carry all {} stamps of the realistic book",
+            stamps.len()
+        );
     }
     assert!(
         deflated[2] < deflated[0] && deflated[4] < deflated[2] && deflated[6] < deflated[4],

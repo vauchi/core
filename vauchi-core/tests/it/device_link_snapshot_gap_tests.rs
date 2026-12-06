@@ -14,7 +14,7 @@ use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::sync::SyncItem;
+use vauchi_core::sync::{ContactSyncData, SyncItem};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
 use crate::common::device_sync::{full_sync_json_of, tablet_joined_by_full_sync};
@@ -162,5 +162,101 @@ fn a_contact_archived_before_the_link_shows_on_the_tablet_once_unarchived() {
     assert_eq!(
         (archived_at_link, shown(&phone), shown(&tablet)),
         ((true, true), true, true)
+    );
+}
+
+/// Whether the phone and the tablet hold what `held` reads on Bob, and
+/// whether they hold the same stamps, after `remove` on the phone, the
+/// link, and `older`, a write of the same key from before the removal,
+/// delivered late by the laptop to both.
+fn held_after_an_older_write(
+    remove: impl Fn(&Vauchi, &str),
+    older: impl Fn(&Vauchi, &str) -> SyncItem,
+    held: impl Fn(&Vauchi, &str) -> bool,
+) -> ((bool, bool), bool) {
+    let (phone, laptop, bob) = phone_and_laptop();
+    let older = older(&phone, &bob);
+    remove(&phone, &bob);
+    let tablet = tablet_joins(&phone, &laptop);
+
+    carry(&laptop, &phone, vec![older.clone()]);
+    carry(&laptop, &tablet, vec![older]);
+
+    let stamps = |device: &Vauchi| {
+        device
+            .storage()
+            .sync()
+            .load_field_timestamps()
+            .expect("stamps")
+    };
+    (
+        (held(&phone, &bob), held(&tablet, &bob)),
+        stamps(&phone) == stamps(&tablet),
+    )
+}
+
+// A removal's stamp is its tombstone (consult F5): the link carries it, so
+// an add, a note or an override written before the removal stays out on
+// both devices, and both hold the same stamps.
+// @internal
+#[test]
+#[ignore = "private#1528: the link snapshot carries no conflict stamps, so the tablet takes an older write the phone's tombstone refuses"]
+fn a_contact_deleted_before_the_link_stays_deleted_on_both_when_an_older_add_arrives() {
+    let contact = held_after_an_older_write(
+        |phone, bob| assert!(phone.remove_contact(bob).expect("removed")),
+        |phone, bob| SyncItem::ContactAdded {
+            contact_data: ContactSyncData::from_contact(
+                &phone.get_contact(bob).expect("lookup").expect("Bob"),
+            )
+            .expect("exchanged"),
+            timestamp: 10,
+        },
+        |device, bob| {
+            device
+                .list_contacts()
+                .expect("contacts")
+                .iter()
+                .any(|contact| contact.id() == bob)
+        },
+    );
+    let note = held_after_an_older_write(
+        |phone, bob| {
+            phone.add_personal_note(bob, "new").expect("note");
+            phone.delete_personal_notes(bob).expect("cleared");
+        },
+        |_, bob| SyncItem::PersonalNoteChanged {
+            contact_id: bob.to_string(),
+            note: "old".into(),
+            timestamp: 10,
+        },
+        |device, bob| device.read_personal_note(bob).expect("note").is_some(),
+    );
+    let visibility = held_after_an_older_write(
+        |phone, bob| {
+            phone
+                .set_contact_visibility_override(bob, EMAIL, false)
+                .expect("override");
+            phone
+                .remove_contact_visibility_override(bob, EMAIL)
+                .expect("removed");
+        },
+        |_, bob| SyncItem::VisibilityChanged {
+            contact_id: bob.to_string(),
+            field_id: EMAIL.into(),
+            is_visible: true,
+            timestamp: 10,
+        },
+        |device, bob| {
+            !device
+                .get_contact_visibility_overrides(bob)
+                .expect("overrides")
+                .is_empty()
+        },
+    );
+
+    assert_eq!(
+        [contact, note, visibility],
+        [((false, false), true); 3],
+        "the contact, the note and the override: held on (phone, tablet), same stamps"
     );
 }

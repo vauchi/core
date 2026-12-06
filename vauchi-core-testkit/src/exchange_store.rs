@@ -7,8 +7,9 @@
 //! mints six-digit codes, takes one claim per offer, hands the claim over
 //! once on complete and then forgets the offer, and refuses a payload over
 //! 64 KiB. Answers are what the relay puts inside an OHTTP reply, so the
-//! client reads them as it does in production. Expiry, the offer cap and
-//! rate limits are not modeled.
+//! client reads them as it does in production. An explicit lifetime is
+//! checked against the relay's bounds, but offers never expire here; the
+//! offer cap and rate limits are not modeled either.
 
 use std::collections::HashMap;
 
@@ -20,6 +21,10 @@ use vauchi_protocol::v2::{
 /// `MAX_EXCHANGE_PAYLOAD_BYTES` (`relay/src/exchange_broker.rs:48`).
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 const BAD_PAYLOAD: &str = "bad exchange payload";
+/// The relay's bounds on an explicit offer lifetime
+/// (`relay/src/exchange_broker.rs:39-43`).
+const MIN_LIFETIME_SECS: u64 = 30;
+const MAX_LIFETIME_SECS: u64 = 3_600;
 
 #[derive(Default)]
 pub(super) struct ExchangeStore {
@@ -39,7 +44,7 @@ impl ExchangeStore {
         let answer = match action {
             "offer" => serde_json::from_slice::<V2ExchangeOfferRequest>(body)
                 .map_err(|_| BAD_PAYLOAD)
-                .and_then(|r| self.offer(r.payload)),
+                .and_then(|r| self.offer(r.payload, r.expires_secs)),
             "claim" => serde_json::from_slice::<V2ExchangeClaimRequest>(body)
                 .map_err(|_| BAD_PAYLOAD)
                 .and_then(|r| self.claim(&r.code, r.response)),
@@ -51,10 +56,18 @@ impl ExchangeStore {
         Some(answer.unwrap_or_else(|error| json!({ "status": "error", "error": error })))
     }
 
-    fn offer(&mut self, payload: String) -> Result<Value, &'static str> {
+    fn offer(&mut self, payload: String, lifetime: Option<u64>) -> Result<Value, &'static str> {
         fits(&payload)?;
-        self.minted += 1;
-        let code = format!("{:06}", 200_000 + self.minted);
+        if lifetime.is_some_and(|secs| !(MIN_LIFETIME_SECS..=MAX_LIFETIME_SECS).contains(&secs)) {
+            return Err("TTL must be between 30 and 3600 seconds");
+        }
+        let code = loop {
+            self.minted = (self.minted + 1) % 1_000_000;
+            let code = format!("{:06}", self.minted);
+            if !self.offers.contains_key(&code) {
+                break code;
+            }
+        };
         self.offers.insert(
             code.clone(),
             Offer {

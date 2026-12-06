@@ -19,6 +19,7 @@ use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::hkdf::HKDF;
 use vauchi_core::crypto::{SymmetricKey, decrypt, encrypt};
 use vauchi_core::notice::direction::Sender;
+use vauchi_core::notice::session::FAST;
 use vauchi_core::storage::{NoticeStateKind, StorageError};
 
 use crate::common::cohort_relay::{Met, cohort_meet};
@@ -56,6 +57,9 @@ pub(super) struct World {
     /// Each side's key shared with the other and its own exchange key, as
     /// last seen, for the same reason.
     address_keys: [Option<([u8; 32], [u8; 32])>; 2],
+    /// The notice and content records the last tick served as its
+    /// minute's batches.
+    pub(super) published: [usize; 2],
 }
 
 impl World {
@@ -92,6 +96,7 @@ impl World {
             edits: [0, 0],
             devices: [None, None],
             address_keys: [None, None],
+            published: [0, 0],
         }
     }
 
@@ -243,11 +248,13 @@ impl World {
     pub(super) fn tick(&mut self, side: usize) -> Result<VauchiSyncOutcome, String> {
         let mark = self.relays.mark();
         let (outcome, wrote) = self.sync_in_place(side);
-        if wrote == 0 || outcome.is_err() {
+        self.published = if wrote == 0 || outcome.is_err() {
             self.relays.clock.advance(Duration::from_secs(60));
+            [0, 0]
         } else {
             self.relays.deliver_since(mark);
-        }
+            [FAST.notices, FAST.contents]
+        };
         outcome
     }
 

@@ -17,14 +17,15 @@ use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::sync::{ContactSyncData, FieldStamp, SyncItem};
+use vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS;
+use vauchi_core::sync::{ContactSyncData, DeviceLinkIntent, FieldStamp, SyncItem};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
 use crate::common::device_sync::{
     apply_link_snapshot, full_sync_json_of, tablet_given_full_sync, tablet_joined_by_full_sync,
 };
 use crate::common::helpers::{create_vauchi_with_identity, offline};
-use crate::common::own_devices::{carry, device_of, list_together, take_journal};
+use crate::common::own_devices::{carry, device_of, list_together, orchestrator, take_journal};
 
 const EMAIL: &str = "field-email";
 
@@ -507,5 +508,33 @@ fn a_payload_from_an_older_build_decodes_and_deletes_nothing() {
                 .expect("stamps"),
         ),
         (true, true, Some("met at the station".to_string()), stamps)
+    );
+}
+
+// Step 2 of the plan's completion: the phone refuses to hand over text its
+// own store would no longer take, naming the item, so the new device never
+// refuses the whole snapshot after the phone listed it (T34 drives it
+// through the link machines). Only builds before Core 4f5df24fa stored such
+// text.
+// @internal
+#[test]
+#[ignore = "private#1528: a note the store would refuse travels in the snapshot"]
+fn a_snapshot_holding_a_note_over_its_limit_is_refused_naming_the_contact() {
+    let (phone, bob) = phone_with_bob();
+    let over = "n".repeat(MAX_PERSONAL_NOTE_CHARS + 1);
+    phone
+        .storage()
+        .contacts()
+        .save_legacy_personal_notes_for_testing(&bob, over.as_bytes())
+        .expect("written around the store's check");
+
+    let refused = orchestrator(&phone).create_full_sync_payload(DeviceLinkIntent::AddDevice);
+
+    assert_eq!(
+        refused.map(|_| ()).map_err(|error| error.to_string()),
+        Err(format!(
+            "Serialization failed: the personal note on contact {bob} is longer than \
+             {MAX_PERSONAL_NOTE_CHARS} characters"
+        ))
     );
 }

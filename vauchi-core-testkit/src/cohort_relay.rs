@@ -35,25 +35,51 @@ pub fn serve_publication_since(gateway: &MockRelay, period: u64, start: usize) {
         .filter(|request| request["action"] == "cohort_write")
         .collect();
     for (class, slots) in [("notice", FAST.notices), ("content", FAST.contents)] {
-        let records: Vec<_> = writes
-            .iter()
-            .filter(|request| request["class"] == class)
-            .collect();
+        let records = of_class(&writes, class);
         assert_eq!(records.len(), slots, "one tick of {class} slots");
-        gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60}),
-            serde_json::json!({"status":"ok", "period":period, "records":records.len(), "chunks":1}),
-        );
-        let mut chunk = Vec::new();
-        for record in records {
-            chunk.extend(STANDARD.decode(record["record"].as_str().unwrap()).unwrap());
-        }
-        chunk.resize(CHUNK_BYTES, 0);
-        gateway.answer_ohttp_request(
-            serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),
-            serde_json::json!({"status":"ok", "chunk":STANDARD.encode(chunk)}),
-        );
+        publish(gateway, period, class, &records);
     }
+}
+
+/// Serves the writes after the first `start` inner requests that the
+/// gateway answered as stored as the batches of minute `period`, however
+/// many: what a relay publishes for a tick whose sync failed partway, since
+/// it files each write it accepts under its minute (relay `cohort.rs`,
+/// `CohortStore::write`). Returns the notice and content records served.
+pub fn serve_stored_since(gateway: &MockRelay, period: u64, start: usize) -> [usize; 2] {
+    let writes = gateway.stored_cohort_writes_since(start);
+    ["notice", "content"].map(|class| {
+        let records = of_class(&writes, class);
+        publish(gateway, period, class, &records);
+        records.len()
+    })
+}
+
+fn of_class<'a>(writes: &'a [serde_json::Value], class: &str) -> Vec<&'a serde_json::Value> {
+    writes
+        .iter()
+        .filter(|request| request["class"] == class)
+        .collect()
+}
+
+fn publish(gateway: &MockRelay, period: u64, class: &str, records: &[&serde_json::Value]) {
+    let chunks = usize::from(!records.is_empty());
+    gateway.answer_ohttp_request(
+        serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60}),
+        serde_json::json!({"status":"ok", "period":period, "records":records.len(), "chunks":chunks}),
+    );
+    if chunks == 0 {
+        return;
+    }
+    let mut chunk = Vec::new();
+    for record in records {
+        chunk.extend(STANDARD.decode(record["record"].as_str().unwrap()).unwrap());
+    }
+    chunk.resize(CHUNK_BYTES, 0);
+    gateway.answer_ohttp_request(
+        serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),
+        serde_json::json!({"status":"ok", "chunk":STANDARD.encode(chunk)}),
+    );
 }
 
 /// Contact ids after [`cohort_meet`]: each profile's id for the other.

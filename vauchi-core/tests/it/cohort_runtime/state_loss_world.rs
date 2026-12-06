@@ -241,19 +241,24 @@ impl World {
         value
     }
 
-    /// `side` syncs once in this minute. A sync that wrote and succeeded has
-    /// its tick served as this minute's batch; the clock then moves one
-    /// minute on. A failed sync serves nothing, so its error reaches the
-    /// test rather than a short slot count (vauchi/private#1527).
+    /// `side` syncs once in this minute; the clock then moves one minute on.
+    /// A sync that wrote and succeeded has its tick served as this minute's
+    /// batch. A relay files each write it accepts under its minute and
+    /// publishes the minute's records when the minute ends (relay
+    /// `cohort.rs`), so a sync that failed partway has the writes the
+    /// gateway stored served, however many, and its error reaches the test
+    /// rather than a short slot count (vauchi/private#1527).
     pub(super) fn tick(&mut self, side: usize) -> Result<VauchiSyncOutcome, String> {
         let mark = self.relays.mark();
         let (outcome, wrote) = self.sync_in_place(side);
-        self.published = if wrote == 0 || outcome.is_err() {
+        self.published = if wrote == 0 {
             self.relays.clock.advance(Duration::from_secs(60));
             [0, 0]
-        } else {
+        } else if outcome.is_ok() {
             self.relays.deliver_since(mark);
             [FAST.notices, FAST.contents]
+        } else {
+            self.relays.deliver_stored_since(mark)
         };
         outcome
     }

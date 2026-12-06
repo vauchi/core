@@ -141,6 +141,9 @@ struct MockGateway {
     actions: Vec<String>,
     /// Inner request bodies decapsulated so far, unpadded, in arrival order.
     inner_requests: Vec<Vec<u8>>,
+    /// Indices into `inner_requests` of the cohort writes answered as
+    /// stored: what a relay has filed for its period.
+    stored_writes: Vec<usize>,
     /// Blobs every `fetch` answers with.
     blobs: Vec<serde_json::Value>,
     /// Encapsulated answers to ticketed requests, by ticket (#628). The
@@ -265,6 +268,7 @@ impl MockRelay {
             signed_record,
             actions: Vec::new(),
             inner_requests: Vec::new(),
+            stored_writes: Vec::new(),
             blobs: Vec::new(),
             async_answers: std::collections::HashMap::new(),
             held_polls: 0,
@@ -540,6 +544,19 @@ impl MockRelay {
             .as_ref()
             .map(|gateway| gateway.inner_requests.clone())
             .unwrap_or_default()
+    }
+
+    /// The cohort writes from the `start`th inner request on that the
+    /// gateway answered as stored, in arrival order.
+    pub fn stored_cohort_writes_since(&self, start: usize) -> Vec<serde_json::Value> {
+        self.with_gateway(|gateway| {
+            gateway
+                .stored_writes
+                .iter()
+                .filter(|index| **index >= start)
+                .map(|index| serde_json::from_slice(&gateway.inner_requests[*index]).unwrap())
+                .collect()
+        })
     }
 
     /// Inner actions the gateway has decapsulated, in arrival order.
@@ -828,6 +845,9 @@ fn serve_ohttp(gateway: &mut MockGateway, body: &[u8]) -> CannedResponse {
             }
         }
     };
+    if action == "cohort_write" && reply["status"] == "ok" {
+        gateway.stored_writes.push(gateway.inner_requests.len() - 1);
+    }
     if action == "content"
         && let Some(limit) = gateway.content_answer_limit
         && serde_json::to_vec(&reply).map_or(0, |r| r.len()) > limit

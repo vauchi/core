@@ -60,6 +60,20 @@ impl Relays {
         );
         self.clock.advance(Duration::from_secs(60));
     }
+
+    /// As [`Self::deliver_since`] for a tick whose sync failed partway:
+    /// serves the writes the gateway stored, however many, and returns the
+    /// notice and content records served.
+    pub fn deliver_stored_since(&self, mark: usize) -> [usize; 2] {
+        use vauchi_core::clock::Clock as _;
+        let served = crate::cohort_relay::serve_stored_since(
+            &self.outer,
+            self.clock.unix_seconds() / 60,
+            mark,
+        );
+        self.clock.advance(Duration::from_secs(60));
+        served
+    }
 }
 
 /// One install's profile directory and keys, opened as often as a test

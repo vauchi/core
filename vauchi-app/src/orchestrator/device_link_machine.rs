@@ -219,19 +219,24 @@ impl DeviceLinkInitiatorMachine {
     /// persist + `send_response` → `Completed`.
     ///
     /// `mode` is the authentication mode as of this step. In any other
-    /// mode than the one the machine was built under, the step ends the
-    /// ceremony as [`cancel`](Self::cancel) does, before it reads storage
+    /// mode than the one the machine was built under, the step ends a
+    /// ceremony still under way as [`cancel`](Self::cancel) does, before it reads storage
     /// or sends anything: a duress unlock after the codes were confirmed
     /// must not release the identity the machine holds (ADR-080,
     /// vauchi/private#1530). The mode cannot change within a step, so one
-    /// check covers the release that follows it.
+    /// check covers the release that follows it. A finished ceremony keeps
+    /// its outcome.
     pub fn advance(
         &mut self,
         broker: &dyn DeviceLinkBroker,
         now: u64,
         mode: AuthMode,
     ) -> InitiatorEvent {
-        if mode != self.built_under {
+        let finished = matches!(
+            self.state,
+            State::Completed | State::Failed | State::Cancelled
+        );
+        if mode != self.built_under && !finished {
             return self.cancel(broker);
         }
         // `State::Failed` is a transient placeholder; every arm

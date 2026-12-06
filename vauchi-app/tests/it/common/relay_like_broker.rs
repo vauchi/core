@@ -19,11 +19,14 @@ pub const RELAY_MAX_EXCHANGE_PAYLOAD_BYTES: usize = 64 * 1024;
 
 /// A broker with the relay's semantics rather than a stub's.
 ///
-/// Three rules matter and all are enforced here: the relay **mints** every
-/// code (`relay/src/exchange_broker.rs`), it rejects any code that is not
-/// exactly six digits (`relay/src/http_api.rs:1250`), and it refuses an
-/// offer or a claim whose payload exceeds
-/// [`RELAY_MAX_EXCHANGE_PAYLOAD_BYTES`]. A broker that accepts whatever
+/// These rules are enforced here: the relay **mints** every code and
+/// refuses a claim or a poll on a code it holds no offer under
+/// (`relay/src/exchange_broker.rs`, `CodeNotFound`), it forgets an offer
+/// once its response is collected (`complete_offer_at` removes it), it
+/// rejects any code that is not exactly six digits
+/// (`relay/src/http_api.rs:1250`), and it refuses an offer or a claim
+/// whose payload exceeds [`RELAY_MAX_EXCHANGE_PAYLOAD_BYTES`]. Errors read
+/// as `HttpTransport` reports the relay's (`response_error`). A broker that accepts whatever
 /// string it is handed cannot observe a peer inventing its own channel
 /// name, which is what shipped, nor a link response too large to send
 /// (vauchi/private#1528).
@@ -33,7 +36,6 @@ pub struct RelayLikeBroker {
     next_code: Mutex<u32>,
 }
 
-#[derive(Default)]
 struct Slot {
     offered: String,
     response: Option<String>,
@@ -74,11 +76,11 @@ impl DeviceLinkBroker for RelayLikeBroker {
         }
         too_large("exchange_claim", response_b64)?;
         let mut slots = self.slots.lock().expect("uncontended");
-        // The relay creates the slot on first claim, so a peer may claim
-        // a code before anything was offered under it.
-        let slot = slots.entry(code.to_string()).or_default();
+        let slot = slots
+            .get_mut(code)
+            .ok_or_else(|| refused("exchange_claim", "invalid or expired code"))?;
         if slot.response.is_some() {
-            return Err(NetworkError::RelayRejected("already claimed".into()));
+            return Err(refused("exchange_claim", "already claimed"));
         }
         slot.response = Some(response_b64.to_string());
         Ok(slot.offered.clone())
@@ -90,12 +92,15 @@ impl DeviceLinkBroker for RelayLikeBroker {
                 "exchange_complete failed: code must be exactly 6 digits".into(),
             ));
         }
-        Ok(self
-            .slots
-            .lock()
-            .expect("uncontended")
+        let mut slots = self.slots.lock().expect("uncontended");
+        let slot = slots
             .get(code)
-            .and_then(|s| s.response.clone()))
+            .ok_or_else(|| refused("exchange_complete", "invalid or expired code"))?;
+        if slot.response.is_none() {
+            // `HttpTransport` reads the relay's "not yet claimed" as pending.
+            return Ok(None);
+        }
+        Ok(slots.remove(code).and_then(|slot| slot.response))
     }
 }
 
@@ -104,9 +109,12 @@ impl DeviceLinkBroker for RelayLikeBroker {
 /// `InvalidMessage("<action> failed: payload too large")`.
 fn too_large(action: &str, payload_b64: &str) -> Result<(), NetworkError> {
     match payload_b64.len() > RELAY_MAX_EXCHANGE_PAYLOAD_BYTES {
-        true => Err(NetworkError::InvalidMessage(format!(
-            "{action} failed: payload too large"
-        ))),
+        true => Err(refused(action, "payload too large")),
         false => Ok(()),
     }
+}
+
+/// The relay's refusal `error` as the client reports it.
+fn refused(action: &str, error: &str) -> NetworkError {
+    NetworkError::InvalidMessage(format!("{action} failed: {error}"))
 }

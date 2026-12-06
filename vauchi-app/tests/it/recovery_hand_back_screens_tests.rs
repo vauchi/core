@@ -151,23 +151,29 @@ struct AfterTheChange {
     shows_the_share: bool,
 }
 
-fn hand_back_then(change: Change) -> AfterTheChange {
-    const APP_PIN: &str = "app-password-123";
-    const DURESS_PIN: &str = "112233";
+const GUARDIAN_PIN: &str = "app-password-123";
+const GUARDIAN_DURESS_PIN: &str = "112233";
+
+/// A guardian with an app PIN and a duress PIN, showing a hand-back's
+/// share in the normal mode; returns the share too.
+fn guardian_sharing() -> (AppEngine, String) {
     let mut owner = lost();
     let phone = Vauchi::in_memory().unwrap();
     let claim = phone.begin_recovery(&alice_pk_hex(&owner)).unwrap();
     let mut guardian = owner.guardians.remove(0).into_vauchi();
-    guardian.setup_app_password(APP_PIN).unwrap();
+    guardian.setup_app_password(GUARDIAN_PIN).unwrap();
     guardian
-        .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+        .setup_duress_pin_with_biometric_unlock(GUARDIAN_DURESS_PIN)
         .unwrap();
-    assert_eq!(guardian.authenticate(APP_PIN).unwrap(), AuthMode::Normal);
+    assert_eq!(
+        guardian.authenticate(GUARDIAN_PIN).unwrap(),
+        AuthMode::Normal
+    );
     let mut engine = at_confirm_screen(guardian, &claim);
     let _ = press(&mut engine, HAND_BACK);
     let _ = engine.handle_action(UserAction::TextChanged {
         component_id: "pin".into(),
-        value: APP_PIN.into(),
+        value: GUARDIAN_PIN.into(),
     });
     let _ = press(&mut engine, "confirm_pin");
     let share = engine
@@ -179,6 +185,11 @@ fn hand_back_then(change: Change) -> AfterTheChange {
             _ => None,
         })
         .expect("the hand-back shows its share");
+    (engine, share)
+}
+
+fn hand_back_then(change: Change) -> AfterTheChange {
+    let (mut engine, share) = guardian_sharing();
     let _ = engine.dispatch(Event::WakeupFired).unwrap();
     let shown = engine.initial_commands().unwrap();
     let (surface_id, back) = shown
@@ -198,7 +209,10 @@ fn hand_back_then(change: Change) -> AfterTheChange {
     let mut sent = match change {
         Change::DuressUnlock => {
             assert_eq!(
-                engine.vauchi_mut().authenticate(DURESS_PIN).unwrap(),
+                engine
+                    .vauchi_mut()
+                    .authenticate(GUARDIAN_DURESS_PIN)
+                    .unwrap(),
                 AuthMode::Duress
             );
             Vec::new()
@@ -270,5 +284,34 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
         (vec![real_profile_wakeup], vec![30_000]),
         "the next wakeup follows the profile in front, not the hand-back: \
          the real one has a sync due at once, the mask no one to sync with"
+    );
+}
+
+// @internal — vauchi/private#1536: an entry that can advance the hand-back checks the mode first.
+#[test]
+fn after_a_duress_unlock_a_hardware_event_reaches_no_hand_back() {
+    let (mut engine, _) = guardian_sharing();
+    let _ = engine.drain_pending_commands();
+    assert_eq!(
+        engine
+            .vauchi_mut()
+            .authenticate(GUARDIAN_DURESS_PIN)
+            .unwrap(),
+        AuthMode::Duress
+    );
+
+    let link = "phone-link".to_string();
+    let _ = engine.handle_hardware_event(Event::BleConnected {
+        device_id: link.clone(),
+        direction: BleLinkDirection::Inbound,
+    });
+    let _ = engine.handle_hardware_event(Event::BleGattReady { device_id: link });
+    let (radio, _) = for_the_hardware(engine.drain_pending_commands());
+
+    assert_eq!(
+        radio,
+        [Command::BleStopAdvertising],
+        "the hand-back ends before the phone's link reaches it, and no piece \
+         is written"
     );
 }

@@ -280,35 +280,36 @@ impl ProfileEngine {
             now,
         );
 
-        // The import runs first because it opens its own transaction, which a
-        // savepoint cannot hold. If it fails no identity or key is stored, so a
-        // retry's new key is not refused by a stranded one.
-        if !response.sync_payload_json().is_empty() {
-            let payload: crate::sync::DeviceSyncPayload =
-                serde_json::from_str(response.sync_payload_json()).map_err(|e| {
-                    VauchiError::Configuration(format!(
-                        "Device-link sync payload parse failed: {e}"
-                    ))
+        // One transaction: the snapshot, the identity, its device key and the
+        // list are adopted together or not at all, so an app stopped between
+        // them leaves nothing a retry trips over (private#1528, consult F1).
+        // The apply takes a savepoint inside it.
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            if !response.sync_payload_json().is_empty() {
+                let payload: crate::sync::DeviceSyncPayload =
+                    serde_json::from_str(response.sync_payload_json()).map_err(|e| {
+                        VauchiError::Configuration(format!(
+                            "Device-link sync payload parse failed: {e}"
+                        ))
+                    })?;
+                // DeviceInfo isn't Clone; reconstruct this device's info with
+                // the same derivation `from_device_link` used above.
+                let current_device = crate::identity::DeviceInfo::derive(
+                    response.master_seed(),
+                    device_number,
+                    device_name,
+                    now,
+                );
+                let mut orchestrator = crate::api::sync::DeviceSyncOrchestrator::new(
+                    &self.storage,
+                    current_device,
+                    response.registry().clone(),
+                );
+                orchestrator.apply_full_sync(payload).map_err(|e| {
+                    VauchiError::Configuration(format!("Device-link sync apply failed: {e}"))
                 })?;
-            // DeviceInfo isn't Clone; reconstruct this device's info with the
-            // same derivation `from_device_link` used above (deterministic).
-            let current_device = crate::identity::DeviceInfo::derive(
-                response.master_seed(),
-                device_number,
-                device_name,
-                now,
-            );
-            let mut orchestrator = crate::api::sync::DeviceSyncOrchestrator::new(
-                &self.storage,
-                current_device,
-                response.registry().clone(),
-            );
-            orchestrator.apply_full_sync(payload).map_err(|e| {
-                VauchiError::Configuration(format!("Device-link sync apply failed: {e}"))
-            })?;
-        }
+            }
 
-        self.storage.with_savepoint(|| -> VauchiResult<()> {
             // Same plaintext storage format as `create_identity`; the DB
             // encrypts at rest (ADR-015).
             self.storage.identity().save(&identity)?;

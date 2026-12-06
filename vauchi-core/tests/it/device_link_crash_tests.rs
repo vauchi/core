@@ -279,7 +279,6 @@ fn adopted(tablet: &Vauchi) -> (usize, bool, bool) {
 // and the same response adopts whole once the save goes through.
 // @internal
 #[test]
-#[ignore = "private#1528: the snapshot commits before the identity's separate savepoint, so a failure between leaves it applied with no identity"]
 fn a_crash_between_the_snapshot_and_the_identity_save_leaves_nothing_adopted() {
     let world = World::new();
     let phone = world.phone();

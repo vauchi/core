@@ -122,6 +122,9 @@ struct State {
     /// (ADR-049 two-party Link). Maps `gate_hash → [(slot_hash, blob)]`,
     /// at most `MAX_SLOTS_PER_GATE` slots per gate.
     escrow: Option<std::collections::HashMap<String, Vec<(String, String)>>>,
+    /// When `Some`, the three exchange actions are served by the relay's
+    /// rules rather than the canned queues.
+    exchange: Option<super::exchange_store::ExchangeStore>,
     /// When `Some`, `/v2/ohttp-key-signed` and `/v2/ohttp` are served by a
     /// real OHTTP gateway, so a client's encapsulated round trip can succeed.
     gateway: Option<MockGateway>,
@@ -241,6 +244,13 @@ impl MockRelay {
     /// over the same relay. Enables a genuine two-party Link handshake.
     pub fn enable_escrow_store(&self) {
         self.state.lock().unwrap().escrow = Some(std::collections::HashMap::new());
+    }
+
+    /// Serve `exchange_offer`, `exchange_claim` and `exchange_complete` as
+    /// the relay does, so a device link runs between two engines over this
+    /// relay. Queued responses for those actions still win.
+    pub fn enable_exchange_store(&self) {
+        self.state.lock().unwrap().exchange = Some(Default::default());
     }
 
     /// Serve `/v2/ohttp-key-signed` and `/v2/ohttp` from a real OHTTP
@@ -864,6 +874,10 @@ fn handle_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) -> std::io
             super::escrow_store::serve_escrow(s.escrow.as_mut().unwrap(), &body)
         } else if let Some(queued) = s.queues.get_mut(&path).and_then(|q| q.pop_front()) {
             queued
+        } else if let Some(reply) = (s.exchange.as_mut().zip(path.strip_prefix("/v2/exchange_")))
+            .and_then(|(store, action)| store.reply(action, &body))
+        {
+            CannedResponse::ok_json(serde_json::to_vec(&reply).expect("reply serializes"))
         } else if let (Some(gateway), "/v2/ohttp-key-signed") = (s.gateway.as_ref(), path.as_str())
         {
             super::signed_gateway::signed_response(gateway.signed_record.clone())

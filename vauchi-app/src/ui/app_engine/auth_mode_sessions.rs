@@ -5,8 +5,10 @@
 //! vauchi/private#1117). Exchange sessions and cached screens hold copies
 //! of the identity in front when they were built; a duress unlock must not
 //! inherit the real one, nor a normal unlock the mask's. The check runs
-//! where navigation and dispatch begin, so it covers the lock screen,
-//! biometric unlock and the bindings' direct `Vauchi::authenticate`.
+//! where navigation and dispatch begin and before a poll or heartbeat
+//! advances any session, so it covers the lock screen, biometric unlock
+//! and the bindings' direct `Vauchi::authenticate`, whichever call comes
+//! next (vauchi/private#1530).
 
 use super::AppEngine;
 

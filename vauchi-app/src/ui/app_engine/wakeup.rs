@@ -216,6 +216,7 @@ impl AppEngine {
     /// `poll_notifications` directly. Events logged by the advances surface as
     /// notifications on the next `poll_notifications` / `on_wakeup`.
     pub(super) fn advance_relay_sessions(&mut self) {
+        self.end_sessions_from_another_auth_mode();
         self.drain_events_to_log();
 
         // Slice 32l T3.1b: advance the device-link initiator one relay step (no-op when idle).

@@ -36,6 +36,7 @@ mod app_undo_protocol_tests;
 mod appearance_pick_persistence_tests;
 mod archived_contacts_engine_tests;
 mod auth_mode_change_link_tests;
+mod auth_mode_change_radio_tests;
 mod backup_recovery_engine_tests;
 mod ble_handshake_app_engine_tests;
 mod ble_link_release_tests;

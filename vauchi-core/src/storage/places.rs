@@ -72,7 +72,8 @@ impl Storage {
             .conn
             .prepare(
                 "SELECT id, exchange_location_encrypted FROM contacts
-                 WHERE exchange_location_encrypted IS NOT NULL",
+                 WHERE exchange_location_encrypted IS NOT NULL
+                   AND deleted_at IS NULL",
             )
             .map_err(StorageError::from)?;
         let rows: Vec<(String, Vec<u8>)> = stmt

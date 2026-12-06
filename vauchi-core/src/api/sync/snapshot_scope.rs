@@ -119,5 +119,49 @@ pub(super) fn drop_left_out(
             }
         }
     }
+    drop_left_out_topology_and_rekey(storage, payload)?;
+    Ok(())
+}
+
+fn drop_left_out_topology_and_rekey(
+    storage: &Storage,
+    payload: &DeviceSyncPayload,
+) -> Result<(), StorageError> {
+    let registries: HashSet<&str> = (payload.contact_device_registries.iter())
+        .map(|entry| entry.contact_id.as_str())
+        .collect();
+    for (contact_id, _) in storage.device().list_contact_device_registries()? {
+        if !registries.contains(contact_id.as_str()) {
+            storage
+                .device()
+                .delete_contact_device_registry(&contact_id)?;
+        }
+    }
+    for contact_id in storage.device().list_contact_device_pin_ids()? {
+        if !registries.contains(contact_id.as_str()) {
+            storage.device().delete_contact_device_pins(&contact_id)?;
+        }
+    }
+    let activations: HashSet<&str> = (payload.contact_activations.iter())
+        .map(|entry| entry.contact_id.as_str())
+        .collect();
+    for (contact_id, _) in storage.registry_activation().list_activations()? {
+        if !activations.contains(contact_id.as_str()) {
+            storage
+                .registry_activation()
+                .delete_activation(&contact_id)?;
+        }
+    }
+    let waiting: HashSet<&str> = payload
+        .recovery_rekey
+        .as_ref()
+        .into_iter()
+        .flat_map(|rekey| rekey.waiting.iter().map(|entry| entry.contact_id.as_str()))
+        .collect();
+    for (contact_id, _) in storage.recovery().rekey_pending_since()? {
+        if !waiting.contains(contact_id.as_str()) {
+            storage.recovery().clear_rekey_pending(&contact_id)?;
+        }
+    }
     Ok(())
 }

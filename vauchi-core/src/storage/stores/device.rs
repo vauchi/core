@@ -811,6 +811,34 @@ impl DeviceStore<'_> {
             })
             .collect()
     }
+    /// Deletes the stored peer-device registry for `contact_id`.
+    pub fn delete_contact_device_registry(&self, contact_id: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM contact_device_registries WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
+        Ok(())
+    }
+
+    /// Lists contact IDs that hold pinned peer-device signing keys.
+    pub fn list_contact_device_pin_ids(&self) -> Result<Vec<String>, StorageError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT contact_id FROM contact_device_key_pins ORDER BY contact_id")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Deletes the pinned peer-device signing keys for `contact_id`.
+    pub fn delete_contact_device_pins(&self, contact_id: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM contact_device_key_pins WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
+        Ok(())
+    }
 }
 
 /// A key is checked before it is pinned: the link checks keys on the way

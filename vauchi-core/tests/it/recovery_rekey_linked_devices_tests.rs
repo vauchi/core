@@ -20,7 +20,10 @@ use vauchi_core::sync::device_sync::{
 };
 use vauchi_core::{Identity, Vauchi};
 
-use crate::common::device_sync::{journal_for_tablet, link_tablet, tablet_joined_by_full_sync};
+use crate::common::device_sync::{
+    apply_link_snapshot, full_sync_json_of, journal_for_tablet, link_tablet,
+    tablet_joined_by_full_sync,
+};
 use crate::common::recovered_phone::{World, recovered};
 
 /// Alice's restored phone, its offers made, before anyone answered.
@@ -234,4 +237,66 @@ fn the_rekey_state_keeps_its_exchange_keys_out_of_debug_output() {
     let shown = format!("{state:?}");
 
     assert!(!shown.contains("203"), "{shown}");
+}
+
+// Review F7 / red-team F6: a recovery rekey settled on the phone must be
+// cleared on the tablet when a newer snapshot is reapplied, whether other
+// contacts still wait or none remain.
+// @internal
+#[test]
+fn reapplying_a_snapshot_clears_a_rekey_the_phone_settled() {
+    let world = restored_and_offered();
+    let tablet = tablet_joined_by_full_sync(&world.phone);
+    assert!(
+        tablet
+            .rekey_pending_contacts()
+            .unwrap()
+            .contains(&world.dave_id)
+    );
+
+    let offer = offer_to_dave(&world);
+    let dave = world.dave.vauchi();
+    world.dave_takes_as_authorized(&offer);
+    let answer = dave.rekey_answer_deliveries().unwrap()[0].blob.clone();
+    world.phone.take_rekey_answer(&answer).unwrap();
+    assert!(
+        !world
+            .phone
+            .rekey_pending_contacts()
+            .unwrap()
+            .contains(&world.dave_id)
+    );
+
+    apply_link_snapshot(&world.phone, &tablet, &full_sync_json_of(&world.phone)).unwrap();
+
+    assert_eq!(
+        tablet.rekey_pending_contacts().unwrap(),
+        world.phone.rekey_pending_contacts().unwrap(),
+        "Dave's settled rekey must no longer be pending on the tablet"
+    );
+    assert!(
+        offer_blobs(&tablet)
+            .iter()
+            .all(|(contact_id, _)| contact_id != &world.dave_id),
+        "no stale offer remains for Dave after reapply"
+    );
+
+    // Also cover the `recovery_rekey: None` case when the last pending rekey settles.
+    for remaining in world.phone.rekey_pending_contacts().unwrap() {
+        world
+            .phone
+            .storage()
+            .recovery()
+            .clear_rekey_pending(&remaining)
+            .unwrap();
+    }
+    assert!(world.phone.rekey_pending_contacts().unwrap().is_empty());
+
+    apply_link_snapshot(&world.phone, &tablet, &full_sync_json_of(&world.phone)).unwrap();
+
+    assert_eq!(
+        tablet.rekey_pending_contacts().unwrap(),
+        Vec::<String>::new(),
+        "when no contact awaits rekey on the phone, none may remain on the tablet"
+    );
 }

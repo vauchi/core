@@ -391,8 +391,13 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     /// a savepoint of the caller's, so adoption can hold it (private#1528).
     pub fn apply_full_sync(&mut self, payload: DeviceSyncPayload) -> Result<(), DeviceSyncError> {
         let storage = self.storage;
+        let states = self.device_states.clone();
         let stamps = self.field_timestamps.clone();
+        let vector = self.version_vector.clone();
         let result = storage.with_transaction(|| {
+            // Reload persisted sync state inside the write lock so a fresh
+            // orchestrator cannot rewind the version vector on reapply (#1528).
+            self.refresh_persisted_state()?;
             super::snapshot_scope::drop_left_out(self.storage, &payload)?;
 
             // Save own card
@@ -589,7 +594,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             Ok(())
         });
         if result.is_err() {
+            self.device_states = states;
             self.field_timestamps = stamps;
+            self.version_vector = vector;
         }
         result
     }

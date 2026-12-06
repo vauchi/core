@@ -92,6 +92,15 @@ impl RegistryActivationStore<'_> {
         Ok(out)
     }
 
+    /// Deletes the activation-handshake row for `contact_id`.
+    pub fn delete_activation(&self, contact_id: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM registry_activation WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
+        Ok(())
+    }
+
     /// Rehydrate the tracker for `contact_id`; `None` when no handshake has
     /// been recorded (callers treat that as `Dormant`).
     pub fn load_activation(

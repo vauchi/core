@@ -167,16 +167,7 @@ impl AppEngine {
         let mut commands = self
             .dispatch_event(event.clone())
             .inspect_err(|error| rejection::log_refused(&event, error, at))?;
-        // The shell still shows the surface the old mode built (a guardian's
-        // share, a contact list) until it is sent another (vauchi/private#1536).
-        if screen_replaced
-            && !commands
-                .iter()
-                .any(|command| matches!(command, Command::ReplaceSurface { .. }))
-        {
-            self.re_present_after_heartbeat();
-            commands.extend(self.drain_pending_commands());
-        }
+        self.re_present_a_screen_replaced_unseen(screen_replaced, &mut commands);
         if std::mem::take(&mut self.needs_storage_unlock) {
             self.held_for_unlock = Some(event);
             commands.push(Command::RequestBiometricUnlock);

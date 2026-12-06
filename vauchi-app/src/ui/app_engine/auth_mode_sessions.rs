@@ -53,4 +53,23 @@ impl AppEngine {
         );
         true
     }
+
+    /// The shell still shows the surface the old mode built (a guardian's
+    /// share, a contact list) until it is sent another, so a dispatch whose
+    /// check replaced the screen sends it when the event sent none
+    /// (vauchi/private#1536). Not inside the check: a new revision there
+    /// would turn the event being dispatched stale.
+    pub(super) fn re_present_a_screen_replaced_unseen(
+        &mut self,
+        screen_replaced: bool,
+        commands: &mut Vec<vauchi_core::Command>,
+    ) {
+        let surface_sent = commands
+            .iter()
+            .any(|command| matches!(command, vauchi_core::Command::ReplaceSurface { .. }));
+        if screen_replaced && !surface_sent {
+            self.re_present_after_heartbeat();
+            commands.extend(self.drain_pending_commands());
+        }
+    }
 }

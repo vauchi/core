@@ -491,6 +491,7 @@ fn entering_duress_while_the_host_waits_for_confirmation_sends_nothing_real() {
     );
 
     let mut phone = with_pins();
+    let listed_before = device_names(&phone.vauchi);
     let under_duress = link_switching(&mut phone, Path::Relay, |vauchi| {
         assert_eq!(
             vauchi.authenticate(DURESS_PIN).expect("duress unlock"),
@@ -502,9 +503,11 @@ fn entering_duress_while_the_host_waits_for_confirmation_sends_nothing_real() {
 
     assert!(
         !matches!(under_duress.host, InitiatorEvent::Completed { .. })
-            && under_duress.adopted.is_none(),
-        "after a duress unlock the host must not send the identity it was built with; \
-         {under_duress:#?}; the real profile lists {real_profile_lists:?}"
+            && under_duress.adopted.is_none()
+            && real_profile_lists == listed_before,
+        "after a duress unlock the host must not send the identity it was built with, \
+         nor list on the real profile a device that did not join; the real profile lists \
+         {real_profile_lists:?}, before the link {listed_before:?}; {under_duress:#?}"
     );
 }
 

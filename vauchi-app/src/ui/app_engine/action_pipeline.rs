@@ -34,7 +34,11 @@ impl WorkflowEngine for AppEngine {
 
     #[tracing::instrument(level = "debug", skip_all, name = "app.handle_action")]
     fn handle_action(&mut self, action: UserAction) -> ActionResult {
-        self.end_sessions_from_another_auth_mode();
+        if self.end_sessions_from_another_auth_mode()
+            == super::auth_mode_sessions::AuthModeChange::LeftSessionScreen
+        {
+            return ActionResult::NavigateTo(self.current_screen());
+        }
         // Neither focus leaving a field nor its unchanged text sent again is
         // new input. iOS sends both right after Save re-renders the form,
         // which cleared a refused value's error before anyone saw it

@@ -36,7 +36,9 @@ mod app_undo_protocol_tests;
 mod appearance_pick_persistence_tests;
 mod archived_contacts_engine_tests;
 mod auth_mode_change_link_tests;
-// Uses the testing-feature hooks (vauchi/private#271).
+// Uses the testing-feature hooks (vauchi/private#271, #1536).
+#[cfg(feature = "testing")]
+mod auth_mode_change_leave_screen_tests;
 #[cfg(feature = "testing")]
 mod auth_mode_change_radio_tests;
 mod backup_recovery_engine_tests;

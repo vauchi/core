@@ -388,6 +388,11 @@ impl AppEngine {
         if self.is_locked() {
             return self.engine.current_screen();
         }
+        if self.end_sessions_from_another_auth_mode()
+            == super::auth_mode_sessions::AuthModeChange::LeftSessionScreen
+        {
+            return self.apply_screen_id_metadata(self.engine.current_screen());
+        }
         self.pending_first_password = None;
         self.drop_pending_credential_change();
         if self.engine.navigate_back_within() {

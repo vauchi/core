@@ -149,6 +149,8 @@ struct AfterTheChange {
     /// follows the change: the last surface sent carries it, or none was
     /// sent and the one shown before stays.
     shows_the_share: bool,
+    screen: AppScreen,
+    can_go_back: bool,
 }
 
 const GUARDIAN_PIN: &str = "app-password-123";
@@ -249,6 +251,8 @@ fn hand_back_then(change: Change) -> AfterTheChange {
         radio,
         wakeups,
         shows_the_share,
+        screen: engine.current_app_screen().clone(),
+        can_go_back: engine.can_go_back(),
     }
 }
 
@@ -266,11 +270,16 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
     let under_duress = hand_back_then(Change::DuressUnlock);
 
     assert_eq!(
-        (&under_duress.radio, under_duress.shows_the_share),
-        (&left.radio, false),
-        "a duress unlock must end the hand-back before a piece leaves, take \
-         the share off the display, and the radio must do what it does when \
-         the guardian leaves the screen"
+        (
+            &under_duress.radio,
+            under_duress.shows_the_share,
+            &under_duress.screen,
+            under_duress.can_go_back,
+        ),
+        (&left.radio, false, &AppScreen::MyInfo, false),
+        "a duress unlock must end the hand-back before a piece leaves, leave \
+         RecoveryHelp for My Info with back history cleared, and emit the same \
+         radio commands as leaving the screen"
     );
     // Only a build with `network-http` schedules syncs; without it both
     // profiles ask for the idle beat.

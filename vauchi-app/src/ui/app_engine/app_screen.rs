@@ -182,6 +182,27 @@ impl AppScreen {
         )
     }
 
+    /// Screens that hold an active peer, recovery hand-back, or device-link
+    /// session. On an auth-mode change the app leaves these screens for
+    /// [`Self::MyInfo`] with back history cleared instead of rebuilding them
+    /// in place (owner decision 2026-12-06, vauchi/private#1536).
+    pub fn is_session_screen(&self) -> bool {
+        matches!(
+            self,
+            Self::LinkExchange
+                | Self::DeepLinkResponder { .. }
+                | Self::DeepLinkConsent { .. }
+                | Self::BleExchange { .. }
+                | Self::MultiStageExchange { .. }
+                | Self::NfcExchange
+                | Self::DirectTransport
+                | Self::RecoveryHelp
+                | Self::Recovery
+                | Self::DeviceLinking
+                | Self::DeviceLinkJoin { .. }
+        )
+    }
+
     /// Canonical navigation-level string ID for this screen.
     ///
     /// Used by CABI to convert between `AppScreen` and the string IDs

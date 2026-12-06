@@ -159,7 +159,14 @@ impl AppEngine {
 
     /// Reduce one raw shell event into the next ordered command batch.
     pub fn dispatch(&mut self, event: Event) -> Result<Vec<Command>, AppPresentationError> {
-        let screen_replaced = self.end_sessions_from_another_auth_mode();
+        let mode_change = self.end_sessions_from_another_auth_mode();
+        let is_surface_event = presentation_event_surface_id(&event).is_some()
+            || matches!(event, Event::RefreshRequested { .. });
+        if let Some(commands) =
+            self.absorb_stale_session_surface_event(mode_change, is_surface_event)
+        {
+            return Ok(self.route_to_shells(commands));
+        }
         let Some(event) = self.correlate_file_event(event) else {
             return Ok(self.drain_pending_commands());
         };
@@ -167,7 +174,7 @@ impl AppEngine {
         let mut commands = self
             .dispatch_event(event.clone())
             .inspect_err(|error| rejection::log_refused(&event, error, at))?;
-        self.re_present_a_screen_replaced_unseen(screen_replaced, &mut commands);
+        self.re_present_a_screen_replaced_unseen(mode_change, &mut commands);
         if std::mem::take(&mut self.needs_storage_unlock) {
             self.held_for_unlock = Some(event);
             commands.push(Command::RequestBiometricUnlock);

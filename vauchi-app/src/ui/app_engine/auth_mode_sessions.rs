@@ -20,6 +20,10 @@ impl AppEngine {
             return;
         }
         self.sessions_auth_mode = mode;
+        // The screen's engine is replaced below: it releases what it holds
+        // (a BLE advertisement) as it does when the person leaves it.
+        let exited = self.engine.screen_exited();
+        self.pending_commands.extend(exited);
         self.engine_cache.clear();
         self.cancel_ble_handshake_session();
         self.cancel_multi_stage_session();

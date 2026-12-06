@@ -113,7 +113,16 @@ pub struct Person {
     pub fifth_key: String,
 }
 
-pub fn person(index: usize, notes: Notes) -> Person {
+/// How many devices each contact's own device list holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Devices {
+    /// Seven in ten one device, a quarter two, one in twenty three.
+    Mixed,
+    /// One device for every contact.
+    One,
+}
+
+pub fn person_with(index: usize, notes: Notes, devices: Devices) -> Person {
     let mut rng = Rng::new(0x5EED_0000 + index as u64);
     let culture = pick_culture(&mut rng);
     let at = rng.at();
@@ -156,7 +165,7 @@ pub fn person(index: usize, notes: Notes) -> Person {
         (false, None) => format!("visibility:{id}:{}", field_ids[0]),
     };
     Person {
-        registry: contact_registry(&id, &identity, &mut rng, at),
+        registry: contact_registry(&id, &identity, &mut rng, at, devices),
         activation: ContactActivationSyncData {
             contact_id: id,
             push_nonce: None,
@@ -305,12 +314,13 @@ fn contact_registry(
     identity: &SigningKeyPair,
     rng: &mut Rng,
     at: u64,
+    devices: Devices,
 ) -> ContactDeviceRegistrySyncData {
     let seed = rng.bytes32();
-    let count = match rng.below(20) {
-        0..=13 => 1,
-        14..=18 => 2,
-        _ => 3,
+    let count = match (devices, rng.below(20)) {
+        (Devices::One, _) | (Devices::Mixed, 0..=13) => 1,
+        (Devices::Mixed, 14..=18) => 2,
+        (Devices::Mixed, _) => 3,
     };
     let keys: Vec<SigningKeyPair> = (0..count)
         .map(|_| SigningKeyPair::from_seed(&rng.bytes32()))
@@ -391,6 +401,14 @@ pub fn own_devices() -> (DeviceRegistry, Vec<[u8; 32]>) {
 /// `HashMap`, so its keys leave in hash order; a fixed hasher keeps that
 /// order and makes it the same in every run.
 pub fn stamp_map(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> String {
+    serde_json::to_string(&stamps(people, devices, tombstones)).expect("string keys")
+}
+
+/// The stamp map as `HashMap<String, FieldStamp>`, in its stored order.
+pub type Stamps = HashMap<String, FieldStamp, BuildHasherDefault<DefaultHasher>>;
+
+/// The stamps `stamp_map` serializes.
+pub fn stamps(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> Stamps {
     let mut rng = Rng::new(0x57A_3B5);
     let stamp = |rng: &mut Rng| FieldStamp {
         timestamp: rng.at(),
@@ -399,8 +417,7 @@ pub fn stamp_map(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> 
             false => *rng.pick(devices),
         },
     };
-    let mut map: HashMap<String, FieldStamp, BuildHasherDefault<DefaultHasher>> =
-        HashMap::default();
+    let mut map = Stamps::default();
     for person in people {
         let id = person.contact.id();
         for kind in [
@@ -419,7 +436,7 @@ pub fn stamp_map(people: &[Person], devices: &[[u8; 32]], tombstones: usize) -> 
             stamp(&mut rng),
         );
     }
-    serde_json::to_string(&map).expect("string keys")
+    map
 }
 
 /// The notes as the payload's `with_notes` takes them.

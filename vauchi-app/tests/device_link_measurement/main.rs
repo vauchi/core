@@ -46,6 +46,7 @@
 
 mod address_book;
 mod cultures;
+mod encodings;
 mod peak_alloc;
 
 use std::io::{Read, Write};
@@ -58,7 +59,8 @@ use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::identity::DeviceRegistry;
 use vauchi_core::sync::DeviceSyncPayload;
 
-use address_book::{Notes, Person, notes_of, own_devices, person, stamp_map};
+use address_book::{Devices, Notes, Person, notes_of, own_devices, person_with, stamp_map, stamps};
+use encodings::{Encoding, compact};
 
 #[global_allocator]
 static ALLOCATOR: peak_alloc::PeakCounting = peak_alloc::PeakCounting;
@@ -96,7 +98,11 @@ struct Book {
 
 impl Book {
     fn new(count: usize, notes: Notes) -> Self {
-        let people: Vec<Person> = (0..count).map(|n| person(n, notes)).collect();
+        Self::with_devices(count, notes, Devices::Mixed)
+    }
+
+    fn with_devices(count: usize, notes: Notes, devices: Devices) -> Self {
+        let people: Vec<Person> = (0..count).map(|n| person_with(n, notes, devices)).collect();
         let contacts = people.iter().map(|p| p.contact.clone()).collect();
         let (device_list, device_ids) = own_devices();
         Self {
@@ -111,11 +117,18 @@ impl Book {
     /// The first `n` contacts' snapshot as slice 9a will compress it,
     /// without `left_out` when one is named.
     fn snapshot(&self, n: usize, left_out: Option<Piece>) -> String {
+        self.encoded(n, left_out, Encoding::Today)
+    }
+
+    /// As `snapshot`, with the contact device lists, the stamp map and the
+    /// picture references written in `encoding`.
+    fn encoded(&self, n: usize, left_out: Option<Piece>, encoding: Encoding) -> String {
         let people = &self.people[..n];
         let keep = |piece| left_out != Some(piece);
+        let today = encoding == Encoding::Today;
         let mut payload = DeviceSyncPayload::new(&self.contacts[..n], &self.own_card, 1)
             .with_contact_activations(people.iter().map(|p| p.activation.clone()).collect());
-        if keep(Piece::ContactDeviceLists) {
+        if keep(Piece::ContactDeviceLists) && today {
             payload = payload.with_contact_device_registries(
                 people.iter().map(|p| p.registry.clone()).collect(),
             );
@@ -123,25 +136,41 @@ impl Book {
         if keep(Piece::Notes) {
             payload = payload.with_notes(notes_of(people));
         }
-        let today = payload.to_json();
-        let mut out = today[..today.len() - 1].to_string();
+        let mut out = payload.to_json();
+        if keep(Piece::ContactDeviceLists) && !today {
+            let empty = "\"contact_device_registries\":[]";
+            assert!(out.contains(empty), "today's payload names the field");
+            let lists = encodings::device_lists(people.iter().map(|p| &p.registry));
+            out = out.replacen(empty, &format!("\"contact_device_registries\":{lists}"), 1);
+        }
+        out.pop();
         if keep(Piece::Stamps) {
             out.push_str(",\"field_timestamps\":");
-            out.push_str(&stamp_map(people, &self.device_ids, TOMBSTONES));
+            out.push_str(&match encoding {
+                Encoding::Today => stamp_map(people, &self.device_ids, TOMBSTONES),
+                _ => encodings::stamp_map(
+                    &stamps(people, &self.device_ids, TOMBSTONES),
+                    &self.device_ids,
+                    encoding,
+                ),
+            });
         }
         if keep(Piece::PictureReferences) {
-            let pictures: Vec<serde_json::Value> = people
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "target": format!("contact:{}", p.contact.id()),
-                        "sha256": p.picture.0,
-                        "len": p.picture.1,
+            let pictures = serde_json::Value::Array(
+                people
+                    .iter()
+                    .map(|p| {
+                        serde_json::json!({
+                            "target": format!("contact:{}", p.contact.id()),
+                            "sha256": p.picture.0,
+                            "len": p.picture.1,
+                        })
                     })
-                })
-                .collect();
+                    .collect(),
+            );
+            let pictures = if today { pictures } else { compact(pictures) };
             out.push_str(",\"pictures\":");
-            out.push_str(&serde_json::to_string(&pictures).expect("plain JSON"));
+            out.push_str(&pictures.to_string());
         }
         out.push('}');
         out
@@ -192,7 +221,11 @@ struct Measured {
 
 impl Measured {
     fn of(book: &Book, n: usize) -> Self {
-        let json = book.snapshot(n, None);
+        Self::encoded(book, n, Encoding::Today)
+    }
+
+    fn encoded(book: &Book, n: usize, encoding: Encoding) -> Self {
+        let json = book.encoded(n, None, encoding);
         Self {
             contacts: n,
             json: json.len(),
@@ -310,7 +343,7 @@ fn link_compression_table() {
     let book = Book::new(UPPER_BOUND, Notes::Realistic);
     let mut largests = Vec::new();
     for cap in [PLANNED_PART_CAP, LINK_PART_CAP] {
-        let largest = largest_within(&book, cap);
+        let largest = largest_within(&book, cap, Encoding::Today);
         largests.push(largest);
         println!(
             "{}",
@@ -329,6 +362,8 @@ fn link_compression_table() {
         largests.is_sorted(),
         "a larger part count must hold at least as many contacts: {largests:?}"
     );
+
+    encodings::table(&book);
 }
 
 fn row_with_peak(book: &Book, n: usize, shape: &str) -> String {
@@ -344,9 +379,10 @@ fn row_with_peak(book: &Book, n: usize, shape: &str) -> String {
     .row(shape, Some(peak))
 }
 
-/// Bisects for the most of `book`'s contacts whose snapshot fits `cap`.
-fn largest_within(book: &Book, cap: usize) -> usize {
-    let fits = |n: usize| Measured::of(book, n).parts() <= cap;
+/// Bisects for the most of `book`'s contacts whose snapshot, written in
+/// `encoding`, fits `cap`.
+fn largest_within(book: &Book, cap: usize, encoding: Encoding) -> usize {
+    let fits = |n: usize| Measured::encoded(book, n, encoding).parts() <= cap;
     let (mut good, mut bad) = (1, book.people.len());
     assert!(
         fits(good) && !fits(bad),

@@ -17,12 +17,14 @@ use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::identity::Identity;
 use vauchi_core::limits::MAX_PERSONAL_NOTE_CHARS;
 use vauchi_core::sync::{ContactSyncData, DeviceLinkIntent, FieldStamp, SyncItem};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet_with_state;
 
 use crate::common::device_sync::{
-    apply_link_snapshot, full_sync_json_of, tablet_given_full_sync, tablet_joined_by_full_sync,
+    apply_link_snapshot, device_signed_broadcast_for, full_sync_json_of, tablet_given_full_sync,
+    tablet_joined_by_full_sync,
 };
 use crate::common::helpers::{create_vauchi_with_identity, offline};
 use crate::common::own_devices::{carry, device_of, list_together, orchestrator, take_journal};
@@ -319,6 +321,45 @@ fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
             &serde_json::json!([1_700_000_003u64, index([0; 32])]),
         ),
         "each device once in the table, each stamp by its index there: {grouped}"
+    );
+}
+
+// An archived contact whose device list the phone holds. Every contact's
+// list travels, archived or not, so before the snapshot carried archived
+// contacts the tablet refused the whole snapshot: a list of a contact it
+// did not hold.
+// @internal
+#[test]
+fn an_archived_contact_with_a_device_list_links_with_its_list() {
+    let phone = create_vauchi_with_identity("Alice");
+    let bob = Identity::create("Bob", 0);
+    let contact = Contact::from_exchange(
+        *bob.signing_public_key(),
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let id = contact.id().to_string();
+    phone.add_contact(contact).expect("Bob");
+    let (broadcast, _) = device_signed_broadcast_for(&bob, 1);
+    phone
+        .storage()
+        .device()
+        .save_contact_device_registry(&id, &broadcast, bob.signing_public_key(), u64::MAX)
+        .expect("Bob's device list");
+    phone.archive_contact(&id).expect("archived");
+
+    let (tablet, applied) = tablet_given_full_sync(&phone, &full_sync_json_of(&phone));
+
+    let archived = tablet.list_archived_contacts().expect("archive");
+    let list = tablet.storage().device().load_contact_device_registry(&id);
+    assert_eq!(
+        (
+            applied.map_err(|error| error.to_string()),
+            archived.iter().map(Contact::id).collect::<Vec<_>>(),
+            list.expect("list").map(|list| list.version()),
+        ),
+        (Ok(()), vec![id.as_str()], Some(broadcast.version()))
     );
 }
 

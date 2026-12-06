@@ -121,6 +121,12 @@ fn both_machines_complete_a_link_and_show_the_same_confirmation_code() {
         "expected Completed after confirmation, got {completed:?}"
     );
     assert_eq!(host.phase(), InitiatorPhase::Completed);
+    let after_a_mode_change = host.advance(&broker, NOW, AuthMode::Duress);
+    assert_eq!(
+        (after_a_mode_change, host.phase()),
+        (InitiatorEvent::None, InitiatorPhase::Completed),
+        "a completed link keeps its outcome when the auth mode changes afterwards"
+    );
 
     // 5. The joiner collects the response it can actually decrypt.
     let ready = joiner.advance(&broker, NOW);
@@ -563,6 +569,12 @@ fn a_joiner_learns_the_host_declined_on_its_next_poll() {
     assert!(
         matches!(&told, ResponderEvent::Failed { reason } if reason == "user_denied"),
         "the joiner must learn the host declined, not wait for the QR; got {told:?}"
+    );
+    let _ = host.advance(&broker, NOW + 5, AuthMode::Duress);
+    assert_eq!(
+        host.phase(),
+        InitiatorPhase::Failed,
+        "a declined link keeps its outcome when the auth mode changes afterwards"
     );
 }
 

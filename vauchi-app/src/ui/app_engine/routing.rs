@@ -161,6 +161,7 @@ impl AppEngine {
     }
 
     pub fn handle_hardware_event(&mut self, event: Event) -> Option<ActionResult> {
+        self.end_sessions_from_another_auth_mode();
         // Phase 2 (T2.1b): record a transport permission denial in the
         // device-wide readiness ledger up front, regardless of screen, so the
         // mode picker reflects it on next visit (T2.2 consult). The ledger

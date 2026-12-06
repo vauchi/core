@@ -34,6 +34,7 @@ mod activation_snapshot;
 mod note_snapshot;
 mod rekey_journal;
 mod rekey_snapshot;
+mod stamp_snapshot;
 mod visibility_override_snapshot;
 
 pub(crate) use note_snapshot::personal_note_text;

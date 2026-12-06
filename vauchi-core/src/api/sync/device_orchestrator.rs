@@ -383,19 +383,22 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .with_recovery_rekey(
                 super::rekey_snapshot::rekey_snapshot(self.storage)
                     .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
-            ))
+            )
+            .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(
+                self.storage,
+                &self.registry,
+            )?))
     }
 
     /// Applies a full sync payload received during device linking.
     ///
     /// This replaces the local state with the received data.
-    /// All writes are wrapped in a transaction for atomicity (#105).
+    /// All writes are wrapped in a transaction for atomicity (#105), or in
+    /// a savepoint of the caller's, so adoption can hold it (private#1528).
     pub fn apply_full_sync(&mut self, payload: DeviceSyncPayload) -> Result<(), DeviceSyncError> {
-        self.storage
-            .begin_transaction()
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
-
-        let result = (|| {
+        let storage = self.storage;
+        let stamps = self.field_timestamps.clone();
+        let result = storage.with_transaction(|| {
             // Save own card
             if !payload.own_card_json.is_empty() {
                 let own_card: ContactCard = serde_json::from_str(&payload.own_card_json)
@@ -571,6 +574,14 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 super::rekey_snapshot::restore_rekey_snapshot(self.storage, rekey)?;
             }
 
+            if let Some(stamps) = &payload.conflict_stamps {
+                self.field_timestamps =
+                    super::stamp_snapshot::carried_stamps(stamps, &self.registry)?;
+                self.storage
+                    .sync()
+                    .save_field_timestamps(&self.field_timestamps)?;
+            }
+
             // Update version vector to match received version
             self.version_vector
                 .increment(self.current_device.device_id());
@@ -581,20 +592,11 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 
             Ok(())
-        })();
-
-        match result {
-            Ok(()) => {
-                self.storage
-                    .commit()
-                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
-                Ok(())
-            }
-            Err(e) => {
-                self.storage.rollback();
-                Err(e)
-            }
+        });
+        if result.is_err() {
+            self.field_timestamps = stamps;
         }
+        result
     }
 
     /// Returns the current device info.

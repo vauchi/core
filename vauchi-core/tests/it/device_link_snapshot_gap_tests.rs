@@ -65,7 +65,6 @@ fn tablet_joins(phone: &Vauchi, laptop: &Vauchi) -> Vauchi {
 // change, is the control.
 // @internal
 #[test]
-#[ignore = "private#1486: the link snapshot carries no conflict stamps, so the tablet takes any delayed sibling change as the first it saw"]
 fn a_delayed_older_note_from_a_sibling_does_not_replace_the_newer_one_the_snapshot_gave() {
     let (phone, laptop, bob) = phone_and_laptop();
     phone.add_personal_note(&bob, "new").expect("note");
@@ -90,7 +89,6 @@ fn a_delayed_older_note_from_a_sibling_does_not_replace_the_newer_one_the_snapsh
 // vauchi/private#234: the gap is the snapshot's, not the notes'.
 // @internal
 #[test]
-#[ignore = "private#1486: the link snapshot carries no conflict stamps, so the tablet takes any delayed sibling change as the first it saw"]
 fn a_delayed_older_visibility_change_from_a_sibling_does_not_replace_the_snapshot_s() {
     let (phone, laptop, bob) = phone_and_laptop();
     phone
@@ -205,7 +203,6 @@ fn held_after_an_older_write(
 // both devices, and both hold the same stamps.
 // @internal
 #[test]
-#[ignore = "private#1528: the link snapshot carries no conflict stamps, so the tablet takes an older write the phone's tombstone refuses"]
 fn a_contact_deleted_before_the_link_stays_deleted_on_both_when_an_older_add_arrives() {
     let contact = held_after_an_older_write(
         |phone, bob| assert!(phone.remove_contact(bob).expect("removed")),
@@ -271,7 +268,6 @@ fn a_contact_deleted_before_the_link_stays_deleted_on_both_when_an_older_add_arr
 // list does not hold, as a legacy map loads with the zero id.
 // @internal
 #[test]
-#[ignore = "private#1528: the link snapshot carries no conflict stamps"]
 fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
     let (phone, bob) = phone_with_bob();
     let phone_id = *phone.identity().expect("identity").device_id();
@@ -318,5 +314,30 @@ fn every_stamp_the_phone_holds_reaches_the_tablet_unchanged() {
             &serde_json::json!([1_700_000_003u64, STANDARD.encode([0; 32])]),
         ),
         "a listed device by its index, another by its id: {grouped}"
+    );
+}
+
+// A stamp naming a device past the end of the list the tablet received is
+// refused with the whole snapshot, not read as some other device's.
+// @internal
+#[test]
+fn a_stamp_naming_a_device_the_list_does_not_hold_refuses_the_snapshot() {
+    let (phone, _) = phone_with_bob();
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&full_sync_json_of(&phone)).expect("JSON");
+    snapshot["conflict_stamps"] =
+        serde_json::json!({"": {"device_registry": [1_780_000_001u64, 1]}});
+
+    let (tablet, applied) = tablet_given_full_sync(&phone, &snapshot.to_string());
+
+    assert_eq!(
+        (
+            applied.map_err(|error| error.to_string()),
+            tablet.list_contacts().expect("contacts").len(),
+        ),
+        (
+            Err("Deserialization failed: a stamp names device 1 of a list of 1".to_string()),
+            0
+        )
     );
 }

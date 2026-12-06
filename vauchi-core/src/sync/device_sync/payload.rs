@@ -13,8 +13,8 @@ use crate::contact::Contact;
 
 use super::{
     ContactActivationSyncData, ContactDeviceRegistrySyncData, ContactExchangeLocation,
-    ContactSyncData, DeviceSyncError, GroupSyncData, ImportedContactSyncData, PlaceSyncData,
-    RecoveryRekeySyncData, TagSyncData,
+    ContactSyncData, DeviceSyncError, GroupSyncData, GroupedStamps, ImportedContactSyncData,
+    PlaceSyncData, RecoveryRekeySyncData, TagSyncData,
 };
 
 /// Payload for syncing all contacts during device linking.
@@ -71,6 +71,12 @@ pub struct DeviceSyncPayload {
     /// `personal_notes`.
     #[serde(default)]
     pub field_notes: Option<BTreeMap<String, BTreeMap<String, String>>>,
+    /// Every conflict stamp the linking device holds, tombstones included,
+    /// grouped per contact (vauchi/private#1528). The new device adopts
+    /// them in place of its own. `None` in a payload from an older device,
+    /// which leaves the new device's stamps as they are.
+    #[serde(default)]
+    pub conflict_stamps: Option<GroupedStamps>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -92,6 +98,7 @@ impl DeviceSyncPayload {
             recovery_rekey: None,
             personal_notes: None,
             field_notes: None,
+            conflict_stamps: None,
             version: 0,
         }
     }
@@ -131,6 +138,7 @@ impl DeviceSyncPayload {
             recovery_rekey: None,
             personal_notes: None,
             field_notes: None,
+            conflict_stamps: None,
             version,
         }
     }
@@ -202,6 +210,13 @@ impl DeviceSyncPayload {
     ) -> Self {
         self.personal_notes = Some(personal_notes);
         self.field_notes = Some(field_notes);
+        self
+    }
+
+    /// Attaches every conflict stamp the linking device holds.
+    #[must_use]
+    pub fn with_conflict_stamps(mut self, stamps: GroupedStamps) -> Self {
+        self.conflict_stamps = Some(stamps);
         self
     }
 

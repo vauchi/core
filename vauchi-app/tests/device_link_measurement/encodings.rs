@@ -13,6 +13,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
+use vauchi_core::sync::device_sync::{GroupedStamps, StampingDevice};
 use vauchi_core::sync::{ContactDeviceRegistrySyncData, FieldStamp};
 
 use crate::address_book::{Devices, Notes, Stamps, stamps};
@@ -23,8 +24,8 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
-    /// What today's link sends: no archived contact, no stamp map, no
-    /// picture references (`Book::todays_link`).
+    /// What today's link sends: every contact, the stamps in Core's
+    /// grouped form, no picture references (`Book::todays_link`).
     TodaysLink,
     /// Today's serialization, with the stamp map and the picture
     /// references M1 appends.
@@ -187,7 +188,7 @@ pub fn table(mixed: &Book) {
     let todays_link = Measured::encoded(mixed, CONTACTS, Encoding::TodaysLink);
     let mut deflated = Vec::new();
     let today_row = (
-        "(t) today's link: the 1,800 not archived, no stamp map, no picture references",
+        "(t) today's link: all 2,000, grouped stamps with their device table, no picture references",
         mixed,
         Encoding::TodaysLink,
     );
@@ -297,15 +298,7 @@ fn grouped_stamp_map(stamps: &Stamps, devices: &[[u8; 32]]) -> String {
     let mut order: Vec<&str> = Vec::new();
     let mut groups: std::collections::HashMap<&str, Vec<String>> = std::collections::HashMap::new();
     for (key, stamp) in stamps {
-        let (id, kind) = match key.split_once(':') {
-            Some((kind, rest)) if !rest.is_empty() && !rest.starts_with(':') => {
-                match rest.split_once(':') {
-                    Some((id, field)) => (id, format!("{kind}:{field}")),
-                    None => (rest, kind.to_string()),
-                }
-            }
-            _ => ("", key.clone()),
-        };
+        let (id, kind) = group_of(key);
         let device = match index_of(devices, stamp) {
             Some(index) => index.to_string(),
             None => format!("\"{}\"", STANDARD.encode(stamp.device_id)),
@@ -328,6 +321,44 @@ fn grouped_stamp_map(stamps: &Stamps, devices: &[[u8; 32]]) -> String {
         .map(|id| format!("\"{id}\":{{{}}}", groups[id].join(",")))
         .collect();
     format!("{{{}}}", body.join(","))
+}
+
+/// The contact id a key groups under, and the rest of the key. A key with
+/// a second part (`visibility:<id>:<field>`) keeps it in its kind; one
+/// with no id sits whole in the group `""`.
+fn group_of(key: &str) -> (&str, String) {
+    match key.split_once(':') {
+        Some((kind, rest)) if !rest.is_empty() && !rest.starts_with(':') => {
+            match rest.split_once(':') {
+                Some((id, field)) => (id, format!("{kind}:{field}")),
+                None => (rest, kind.to_string()),
+            }
+        }
+        _ => ("", key.to_string()),
+    }
+}
+
+/// The stamps as Core's link snapshot carries them: grouped per contact,
+/// each stamp naming its device by its index in the section's own table.
+pub fn conflict_stamps(stamps: &Stamps) -> GroupedStamps {
+    let devices: Vec<[u8; 32]> = (stamps.values().map(|stamp| stamp.device_id))
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let mut grouped = GroupedStamps {
+        devices: devices.iter().copied().map(StampingDevice).collect(),
+        stamps: Default::default(),
+    };
+    for (key, stamp) in stamps {
+        let index = devices.binary_search(&stamp.device_id).expect("listed");
+        let (id, rest) = group_of(key);
+        grouped
+            .stamps
+            .entry(id.to_string())
+            .or_default()
+            .insert(rest, (stamp.timestamp, u32::try_from(index).expect("few")));
+    }
+    grouped
 }
 
 /// The stamps a candidate's `stamp_map` wrote, read back.

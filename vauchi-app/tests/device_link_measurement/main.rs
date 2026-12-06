@@ -38,10 +38,11 @@
 //! signatures come from real key derivation; shared keys from the system
 //! RNG; picture hashes and tombstone ids are 32 random bytes in hex.
 //!
-//! Three kinds of row. "Today's link" is what the link sends now
-//! (`create_full_sync_payload`): the contacts that are not archived and
-//! their notes, every contact's device list and activation, no stamp map,
-//! no picture references. "Planned" is the snapshot as slice 9a will send
+//! Three kinds of row. "Today's link" is what the link sends on this
+//! commit (`create_full_sync_payload`): every contact, the archived tenth
+//! included, and their notes, every contact's device list and activation,
+//! the stamp map grouped per contact with the table of the devices it
+//! names (private#1528), no picture references. "Planned" is the snapshot as slice 9a will send
 //! it, all 2,000 contacts with the archived tenth (plan G24), the stamp map
 //! and the picture references, written in today's serialization; the
 //! asserted part count is that row's. "Candidate" rows write the planned
@@ -192,19 +193,19 @@ impl Book {
 
 impl Book {
     /// What today's link sends for the first `n` contacts
-    /// (`create_full_sync_payload`): the contacts that are not archived
-    /// (`list_contacts` reads `archived = 0`) and their notes
-    /// (`note_snapshot` walks those contacts), every contact's device list
-    /// and activation (neither store filters by archive), no stamp map and
-    /// no picture references.
+    /// (`create_full_sync_payload`): every contact, archived or not
+    /// (`carried_contacts`), and their notes, every contact's device list
+    /// and activation, the stamp map in Core's own grouped form with its
+    /// device table, and no picture references.
     fn todays_link(&self, n: usize) -> String {
         let people = &self.people[..n];
-        let kept: Vec<&Person> = people.iter().filter(|p| !p.contact.is_archived()).collect();
-        let contacts: Vec<Contact> = kept.iter().map(|p| p.contact.clone()).collect();
+        let contacts: Vec<Contact> = people.iter().map(|p| p.contact.clone()).collect();
+        let stamps = stamps(people, &self.device_ids, TOMBSTONES);
         DeviceSyncPayload::new(&contacts, &self.own_card, 1)
             .with_contact_activations(people.iter().map(|p| p.activation.clone()).collect())
             .with_contact_device_registries(people.iter().map(|p| p.registry.clone()).collect())
-            .with_notes(notes_of(kept))
+            .with_notes(notes_of(people))
+            .with_conflict_stamps(encodings::conflict_stamps(&stamps))
             .to_json()
     }
 }

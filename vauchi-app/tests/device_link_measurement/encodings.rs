@@ -13,7 +13,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
-use vauchi_core::sync::ContactDeviceRegistrySyncData;
+use vauchi_core::sync::{ContactDeviceRegistrySyncData, FieldStamp};
 
 use crate::address_book::{Devices, Notes, Stamps};
 use crate::{Book, CONTACTS, Measured, PART_POSTED, PLANNED_PART_CAP, UPPER_BOUND, largest_within};
@@ -27,10 +27,12 @@ pub enum Encoding {
     /// the contact device lists, the stamp map and the picture references.
     Base64,
     /// (e2) As `Base64`, and each stamp names its device by its index in
-    /// the owner's device list.
+    /// the owner's device list, or by its base64 id when the list does
+    /// not hold it.
     Base64DeviceIndex,
     /// (e2g) As `Base64DeviceIndex`, and the stamps grouped per contact,
     /// each contact id once: the plan's "grouped per contact" (10.1).
+    /// Keys with no contact id sit whole in a group of their own.
     GroupedDeviceIndex,
 }
 
@@ -230,7 +232,7 @@ fn device_list_shape(book: &Book) -> String {
 }
 
 /// The stamp map in its stored order, each device id as base64 or, for
-/// `Base64DeviceIndex`, as its index in `devices`.
+/// `Base64DeviceIndex`, as its index in `devices` where it has one.
 pub fn stamp_map(stamps: &Stamps, devices: &[[u8; 32]], encoding: Encoding) -> String {
     if encoding == Encoding::GroupedDeviceIndex {
         return grouped_stamp_map(stamps, devices);
@@ -240,11 +242,8 @@ pub fn stamp_map(stamps: &Stamps, devices: &[[u8; 32]], encoding: Encoding) -> S
         if n > 0 {
             out.push(',');
         }
-        let device = match encoding {
-            Encoding::Base64DeviceIndex => {
-                let index = devices.iter().position(|d| *d == stamp.device_id);
-                format!("\"device\":{}", index.expect("one of the owner's devices"))
-            }
+        let device = match (encoding, index_of(devices, stamp)) {
+            (Encoding::Base64DeviceIndex, Some(index)) => format!("\"device\":{index}"),
             _ => format!("\"device_id\":\"{}\"", STANDARD.encode(stamp.device_id)),
         };
         out.push_str(&serde_json::to_string(key).expect("a string"));
@@ -254,24 +253,38 @@ pub fn stamp_map(stamps: &Stamps, devices: &[[u8; 32]], encoding: Encoding) -> S
     out
 }
 
+/// The stamp's device as its index in the owner's list. A stamp may name a
+/// device the list does not hold: a legacy map loads with the zero id
+/// (`storage/stores/sync.rs`, `load_field_timestamps`), so the index forms
+/// write such a device as its base64 id instead.
+fn index_of(devices: &[[u8; 32]], stamp: &FieldStamp) -> Option<usize> {
+    devices.iter().position(|d| *d == stamp.device_id)
+}
+
 /// The stamps grouped per contact, each contact id written once:
-/// `{"<id>":{"<kind>":[timestamp,device index],...},...}`. A key with a
-/// second part (`visibility:<id>:<field>`) keeps it in its kind.
+/// `{"<id>":{"<kind>":[timestamp,device],...},...}`. A key with a second
+/// part (`visibility:<id>:<field>`) keeps it in its kind. A key with no id
+/// (`device_registry`, which Core stamps when the owner's list changes)
+/// sits whole in the group `""`, which no id can be.
 fn grouped_stamp_map(stamps: &Stamps, devices: &[[u8; 32]]) -> String {
     let mut order: Vec<&str> = Vec::new();
     let mut groups: std::collections::HashMap<&str, Vec<String>> = std::collections::HashMap::new();
     for (key, stamp) in stamps {
-        let (kind, rest) = key.split_once(':').expect("kind:id");
-        let (id, kind) = match rest.split_once(':') {
-            Some((id, field)) => (id, format!("{kind}:{field}")),
-            None => (rest, kind.to_string()),
+        let (id, kind) = match key.split_once(':') {
+            Some((kind, rest)) if !rest.is_empty() && !rest.starts_with(':') => {
+                match rest.split_once(':') {
+                    Some((id, field)) => (id, format!("{kind}:{field}")),
+                    None => (rest, kind.to_string()),
+                }
+            }
+            _ => ("", key.clone()),
         };
-        let index = devices
-            .iter()
-            .position(|d| *d == stamp.device_id)
-            .expect("one of the owner's devices");
+        let device = match index_of(devices, stamp) {
+            Some(index) => index.to_string(),
+            None => format!("\"{}\"", STANDARD.encode(stamp.device_id)),
+        };
         let entry = format!(
-            "{}:[{},{index}]",
+            "{}:[{},{device}]",
             serde_json::to_string(&kind).expect("a string"),
             stamp.timestamp
         );
@@ -288,4 +301,96 @@ fn grouped_stamp_map(stamps: &Stamps, devices: &[[u8; 32]]) -> String {
         .map(|id| format!("\"{id}\":{{{}}}", groups[id].join(",")))
         .collect();
     format!("{{{}}}", body.join(","))
+}
+
+/// The stamps a candidate's `stamp_map` wrote, read back.
+fn read_stamps(json: &str, devices: &[[u8; 32]], encoding: Encoding) -> Stamps {
+    let device = |value: &Value| -> [u8; 32] {
+        match (value.as_u64(), value.as_str()) {
+            (Some(index), _) => devices[index as usize],
+            (_, Some(text)) => STANDARD
+                .decode(text)
+                .expect("base64")
+                .try_into()
+                .expect("32 bytes"),
+            _ => panic!("a device is an index or a base64 id: {value}"),
+        }
+    };
+    let stamp = |timestamp: &Value, id: &Value| FieldStamp {
+        timestamp: timestamp.as_u64().expect("a timestamp"),
+        device_id: device(id),
+    };
+    let map: serde_json::Map<String, Value> = serde_json::from_str(json).expect("stamp JSON");
+    let mut stamps = Stamps::default();
+    for (key, value) in map {
+        if encoding != Encoding::GroupedDeviceIndex {
+            let id = value.get("device").unwrap_or(&value["device_id"]);
+            stamps.insert(key, stamp(&value["timestamp"], id));
+            continue;
+        }
+        for (kind, pair) in value.as_object().expect("a group") {
+            let full = match (key.as_str(), kind.split_once(':')) {
+                ("", _) => kind.clone(),
+                (id, Some((kind, field))) => format!("{kind}:{id}:{field}"),
+                (id, None) => format!("{kind}:{id}"),
+            };
+            stamps.insert(full, stamp(&pair[0], &pair[1]));
+        }
+    }
+    stamps
+}
+
+/// Core stamps keys of no contact (`device_registry`, `deletion:state`)
+/// and loads stamps of no listed device (the zero id of a legacy map,
+/// `storage/stores/sync.rs`); every candidate carries both and reads back
+/// what it wrote.
+// @internal
+#[test]
+fn every_candidate_carries_stamps_of_no_contact_and_of_no_listed_device() {
+    let devices = [[1; 32], [2; 32]];
+    let legacy = [0; 32];
+    let stamps: Stamps = [
+        ("device_registry", 1_780_000_001, [1; 32]),
+        ("deletion:state", 1_780_000_002, [2; 32]),
+        ("contact:abc", 1_700_000_003, legacy),
+        ("visibility:abc:f00d", 1_790_000_004, [2; 32]),
+        ("field:", 1_790_000_005, legacy),
+    ]
+    .into_iter()
+    .map(|(key, timestamp, device_id)| {
+        (
+            key.to_string(),
+            FieldStamp {
+                timestamp,
+                device_id,
+            },
+        )
+    })
+    .collect();
+
+    let written: Vec<(Encoding, String)> = [
+        Encoding::Base64,
+        Encoding::Base64DeviceIndex,
+        Encoding::GroupedDeviceIndex,
+    ]
+    .into_iter()
+    .map(|encoding| (encoding, stamp_map(&stamps, &devices, encoding)))
+    .collect();
+
+    for (encoding, json) in &written {
+        assert_eq!(
+            read_stamps(json, &devices, *encoding),
+            stamps,
+            "{encoding:?} must read back what it wrote: {json}"
+        );
+    }
+    let grouped: Value = serde_json::from_str(&written[2].1).expect("JSON");
+    assert_eq!(
+        (&grouped[""]["device_registry"], &grouped["abc"]["contact"]),
+        (
+            &serde_json::json!([1_780_000_001u64, 0]),
+            &serde_json::json!([1_700_000_003u64, STANDARD.encode(legacy)])
+        ),
+        "a key of no contact sits under \"\"; a device of no list is its id: {grouped}"
+    );
 }

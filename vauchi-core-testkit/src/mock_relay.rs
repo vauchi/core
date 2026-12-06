@@ -595,13 +595,17 @@ fn run_listener(listener: TcpListener, state: Arc<Mutex<State>>, shutdown: Arc<A
                 // finished its request holds no other in the accept backlog
                 // (vauchi/private#1527). Each thread ends with its
                 // connection: the relay answers `Connection: close`.
+                // A failed spawn drops only this connection, whose client
+                // sees it closed; the listener goes on serving the others.
                 let state = state.clone();
-                std::thread::Builder::new()
+                if let Err(error) = std::thread::Builder::new()
                     .name("mock-relay-connection".into())
                     .spawn(move || {
                         let _ = handle_connection(stream, state);
                     })
-                    .expect("spawn connection handler");
+                {
+                    eprintln!("mock relay: no thread for a connection: {error}");
+                }
             }
             Err(_) => break,
         }

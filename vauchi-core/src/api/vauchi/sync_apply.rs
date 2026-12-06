@@ -205,7 +205,13 @@ impl ProfileEngine {
                 {
                     return self.park_for_absent_contact(old_id, &item);
                 }
-                self.apply_contact_rekeyed(rekey, timestamp)?;
+                match self.apply_contact_rekeyed(rekey, timestamp) {
+                    Ok(()) => {}
+                    Err(VauchiError::InvalidState(_)) => {
+                        return Ok(ApplyOutcome::SkippedDomainRejection);
+                    }
+                    Err(err) => return Err(err),
+                }
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&new_id, depth + 1)?);
                 Ok(ApplyOutcome::applied(events))
@@ -304,11 +310,20 @@ impl ProfileEngine {
                 ..
             } => {
                 // Plain text, encrypted at rest by the storage layer: the
-                // one note format (private#452).
-                self.storage
+                // one note format (private#452). Over-limit text is a
+                // permanent domain rejection.
+                match self
+                    .storage
                     .contacts()
-                    .save_personal_notes(contact_id, note.as_bytes())?;
-                Ok(ApplyOutcome::applied(event.into_iter().collect()))
+                    .save_personal_notes(contact_id, note.as_bytes())
+                {
+                    Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
+                    Err(
+                        crate::storage::StorageError::TextTooLong(_)
+                        | crate::storage::StorageError::NotText(_),
+                    ) => Ok(ApplyOutcome::SkippedDomainRejection),
+                    Err(err) => Err(err.into()),
+                }
             }
             SyncItem::PersonalNoteRemoved { ref contact_id, .. } => {
                 self.storage.contacts().delete_personal_notes(contact_id)?;
@@ -324,14 +339,21 @@ impl ProfileEngine {
                     self.storage
                         .field_notes()
                         .delete_contact_field_note(contact_id, field_id)?;
+                    Ok(ApplyOutcome::applied(event.into_iter().collect()))
                 } else {
-                    self.storage.field_notes().save_contact_field_note(
+                    match self.storage.field_notes().save_contact_field_note(
                         contact_id,
                         field_id,
                         note.as_bytes(),
-                    )?;
+                    ) {
+                        Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
+                        Err(
+                            crate::storage::StorageError::TextTooLong(_)
+                            | crate::storage::StorageError::NotText(_),
+                        ) => Ok(ApplyOutcome::SkippedDomainRejection),
+                        Err(err) => Err(err.into()),
+                    }
                 }
-                Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactArchived {
                 ref contact_id,
@@ -498,7 +520,14 @@ impl ProfileEngine {
                 self.mark_own_card_repropagate()?;
             }
             SyncItem::GroupChanged { ref group_data, .. } => {
-                self.storage.labels().save_group(&group_data.to_group())?;
+                match self.storage.labels().save_group(&group_data.to_group()) {
+                    Ok(()) => {}
+                    Err(
+                        crate::storage::StorageError::TextTooLong(_)
+                        | crate::storage::StorageError::NotText(_),
+                    ) => return Ok(ApplyOutcome::SkippedDomainRejection),
+                    Err(err) => return Err(err.into()),
+                }
             }
             SyncItem::GroupDeleted { ref group_id, .. } => {
                 // Creating and deleting a group while a sibling is offline
@@ -510,7 +539,14 @@ impl ProfileEngine {
                 }
             }
             SyncItem::TagChanged { ref tag_data, .. } => {
-                self.storage.tags().save_tag(&tag_data.to_tag())?;
+                match self.storage.tags().save_tag(&tag_data.to_tag()) {
+                    Ok(()) => {}
+                    Err(
+                        crate::storage::StorageError::TextTooLong(_)
+                        | crate::storage::StorageError::NotText(_),
+                    ) => return Ok(ApplyOutcome::SkippedDomainRejection),
+                    Err(err) => return Err(err.into()),
+                }
             }
             SyncItem::TagDeleted { ref tag_id, .. } => {
                 let _ = self.storage.tags().delete_tag(tag_id)?;

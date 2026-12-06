@@ -72,12 +72,12 @@ fn failed_sibling_marker_write_rolls_back_activation_and_can_be_replayed() {
     wait_for_activation(&world);
     reject_marker_write(&world);
 
-    let applied = world
-        .alice
-        .apply_sync_items(vec![activation_item(&world)])
-        .unwrap();
+    let result = world.alice.apply_sync_items(vec![activation_item(&world)]);
 
-    assert_eq!(applied, 0);
+    assert!(
+        matches!(result, Err(vauchi_core::VauchiError::Storage(_))),
+        "a failed marker write must propagate instead of settling the item: {result:?}"
+    );
     assert!(
         world
             .alice

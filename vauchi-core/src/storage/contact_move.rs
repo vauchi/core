@@ -60,6 +60,13 @@ pub const CONTACT_REFERENCES: &[(&str, &str, ContactReference)] = &[
     // A moved contact is a new relationship with a new shared key, which
     // seeds new notice directions (vauchi/private#1375).
     ("notice_states", "contact_id", ContactReference::StaleId),
+    // Parked out-of-order sync items for the old identity end with the move;
+    // any items parked for the new id are drained by `apply_sync_items` (vauchi/private#1486).
+    (
+        "device_sync_parked",
+        "contact_id",
+        ContactReference::StaleId,
+    ),
     ("tags", "contact_ids_json", ContactReference::IdList),
     ("local_groups", "contact_ids_json", ContactReference::IdList),
     (

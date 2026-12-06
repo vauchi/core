@@ -84,7 +84,11 @@ fn group_mutations_journal_complete_state_for_linked_devices() {
             _ => None,
         })
         .collect();
-    assert_eq!(queued.len(), 6, "every group mutation must be journaled");
+    assert_eq!(
+        queued.len(),
+        1,
+        "repeated mutations to one group coalesce to one pending item holding the latest state"
+    );
     let queued = queued.last().unwrap();
 
     assert_eq!(queued.id, expected.id());
@@ -663,7 +667,11 @@ fn in_duress_mode_visibility_changes_are_journaled_only_as_cover() {
     vauchi.authenticate("app-password-123").unwrap();
 
     let journal = journal_for_tablet(&vauchi, registry, &tablet_id);
-    assert_eq!(journal.len(), before + 2);
+    assert_eq!(
+        journal.len(),
+        before + 1,
+        "repeated duress visibility toggles on one field coalesce to one cover item like normal mode"
+    );
     assert!(
         journal[before..]
             .iter()

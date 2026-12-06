@@ -394,6 +394,8 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         let storage = self.storage;
         let stamps = self.field_timestamps.clone();
         let result = storage.with_transaction(|| {
+            super::snapshot_scope::drop_left_out(self.storage, &payload)?;
+
             // Save own card
             if !payload.own_card_json.is_empty() {
                 let own_card: ContactCard = serde_json::from_str(&payload.own_card_json)

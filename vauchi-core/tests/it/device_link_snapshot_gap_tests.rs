@@ -368,7 +368,6 @@ fn an_archived_contact_reaches_the_tablet_archived_with_its_note() {
 // deleted in between is gone on the tablet too.
 // @internal
 #[test]
-#[ignore = "private#1528: a snapshot only adds, so one applied over another keeps a contact deleted between them"]
 fn a_contact_deleted_between_two_applies_of_one_snapshot_is_gone_on_the_tablet() {
     let (phone, bob) = phone_with_bob();
     let tablet = tablet_joined_by_full_sync(&phone);
@@ -424,7 +423,6 @@ fn owner_state(device: &Vauchi, bob: &str) -> [Vec<String>; 5] {
 // The same for every other kind the snapshot carries.
 // @internal
 #[test]
-#[ignore = "private#1528: a snapshot only adds, so one applied over another keeps what the phone deleted between them"]
 fn every_kind_deleted_between_two_applies_is_gone_on_the_tablet() {
     let (phone, bob) = phone_with_bob();
     let tag = phone.create_tag("met abroad").expect("tag").id;

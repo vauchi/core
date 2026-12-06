@@ -17,7 +17,7 @@ use vauchi_core::limits::{MAX_FIELD_NOTE_CHARS, MAX_PERSONAL_NOTE_CHARS, OwnerTe
 use vauchi_core::storage::StorageError;
 use vauchi_core::sync::DeviceSyncError;
 
-use crate::common::device_sync::{full_sync_json_of, tablet_given_full_sync};
+use crate::common::device_sync::{apply_link_snapshot, full_sync_json_of, tablet_given_full_sync};
 use crate::common::helpers::create_vauchi_with_identity;
 
 /// Alice's phone holding Bob, whose card has one email field.
@@ -206,5 +206,84 @@ fn a_snapshot_with_a_field_this_build_does_not_know_still_links() {
     assert_eq!(
         tablet_holds(&phone, &newer),
         (None, true, Some("met at the station".to_string()), None)
+    );
+}
+
+/// Bob's personal note and the note on his email, as `tablet` reads them.
+fn notes_on(tablet: &Vauchi, phone: &Phone) -> (Option<String>, Option<Vec<u8>>) {
+    (
+        tablet.read_personal_note(&phone.bob).expect("note"),
+        tablet
+            .load_contact_field_notes(&phone.bob)
+            .expect("field notes")
+            .remove(&phone.email),
+    )
+}
+
+/// The phone with both of Bob's notes, and a tablet that applied its
+/// snapshot once.
+fn linked_once() -> (Phone, Vauchi) {
+    let phone = phone_with_bob();
+    phone
+        .vauchi
+        .add_personal_note(&phone.bob, "met at the station")
+        .expect("note");
+    phone
+        .vauchi
+        .save_contact_field_note(&phone.bob, &phone.email, b"work only")
+        .expect("field note");
+    let (tablet, applied) = tablet_given_full_sync(&phone.vauchi, &snapshot(&phone).to_string());
+    applied.expect("the first snapshot");
+    (phone, tablet)
+}
+
+/// A link retried on the same install applies a second snapshot over the
+/// first: `adopt_device_link_response` commits the snapshot before the
+/// identity, so a stop between the two leaves an install with the first
+/// snapshot and no identity, which links again. The second snapshot holds
+/// what the phone holds now.
+// @internal
+#[test]
+fn a_snapshot_applied_again_drops_the_notes_the_phone_deleted_since() {
+    let (phone, tablet) = linked_once();
+    phone
+        .vauchi
+        .delete_personal_notes(&phone.bob)
+        .expect("note deleted");
+    phone
+        .vauchi
+        .delete_contact_field_note(&phone.bob, &phone.email)
+        .expect("field note deleted");
+
+    let again = apply_link_snapshot(&phone.vauchi, &tablet, &snapshot(&phone).to_string());
+
+    assert_eq!(
+        (again.is_ok(), notes_on(&tablet, &phone)),
+        (true, (None, None))
+    );
+}
+
+/// A snapshot from a build without notes says nothing about them, so
+/// applying one again keeps the notes the first snapshot gave.
+// @internal
+#[test]
+fn a_snapshot_from_a_build_without_notes_applied_again_keeps_the_notes() {
+    let (phone, tablet) = linked_once();
+    let mut older = snapshot(&phone);
+    let fields = older.as_object_mut().expect("object");
+    fields.remove("personal_notes");
+    fields.remove("field_notes");
+
+    let again = apply_link_snapshot(&phone.vauchi, &tablet, &older.to_string());
+
+    assert_eq!(
+        (again.is_ok(), notes_on(&tablet, &phone)),
+        (
+            true,
+            (
+                Some("met at the station".to_string()),
+                Some(b"work only".to_vec())
+            )
+        )
     );
 }

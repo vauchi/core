@@ -131,12 +131,22 @@ pub fn tablet_given_full_sync(
             now,
         ))
         .unwrap();
+    let applied = apply_link_snapshot(phone, &tablet, payload_json);
+    (tablet, applied)
+}
+
+/// `tablet`, a device of the phone's identity, applies `payload_json` as a
+/// link snapshot on the storage it already holds.
+pub fn apply_link_snapshot(
+    phone: &Vauchi,
+    tablet: &Vauchi,
+    payload_json: &str,
+) -> Result<(), DeviceSyncError> {
     let (_, registry) = phone_and_registry(phone);
     let payload = DeviceSyncPayload::from_json(payload_json).unwrap();
+    let now = phone.storage().clock().unix_seconds();
     let tablet_device = tablet.identity().unwrap().create_device_info(now);
-    let applied = DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry)
-        .apply_full_sync(payload);
-    (tablet, applied)
+    DeviceSyncOrchestrator::new(tablet.storage(), tablet_device, registry).apply_full_sync(payload)
 }
 
 /// A tablet of the phone's identity, joined by the full payload a device

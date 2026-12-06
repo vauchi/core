@@ -12,10 +12,14 @@
 
 use zeroize::Zeroizing;
 
+use crate::common::device_sync::full_sync_json_of;
 use crate::common::relay_installs::{Install, Relays};
 use vauchi_core::Vauchi;
 use vauchi_core::api::VauchiError;
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::ContactCard;
+use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::{DeviceLinkQR, DeviceLinkResponder, ExchangeError, ProximityProof};
 use vauchi_core::identity::{DeviceRegistry, RegisteredDevice};
 
@@ -29,6 +33,11 @@ struct Confirmed {
 }
 
 fn confirm(phone: &Vauchi) -> Result<Confirmed, ExchangeError> {
+    confirm_carrying(phone, None)
+}
+
+/// As `confirm`, the response carrying `snapshot` when there is one.
+fn confirm_carrying(phone: &Vauchi, snapshot: Option<&str>) -> Result<Confirmed, ExchangeError> {
     let now = phone.storage().clock().unix_seconds();
     let initiator = phone.device_link_initiator().unwrap();
     let qr_data = initiator.qr().to_data_string();
@@ -44,7 +53,10 @@ fn confirm(phone: &Vauchi) -> Result<Confirmed, ExchangeError> {
         &confirmation.confirmation_code,
         now,
     );
-    let (encrypted_response, registry, _) = initiator.confirm_link(&request, &proof, now)?;
+    let (encrypted_response, registry, _) = match snapshot {
+        Some(snapshot) => initiator.confirm_link_with_sync(&request, snapshot, &proof, now)?,
+        None => initiator.confirm_link(&request, &proof, now)?,
+    };
     Ok(Confirmed {
         qr_data,
         device_signing_seed: responder.device_signing_seed().clone(),
@@ -245,4 +257,56 @@ fn a_link_stopped_after_the_tablet_adopted_it_holds_the_same_keys_after_restart(
 
     assert_they_agree(&world.phone(), &world.tablet());
     assert_eq!(listed(&world.phone()).len(), 2);
+}
+
+fn run(tablet: &Vauchi, sql: &str) {
+    tablet.storage().connection().execute_batch(sql).unwrap();
+}
+
+/// What the tablet holds of a link: its contacts, an own card, an identity.
+fn adopted(tablet: &Vauchi) -> (usize, bool, bool) {
+    let storage = tablet.storage();
+    (
+        storage.contacts().list_contacts().unwrap().len(),
+        storage.contacts().load_own_card().unwrap().is_some(),
+        storage.identity().load_identity().unwrap().is_some(),
+    )
+}
+
+// T58. The identity's save fails after the snapshot applied, as an app
+// stopped there would leave it: the snapshot, the identity, its device key
+// and the list are one transaction (consult F1), so nothing is adopted,
+// and the same response adopts whole once the save goes through.
+// @internal
+#[test]
+#[ignore = "private#1528: the snapshot commits before the identity's separate savepoint, so a failure between leaves it applied with no identity"]
+fn a_crash_between_the_snapshot_and_the_identity_save_leaves_nothing_adopted() {
+    let world = World::new();
+    let phone = world.phone();
+    phone
+        .add_contact(Contact::from_exchange(
+            [7; 32],
+            ContactCard::new("Bob"),
+            SymmetricKey::generate(),
+            0,
+        ))
+        .unwrap();
+    let link = confirm_carrying(&phone, Some(&full_sync_json_of(&phone))).unwrap();
+    save_registry(&phone, &link);
+    let mut tablet = world.tablet();
+    run(
+        &tablet,
+        "CREATE TEMP TRIGGER stopped BEFORE INSERT ON identity \
+         BEGIN SELECT RAISE(ABORT, 'the app stopped here'); END;",
+    );
+
+    let stopped = adopt(&mut tablet, &link).is_err();
+    let left = adopted(&tablet);
+    run(&tablet, "DROP TRIGGER stopped;");
+    let retried = adopt(&mut tablet, &link);
+
+    assert_eq!(
+        (stopped, left, retried, adopted(&tablet)),
+        (true, (0, false, false), Ok(()), (1, true, true))
+    );
 }

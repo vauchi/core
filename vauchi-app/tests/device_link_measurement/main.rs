@@ -190,7 +190,7 @@ fn own_card() -> ContactCard {
         card.add_field(ContactField::new(kind, label, value, 1_760_000_000))
             .expect("valid");
     }
-    card
+    address_book::with_seeded_ids(card, &mut address_book::Rng::new(0xA11CE))
 }
 
 fn deflate(json: &str) -> Vec<u8> {
@@ -338,6 +338,24 @@ fn the_longest_notes_stand_at_the_store_limits() {
         short,
         Vec::new(),
         "(contact, personal note, field note) in characters, where not at the limits"
+    );
+}
+
+/// Two books built from the same seeds serialize to the same bytes, so a
+/// part count cannot move between runs.
+// @internal
+#[test]
+fn the_same_seeds_give_the_same_snapshot() {
+    let n = 50;
+    let first = Book::new(n, Notes::Realistic).snapshot(n, None);
+    let second = Book::new(n, Notes::Realistic).snapshot(n, None);
+    let differs_at = first.bytes().zip(second.bytes()).position(|(a, b)| a != b);
+    assert!(
+        first.len() == second.len() && differs_at.is_none(),
+        "the snapshots differ: {} and {} bytes, first difference at {differs_at:?}: {:?}",
+        first.len(),
+        second.len(),
+        differs_at.map(|at| &first[at.saturating_sub(40)..(at + 40).min(first.len())]),
     );
 }
 

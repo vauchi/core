@@ -126,12 +126,17 @@ pub fn person_with(index: usize, notes: Notes, devices: Devices) -> Person {
     let mut rng = Rng::new(0x5EED_0000 + index as u64);
     let culture = pick_culture(&mut rng);
     let at = rng.at();
-    let (card, field_ids) = card_of(culture, &mut rng, at);
+    // Ids and the shared key draw from their own stream as well, in place
+    // of the system randomness `ContactCard::new`, `ContactField::new` and
+    // `SymmetricKey::generate` use.
+    let mut id_rng = Rng::new(0x1D5_0000 + index as u64);
+    let card = with_seeded_ids(card_of(culture, &mut rng, at), &mut id_rng);
+    let field_ids: Vec<String> = card.fields().iter().map(|f| f.id().to_string()).collect();
     let identity = SigningKeyPair::from_seed(&rng.bytes32());
     let mut contact = Contact::from_exchange(
         *identity.public_key().as_bytes(),
         card,
-        SymmetricKey::generate(),
+        SymmetricKey::from_bytes(id_rng.bytes32()),
         at,
     );
     let archived = index % 10 == 9;
@@ -204,7 +209,7 @@ fn ordinary_length(rng: &mut Rng) -> usize {
 
 /// A name, one or two numbers, usually an e-mail address, often a postal
 /// address, sometimes a website and a birthday: 2 to 6 fields.
-fn card_of(culture: &Culture, rng: &mut Rng, at: u64) -> (ContactCard, Vec<String>) {
+fn card_of(culture: &Culture, rng: &mut Rng, at: u64) -> ContactCard {
     let (given, given_latin) = *rng.pick(culture.given);
     let (family, family_latin) = *rng.pick(culture.family);
     let name = match culture.family_first {
@@ -250,13 +255,24 @@ fn card_of(culture: &Culture, rng: &mut Rng, at: u64) -> (ContactCard, Vec<Strin
         fields.push((FieldType::Birthday, "Birthday", born));
     }
     let mut card = ContactCard::new(&name);
-    let mut ids = Vec::new();
     for (kind, label, value) in fields {
         let field = ContactField::new(kind, label, &value, at - rng.next() % 10_000_000);
-        ids.push(field.id().to_string());
         card.add_field(field).expect("a plausible field validates");
     }
-    (card, ids)
+    card
+}
+
+/// `card` with its id and its fields' ids drawn from `rng`, in the form the
+/// constructors give them (hex of 16 and of 8 random bytes), so the book
+/// is the same in every run. The ids are set through the card's serialized
+/// form, the only way the public surface offers.
+pub fn with_seeded_ids(card: ContactCard, rng: &mut Rng) -> ContactCard {
+    let mut json = serde_json::to_value(&card).expect("card JSON");
+    json["id"] = hex::encode(&rng.bytes32()[..16]).into();
+    for field in json["fields"].as_array_mut().expect("fields") {
+        field["id"] = hex::encode(rng.next().to_le_bytes()).into();
+    }
+    serde_json::from_value(json).expect("the same card under other ids")
 }
 
 /// Sentences of 4 to 14 of the language's common words, frequent words

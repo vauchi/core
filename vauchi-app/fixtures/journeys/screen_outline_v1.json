@@ -9287,6 +9287,15 @@
         "revision": 1,
         "surface_id": "device_linking"
       }
+    },
+    {
+      "ScheduleWakeup": {
+        "deadline_secs": 1,
+        "delay_millis": 1000,
+        "earliest_millis": null,
+        "earliest_secs": 1,
+        "min_interval_secs": 1
+      }
     }
   ],
   "device_management": [

@@ -314,10 +314,13 @@ fn after_one_side_loses_only_its_checkpoint_neither_direction_delivers_until_a_r
 }
 
 /// A tick whose sync fails after some of its writes returns the sync's
-/// error, not a short count of the slots it wrote (vauchi/private#1527).
+/// error, not a short count of the slots it wrote, and its minute holds the
+/// writes the relay stored before the refusal, as a relay publishes every
+/// write it filed (vauchi/private#1527). The tick writes its notice slots
+/// before its content slots (`notice::session`), so all 20 are notices.
 // @internal
 #[test]
-fn a_tick_whose_sync_fails_partway_through_its_writes_returns_the_sync_error() {
+fn a_tick_whose_sync_fails_partway_returns_its_error_and_publishes_the_stored_writes() {
     const WRITES_BEFORE_THE_REFUSAL: usize = 20;
     let mut world = World::met();
     for _ in 0..WRITES_BEFORE_THE_REFUSAL {
@@ -328,13 +331,18 @@ fn a_tick_whose_sync_fails_partway_through_its_writes_returns_the_sync_error() {
     }
     world.relays.outer.queue_ohttp_action(
         "cohort_write",
-        serde_json::json!({"status": "ok", "written": "unknown"}),
+        serde_json::json!({"status": "error", "error": "slot_used"}),
     );
     assert_eq!(
-        (world.tick(ALICE).map(|_| ()), world.wrote_since(ALICE, 0)),
+        (
+            world.tick(ALICE).map(|_| ()),
+            world.wrote_since(ALICE, 0),
+            world.published
+        ),
         (
             Err("network error: Relay rejected message: cohort write was not accepted".to_owned()),
-            WRITES_BEFORE_THE_REFUSAL + 1
+            WRITES_BEFORE_THE_REFUSAL + 1,
+            [WRITES_BEFORE_THE_REFUSAL, 0]
         )
     );
 }

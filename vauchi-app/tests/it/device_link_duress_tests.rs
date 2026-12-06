@@ -27,6 +27,8 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::exchange::DeviceLinkJoinInvitation;
 use vauchi_core::network::HttpTransport;
 
+use vauchi_core_testkit::request_limit::{TEST_REQUEST_LIMIT_MS, TestRequestLimit as _};
+
 use crate::common::mock_relay::MockRelay;
 
 const TIMEOUT_SECS: u64 = 300;
@@ -99,7 +101,8 @@ fn device_at(mock: &MockRelay, file: &str) -> Device {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut config = VauchiConfig::with_storage_path(dir.path().join(file))
         .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(mock.url());
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
     config.ohttp.allow_direct = true;
     let vauchi = Vauchi::new(config).expect("engine opens");
     Device { _dir: dir, vauchi }
@@ -153,7 +156,9 @@ fn link(between: Between, step: Step) -> Outcome {
     mock.enable_exchange_store();
     let (mut phone, _phone_dir) = phone_at(&mock);
     let mut tablet = device_at(&mock, "tablet.db");
-    let tablet_relay: HttpTransport = tablet.vauchi.build_relay_transport(&mock.url(), 5_000);
+    let tablet_relay: HttpTransport = tablet
+        .vauchi
+        .build_relay_transport(&mock.url(), TEST_REQUEST_LIMIT_MS);
 
     phone.navigate_to(AppScreen::DeviceLinking);
     let _ = phone.handle_action(UserAction::TextChanged {

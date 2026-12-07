@@ -285,3 +285,72 @@ fn a_tampered_part_of_a_ten_device_registry_fails_signature_verification() {
     assert_eq!(before_count, 2);
     assert_eq!(after_count, 2);
 }
+
+// Slice 5b (§0.6 / §3.8): a picture inside a sync item travels as raw bytes on
+// the own-device stream (not as a JSON number list), so an 8 KiB full picture
+// costs 3 bodies (~18 content records) instead of ~8–9 bodies, and duress cover
+// matches the compact wire length.
+// @scenario: sync_updates :: Large sync queue handling
+#[test]
+fn a_full_picture_contact_encodes_avatar_as_raw_bytes_in_three_parts() {
+    // Build a valid ContactCard holding an exact 8,192-byte WebP avatar
+    // (as received from a peer with a complex photo; `set_avatar` re-encodes
+    // the synthetic JUNK chunk away).
+    let base = ContactCard::new("Carol");
+    let mut val = serde_json::to_value(&base).expect("card value");
+    let full_webp = max_size_avatar();
+    assert_eq!(full_webp.len(), 8_192);
+    val["avatar"] = serde_json::to_value(&full_webp).expect("avatar array");
+    let card: ContactCard = serde_json::from_value(val).expect("card with 8 KiB avatar");
+    card.validate_size().expect("valid 8 KiB avatar card");
+    assert_eq!(card.avatar().expect("avatar").len(), 8_192);
+
+    let carol = Contact::from_exchange(
+        *Identity::create("Carol", 0).signing_public_key(),
+        card.clone(),
+        SymmetricKey::generate(),
+        0,
+    );
+    let item = SyncItem::ContactAdded {
+        contact_data: vauchi_core::sync::ContactSyncData::from_contact(&carol)
+            .expect("contact sync data"),
+        timestamp: 1_000,
+    };
+
+    let plain_json_len = serde_json::to_vec(&item).expect("plain json").len();
+    let wire = item.encode_for_stream().expect("encode for stream");
+    let parts = sync_item_part_count(wire.len()).expect("parts");
+    assert!(
+        plain_json_len > 18_000,
+        "sanity: JSON number array expands 8 KiB picture ({plain_json_len} B)"
+    );
+    assert_eq!(
+        parts,
+        3,
+        "an 8 KiB picture must fit in 3 stream parts when carried as raw bytes (got {} bytes = {} parts)",
+        wire.len(),
+        parts
+    );
+
+    let decoded = SyncItem::decode_from_stream(&wire).expect("decode from stream");
+    assert_eq!(
+        decoded, item,
+        "raw-bytes avatar codec must round-trip exact SyncItem"
+    );
+
+    let cover = SyncItem::cover_of(&item, |buf| buf.fill(0xA5)).expect("cover");
+    let cover_wire = cover.encode_for_stream().expect("encode cover");
+    assert_eq!(
+        cover_wire.len(),
+        wire.len(),
+        "duress cover wire length must match compact raw-bytes avatar wire length"
+    );
+
+    // Malformed / oversized / non-WebP avatar frames must fail closed.
+    assert!(SyncItem::decode_from_stream(&[0x01, 0, 0]).is_err());
+    let mut bad_avatar = vec![0x01];
+    bad_avatar.extend_from_slice(&4u32.to_be_bytes());
+    bad_avatar.extend_from_slice(b"NOPE");
+    bad_avatar.extend_from_slice(b"{}");
+    assert!(SyncItem::decode_from_stream(&bad_avatar).is_err());
+}

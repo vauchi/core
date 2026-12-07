@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 mod compact_snapshot;
 mod compact_types;
 mod payload;
+mod wire;
 
 pub use compact_snapshot::COMPACT_SNAPSHOT_VERSION;
 pub use payload::{ContactCardRevisionSyncData, DeviceSyncPayload};
@@ -492,6 +493,17 @@ pub enum SyncItem {
 }
 
 impl SyncItem {
+    /// Encodes this sync item for the own-device cohort stream, carrying any
+    /// card picture as raw bytes instead of a JSON number list (slice 5b).
+    pub fn encode_for_stream(&self) -> Result<Vec<u8>, serde_json::Error> {
+        wire::encode_for_stream(self)
+    }
+
+    /// Decodes a sync item from own-device cohort stream bytes (slice 5b).
+    pub fn decode_from_stream(bytes: &[u8]) -> Result<Self, DeviceSyncError> {
+        wire::decode_from_stream(bytes)
+    }
+
     /// The cover item of `item`: same serialized length, same timestamp,
     /// nothing of its content. `random` fills the bytes behind the filler.
     pub fn cover_of(
@@ -499,7 +511,7 @@ impl SyncItem {
         random: impl FnOnce(&mut [u8]),
     ) -> Result<SyncItem, serde_json::Error> {
         let timestamp = item.timestamp();
-        let target_len = serde_json::to_vec(item)?.len();
+        let target_len = item.encode_for_stream()?.len();
         let bare_len = serde_json::to_vec(&SyncItem::Cover {
             filler: String::new(),
             timestamp,

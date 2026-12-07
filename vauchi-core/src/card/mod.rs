@@ -419,6 +419,15 @@ impl ContactCard {
         Ok(())
     }
 
+    /// Attaches an already-normalized WebP avatar without re-encoding it,
+    /// validating size and format first (ADR-042). Used when reassembling an
+    /// own-device stream item that carried the picture as raw bytes.
+    pub(crate) fn set_validated_avatar(&mut self, data: Vec<u8>) -> Result<(), ContactCardError> {
+        validate_avatar(&data)?;
+        self.avatar = Some(data);
+        Ok(())
+    }
+
     pub(crate) fn set_received_avatar(&mut self, data: Vec<u8>) -> Result<(), ContactCardError> {
         validate_avatar(&data)?;
         self.avatar = Some(data);

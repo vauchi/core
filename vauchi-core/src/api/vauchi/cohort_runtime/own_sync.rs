@@ -203,7 +203,7 @@ fn apply_decoded_own_sync_item(
     now: u64,
     result: &mut ReadResult,
 ) -> VauchiResult<()> {
-    let Ok(item) = serde_json::from_slice::<SyncItem>(&decoded.payload_json) else {
+    let Ok(item) = SyncItem::decode_from_stream(&decoded.payload_json) else {
         return Ok(());
     };
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
@@ -304,7 +304,7 @@ pub(super) fn maintain_own_outbox(
         recips.sort_unstable();
         recips.dedup();
         let is_urgent = matches!(item, SyncItem::WipeThisDevice { .. });
-        let Ok(json) = serde_json::to_vec(&item) else {
+        let Ok(json) = item.encode_for_stream() else {
             continue;
         };
         if json.is_empty() || json.len() > MAX_SYNC_ITEM_BYTES {

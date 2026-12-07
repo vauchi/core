@@ -33,7 +33,9 @@ use vauchi_core_testkit::cohort_store::{
     CHUNK_BYTES, CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records, testers_open,
 };
 use vauchi_core_testkit::keychain::Keychain;
-use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
+use vauchi_core_testkit::scenarios::duress_mode::worker::{
+    link_tablet, link_tablet_with_the_phone_s_state,
+};
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{Met, cohort_meet};
@@ -218,6 +220,21 @@ impl Cohort {
             (Arc::new(FakeSleeper::new()), None),
         );
         link_tablet(&self.reader, &mut sibling);
+        self.peers.push(sibling);
+        self
+    }
+
+    /// [`Self::with_linked_sibling`] carrying R's contacts in the link snapshot
+    /// so passed-on cards from W apply at the sibling (slice 5b).
+    pub(super) fn with_linked_sibling_state(mut self) -> Self {
+        let (mut sibling, _) = client(
+            (&self.outer, &self.application),
+            (&self.clock, &self.monotonic),
+            &mut self.dirs,
+            (0x1486_0001, ""),
+            (Arc::new(FakeSleeper::new()), None),
+        );
+        link_tablet_with_the_phone_s_state(&self.reader, &mut sibling);
         self.peers.push(sibling);
         self
     }
@@ -893,6 +910,70 @@ fn steady_reading_is_measured_with_one_linked_sibling() {
     );
     eprint!("{row}");
     assert_eq!(wrong, Vec::<String>::new(), "{row}");
+}
+
+// @internal
+#[test]
+#[ignore = "measurement (vauchi/private#1486 slice 5b): run with --ignored --nocapture"]
+fn steady_reading_is_measured_with_one_linked_sibling_passing_on_cards() {
+    let mut cohort = Cohort::new(4, 10).with_linked_sibling_state();
+    // Warm up R <-> sibling epoch-1 direction before steady ticks so tick 1's
+    // received card from W is actively passed on over the own-device stream.
+    let mut at = NOW;
+    for _ in 0..4 {
+        cohort.advance_to(at);
+        let _ = cohort.sync(true);
+        if let Some(sibling) = cohort.peers.last_mut() {
+            let _ = sibling.periodic_sync_tick();
+        }
+        at += 60;
+    }
+    let start = at;
+    cohort.advance_to(start);
+    let _ = cohort.sync(false);
+    let mut chunks = cohort.sync(true).chunks;
+    let mut read = ReadMeter::default();
+    let mut times = Vec::new();
+    for tick in 1..=TICKS {
+        cohort.advance_to(start + tick * 60);
+        if tick == 1 {
+            cohort.edit();
+        }
+        assert!(cohort.sync(false).ok());
+        let cost = cohort.sync(true);
+        assert_eq!(outcome(&cost), "ok", "passed-on sibling");
+        if let Some(sibling) = cohort.peers.last_mut() {
+            let _ = sibling.periodic_sync_tick();
+        }
+        read = plus(read, cost.read);
+        chunks.extend(cost.chunks.iter().cloned());
+        times.push(cost.took);
+    }
+    assert!(cohort.reader_holds_the_edit(), "R holds W's edit");
+    let sibling_holds = cohort
+        .peers
+        .last()
+        .and_then(|s| s.get_contact(cohort.writer_at_reader()).ok().flatten())
+        .is_some_and(|c| c.card().fields().iter().any(|f| f.value() == EDIT));
+    assert!(
+        sibling_holds,
+        "linked sibling must receive W's passed-on card during steady ticks"
+    );
+    let ticks = TICKS as f64;
+    let per_day = |value: usize| value as f64 / ticks * 1_440.0;
+    let mean = times.iter().sum::<Duration>() / u32::try_from(times.len()).unwrap();
+    eprintln!(
+        "4 open + 1 active sibling (pass-on) | 10 | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}",
+        kib(read.body_bytes / TICKS as usize),
+        kib(read.json_bytes / TICKS as usize),
+        kib(read.chunk_bytes / TICKS as usize),
+        (read.batch_requests + read.chunk_requests) as f64 / ticks,
+        per_day(read.batch_requests + read.chunk_requests),
+        mib(per_day(read.body_bytes)),
+        mib(per_day(read.json_bytes)),
+        mib(per_day(read.chunk_bytes)),
+        times.iter().max().unwrap(),
+    );
 }
 
 // @internal

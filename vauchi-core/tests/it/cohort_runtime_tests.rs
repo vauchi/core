@@ -349,6 +349,9 @@ mod relay_read_path;
 #[path = "cohort_runtime/read_cost.rs"]
 mod read_cost;
 
+#[path = "cohort_runtime/own_sync_cost.rs"]
+mod own_sync_cost;
+
 #[path = "cohort_runtime/catch_up_specs.rs"]
 mod catch_up_specs;
 

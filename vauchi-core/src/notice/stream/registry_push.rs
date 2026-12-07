@@ -13,7 +13,11 @@ use super::envelope::{MAX_V1_PAYLOAD_BYTES, StreamEnvelopeError};
 use super::outbox::{EnqueueRequest, OutboxError, StreamOutbox};
 use super::{STREAM_RETENTION_SECONDS, StreamDirectionId};
 use crate::crypto::SigningKeyPair;
-use crate::sync::registry_activation::MAX_BROADCAST_JSON_BYTES;
+
+/// Maximum signed `RegistryBroadcast` JSON size accepted over the ordered stream
+/// (8 KiB; matches `sync::registry_activation::MAX_BROADCAST_JSON_BYTES` without
+/// introducing a `notice -> sync` upward layer dependency, VRS06).
+pub const MAX_REGISTRY_BROADCAST_BYTES: usize = 8_192;
 
 /// Application class tag for a contact registry push part (ordered design §2).
 pub const KIND_REGISTRY_PUSH: u8 = 0x05;
@@ -135,7 +139,7 @@ pub fn split_registry_push(
     if broadcast_json.is_empty() {
         return Err(RegistryStreamError::EmptyPayload);
     }
-    if broadcast_json.len() > MAX_BROADCAST_JSON_BYTES {
+    if broadcast_json.len() > MAX_REGISTRY_BROADCAST_BYTES {
         return Err(RegistryStreamError::PayloadTooLarge);
     }
     let chunks: Vec<&[u8]> = broadcast_json
@@ -293,7 +297,7 @@ impl RegistryPartAssembler {
             {
                 self.assembling = None;
             }
-            if part.chunk.len() > MAX_BROADCAST_JSON_BYTES {
+            if part.chunk.len() > MAX_REGISTRY_BROADCAST_BYTES {
                 return None;
             }
             return Some(CompletedRegistryPush {
@@ -335,7 +339,7 @@ impl RegistryPartAssembler {
             .iter()
             .filter_map(|p| p.as_ref().map(Vec::len))
             .sum();
-        if total_len == 0 || total_len > MAX_BROADCAST_JSON_BYTES {
+        if total_len == 0 || total_len > MAX_REGISTRY_BROADCAST_BYTES {
             return None;
         }
         let mut broadcast_json = Vec::with_capacity(total_len);

@@ -20,13 +20,13 @@ use vauchi_core::notice::direction::week;
 use vauchi_core::notice::pairing::open_directions;
 use vauchi_core::notice::session::{FAST, Session, StreamSchedule};
 use vauchi_core::notice::stream::{
-    EnqueueRequest, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_PUSH_PARTS,
-    RegistryPartAssembler, RegistryPushPart, RegistryStreamError, SMALL_BUDGET_PER_DIRECTION,
-    StreamDelivery, StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamPending,
-    StreamRegistryAck, StreamWindow, direction_label_digest, enqueue_registry_ack_v1,
-    enqueue_registry_push_v1, registry_subject_key, split_registry_push,
+    EnqueueRequest, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_BROADCAST_BYTES,
+    MAX_REGISTRY_PUSH_PARTS, RegistryPartAssembler, RegistryPushPart, RegistryStreamError,
+    SMALL_BUDGET_PER_DIRECTION, StreamDelivery, StreamDirectionId, StreamEnvelopeV1, StreamOutbox,
+    StreamPending, StreamRegistryAck, StreamWindow, direction_label_digest,
+    enqueue_registry_ack_v1, enqueue_registry_push_v1, registry_subject_key, split_registry_push,
 };
-use vauchi_core::sync::registry_activation::ActivationState;
+use vauchi_core::sync::registry_activation::{ActivationState, MAX_BROADCAST_JSON_BYTES};
 
 use crate::common::cohort_relay::cohort_meet;
 use crate::common::relay_installs::{Install, Relays, sync};
@@ -111,7 +111,8 @@ fn registry_push_codec_splits_1_to_3_parts_with_part_0_barrier_and_k5_no_echo_ac
         p10.len()
     );
 
-    // Oversized > 8,192 B fails closed.
+    // Oversized > 8,192 B fails closed (and stays aligned with sync::registry_activation).
+    assert_eq!(MAX_REGISTRY_BROADCAST_BYTES, MAX_BROADCAST_JSON_BYTES);
     assert_eq!(
         split_registry_push(99, [0x33; 32], &vec![b'x'; 8_193]),
         Err(RegistryStreamError::PayloadTooLarge)

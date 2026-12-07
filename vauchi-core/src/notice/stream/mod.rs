@@ -34,10 +34,11 @@ pub use outbox::{
 pub use outbox_v2::EnqueueV2Outcome;
 pub use pending::StreamPending;
 pub use registry_push::{
-    CompletedRegistryPush, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_PART_CHUNK_BYTES,
-    MAX_REGISTRY_PUSH_PARTS, REGISTRY_PART_HEADER_BYTES, RegistryPartAssembler, RegistryPushPart,
-    RegistryStreamError, STREAM_REGISTRY_ACK_BYTES, StreamRegistryAck, enqueue_registry_ack_v1,
-    enqueue_registry_push_v1, registry_subject_key, split_registry_push,
+    CompletedRegistryPush, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_BROADCAST_BYTES,
+    MAX_REGISTRY_PART_CHUNK_BYTES, MAX_REGISTRY_PUSH_PARTS, REGISTRY_PART_HEADER_BYTES,
+    RegistryPartAssembler, RegistryPushPart, RegistryStreamError, STREAM_REGISTRY_ACK_BYTES,
+    StreamRegistryAck, enqueue_registry_ack_v1, enqueue_registry_push_v1, registry_subject_key,
+    split_registry_push,
 };
 pub use window::{StreamDelivery, StreamWindow};
 

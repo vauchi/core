@@ -104,7 +104,7 @@ impl ProfileEngine {
                 })
             },
         )?;
-        self.finish_read(result.events, result.incoming);
+        self.finish_read(result.events, result.incoming, result.handshake_contacts);
         Ok(result.received)
     }
 }

@@ -15,6 +15,7 @@ use super::direction::{GroupId, Receiver, Sender, Wants};
 use super::own_pairing::OwnDeviceAuth;
 use super::publish::{ContentRecord, Publisher};
 use super::seal::NOTICE_BYTES;
+use super::stream::{StreamDirectionId, StreamOutbox, StreamSessionReceipt};
 use crate::crypto::random_bytes;
 use vauchi_protocol::cohort::{CHUNK_BYTES, CohortClass, CohortTier, CohortWriteRequest};
 
@@ -232,6 +233,13 @@ pub(crate) enum DirectionMapRefused {
     RepeatedIndex,
 }
 
+/// Optional ordered-stream outbox context passed into [`Session::write_with_own_auth_and_stream`].
+pub struct StreamSchedule<'a> {
+    pub outbox: &'a mut StreamOutbox,
+    pub directions: &'a [StreamDirectionId],
+    pub batch_pub_order: u64,
+}
+
 impl Session {
     /// Reconciles a persisted roster before planning. Each new position names
     /// its previous position, or None for a direction that has never had a turn.
@@ -361,9 +369,25 @@ impl Session {
         slots: Slots,
         now: u64,
     ) -> SessionWrite {
+        self.write_with_own_auth_and_stream(senders, receivers, publishers, slots, now, None)
+            .0
+    }
+
+    /// As [`Self::write_with_own_auth`], additionally scheduling coupled record-0 /
+    /// kind-3 stream notices and E9 follow-up content records from `stream` into
+    /// content slots remaining after card publications.
+    pub fn write_with_own_auth_and_stream(
+        &mut self,
+        senders: &mut [(&mut Sender, Option<&OwnDeviceAuth<'_>>)],
+        receivers: &mut [(&mut Receiver, Option<&OwnDeviceAuth<'_>>)],
+        publishers: &mut [Publisher],
+        slots: Slots,
+        now: u64,
+        mut stream: Option<StreamSchedule<'_>>,
+    ) -> (SessionWrite, StreamSessionReceipt) {
         // Content first: a new edit's notice goes only once record 0 of its
         // publication is written, in this session or before (section 4).
-        let contents = write_contents(publishers, slots.contents, now);
+        let mut contents = write_card_contents(publishers, slots.contents, now);
         // Keyed on the update key, not the group: an old edit's publisher
         // still held must not let the new key go first (gate review 12).
         let eligible = |group: GroupId, update_key: &[u8; 32]| {
@@ -374,15 +398,31 @@ impl Session {
             })
         };
 
+        let stream_content_slots = slots.contents.saturating_sub(contents.len());
         let directions = senders.len() + receivers.len();
         let mut wants: Vec<Wants> = senders
             .iter()
-            .map(|(sender, auth)| {
-                if auth.is_some() {
+            .enumerate()
+            .map(|(i, (sender, auth))| {
+                let mut w = if auth.is_some() {
                     sender.wants_own_for(now, eligible)
                 } else {
                     sender.wants_for(now, eligible)
+                };
+                if let Some(sched) = stream.as_ref()
+                    && let Some(dir_id) = sched.directions.get(i)
+                {
+                    let extra = sched.outbox.coupled_notice_candidates(
+                        dir_id,
+                        now,
+                        stream_content_slots,
+                        |is_small| {
+                            sender.can_take_stream_position(now, is_small, auth.is_some(), 0)
+                        },
+                    );
+                    w.update = w.update.saturating_add(extra);
                 }
+                w
             })
             .collect();
         wants.extend(receivers.iter().map(|(receiver, auth)| Wants {
@@ -410,6 +450,57 @@ impl Session {
         );
         let grants = self.plan_turns_with_units(slots.notices, &wants, &control_units, now);
 
+        let mut stream_receipt = StreamSessionReceipt::default();
+        let use_stream_reserve = stream.is_some();
+        if let Some(sched) = stream.as_mut() {
+            for (i, (sender, auth)) in senders.iter_mut().enumerate() {
+                let Some(dir_id) = sched.directions.get(i) else {
+                    continue;
+                };
+                let notice_grant = grants[i].update;
+                if notice_grant == 0 {
+                    continue;
+                }
+                let rem_content = slots.contents.saturating_sub(contents.len());
+                let mut taken = 0usize;
+                let coupled = sched.outbox.write_coupled(
+                    dir_id,
+                    now,
+                    notice_grant,
+                    rem_content,
+                    |is_small| {
+                        let ok =
+                            sender.can_take_stream_position(now, is_small, auth.is_some(), taken);
+                        if ok {
+                            taken += 1;
+                        }
+                        ok
+                    },
+                    sched.batch_pub_order,
+                );
+                for notice in coupled.notices {
+                    sender.queue_stream_message(
+                        *notice.message_key,
+                        notice.commitment,
+                        notice.is_small,
+                    );
+                }
+                contents.extend(coupled.contents);
+                stream_receipt.merge(coupled.receipt);
+            }
+            let rem_content = slots.contents.saturating_sub(contents.len());
+            if rem_content > 0 {
+                let follow =
+                    sched
+                        .outbox
+                        .write_follow_up_records(now, rem_content, sched.batch_pub_order);
+                contents.extend(follow.contents);
+                stream_receipt.merge(follow.receipt);
+            }
+        }
+        contents.resize_with(slots.contents, random_bytes::<RECORD_BYTES>);
+        shuffle(&mut contents);
+
         // Tag paired own-device `(record, sig)` notices so shuffling keeps
         // uniform slot placement while ensuring `record` always precedes `sig`
         // across any minute boundary (review F3 / redteam F2).
@@ -417,15 +508,27 @@ impl Session {
         let mut next_pair_id = 0usize;
         let mut wrote = vec![Grant::default(); directions];
         for (i, (sender, auth)) in senders.iter_mut().enumerate() {
-            let written = match *auth {
-                Some(auth) => sender.write_own_within_for(
+            let written = if use_stream_reserve {
+                sender.write_within_for_stream(
                     now,
                     grants[i].control,
                     grants[i].update,
                     eligible,
-                    auth,
-                ),
-                None => sender.write_within_for(now, grants[i].control, grants[i].update, eligible),
+                    *auth,
+                )
+            } else {
+                match *auth {
+                    Some(auth) => sender.write_own_within_for(
+                        now,
+                        grants[i].control,
+                        grants[i].update,
+                        eligible,
+                        auth,
+                    ),
+                    None => {
+                        sender.write_within_for(now, grants[i].control, grants[i].update, eligible)
+                    }
+                }
             };
             let counts = sender.last_written();
             wrote[i] = Grant {
@@ -496,7 +599,7 @@ impl Session {
         }
         let notices = tagged.into_iter().map(|(notice, _)| notice).collect();
 
-        SessionWrite { notices, contents }
+        (SessionWrite { notices, contents }, stream_receipt)
     }
 
     /// The relay took the session's write.
@@ -518,10 +621,10 @@ impl Session {
     }
 }
 
-/// The session's content slots: the publication waiting longest first,
-/// new edits first among those waiting as long (owner, 2026-11-23, gate
-/// review 10); dummies in the rest, in random order.
-fn write_contents(publishers: &mut [Publisher], slots: usize, now: u64) -> Vec<ContentRecord> {
+/// The session's real card content records (unpadded): the publication
+/// waiting longest first, new edits first among those waiting as long
+/// (owner, 2026-11-23, gate review 10).
+fn write_card_contents(publishers: &mut [Publisher], slots: usize, now: u64) -> Vec<ContentRecord> {
     let mut contents = Vec::with_capacity(slots);
     for publisher in publishers.iter_mut() {
         publisher.queue_due(now);
@@ -537,8 +640,6 @@ fn write_contents(publishers: &mut [Publisher], slots: usize, now: u64) -> Vec<C
         let room = slots.saturating_sub(contents.len());
         contents.extend(publisher.write(now, room));
     }
-    contents.resize_with(slots, random_bytes::<RECORD_BYTES>);
-    shuffle(&mut contents);
     contents
 }
 

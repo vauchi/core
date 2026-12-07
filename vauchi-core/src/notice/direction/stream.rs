@@ -82,6 +82,38 @@ impl Sender {
         POSITIONS_A_PERIOD.saturating_sub(self.recent_positions_count(now))
     }
 
+    /// Whether this sender can assign `already_taken + 1` stream notice
+    /// positions in the current period under E10 and Rule E (`hold_seed_epoch`).
+    pub fn can_take_stream_position(
+        &self,
+        now: u64,
+        is_small: bool,
+        hold_seed_epoch: bool,
+        already_taken: usize,
+    ) -> bool {
+        if hold_seed_epoch && self.writes_in_number() == 0 {
+            return false;
+        }
+        let left = if is_small {
+            self.positions_left_for_small(now)
+        } else {
+            self.positions_left_for_non_small(now)
+        };
+        left > already_taken
+    }
+
+    /// Session-layer write with E10's 32-position small-message reserve enforced.
+    pub(crate) fn write_within_for_stream(
+        &mut self,
+        now: u64,
+        control_slots: usize,
+        update_slots: usize,
+        eligible: impl Fn(super::GroupId, &[u8; 32]) -> bool,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) -> Vec<Notice> {
+        self.write_within_configured(now, control_slots, update_slots, eligible, own_auth, true)
+    }
+
     /// Writes within slot limits with E10's 32-position small-message reserve
     /// enforced across group updates, views, and bulk stream notices.
     pub fn write_within_stream(

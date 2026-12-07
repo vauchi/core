@@ -12,8 +12,9 @@ use crate::api::VauchiResult;
 use crate::notice::groups::VisibleCard;
 use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::rollback_guard::StateId;
-use crate::notice::session::FAST;
+use crate::notice::session::{FAST, StreamSchedule};
 use crate::notice::session_plan::SessionPlan;
+use crate::notice::stream::StreamDirectionId;
 use crate::storage::{
     NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot, OwnDeviceNoticeSnapshot,
 };
@@ -100,7 +101,19 @@ pub(super) fn draft(
         .remap_directions(state.roster.len(), &mapping)
         .map_err(|_| unavailable())?;
     state.roster = roster;
-    let write = {
+    let mut outbox_snap = engine.storage.stream().load_outbox_snapshot()?;
+    super::stream::maintain_contact_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
+    let stream_dirs: Vec<StreamDirectionId> = pairs
+        .iter()
+        .map(|pair| {
+            if pair.pair.id.contact_id().is_some() {
+                StreamDirectionId::Contact(pair.pair.id.peer())
+            } else {
+                StreamDirectionId::OwnDevice(pair.pair.id.peer())
+            }
+        })
+        .collect();
+    let (write, stream_receipt) = {
         let sender_auths: Vec<Option<OwnDeviceAuth<'_>>> = pairs
             .iter()
             .map(|pair| {
@@ -129,14 +142,28 @@ pub(super) fn draft(
             sender_pairs.push((&mut pair.pair.sender, sender_auths[i].as_ref()));
             receiver_pairs.push((&mut pair.pair.receiver, receiver_auths[i].as_ref()));
         }
-        state.session.write_with_own_auth(
+        state.session.write_with_own_auth_and_stream(
             &mut sender_pairs,
             &mut receiver_pairs,
             state.groups.publications_mut(),
             FAST,
             now,
+            Some(StreamSchedule {
+                outbox: &mut outbox_snap.outbox,
+                directions: &stream_dirs,
+                batch_pub_order: tick,
+            }),
         )
     };
+    engine.storage.stream().save_outbox_cas(&outbox_snap)?;
+    if stream_receipt.is_empty() {
+        engine.storage.stream().clear_pending_receipt()?;
+    } else {
+        engine
+            .storage
+            .stream()
+            .save_pending_receipt(&stream_receipt)?;
+    }
     state.planned_updates = pairs
         .iter()
         .filter(|pair| pair.pair.sender.last_written().update > 0)

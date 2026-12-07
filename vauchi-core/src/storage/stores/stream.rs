@@ -19,7 +19,8 @@ use super::super::{Storage, StorageError};
 use crate::crypto::{decrypt, encrypt};
 #[cfg(feature = "notice-core")]
 use crate::notice::stream::{
-    StreamDelivery, StreamDirectionId, StreamOutbox, StreamPending, StreamWindow,
+    RegistryPartAssembler, StreamDelivery, StreamDirectionId, StreamOutbox, StreamPending,
+    StreamSessionReceipt, StreamWindow,
 };
 
 const STREAM_KEY_DOMAIN: &[u8] = b"vauchi-stream-state-v1|";
@@ -33,6 +34,10 @@ const STATE_KIND_WINDOW: u8 = 1;
 const STATE_KIND_PENDING: u8 = 2;
 #[cfg(feature = "notice-core")]
 const STATE_KIND_OUTBOX: u8 = 3;
+#[cfg(feature = "notice-core")]
+const STATE_KIND_REGISTRY_PARTS: u8 = 4;
+#[cfg(feature = "notice-core")]
+const STATE_KIND_PENDING_RECEIPT: u8 = 5;
 
 /// Derives the per-row symmetric encryption key for `stream_states`.
 /// Ungated on `notice-core` so `Storage::rekey` always re-encrypts every row.
@@ -219,6 +224,79 @@ impl<'a> StreamStore<'a> {
             }
             Ok(decision)
         })
+    }
+
+    /// Loads a direction's multi-part registry push assembler (empty if absent).
+    pub fn load_registry_parts(
+        &self,
+        dir: &StreamDirectionId,
+    ) -> Result<RegistryPartAssembler, StorageError> {
+        match self.load_blob(dir.kind_tag(), dir.peer_id(), STATE_KIND_REGISTRY_PARTS)? {
+            Some(bytes) => postcard::from_bytes(&bytes)
+                .map_err(|e| StorageError::Serialization(format!("decode registry parts: {e}"))),
+            None => Ok(RegistryPartAssembler::default()),
+        }
+    }
+
+    /// Saves a direction's multi-part registry push assembler encrypted at rest.
+    pub fn save_registry_parts(
+        &self,
+        dir: &StreamDirectionId,
+        assembler: &RegistryPartAssembler,
+    ) -> Result<(), StorageError> {
+        let plain = Zeroizing::new(
+            postcard::to_allocvec(assembler)
+                .map_err(|e| StorageError::Serialization(format!("encode registry parts: {e}")))?,
+        );
+        self.save_blob(
+            dir.kind_tag(),
+            dir.peer_id(),
+            STATE_KIND_REGISTRY_PARTS,
+            &plain,
+        )
+    }
+
+    /// Loads the in-flight session's pending stream receipt (if any).
+    pub fn load_pending_receipt(&self) -> Result<Option<StreamSessionReceipt>, StorageError> {
+        match self.load_blob(
+            DIR_KIND_PROFILE,
+            &PROFILE_PEER_ID,
+            STATE_KIND_PENDING_RECEIPT,
+        )? {
+            Some(bytes) => postcard::from_bytes(&bytes)
+                .map(Some)
+                .map_err(|e| StorageError::Serialization(format!("decode stream receipt: {e}"))),
+            None => Ok(None),
+        }
+    }
+
+    /// Persists the in-flight session's stream receipt encrypted at rest so
+    /// crash+resume of `SessionPlan` still acknowledges the exact written records.
+    pub fn save_pending_receipt(&self, receipt: &StreamSessionReceipt) -> Result<(), StorageError> {
+        let plain = Zeroizing::new(
+            postcard::to_allocvec(receipt)
+                .map_err(|e| StorageError::Serialization(format!("encode stream receipt: {e}")))?,
+        );
+        self.save_blob(
+            DIR_KIND_PROFILE,
+            &PROFILE_PEER_ID,
+            STATE_KIND_PENDING_RECEIPT,
+            &plain,
+        )
+    }
+
+    /// Clears the pending stream receipt after `Prepared::finish` commits acks.
+    pub fn clear_pending_receipt(&self) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM stream_states
+             WHERE direction_kind = ?1 AND peer_id = ?2 AND state_kind = ?3",
+            params![
+                i64::from(DIR_KIND_PROFILE),
+                PROFILE_PEER_ID.as_slice(),
+                i64::from(STATE_KIND_PENDING_RECEIPT),
+            ],
+        )?;
+        Ok(())
     }
 
     /// Deletes all stream state rows for `dir`.

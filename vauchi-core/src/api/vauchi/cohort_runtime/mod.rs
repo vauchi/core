@@ -15,6 +15,10 @@ mod prepare;
 mod receipt;
 mod receive;
 mod state;
+mod stream;
+
+pub(in crate::api::vauchi) use context::contact_cohort_peers;
+pub(in crate::api::vauchi) use stream::enqueue_cohort_registry_push_for_peers;
 
 pub(in crate::api) use locked::receive as receive_locked;
 
@@ -134,6 +138,7 @@ impl ProfileEngine {
                     self.finish_read(
                         std::mem::take(&mut read.events),
                         std::mem::take(&mut read.incoming),
+                        std::mem::take(&mut read.handshake_contacts),
                     );
                     return Ok(VauchiSyncOutcome::Ok {
                         received: read.received,
@@ -156,6 +161,7 @@ impl ProfileEngine {
             self.finish_read(
                 std::mem::take(&mut value.read.events),
                 std::mem::take(&mut value.read.incoming),
+                std::mem::take(&mut value.read.handshake_contacts),
             );
             let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
                 && !self.is_mask()

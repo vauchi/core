@@ -69,6 +69,90 @@ impl StreamOutbox {
         self.shared_bodies.values().any(|b| &b.commitment == comm)
     }
 
+    /// Whether `direction` currently holds any unacknowledged entry of `kind`.
+    pub fn has_kind(&self, direction: &StreamDirectionId, kind: u8) -> bool {
+        self.directions
+            .get(direction)
+            .is_some_and(|d| d.entries.iter().any(|e| e.kind == kind))
+    }
+
+    /// Removes all unwritten entries with nonzero `subject_key` on `direction`,
+    /// reclaiming contiguous tail sequences so replacing a multi-part push
+    /// opens no phantom sequence gap (ordered design §3.4).
+    pub fn remove_unwritten_by_subject(
+        &mut self,
+        direction: &StreamDirectionId,
+        subject_key: [u8; 16],
+    ) -> usize {
+        if subject_key == ZERO_KEY {
+            return 0;
+        }
+        let Some(dir) = self.directions.get_mut(direction) else {
+            return 0;
+        };
+        let before = dir.entries.len();
+        dir.entries
+            .retain(|e| !(e.subject_key == subject_key && e.is_unwritten()));
+        let removed = before - dir.entries.len();
+        if removed > 0 {
+            let max_remaining = dir.entries.iter().map(|e| e.sequence).max().unwrap_or(0);
+            let min_next = dir.low.max(dir.last_acked_floor);
+            dir.next_sequence = max_remaining.saturating_add(1).max(min_next);
+            dir.recompute_low();
+            self.gc_shared_bodies(None);
+        }
+        removed
+    }
+
+    /// Read-only count of entries on `direction` currently eligible to emit a
+    /// kind-3 notice in `write_coupled` (used by `Session` to plan exact update
+    /// slot grants before sealing coupled record 0 + kind-3 pairs).
+    pub fn coupled_notice_candidates(
+        &self,
+        direction: &StreamDirectionId,
+        now: u64,
+        content_slots: usize,
+        can_take_position: impl Fn(bool) -> bool,
+    ) -> usize {
+        let Some(dir) = self.directions.get(direction) else {
+            return 0;
+        };
+        let this_week = crate::notice::direction::week(now);
+        let mut count = 0usize;
+        let mut rem_content = content_slots;
+        for entry in &dir.entries {
+            if entry.notice_acked || !can_take_position(entry.is_small) {
+                continue;
+            }
+            if let Some(body_id) = entry.shared_body_id {
+                let Some(body) = self.shared_bodies.get(&body_id) else {
+                    continue;
+                };
+                let rolled = body
+                    .pub_week
+                    .is_none_or(|w| this_week > w.saturating_add(1));
+                let need_r0 = rolled || !body.acked_records[0];
+                if need_r0 {
+                    if rem_content == 0 || (!rolled && body.next_transmission[0] >= TRANSMISSIONS) {
+                        continue;
+                    }
+                    rem_content -= 1;
+                }
+                count += 1;
+            } else {
+                let rolled = entry
+                    .pub_week
+                    .is_none_or(|w| this_week > w.saturating_add(1));
+                if rem_content == 0 || (!rolled && entry.next_transmission[0] >= TRANSMISSIONS) {
+                    continue;
+                }
+                rem_content -= 1;
+                count += 1;
+            }
+        }
+        count
+    }
+
     /// Enqueues ONE seal-once `format = 2` body for `recipients`, evaluating
     /// per-direction budgets independently after expiring stale `>= 21 day`
     /// entries so an offline sibling never stalls active siblings (consult F3).

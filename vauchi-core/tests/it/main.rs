@@ -483,6 +483,8 @@ mod notice_saved_tests;
 mod notice_seal_tests;
 mod notice_session_tests;
 mod notice_store_tests;
+#[cfg(all(feature = "network-http", feature = "notice-core"))]
+mod notice_stream_registry_push_tests;
 #[cfg(feature = "notice-core")]
 mod notice_stream_regressions_tests;
 #[cfg(feature = "notice-core")]

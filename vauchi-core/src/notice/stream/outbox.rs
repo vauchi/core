@@ -85,11 +85,23 @@ pub struct CoupledNotice {
 /// Identifies exactly the notices and content records written by one session,
 /// bound by entry commitment so a delayed receipt can never acknowledge a
 /// replacement entry at a reused sequence (Review F2 / Redteam F2 / Redteam F4).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct StreamSessionReceipt {
     pub(super) notices: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES])>,
     pub(super) records: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES], usize)>,
     pub(super) shared_records: Vec<(u64, usize)>,
+}
+
+impl StreamSessionReceipt {
+    pub fn is_empty(&self) -> bool {
+        self.notices.is_empty() && self.records.is_empty() && self.shared_records.is_empty()
+    }
+
+    pub fn merge(&mut self, mut other: Self) {
+        self.notices.append(&mut other.notices);
+        self.records.append(&mut other.records);
+        self.shared_records.append(&mut other.shared_records);
+    }
 }
 
 /// Output of scheduling record 0 + kind-3 notices together in one session.

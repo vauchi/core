@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 124] = [
+const MIGRATIONS: [Migration; 125] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -910,7 +910,33 @@ const MIGRATIONS: [Migration; 124] = [
         name: "stream_states",
         action: MigrationAction::Sql(MIGRATION_V124_STREAM_STATES),
     },
+    Migration {
+        version: 125,
+        name: "stream_states_expand_kinds",
+        action: MigrationAction::Sql(MIGRATION_V125_STREAM_STATES_EXPAND_KINDS),
+    },
 ];
+
+/// v125 (vauchi/private#1375, slice 1b): widen `stream_states.state_kind` to
+/// include `4` (per-direction registry push part assembler) and `5` (in-flight
+/// session stream receipt for crash-safe resume).
+const MIGRATION_V125_STREAM_STATES_EXPAND_KINDS: &str = "
+CREATE TABLE stream_states_v125 (
+    direction_kind INTEGER NOT NULL CHECK (direction_kind IN (0, 1, 2)),
+    peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
+    state_kind INTEGER NOT NULL CHECK (state_kind IN (1, 2, 3, 4, 5)),
+    state_encrypted BLOB NOT NULL,
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (direction_kind, peer_id, state_kind)
+);
+INSERT INTO stream_states_v125
+    (direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at)
+SELECT direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at
+FROM stream_states;
+DROP TABLE stream_states;
+ALTER TABLE stream_states_v125 RENAME TO stream_states;
+";
 
 /// v124 (vauchi/private#1375, slice 1a): encrypted ordered cohort stream state
 /// (`direction_kind`: 0 = profile outbox, 1 = contact direction, 2 = own-device

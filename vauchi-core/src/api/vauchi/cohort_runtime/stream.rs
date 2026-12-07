@@ -1,0 +1,487 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Ordered-stream contact receive/send integration for `cohort_runtime`
+//! (vauchi/private#1375 slice 1b: `kind = 0x05` registry push in 1..=3 parts
+//! and `kind = 0x06` K5 no-echo acknowledgement).
+
+use zeroize::Zeroizing;
+
+use super::super::ProfileEngine;
+use super::context::{Context, Peer};
+use super::fetch::BatchWindow;
+use super::pairs::ObservedPair;
+use super::receive::ReadResult;
+use super::state::unavailable;
+use crate::api::VauchiResult;
+use crate::contact::Contact;
+use crate::crypto::PublicKey;
+use crate::identity::RegistryBroadcast;
+use crate::notice::direction::{MessageKeyRead, StreamAckRead};
+use crate::notice::stream::{
+    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, RegistryPartAssembler, RegistryPushPart, StreamDelivery,
+    StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamRegistryAck, direction_label_digest,
+    enqueue_registry_ack_v1, enqueue_registry_push_v1,
+};
+use crate::storage::StorageError;
+use crate::sync::registry_activation::ActivationState;
+
+/// Processes received kind-3 `MessageKey` and kind-4 `StreamAck` notices plus
+/// matching content records for one contact pair inside `prepare_runtime`'s
+/// transaction.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_contact_stream_receive(
+    engine: &ProfileEngine,
+    context: &Context,
+    contact: &Contact,
+    peer: &Peer,
+    pair: &mut ObservedPair,
+    message_keys: &[MessageKeyRead],
+    stream_acks: &[StreamAckRead],
+    window: &BatchWindow,
+    now: u64,
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    let peer_device = peer.id.peer();
+    let stream_dir = StreamDirectionId::Contact(peer_device);
+    let stream_store = engine.storage.stream();
+
+    // 1. Apply incoming kind-4 stream acknowledgements to our durable outbox.
+    if !stream_acks.is_empty() {
+        let mut snap = stream_store.load_outbox_snapshot()?;
+        let mut acked_any = false;
+        for ack in stream_acks {
+            if snap.outbox.apply_ack(&stream_dir, ack.floor, ack.bitmap) > 0 {
+                acked_any = true;
+            }
+        }
+        if acked_any {
+            stream_store.save_outbox_cas(&snap)?;
+        }
+    }
+
+    // 2. Feed kind-3 message keys into StreamPending and assemble completed bodies.
+    let mut pending = stream_store.load_pending(&stream_dir)?;
+    let mut pending_dirty = false;
+    for mk in message_keys {
+        if pending.note(&mk.message_key, &mk.commitment, now) {
+            pending_dirty = true;
+        }
+    }
+    let completed = if pending.is_empty() {
+        Vec::new()
+    } else {
+        let before_len = pending.len();
+        let bodies = pending.read(&window.contents, now);
+        if !bodies.is_empty() || pending.len() != before_len {
+            pending_dirty = true;
+        }
+        bodies
+    };
+
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
+    let in_digest = direction_label_digest(&peer.public, &own_exchange_pk);
+    let out_digest = direction_label_digest(&own_exchange_pk, &peer.public);
+    let peer_verify_key = PublicKey::from_bytes(peer.signing);
+
+    let mut win = stream_store.load_window(&stream_dir)?;
+    let before_floor = win.floor_u64();
+    let before_bitmap = win.bitmap();
+    let before_barriers = win.open_barriers_len();
+
+    let mut assembler = stream_store.load_registry_parts(&stream_dir)?;
+    let mut assembler_dirty = false;
+
+    let mut work: Vec<Zeroizing<Vec<u8>>> = completed;
+    let mut ready_from_held = pending.take_ready(win.floor(), now);
+    if !ready_from_held.is_empty() {
+        pending_dirty = true;
+        for (_, body) in ready_from_held.drain(..) {
+            work.push(body);
+        }
+    }
+
+    while let Some(body) = work.pop() {
+        let Ok(env) = StreamEnvelopeV1::decode_and_verify(&body, &in_digest, &peer_verify_key)
+        else {
+            continue;
+        };
+        let prev_floor = win.floor();
+        let decision = win.check_and_settle(
+            env.sequence,
+            env.low,
+            env.kind,
+            env.barrier_key,
+            env.subject_key,
+        );
+        match decision {
+            StreamDelivery::HeldAboveWindow => {
+                pending.hold_above_window(env.sequence, body, now);
+                pending_dirty = true;
+            }
+            StreamDelivery::Deliver => {
+                handle_contact_stream_message(
+                    engine,
+                    context,
+                    contact,
+                    stream_dir,
+                    out_digest,
+                    &env,
+                    &mut assembler,
+                    &mut assembler_dirty,
+                    now,
+                    result,
+                )?;
+            }
+            StreamDelivery::SettledNoOp
+            | StreamDelivery::DroppedByBarrier
+            | StreamDelivery::Replay => {}
+        }
+        if win.floor() > prev_floor {
+            let unblocked = pending.take_ready(win.floor(), now);
+            if !unblocked.is_empty() {
+                pending_dirty = true;
+                for (_, held_body) in unblocked.into_iter().rev() {
+                    work.push(held_body);
+                }
+            }
+        }
+    }
+
+    let win_changed = win.floor_u64() != before_floor
+        || win.bitmap() != before_bitmap
+        || win.open_barriers_len() != before_barriers;
+    if win_changed {
+        stream_store.save_window(&stream_dir, &win)?;
+        pair.pair.sender.queue_stream_ack(win.floor(), win.bitmap());
+    }
+    if pending_dirty {
+        stream_store.save_pending(&stream_dir, &pending)?;
+    }
+    if assembler_dirty {
+        stream_store.save_registry_parts(&stream_dir, &assembler)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_contact_stream_message(
+    engine: &ProfileEngine,
+    context: &Context,
+    contact: &Contact,
+    stream_dir: StreamDirectionId,
+    out_digest: [u8; 16],
+    env: &StreamEnvelopeV1,
+    assembler: &mut RegistryPartAssembler,
+    assembler_dirty: &mut bool,
+    now: u64,
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    match env.kind {
+        KIND_REGISTRY_PUSH => handle_registry_push_part(
+            engine,
+            context,
+            contact,
+            stream_dir,
+            out_digest,
+            &env.payload,
+            assembler,
+            assembler_dirty,
+            now,
+            result,
+        ),
+        KIND_REGISTRY_ACK => handle_registry_ack(engine, contact.id(), &env.payload, result),
+        _ => Ok(()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_registry_push_part(
+    engine: &ProfileEngine,
+    context: &Context,
+    contact: &Contact,
+    stream_dir: StreamDirectionId,
+    out_digest: [u8; 16],
+    payload: &[u8],
+    assembler: &mut RegistryPartAssembler,
+    assembler_dirty: &mut bool,
+    now: u64,
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    let Ok(part) = RegistryPushPart::decode(payload) else {
+        return Ok(());
+    };
+    *assembler_dirty = true;
+    let Some(completed) = assembler.insert_part(part, now) else {
+        return Ok(());
+    };
+    let Some(sender_pk) = contact.public_key() else {
+        return Ok(());
+    };
+    let Ok(text) = std::str::from_utf8(&completed.broadcast_json) else {
+        return Ok(());
+    };
+    let Ok(broadcast) = RegistryBroadcast::from_json(text) else {
+        return Ok(());
+    };
+    if broadcast.version() != completed.version {
+        return Ok(());
+    }
+
+    let contact_id = contact.id();
+    let held_version = match engine.storage.device().save_contact_device_registry(
+        contact_id,
+        &broadcast,
+        sender_pk,
+        u64::MAX,
+    ) {
+        Ok(()) => broadcast.version(),
+        Err(StorageError::InvalidData(_)) => {
+            match engine
+                .storage
+                .device()
+                .load_contact_device_registry(contact_id)?
+            {
+                Some(stored) if stored.version() >= broadcast.version() => stored.version(),
+                _ => return Ok(()),
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
+
+    assembler.mark_applied(held_version);
+    let mut tracker = engine
+        .storage
+        .registry_activation()
+        .load_activation(contact_id)?
+        .unwrap_or_default();
+    tracker.record_peer_registry(held_version);
+    tracker.record_heard_from_peer();
+
+    // K5 rule (ordered design §3.4 & §8.3 K5): send a 41-byte echo-less `0x06` ack,
+    // and when we have no push outstanding to this contact, enqueue our own separate
+    // `0x05` registry push (parts when large; latest wins).
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let mut snap = engine.storage.stream().load_outbox_snapshot()?;
+    let ack = StreamRegistryAck {
+        push_nonce: completed.push_nonce,
+        acked_version: held_version,
+    };
+    let _ack_enqueued = enqueue_registry_ack_v1(
+        &mut snap.outbox,
+        stream_dir,
+        out_digest,
+        &context.own_signing,
+        ack,
+        now,
+    )
+    .is_ok();
+
+    if tracker.outstanding_push().is_none() {
+        let own_broadcast = engine.own_registry_broadcast(identity)?;
+        let own_version = own_broadcast.version();
+        let own_json = own_broadcast.to_json().into_bytes();
+        let mut own_nonce = [0u8; 32];
+        engine.rng.fill_bytes(&mut own_nonce);
+        if enqueue_registry_push_v1(
+            &mut snap.outbox,
+            stream_dir,
+            out_digest,
+            &context.identity_public,
+            &context.own_signing,
+            own_version,
+            own_nonce,
+            &own_json,
+            now,
+        )
+        .is_ok()
+        {
+            tracker.record_push_sent(own_nonce, own_version);
+        }
+    }
+
+    engine.storage.stream().save_outbox_cas(&snap)?;
+    engine
+        .storage
+        .registry_activation()
+        .save_activation(contact_id, &tracker)?;
+    result.handshake_contacts.push(contact_id.to_owned());
+    Ok(())
+}
+
+fn handle_registry_ack(
+    engine: &ProfileEngine,
+    contact_id: &str,
+    payload: &[u8],
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    let Ok(ack) = StreamRegistryAck::decode(payload) else {
+        return Ok(());
+    };
+    let mut tracker = engine
+        .storage
+        .registry_activation()
+        .load_activation(contact_id)?
+        .unwrap_or_default();
+    let was_active = tracker.state() == ActivationState::Active;
+    tracker.record_heard_from_peer();
+    if tracker
+        .record_ack(&ack.push_nonce, ack.acked_version)
+        .is_err()
+    {
+        // In-flight crossing tolerated without state change (DC-02).
+    }
+    let activated_now = !was_active && tracker.state() == ActivationState::Active;
+    if activated_now {
+        engine.storage.ux().save_own_card_repropagate(
+            &crate::reminders::OwnCardRepropagateState {
+                needs_repropagate: true,
+                failed_attempts: 0,
+            },
+        )?;
+    }
+    engine
+        .storage
+        .registry_activation()
+        .save_activation(contact_id, &tracker)?;
+    result.handshake_contacts.push(contact_id.to_owned());
+    Ok(())
+}
+
+/// Runs 21-day expiry and stranded-gap kind-`0x00` low-advance maintenance on
+/// contact stream directions before scheduling a session.
+pub(super) fn maintain_contact_outbox(
+    engine: &ProfileEngine,
+    context: &Context,
+    outbox: &mut StreamOutbox,
+    now: u64,
+) -> VauchiResult<()> {
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
+    let mut digests = std::collections::BTreeMap::new();
+    let mut device_to_contact = std::collections::BTreeMap::new();
+    for view in &context.views {
+        for peer in &view.peers {
+            let dir_id = StreamDirectionId::Contact(peer.id.peer());
+            digests.insert(
+                dir_id,
+                direction_label_digest(&own_exchange_pk, &peer.public),
+            );
+            device_to_contact.insert(dir_id, view.contact.id().to_owned());
+        }
+    }
+    let sign_ctx = |dir_id: StreamDirectionId| {
+        digests
+            .get(&dir_id)
+            .copied()
+            .map(|d| (d, &context.own_signing))
+    };
+    let expired = outbox.expire_v1(now, &sign_ctx);
+    outbox.ensure_low_advance_v1(now, &sign_ctx);
+
+    // Ordered design §3.4: if a registry push expired before activation, re-allow
+    // `queue_registry_pushes` to rebuild the current registry on the next tick.
+    for item in expired {
+        if item.kind == KIND_REGISTRY_PUSH
+            && let Some(contact_id) = device_to_contact.get(&item.direction)
+            && let Some(mut tracker) = engine
+                .storage
+                .registry_activation()
+                .load_activation(contact_id)?
+        {
+            tracker.record_heard_from_peer();
+            engine
+                .storage
+                .registry_activation()
+                .save_activation(contact_id, &tracker)?;
+        }
+    }
+
+    // Reconcile any unconfirmed contact registries onto the cohort stream after
+    // `receive::apply` has processed incoming pushes/acks (so K5 responder pushes
+    // fire first without pre-emption or same-version duplicates).
+    let own_broadcast = engine.own_registry_broadcast(identity)?;
+    let own_version = own_broadcast.version();
+    let broadcast_bytes = own_broadcast.to_json().into_bytes();
+    for view in &context.views {
+        let contact_id = view.contact.id();
+        let mut tracker = engine
+            .storage
+            .registry_activation()
+            .load_activation(contact_id)?
+            .unwrap_or_default();
+        let confirmed = tracker.state() == ActivationState::Active
+            && tracker.our_version_acked() == Some(own_version);
+        if confirmed || !tracker.may_push(own_version) {
+            continue;
+        }
+        let mut nonce = [0u8; 32];
+        engine.rng.fill_bytes(&mut nonce);
+        let peer_targets: Vec<([u8; 32], [u8; 32])> =
+            view.peers.iter().map(|p| (p.id.peer(), p.public)).collect();
+        if enqueue_cohort_registry_push_for_peers(
+            outbox,
+            &peer_targets,
+            &own_exchange_pk,
+            &context.identity_public,
+            &context.own_signing,
+            own_version,
+            nonce,
+            &broadcast_bytes,
+            &tracker,
+            now,
+        ) {
+            tracker.record_push_sent(nonce, own_version);
+            engine
+                .storage
+                .registry_activation()
+                .save_activation(contact_id, &tracker)?;
+        }
+    }
+    Ok(())
+}
+
+/// Enqueues `own_version` onto every cohort peer in `peers` that does not
+/// already have an in-flight `KIND_REGISTRY_PUSH` for `own_version`. Returns
+/// `true` iff at least one peer accepted a new push.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::api::vauchi) fn enqueue_cohort_registry_push_for_peers(
+    outbox: &mut StreamOutbox,
+    peers: &[([u8; 32], [u8; 32])],
+    own_exchange_pk: &[u8; 32],
+    identity_pk: &[u8; 32],
+    signer: &crate::crypto::SigningKeyPair,
+    own_version: u64,
+    nonce: [u8; 32],
+    broadcast_bytes: &[u8],
+    tracker: &crate::sync::registry_activation::ActivationTracker,
+    now: u64,
+) -> bool {
+    let same_version_in_flight = tracker.outstanding_push().map(|(_, v)| v) == Some(own_version);
+    let mut any_ok = false;
+    for &(device_id, exchange_public) in peers {
+        let dir = StreamDirectionId::Contact(device_id);
+        if same_version_in_flight && outbox.has_kind(&dir, KIND_REGISTRY_PUSH) {
+            continue;
+        }
+        let digest = direction_label_digest(own_exchange_pk, &exchange_public);
+        if enqueue_registry_push_v1(
+            outbox,
+            dir,
+            digest,
+            identity_pk,
+            signer,
+            own_version,
+            nonce,
+            broadcast_bytes,
+            now,
+        )
+        .is_ok()
+        {
+            any_ok = true;
+        }
+    }
+    any_ok
+}

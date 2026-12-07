@@ -24,19 +24,36 @@ pub(super) struct ReadResult {
     pub(super) events: Vec<ContactUpsert>,
     /// Contacts whose received card changed what this device holds.
     pub(super) incoming: Vec<String>,
+    /// Contacts whose registry handshake state updated and should be journaled
+    /// for sibling devices after the outer transaction commits.
+    pub(super) handshake_contacts: Vec<String>,
 }
 
 impl ProfileEngine {
     /// Announces what a committed cohort read installed: each contact upsert,
     /// then one `IncomingUpdate` per received card, which the activity log and
     /// the contact screens observe (private#1375).
-    pub(super) fn finish_read(&self, events: Vec<ContactUpsert>, incoming: Vec<String>) {
+    pub(super) fn finish_read(
+        &self,
+        events: Vec<ContactUpsert>,
+        incoming: Vec<String>,
+        handshake_contacts: Vec<String>,
+    ) {
         for event in events {
             self.finish_contact_upsert(event);
         }
         for contact_id in incoming {
             self.events
                 .dispatch(crate::api::VauchiEvent::IncomingUpdate { contact_id });
+        }
+        if let Some(identity) = self.identity.as_ref() {
+            for contact_id in handshake_contacts {
+                crate::api::sync::journal_handshake_state_for_siblings(
+                    identity,
+                    &self.storage,
+                    &contact_id,
+                );
+            }
         }
     }
 }
@@ -136,7 +153,8 @@ pub(super) fn apply(
             }
             continue;
         }
-        for update in pair.receiver.read(&window.notices, now) {
+        let stream_read = pair.receiver.read_stream(&window.notices, now);
+        for update in stream_read.update_keys {
             pair.pending
                 .note(&update.update_key, &update.commitment, now);
         }
@@ -164,6 +182,25 @@ pub(super) fn apply(
             .max_by_key(|card| card.revision);
         if let Some(card) = newest {
             install(engine, state, &pair.id, card, now, &mut result)?;
+        }
+        let contact_peer = pair.id.contact_id().and_then(|cid| {
+            let view = context.views.iter().find(|v| v.contact.id() == cid)?;
+            let peer = view.peers.iter().find(|p| p.id == pair.id)?;
+            Some((&view.contact, peer))
+        });
+        if let Some((contact, peer)) = contact_peer {
+            super::stream::apply_contact_stream_receive(
+                engine,
+                context,
+                contact,
+                peer,
+                observed,
+                &stream_read.message_keys,
+                &stream_read.stream_acks,
+                window,
+                now,
+                &mut result,
+            )?;
         }
     }
     state.cursors = window.cursors.clone();

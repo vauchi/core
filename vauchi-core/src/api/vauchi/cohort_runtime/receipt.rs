@@ -175,8 +175,16 @@ impl<'a> Prepared<'a> {
                 if !current.same_observation(&self.observed) {
                     return Err(StorageError::NoticeMoved.into());
                 }
-                if complete && let Some(lease) = self.lease {
-                    lease.store(&self.storage.receive_tokens())?;
+                if complete {
+                    if let Some(lease) = self.lease {
+                        lease.store(&self.storage.receive_tokens())?;
+                    }
+                    if let Some(stream_receipt) = self.storage.stream().load_pending_receipt()? {
+                        let mut outbox_snap = self.storage.stream().load_outbox_snapshot()?;
+                        outbox_snap.outbox.acknowledge_receipt(&stream_receipt, now);
+                        self.storage.stream().save_outbox_cas(&outbox_snap)?;
+                        self.storage.stream().clear_pending_receipt()?;
+                    }
                 }
                 Ok(crate::storage::NoticeRuntimeDraft {
                     state: encoded,

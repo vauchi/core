@@ -65,6 +65,19 @@ fn own_device_notice_subkey(sek: &SymmetricKey, peer_device_id: &[u8; 32]) -> Sy
     SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
 }
 
+fn stream_state_subkey(
+    sek: &SymmetricKey,
+    direction_kind: u8,
+    peer_id: &[u8; 32],
+    state_kind: u8,
+) -> SymmetricKey {
+    let mut info = b"vauchi-stream-state-v1|".to_vec();
+    info.push(direction_kind);
+    info.extend_from_slice(peer_id);
+    info.push(state_kind);
+    SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
+}
+
 fn runtime_subkey(sek: &SymmetricKey) -> SymmetricKey {
     let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
     info.extend_from_slice(&[0xA7; 32]);
@@ -236,6 +249,21 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
          (peer_device_id, kind, state_encrypted, updated_at) \
          VALUES (?1, 1, ?2, ?3)",
         params![own_peer.as_slice(), own_notice_blob, now],
+    )
+    .unwrap();
+
+    // ── stream state: per-direction HKDF key ───────────────────
+    let stream_peer = [9u8; 32];
+    let stream_blob = encrypt(
+        &stream_state_subkey(key, 1, &stream_peer, 1),
+        &fx("stream_states", "state_encrypted"),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO stream_states \
+         (direction_kind, peer_id, state_kind, state_encrypted, updated_at) \
+         VALUES (1, ?1, 1, ?2, ?3)",
+        params![stream_peer.as_slice(), stream_blob, now],
     )
     .unwrap();
 
@@ -750,6 +778,24 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
         decrypt(&own_device_notice_subkey(new_key, &own_peer), &own_blob).unwrap(),
         fx("own_device_notice_states", "state_encrypted"),
         "own-device notice state plaintext through new per-sibling key"
+    );
+
+    let stream_peer = [9u8; 32];
+    let stream_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT state_encrypted FROM stream_states WHERE direction_kind = 1 AND peer_id = ?1 AND state_kind = 1",
+            [stream_peer.as_slice()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(
+            &stream_state_subkey(new_key, 1, &stream_peer, 1),
+            &stream_blob
+        )
+        .unwrap(),
+        fx("stream_states", "state_encrypted"),
+        "stream state plaintext through new per-direction key"
     );
 
     let runtime_blob: Vec<u8> = conn

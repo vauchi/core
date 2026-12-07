@@ -180,6 +180,7 @@ impl Storage {
         self.conn.execute_batch(
             "DELETE FROM notice_states;
              DELETE FROM own_device_notice_states;
+             DELETE FROM stream_states;
              DELETE FROM notice_runtime;
              DELETE FROM contact_ratchets;
              DELETE FROM registry_activation;

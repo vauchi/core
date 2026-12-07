@@ -1,0 +1,659 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Durable ordered-stream outbox with per-direction budgets, D6 schedulable
+//! admission, coalescing, 21-day expiry with bounded kind `0x00`, kind-4
+//! acknowledgement erasure, record-0 notice coupling, and E9 follow-up batch
+//! ordering (ordered-messages design sections 3.3 to 3.6).
+
+use std::collections::{BTreeMap, VecDeque};
+
+use zeroize::Zeroizing;
+
+use super::envelope::{StreamEnvelopeError, StreamEnvelopeV1};
+use super::{
+    BULK_BUDGET_BYTES_PER_DIRECTION, KIND_LOW_ADVANCE, PROFILE_OUTBOX_CAP,
+    SMALL_BUDGET_PER_DIRECTION, STREAM_RETENTION_SECONDS, STREAM_WINDOW_WIDTH, StreamDirectionId,
+};
+use crate::crypto::{SigningKeyPair, random_bytes};
+use crate::notice::content::{
+    COMMITMENT_BYTES, TRANSMISSIONS, commitment, record_count, seal_record,
+};
+use crate::notice::direction::week;
+use crate::notice::publish::ContentRecord;
+
+const ZERO_KEY: [u8; 16] = [0u8; 16];
+/// D6 admission floor: 0.8 * 85 = 68 content records over 21 days.
+const ADMISSION_HISTORY_FLOOR: u64 = 85;
+
+fn age(now: u64, stamp: &mut u64) -> u64 {
+    if *stamp > now {
+        *stamp = now;
+    }
+    now - *stamp
+}
+
+/// Request to enqueue one application message onto a stream direction.
+#[derive(Debug, Clone)]
+pub struct EnqueueRequest {
+    pub kind: u8,
+    pub barrier_key: [u8; 16],
+    pub subject_key: [u8; 16],
+    pub payload: Vec<u8>,
+    /// Replace an unwritten queued entry on this direction with the same
+    /// nonzero `subject_key`.
+    pub coalesce: bool,
+    /// Bypass the D6 schedulable admission bound (used by guardian references
+    /// and internal kind `0x00` low-advance).
+    pub bypass_admission: bool,
+}
+
+/// Errors returned when enqueuing onto [`StreamOutbox`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxError {
+    /// Per-direction small/bulk budget, profile-wide cap, or D6 schedulable
+    /// admission bound would be exceeded. Caller defers to the next sync.
+    OutboxFull,
+    /// Envelope construction failed (e.g. payload > 3,860 B or nonempty kind 0x00).
+    Envelope(StreamEnvelopeError),
+}
+
+/// Metadata for one entry erased by 21-day expiry so producers know whether
+/// to rebuild current-state obligations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpiredStreamEntry {
+    pub direction: StreamDirectionId,
+    pub sequence: u32,
+    pub kind: u8,
+    pub subject_key: [u8; 16],
+}
+
+/// One kind-3 notice descriptor coupled with record 0 written in a session.
+#[derive(Clone)]
+pub struct CoupledNotice {
+    pub sequence: u32,
+    pub message_key: Zeroizing<[u8; 32]>,
+    pub commitment: [u8; COMMITMENT_BYTES],
+    pub is_small: bool,
+}
+
+/// Output of scheduling record 0 + kind-3 notices together in one session.
+#[derive(Default)]
+pub struct CoupledWrite {
+    pub notices: Vec<CoupledNotice>,
+    pub contents: Vec<ContentRecord>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OutboxEntry {
+    sequence: u32,
+    kind: u8,
+    subject_key: [u8; 16],
+    is_small: bool,
+    payload_bytes: usize,
+    message_key: Zeroizing<[u8; 32]>,
+    commitment: [u8; COMMITMENT_BYTES],
+    encoded_body: Zeroizing<Vec<u8>>,
+    records_total: u16,
+    enqueued_at: u64,
+    notice_written: bool,
+    notice_acked: bool,
+    notice_batch_pub_order: Option<u64>,
+    pub_week: Option<u32>,
+    next_transmission: Vec<u8>,
+    acked_records: Vec<bool>,
+    #[serde(skip)]
+    pending_session_notice: bool,
+    #[serde(skip)]
+    pending_session_records: Vec<usize>,
+}
+
+impl OutboxEntry {
+    fn is_unwritten(&self) -> bool {
+        !self.notice_written && self.next_transmission.iter().all(|&t| t == 0)
+    }
+
+    fn unwritten_records(&self) -> u64 {
+        self.acked_records
+            .iter()
+            .zip(&self.next_transmission)
+            .filter(|&(&acked, &tx)| !acked && tx == 0)
+            .count() as u64
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DirectionOutbox {
+    next_sequence: u32,
+    low: u32,
+    last_acked_floor: u32,
+    entries: Vec<OutboxEntry>,
+}
+
+impl Default for DirectionOutbox {
+    fn default() -> Self {
+        Self {
+            next_sequence: 1,
+            low: 1,
+            last_acked_floor: 1,
+            entries: Vec::new(),
+        }
+    }
+}
+
+impl DirectionOutbox {
+    fn recompute_low(&mut self) {
+        let floor_candidate = self
+            .entries
+            .iter()
+            .map(|e| e.sequence)
+            .min()
+            .unwrap_or(self.next_sequence);
+        self.low = self.low.max(floor_candidate);
+    }
+
+    fn small_count(&self) -> usize {
+        self.entries.iter().filter(|e| e.is_small).count()
+    }
+
+    fn bulk_bytes(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| !e.is_small)
+            .map(|e| e.payload_bytes)
+            .sum()
+    }
+
+    fn has_low_advance(&self) -> bool {
+        self.entries.iter().any(|e| e.kind == KIND_LOW_ADVANCE)
+    }
+}
+
+/// Profile-wide durable outbox for ordered cohort stream messages.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct StreamOutbox {
+    directions: BTreeMap<StreamDirectionId, DirectionOutbox>,
+    written_history: VecDeque<(u64, u16)>,
+}
+
+impl StreamOutbox {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn total_entries(&self) -> usize {
+        self.directions.values().map(|d| d.entries.len()).sum()
+    }
+
+    pub fn len_for(&self, direction: &StreamDirectionId) -> usize {
+        self.directions
+            .get(direction)
+            .map_or(0, |d| d.entries.len())
+    }
+
+    pub fn low_for(&self, direction: &StreamDirectionId) -> u32 {
+        self.directions.get(direction).map_or(1, |d| d.low)
+    }
+
+    pub fn has_low_advance(&self, direction: &StreamDirectionId) -> bool {
+        self.directions
+            .get(direction)
+            .is_some_and(DirectionOutbox::has_low_advance)
+    }
+
+    pub fn encoded_body(&self, direction: &StreamDirectionId, sequence: u32) -> Option<&[u8]> {
+        self.directions
+            .get(direction)?
+            .entries
+            .iter()
+            .find(|e| e.sequence == sequence)
+            .map(|e| e.encoded_body.as_slice())
+    }
+
+    /// Returns the age in seconds of the oldest retained entry (0 if empty).
+    pub fn oldest_age_seconds(&mut self, now: u64) -> u64 {
+        let mut oldest = 0u64;
+        for dir in self.directions.values_mut() {
+            for entry in &mut dir.entries {
+                oldest = oldest.max(age(now, &mut entry.enqueued_at));
+            }
+        }
+        oldest
+    }
+
+    /// Removes a direction and zeroes all its queued keys/bodies (e.g. on
+    /// contact removal or sibling revocation).
+    pub fn remove_direction(&mut self, direction: &StreamDirectionId) {
+        self.directions.remove(direction);
+    }
+
+    /// Records `count` content records written for stream entries at `now`
+    /// (feeds the 21-day D6 schedulable admission bound).
+    pub fn record_written_history(&mut self, now: u64, count: u16) {
+        if count == 0 {
+            return;
+        }
+        self.prune_history(now);
+        self.written_history.push_back((now, count));
+    }
+
+    /// D6 profile-wide schedulable content-record figure:
+    /// `0.8 * max(records_written_in_last_21_days, 85)` (minimum 68).
+    pub fn schedulable_records(&mut self, now: u64) -> u64 {
+        self.prune_history(now);
+        let recent: u64 = self
+            .written_history
+            .iter()
+            .map(|(_, c)| u64::from(*c))
+            .sum();
+        (recent.max(ADMISSION_HISTORY_FLOOR) * 4) / 5
+    }
+
+    fn prune_history(&mut self, now: u64) {
+        while let Some(&(ts, _)) = self.written_history.front() {
+            let clamped = ts.min(now);
+            if now - clamped >= STREAM_RETENTION_SECONDS {
+                self.written_history.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn total_unwritten_records(&self) -> u64 {
+        self.directions
+            .values()
+            .flat_map(|d| d.entries.iter())
+            .map(OutboxEntry::unwritten_records)
+            .sum()
+    }
+
+    /// Enqueues a single-direction `format = 1` message onto `direction`.
+    pub fn enqueue_v1(
+        &mut self,
+        direction: StreamDirectionId,
+        direction_label_digest: [u8; 16],
+        signer: &SigningKeyPair,
+        req: EnqueueRequest,
+        now: u64,
+    ) -> Result<u32, OutboxError> {
+        let coalesce_idx = if req.coalesce && req.subject_key != ZERO_KEY {
+            self.directions.get(&direction).and_then(|d| {
+                d.entries
+                    .iter()
+                    .position(|e| e.subject_key == req.subject_key && e.is_unwritten())
+            })
+        } else {
+            None
+        };
+
+        let existing_replaced = coalesce_idx.and_then(|idx| {
+            self.directions
+                .get(&direction)
+                .and_then(|d| d.entries.get(idx))
+                .map(|e| (e.is_small, e.payload_bytes, e.unwritten_records()))
+        });
+
+        let preview_seq = self
+            .directions
+            .get(&direction)
+            .map_or(1, |d| d.next_sequence);
+        let preview_low = self.compute_low_after_replace(&direction, coalesce_idx, preview_seq);
+        let env = StreamEnvelopeV1 {
+            direction_label_digest,
+            sequence: preview_seq,
+            low: preview_low,
+            kind: req.kind,
+            barrier_key: req.barrier_key,
+            subject_key: req.subject_key,
+            payload: req.payload,
+        };
+        let is_small = env.is_small();
+        let payload_bytes = env.payload.len();
+        let wire = env.encode_signed(signer).map_err(OutboxError::Envelope)?;
+        let records_total = record_count(wire.len())
+            .map_err(|_| OutboxError::Envelope(StreamEnvelopeError::TooLong))?;
+
+        self.check_budgets(
+            &direction,
+            is_small,
+            payload_bytes,
+            u64::from(records_total),
+            existing_replaced,
+            req.bypass_admission,
+            now,
+        )?;
+
+        let msg_key = Zeroizing::new(random_bytes::<32>());
+        let comm = commitment(&msg_key, &wire);
+        let dir = self.directions.entry(direction).or_default();
+        if let Some(idx) = coalesce_idx {
+            dir.entries.remove(idx);
+            dir.recompute_low();
+        }
+        let seq = dir.next_sequence;
+        dir.next_sequence = dir.next_sequence.saturating_add(1);
+        dir.entries.push(OutboxEntry {
+            sequence: seq,
+            kind: req.kind,
+            subject_key: req.subject_key,
+            is_small,
+            payload_bytes,
+            message_key: msg_key,
+            commitment: comm,
+            encoded_body: Zeroizing::new(wire),
+            records_total,
+            enqueued_at: now,
+            notice_written: false,
+            notice_acked: false,
+            notice_batch_pub_order: None,
+            pub_week: None,
+            next_transmission: vec![0; usize::from(records_total)],
+            acked_records: vec![false; usize::from(records_total)],
+            pending_session_notice: false,
+            pending_session_records: Vec::new(),
+        });
+        Ok(seq)
+    }
+
+    fn compute_low_after_replace(
+        &self,
+        direction: &StreamDirectionId,
+        coalesce_idx: Option<usize>,
+        next_seq: u32,
+    ) -> u32 {
+        let Some(dir) = self.directions.get(direction) else {
+            return 1;
+        };
+        let min_remaining = dir
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != coalesce_idx)
+            .map(|(_, e)| e.sequence)
+            .min()
+            .unwrap_or(next_seq);
+        dir.low.max(min_remaining)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_budgets(
+        &mut self,
+        direction: &StreamDirectionId,
+        is_small: bool,
+        payload_bytes: usize,
+        new_records: u64,
+        replaced: Option<(bool, usize, u64)>,
+        bypass_admission: bool,
+        now: u64,
+    ) -> Result<(), OutboxError> {
+        let added_entry = usize::from(replaced.is_none());
+        if self.total_entries() + added_entry > PROFILE_OUTBOX_CAP {
+            return Err(OutboxError::OutboxFull);
+        }
+
+        let (cur_small, cur_bulk) = self
+            .directions
+            .get(direction)
+            .map_or((0, 0), |d| (d.small_count(), d.bulk_bytes()));
+        if is_small {
+            let freed_small = usize::from(replaced.is_some_and(|(s, _, _)| s));
+            if cur_small.saturating_sub(freed_small) + 1 > SMALL_BUDGET_PER_DIRECTION {
+                return Err(OutboxError::OutboxFull);
+            }
+        } else {
+            let freed_bulk = replaced.map_or(0, |(s, bytes, _)| if s { 0 } else { bytes });
+            if cur_bulk.saturating_sub(freed_bulk) + payload_bytes > BULK_BUDGET_BYTES_PER_DIRECTION
+            {
+                return Err(OutboxError::OutboxFull);
+            }
+        }
+
+        if !bypass_admission {
+            let freed_records = replaced.map_or(0, |(_, _, r)| r);
+            let projected = self
+                .total_unwritten_records()
+                .saturating_sub(freed_records)
+                .saturating_add(new_records);
+            if projected > self.schedulable_records(now) {
+                return Err(OutboxError::OutboxFull);
+            }
+        }
+        Ok(())
+    }
+
+    /// Applies a cumulative kind-4 acknowledgement on `direction`, erasing
+    /// acknowledged entries and their message keys and advancing `low`.
+    pub fn apply_ack(&mut self, direction: &StreamDirectionId, floor: u32, bitmap: u64) -> usize {
+        let Some(dir) = self.directions.get_mut(direction) else {
+            return 0;
+        };
+        let before = dir.entries.len();
+        dir.entries.retain(|entry| {
+            let seq = entry.sequence;
+            let acked = seq < floor
+                || (seq - floor < STREAM_WINDOW_WIDTH && ((bitmap >> (seq - floor)) & 1) != 0);
+            !acked
+        });
+        dir.last_acked_floor = dir.last_acked_floor.max(floor);
+        dir.recompute_low();
+        before - dir.entries.len()
+    }
+
+    /// Expires entries >= 21 days old, advances `low`, and enqueues at most
+    /// ONE kind `0x00` low-advance entry per emptied direction when a non-`0x00`
+    /// entry expired and `low > last_acked_floor` (ordered design 3.3 point 7).
+    pub fn expire_v1<'a>(
+        &mut self,
+        now: u64,
+        sign_context: &impl Fn(StreamDirectionId) -> Option<([u8; 16], &'a SigningKeyPair)>,
+    ) -> Vec<ExpiredStreamEntry> {
+        let mut expired = Vec::new();
+        let mut need_low_advance = Vec::new();
+
+        for (&dir_id, dir) in &mut self.directions {
+            let mut non_zero_expired = false;
+            let mut kept = Vec::with_capacity(dir.entries.len());
+            for mut entry in dir.entries.drain(..) {
+                if age(now, &mut entry.enqueued_at) >= STREAM_RETENTION_SECONDS {
+                    if entry.kind != KIND_LOW_ADVANCE {
+                        non_zero_expired = true;
+                    }
+                    expired.push(ExpiredStreamEntry {
+                        direction: dir_id,
+                        sequence: entry.sequence,
+                        kind: entry.kind,
+                        subject_key: entry.subject_key,
+                    });
+                } else {
+                    kept.push(entry);
+                }
+            }
+            dir.entries = kept;
+            dir.recompute_low();
+
+            // A kind 0x00 never begets another; at most one per emptied direction
+            // when expiry pushed `low` past what R last acknowledged.
+            if non_zero_expired && dir.entries.is_empty() && dir.low > dir.last_acked_floor {
+                need_low_advance.push(dir_id);
+            }
+        }
+
+        for dir_id in need_low_advance {
+            if let Some((digest, signer)) = sign_context(dir_id) {
+                let _enqueued = self
+                    .enqueue_v1(
+                        dir_id,
+                        digest,
+                        signer,
+                        EnqueueRequest {
+                            kind: KIND_LOW_ADVANCE,
+                            barrier_key: ZERO_KEY,
+                            subject_key: ZERO_KEY,
+                            payload: Vec::new(),
+                            coalesce: false,
+                            bypass_admission: true,
+                        },
+                        now,
+                    )
+                    .is_ok();
+            }
+        }
+
+        expired
+    }
+
+    /// Schedules record 0 together with its kind-3 notice for entries on
+    /// `direction` whose record 0 has not yet been acknowledged (ordered
+    /// design 3.6: never write record 0 without its notice or vice versa).
+    pub fn write_coupled(
+        &mut self,
+        direction: &StreamDirectionId,
+        now: u64,
+        mut notice_slots: usize,
+        mut content_slots: usize,
+        mut can_take_position: impl FnMut(bool) -> bool,
+        batch_pub_order: u64,
+    ) -> CoupledWrite {
+        let mut out = CoupledWrite::default();
+        let Some(dir) = self.directions.get_mut(direction) else {
+            return out;
+        };
+        let this_week = week(now);
+        for entry in &mut dir.entries {
+            if notice_slots == 0 || content_slots == 0 {
+                break;
+            }
+            if entry.notice_acked && entry.acked_records[0] {
+                continue;
+            }
+            if entry.next_transmission[0] >= TRANSMISSIONS {
+                continue;
+            }
+            if !can_take_position(entry.is_small) {
+                continue;
+            }
+            let pub_week = match entry.pub_week {
+                Some(w) if this_week <= w.saturating_add(1) => w,
+                _ => {
+                    entry.pub_week = Some(this_week);
+                    this_week
+                }
+            };
+            let tx = entry.next_transmission[0];
+            let record = seal_record(
+                &entry.message_key,
+                &entry.encoded_body,
+                pub_week,
+                0,
+                tx,
+                &random_bytes(),
+            )
+            .expect("enqueued stream body already sized within MAX_BODY_BYTES");
+
+            entry.next_transmission[0] = tx + 1;
+            entry.notice_written = true;
+            entry.notice_batch_pub_order = Some(
+                entry
+                    .notice_batch_pub_order
+                    .map_or(batch_pub_order, |prev| prev.max(batch_pub_order)),
+            );
+            entry.pending_session_notice = true;
+            entry.pending_session_records.push(0);
+
+            out.notices.push(CoupledNotice {
+                sequence: entry.sequence,
+                message_key: entry.message_key.clone(),
+                commitment: entry.commitment,
+                is_small: entry.is_small,
+            });
+            out.contents.push(record);
+            notice_slots -= 1;
+            content_slots -= 1;
+        }
+        out
+    }
+
+    /// Writes follow-up content records (`index >= 1`) across all directions
+    /// whose record 0 + notice were already written in a batch published no
+    /// later than `current_batch_pub_order` (engineering default E9).
+    pub fn write_follow_up_records(
+        &mut self,
+        now: u64,
+        slots: usize,
+        current_batch_pub_order: u64,
+    ) -> Vec<ContentRecord> {
+        if slots == 0 {
+            return Vec::new();
+        }
+        let this_week = week(now);
+        let mut written = Vec::new();
+
+        for dir in self.directions.values_mut() {
+            for entry in &mut dir.entries {
+                if written.len() >= slots {
+                    return written;
+                }
+                let Some(notice_order) = entry.notice_batch_pub_order else {
+                    continue;
+                };
+                // E9: records 1..7 only in a batch published no earlier than the notice's.
+                if !entry.notice_written || current_batch_pub_order < notice_order {
+                    continue;
+                }
+                let pub_week = match entry.pub_week {
+                    Some(w) if this_week <= w.saturating_add(1) => w,
+                    _ => {
+                        entry.pub_week = Some(this_week);
+                        this_week
+                    }
+                };
+                let mut indices: Vec<usize> = (1..usize::from(entry.records_total))
+                    .filter(|&i| {
+                        !entry.acked_records[i] && entry.next_transmission[i] < TRANSMISSIONS
+                    })
+                    .collect();
+                indices.sort_by_key(|&i| (entry.next_transmission[i], i));
+                for idx in indices {
+                    if written.len() >= slots {
+                        return written;
+                    }
+                    let tx = entry.next_transmission[idx];
+                    let rec = seal_record(
+                        &entry.message_key,
+                        &entry.encoded_body,
+                        pub_week,
+                        u16::try_from(idx).unwrap_or(u16::MAX),
+                        tx,
+                        &random_bytes(),
+                    )
+                    .expect("enqueued stream body already sized within MAX_BODY_BYTES");
+                    entry.next_transmission[idx] = tx + 1;
+                    entry.pending_session_records.push(idx);
+                    written.push(rec);
+                }
+            }
+        }
+        written
+    }
+
+    /// Marks the notices and content records written in the last session as
+    /// relay-acknowledged and records their count into the 21-day D6 history.
+    pub fn acknowledge_session(&mut self, now: u64) {
+        let mut newly_written = 0u16;
+        for dir in self.directions.values_mut() {
+            for entry in &mut dir.entries {
+                if entry.pending_session_notice {
+                    entry.notice_acked = true;
+                    entry.pending_session_notice = false;
+                }
+                for idx in entry.pending_session_records.drain(..) {
+                    entry.acked_records[idx] = true;
+                    newly_written = newly_written.saturating_add(1);
+                }
+            }
+        }
+        self.record_written_history(now, newly_written);
+    }
+}

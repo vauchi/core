@@ -88,7 +88,7 @@ impl Sender {
 
     /// As [`Self::wants_own`], counting updates only when `eligible` allows.
     pub fn wants_own_for(&self, now: u64, eligible: impl Fn(GroupId, &[u8; 32]) -> bool) -> Wants {
-        let chosen = self.admitted_inner(now, &eligible, true);
+        let chosen = self.admitted_inner(now, &eligible, true, false);
         let update = chosen.iter().filter(|(_, is_update)| *is_update).count();
         let signable_openings = self
             .openings

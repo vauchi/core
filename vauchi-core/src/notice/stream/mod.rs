@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Ordered message stream over cohort directions (vauchi/private#1375
+//! slice 1a; ordered-messages design sections 3.1 to 3.7).
+//!
+//! Provides per-direction message envelopes (`format = 1`), 64-wide receive
+//! windows with barrier closing and `low` advancement, a bounded durable
+//! outbox with D6 schedulable admission and 21-day expiry, and a separate
+//! message-key pending store decoupled from the card `Pending` path.
+
+pub mod envelope;
+pub mod outbox;
+pub mod pending;
+pub mod window;
+
+pub use envelope::{
+    ENVELOPE_V1_OVERHEAD, MAX_V1_PAYLOAD_BYTES, MAX_V1_SMALL_PAYLOAD_BYTES, StreamEnvelopeError,
+    StreamEnvelopeV1, direction_label_digest,
+};
+pub use outbox::{CoupledWrite, EnqueueRequest, ExpiredStreamEntry, OutboxError, StreamOutbox};
+pub use pending::StreamPending;
+pub use window::{StreamDelivery, StreamWindow};
+
+/// Application class tag for an empty low-advance message (ordered design 3.3).
+pub const KIND_LOW_ADVANCE: u8 = 0x00;
+
+/// Receive window width in sequences (engineering default E11).
+pub const STREAM_WINDOW_WIDTH: u32 = 64;
+
+/// Retention period for outbox entries and pending stream message keys:
+/// three refresh periods (21 days; ordered design 3.4 & 3.7).
+pub const STREAM_RETENTION_SECONDS: u64 = 21 * 86_400;
+
+/// Per-direction small-message budget in entries (D6, ordered design 3.4).
+pub const SMALL_BUDGET_PER_DIRECTION: usize = 32;
+
+/// Per-direction bulk-message budget in payload bytes (D6, ordered design 3.4).
+pub const BULK_BUDGET_BYTES_PER_DIRECTION: usize = 64 * 1024;
+
+/// Profile-wide cap across all outbox entries (D6, ordered design 3.4).
+pub const PROFILE_OUTBOX_CAP: usize = 1_024;
+
+/// Notice-chain positions reserved per direction per period for user-sent
+/// small messages (E10, ordered design 3.6).
+pub const SMALL_POSITIONS_RESERVE: usize = 32;
+
+/// Identifies one ordered-stream direction by peer kind and 32-byte peer
+/// device ID.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum StreamDirectionId {
+    Contact([u8; 32]),
+    OwnDevice([u8; 32]),
+}
+
+impl StreamDirectionId {
+    pub fn kind_tag(self) -> u8 {
+        match self {
+            Self::Contact(_) => 1,
+            Self::OwnDevice(_) => 2,
+        }
+    }
+
+    pub fn peer_id(&self) -> &[u8; 32] {
+        match self {
+            Self::Contact(id) | Self::OwnDevice(id) => id,
+        }
+    }
+}

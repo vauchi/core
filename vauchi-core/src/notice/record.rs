@@ -11,6 +11,8 @@ use super::seal::PLAINTEXT_BYTES;
 const KIND_UPDATE_KEY: u8 = 0x00;
 const KIND_REFRESH: u8 = 0x01;
 const KIND_OPENING: u8 = 0x02;
+const KIND_MESSAGE_KEY: u8 = 0x03;
+const KIND_STREAM_ACK: u8 = 0x04;
 
 /// A refresh's flags byte: only bit 0 is defined; any other bit set makes
 /// the record malformed.
@@ -46,6 +48,15 @@ pub enum Record {
         key_id: [u8; 8],
         confirmation: [u8; 16],
     },
+    /// The key of one ordered-stream message and the commitment to its body
+    /// (vauchi/private#1375, ordered-messages design section 3.1).
+    MessageKey {
+        message_key: Zeroizing<[u8; 32]>,
+        commitment: [u8; 31],
+    },
+    /// Cumulative acknowledgement of a peer's ordered stream on the reverse
+    /// direction (`floor` and 64-bit window bitmap; ordered-messages design 3.5).
+    StreamAck { floor: u32, bitmap: u64 },
 }
 
 /// Compares update keys in constant time; the other fields are public.
@@ -91,6 +102,26 @@ impl PartialEq for Record {
                     confirmation: fb,
                 },
             ) => a == b && na == nb && ka == kb && fa == fb,
+            (
+                Record::MessageKey {
+                    message_key: a,
+                    commitment: ca,
+                },
+                Record::MessageKey {
+                    message_key: b,
+                    commitment: cb,
+                },
+            ) => bool::from(a.as_ref().ct_eq(b.as_ref())) && ca == cb,
+            (
+                Record::StreamAck {
+                    floor: fa,
+                    bitmap: ba,
+                },
+                Record::StreamAck {
+                    floor: fb,
+                    bitmap: bb,
+                },
+            ) => fa == fb && ba == bb,
             _ => false,
         }
     }
@@ -104,6 +135,8 @@ impl std::fmt::Debug for Record {
             Record::UpdateKey { .. } => f.write_str("UpdateKey(..)"),
             Record::Refresh { number, .. } => write!(f, "Refresh({number})"),
             Record::Opening { number, .. } => write!(f, "Opening({number})"),
+            Record::MessageKey { .. } => f.write_str("MessageKey(..)"),
+            Record::StreamAck { floor, .. } => write!(f, "StreamAck({floor})"),
         }
     }
 }
@@ -199,6 +232,21 @@ impl Record {
                 writer.put(confirmation);
                 writer.bytes
             }
+            Record::MessageKey {
+                message_key,
+                commitment,
+            } => {
+                let mut writer = Writer::new(KIND_MESSAGE_KEY);
+                writer.put(message_key.as_ref());
+                writer.put(commitment);
+                writer.bytes
+            }
+            Record::StreamAck { floor, bitmap } => {
+                let mut writer = Writer::new(KIND_STREAM_ACK);
+                writer.put(&floor.to_be_bytes());
+                writer.put(&bitmap.to_be_bytes());
+                writer.bytes
+            }
         }
     }
 
@@ -243,6 +291,21 @@ impl Record {
                     key_id,
                     confirmation,
                 })
+            }
+            KIND_MESSAGE_KEY => {
+                let message_key = reader.take_secret()?;
+                let commitment = reader.take::<31>()?;
+                reader.end_in_zeros()?;
+                Ok(Record::MessageKey {
+                    message_key,
+                    commitment,
+                })
+            }
+            KIND_STREAM_ACK => {
+                let floor = u32::from_be_bytes(reader.take::<4>()?);
+                let bitmap = u64::from_be_bytes(reader.take::<8>()?);
+                reader.end_in_zeros()?;
+                Ok(Record::StreamAck { floor, bitmap })
             }
             _ => Err(Malformed),
         }

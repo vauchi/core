@@ -92,7 +92,9 @@ pub use stores::{
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
 #[cfg(feature = "notice-core")]
-pub use stores::{NoticeSnapshot, NoticeWrite, OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite};
+pub use stores::{
+    NoticeSnapshot, NoticeWrite, OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite, StreamStore,
+};
 
 #[cfg(any(test, feature = "testing"))]
 pub use secure::MemoryKeyStorage;

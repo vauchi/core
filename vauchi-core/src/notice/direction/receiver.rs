@@ -247,10 +247,19 @@ impl Receiver {
         now: u64,
         own_auth: Option<&OwnDeviceAuth<'_>>,
     ) -> Vec<UpdateKeyRead> {
+        self.read_stream_inner(notices, now, own_auth).update_keys
+    }
+
+    pub(super) fn read_stream_inner(
+        &mut self,
+        notices: &[Notice],
+        now: u64,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) -> super::ReceiverStreamRead {
         self.expire(now);
         let ignore_seed_epoch = own_auth.is_some();
-        let mut updates = Vec::new();
-        self.read_chains_inner(notices, now, &mut updates, ignore_seed_epoch);
+        let mut out = super::ReceiverStreamRead::default();
+        self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch);
         let mut openings = match own_auth {
             Some(auth) => self.find_signed_openings(notices, now, auth),
             None => self.find_openings(notices, now),
@@ -258,23 +267,24 @@ impl Receiver {
         openings.sort_by_key(|opening| (opening.number, opening.attempt));
         for opening in openings {
             if self.accept(&opening, now) {
-                self.read_chains_inner(notices, now, &mut updates, ignore_seed_epoch);
+                self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch);
             }
         }
-        updates
+        out
     }
 
     fn read_chains_inner(
         &mut self,
         notices: &[Notice],
         now: u64,
-        updates: &mut Vec<UpdateKeyRead>,
+        out: &mut super::ReceiverStreamRead,
         ignore_seed_epoch: bool,
     ) {
         for notice in notices {
             for epoch in &mut self.epochs {
-                // Rule E receiving side (vauchi/private#1486 slice 4b, T24):
-                // an own-device receiver ignores update keys in the seed epoch.
+                // Rule E receiving side (vauchi/private#1486 slice 4b, T24,
+                // consult F1): an own-device receiver ignores update keys and
+                // stream message keys read in the seed epoch.
                 if ignore_seed_epoch && epoch.keys.number() == 0 {
                     continue;
                 }
@@ -284,15 +294,25 @@ impl Receiver {
                 let Some((_, plaintext)) = reader.read(notice, now) else {
                     continue;
                 };
-                if let Ok(Record::UpdateKey {
-                    update_key,
-                    commitment,
-                }) = Record::from_plaintext(&plaintext)
-                {
-                    updates.push(UpdateKeyRead {
+                match Record::from_plaintext(&plaintext) {
+                    Ok(Record::UpdateKey {
                         update_key,
                         commitment,
-                    });
+                    }) => out.update_keys.push(UpdateKeyRead {
+                        update_key,
+                        commitment,
+                    }),
+                    Ok(Record::MessageKey {
+                        message_key,
+                        commitment,
+                    }) => out.message_keys.push(super::MessageKeyRead {
+                        message_key,
+                        commitment,
+                    }),
+                    Ok(Record::StreamAck { floor, bitmap }) => {
+                        out.stream_acks.push(super::StreamAckRead { floor, bitmap });
+                    }
+                    _ => {}
                 }
                 break;
             }

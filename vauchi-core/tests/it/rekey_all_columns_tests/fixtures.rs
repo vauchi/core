@@ -59,6 +59,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
             "state_encrypted",
             b"own-device-notice-state-blob",
         ),
+        ("stream_states", "state_encrypted", b"stream-state-blob"),
         (
             "notice_runtime",
             "state_encrypted",

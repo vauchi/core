@@ -25,6 +25,12 @@ impl Storage {
             params![id],
         )?;
         self.conn.execute(
+            "DELETE FROM stream_states WHERE direction_kind = 1 AND peer_id IN (
+                 SELECT peer_device_id FROM notice_states WHERE contact_id = ?1
+             )",
+            params![id],
+        )?;
+        self.conn.execute(
             "DELETE FROM notice_states WHERE contact_id = ?1",
             params![id],
         )?;

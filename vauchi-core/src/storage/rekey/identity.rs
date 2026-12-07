@@ -192,6 +192,57 @@ impl Storage {
         Ok(())
     }
 
+    pub(super) fn rekey_stream_states(
+        &self,
+        old_key: &SymmetricKey,
+        new_key: &SymmetricKey,
+    ) -> Result<(), StorageError> {
+        use super::super::stores::stream::stream_state_key_under_storage_key;
+        let rows: Vec<(i64, Vec<u8>, i64, Vec<u8>)> = self
+            .conn
+            .prepare(
+                "SELECT direction_kind, peer_id, state_kind, state_encrypted
+                 FROM stream_states",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|e| StorageError::Migration(format!("Read stream states: {e}")))?;
+        for (dir_kind, peer_bytes, state_kind, encrypted) in &rows {
+            let dk = u8::try_from(*dir_kind)
+                .map_err(|_| StorageError::Migration("Invalid stream direction_kind".into()))?;
+            let sk = u8::try_from(*state_kind)
+                .map_err(|_| StorageError::Migration("Invalid stream state_kind".into()))?;
+            let peer_id: [u8; 32] = peer_bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| StorageError::Migration("Invalid stream peer_id length".into()))?;
+            let plain = zeroize::Zeroizing::new(
+                decrypt(
+                    &stream_state_key_under_storage_key(old_key, dk, &peer_id, sk),
+                    encrypted,
+                )
+                .map_err(|e| StorageError::Migration(format!("Decrypt stream state: {e}")))?,
+            );
+            let resealed = encrypt(
+                &stream_state_key_under_storage_key(new_key, dk, &peer_id, sk),
+                &plain,
+            )
+            .map_err(|e| StorageError::Migration(format!("Encrypt stream state: {e}")))?;
+            self.conn
+                .execute(
+                    "UPDATE stream_states SET state_encrypted = ?1
+                     WHERE direction_kind = ?2 AND peer_id = ?3 AND state_kind = ?4",
+                    params![resealed, dir_kind, peer_bytes.as_slice(), state_kind],
+                )
+                .map_err(|e| StorageError::Migration(format!("Update stream state: {e}")))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn rekey_notice_runtime(
         &self,
         old_key: &SymmetricKey,

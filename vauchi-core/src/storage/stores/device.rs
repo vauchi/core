@@ -392,6 +392,8 @@ impl DeviceStore<'_> {
             let deleted = self
                 .conn
                 .execute("DELETE FROM own_device_notice_states", [])?;
+            self.conn
+                .execute("DELETE FROM stream_states WHERE direction_kind = 2", [])?;
             super::own_device_notice::clear_all_temp_versions(self.conn)?;
             if deleted > 0 {
                 self.conn.execute(
@@ -460,6 +462,24 @@ impl DeviceStore<'_> {
                     if deleted > 0 {
                         erased = true;
                     }
+                }
+            }
+            let stored_stream_peers: Vec<Vec<u8>> = self
+                .conn
+                .prepare("SELECT DISTINCT peer_id FROM stream_states WHERE direction_kind = 2")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            for peer_bytes in stored_stream_peers {
+                let is_active = peer_bytes
+                    .as_slice()
+                    .try_into()
+                    .ok()
+                    .is_some_and(|id: [u8; 32]| active_ids.contains(&id));
+                if !is_active {
+                    self.conn.execute(
+                        "DELETE FROM stream_states WHERE direction_kind = 2 AND peer_id = ?1",
+                        [peer_bytes.as_slice()],
+                    )?;
                 }
             }
             if erased || newly_revoked_or_dropped {

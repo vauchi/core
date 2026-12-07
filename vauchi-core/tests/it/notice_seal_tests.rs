@@ -139,7 +139,8 @@ fn a_notice_does_not_open_under_another_key_or_at_another_tag() {
 #[test]
 fn a_plaintext_with_an_unknown_kind_or_nonzero_padding_is_malformed() {
     let mut unknown = [0u8; 64];
-    unknown[0] = 0x03;
+    // Kinds 0x00..=0x04 are defined (UpdateKey, Refresh, Opening, MessageKey, StreamAck).
+    unknown[0] = 0x05;
     assert_eq!(Record::from_plaintext(&unknown), Err(Malformed));
     unknown[0] = 0xff;
     assert_eq!(Record::from_plaintext(&unknown), Err(Malformed));
@@ -149,6 +150,8 @@ fn a_plaintext_with_an_unknown_kind_or_nonzero_padding_is_malformed() {
             Record::UpdateKey { .. } => continue,
             Record::Refresh { .. } => 54,
             Record::Opening { .. } => 61,
+            Record::MessageKey { .. } => 64,
+            Record::StreamAck { .. } => 13,
         };
         for index in padding_from..64 {
             let mut plaintext = *record.to_plaintext();

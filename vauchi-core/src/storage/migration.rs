@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 123] = [
+const MIGRATIONS: [Migration; 124] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -905,7 +905,27 @@ const MIGRATIONS: [Migration; 123] = [
         name: "own_device_notice_states",
         action: MigrationAction::Sql(MIGRATION_V123_OWN_DEVICE_NOTICE_STATES),
     },
+    Migration {
+        version: 124,
+        name: "stream_states",
+        action: MigrationAction::Sql(MIGRATION_V124_STREAM_STATES),
+    },
 ];
+
+/// v124 (vauchi/private#1375, slice 1a): encrypted ordered cohort stream state
+/// (`direction_kind`: 0 = profile outbox, 1 = contact direction, 2 = own-device
+/// direction; `state_kind`: 1 = receive window, 2 = pending message keys,
+/// 3 = durable outbox).
+const MIGRATION_V124_STREAM_STATES: &str = "
+CREATE TABLE IF NOT EXISTS stream_states (
+    direction_kind INTEGER NOT NULL CHECK (direction_kind IN (0, 1, 2)),
+    peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
+    state_kind INTEGER NOT NULL CHECK (state_kind IN (1, 2, 3)),
+    state_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (direction_kind, peer_id, state_kind)
+);
+";
 
 /// v123 (vauchi/private#1486, slice 4a): per-sibling own-device notice state
 /// keyed by `(peer_device_id, kind)` with its own HKDF derivation and atomic

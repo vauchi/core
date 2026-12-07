@@ -27,3 +27,4 @@ pub mod saved;
 pub mod seal;
 pub mod session;
 pub(crate) mod session_plan;
+pub mod stream;

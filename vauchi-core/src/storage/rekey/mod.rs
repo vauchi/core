@@ -56,6 +56,7 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("contact_ratchets", "ratchet_state_encrypted"),
     ("notice_states", "state_encrypted"),
     ("own_device_notice_states", "state_encrypted"),
+    ("stream_states", "state_encrypted"),
     ("notice_runtime", "state_encrypted"),
     // V4 contact extras
     ("contacts", "personal_notes_encrypted"),
@@ -304,6 +305,8 @@ impl Storage {
         report("notice_states");
         self.rekey_own_device_notice_states(old_key, new_key)?;
         report("own_device_notice_states");
+        self.rekey_stream_states(old_key, new_key)?;
+        report("stream_states");
         self.rekey_notice_runtime(old_key, new_key)?;
         report("notice_runtime");
 

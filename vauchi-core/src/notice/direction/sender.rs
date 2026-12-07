@@ -43,7 +43,7 @@ struct GroupUpdate {
 pub(super) struct SenderEpoch {
     pub(super) keys: Epoch,
     /// `None` only if the epoch's chain key was already taken.
-    writer: Option<ChainWriter>,
+    pub(super) writer: Option<ChainWriter>,
     pub(super) opened_at: u64,
     pub(super) named_at: Option<u64>,
     /// The next attempt of an opening under each number with this epoch
@@ -150,6 +150,13 @@ pub struct Sender {
     /// signatures across consecutive read windows.
     #[serde(skip)]
     pub(super) pending_own_refreshes: Vec<super::own_device::PendingOwnRefresh>,
+    /// Transient per-session kind-3 stream message-key notices (durable state
+    /// lives in `StreamOutbox`; `#[serde(skip)]` preserves FORMAT_VERSION 10).
+    #[serde(skip)]
+    pub(super) stream_messages: VecDeque<super::stream::QueuedStreamNotice>,
+    /// Transient per-session kind-4 stream acknowledgement `(floor, bitmap)`.
+    #[serde(skip)]
+    pub(super) pending_stream_ack: Option<(u32, u64)>,
 }
 
 /// One period and three days: a receiver whose refreshes arrive further
@@ -186,6 +193,8 @@ impl Clone for Sender {
             returned: self.returned,
             moved_back_count: self.moved_back_count,
             pending_own_refreshes: self.pending_own_refreshes.clone(),
+            stream_messages: VecDeque::new(),
+            pending_stream_ack: self.pending_stream_ack,
         }
     }
 }
@@ -222,6 +231,8 @@ impl Sender {
             returned: false,
             moved_back_count: 0,
             pending_own_refreshes: Vec::new(),
+            stream_messages: VecDeque::new(),
+            pending_stream_ack: None,
         }
     }
 
@@ -709,7 +720,7 @@ impl Sender {
     /// As `wants`, counting an update only for a group `eligible` allows:
     /// a new edit's notice goes only with its record 0 (section 4).
     pub fn wants_for(&self, now: u64, eligible: impl Fn(GroupId, &[u8; 32]) -> bool) -> Wants {
-        let chosen = self.admitted_inner(now, &eligible, false);
+        let chosen = self.admitted_inner(now, &eligible, false, false);
         let update = chosen.iter().filter(|(_, is_update)| *is_update).count();
         Wants {
             update,
@@ -726,13 +737,15 @@ impl Sender {
         now: u64,
         eligible: &impl Fn(GroupId, &[u8; 32]) -> bool,
         hold_seed_epoch: bool,
+        reserve_small: bool,
     ) -> Vec<(GroupId, bool)> {
-        let recent = self
-            .positions_assigned_at
-            .iter()
-            .filter(|at| now.saturating_sub(**at) < PERIOD_SECONDS)
-            .count();
-        let room = recent < POSITIONS_A_PERIOD
+        let recent = self.recent_positions_count(now);
+        let cap = if reserve_small {
+            super::stream::NON_SMALL_POSITIONS_A_PERIOD
+        } else {
+            POSITIONS_A_PERIOD
+        };
+        let room = recent < cap
             && self
                 .epochs
                 .iter()
@@ -744,7 +757,7 @@ impl Sender {
         }
         self.notice_queue_inner(eligible, hold_seed_epoch)
             .into_iter()
-            .take(POSITIONS_A_PERIOD - recent)
+            .take(cap - recent)
             .collect()
     }
 
@@ -817,27 +830,51 @@ impl Sender {
         eligible: impl Fn(GroupId, &[u8; 32]) -> bool,
         own_auth: Option<&OwnDeviceAuth<'_>>,
     ) -> Vec<Notice> {
+        self.write_within_configured(now, control_slots, update_slots, eligible, own_auth, false)
+    }
+
+    pub(super) fn write_within_configured(
+        &mut self,
+        now: u64,
+        control_slots: usize,
+        update_slots: usize,
+        eligible: impl Fn(GroupId, &[u8; 32]) -> bool,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+        reserve_small: bool,
+    ) -> Vec<Notice> {
         self.pull_back(now);
         self.retain(now);
         self.written_groups.clear();
         let hold_seed_epoch = own_auth.is_some();
         let mut control_left = control_slots;
         let views_waiting = self
-            .admitted_inner(now, &eligible, hold_seed_epoch)
+            .admitted_inner(now, &eligible, hold_seed_epoch, reserve_small)
             .iter()
             .filter(|(_, is_update)| !is_update)
             .count();
         let mut written = self.write_opening_if_due(&mut control_left, views_waiting, own_auth);
         let openings_written = written.len();
         self.openings.retain(|opening| !opening.spent);
+        let mut acks_written = 0usize;
+        if let Some(ack_notice) =
+            self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch)
+        {
+            written.push(ack_notice);
+            acks_written = 1;
+        }
         let mut update_left = update_slots;
         let mut written_updates = 0usize;
         let mut written_views = 0usize;
+        let group_cap = if reserve_small {
+            super::stream::NON_SMALL_POSITIONS_A_PERIOD
+        } else {
+            POSITIONS_A_PERIOD
+        };
         let chosen = self.notice_queue_inner(&eligible, hold_seed_epoch);
         for (group, is_update) in chosen {
             let slot_left = if is_update { update_left } else { control_left };
             if slot_left == 0
-                || self.positions_assigned_at.len() >= POSITIONS_A_PERIOD
+                || self.positions_assigned_at.len() >= group_cap
                 || !self.groups.contains_key(&group)
             {
                 continue;
@@ -870,6 +907,9 @@ impl Sender {
                 written_views += 1;
             }
         }
+        let stream_written = self.write_stream_messages(now, &mut update_left, hold_seed_epoch);
+        written_updates += stream_written.len();
+        written.extend(stream_written);
         match (openings_written > 0, written_views > 0) {
             (true, false) => self.opening_next = false,
             (false, true) => self.opening_next = true,
@@ -877,7 +917,7 @@ impl Sender {
         }
         self.last_written = Wants {
             update: written_updates,
-            control: openings_written + written_views,
+            control: openings_written + acks_written + written_views,
         };
         self.last_written_opening_pair = own_auth.is_some() && openings_written == 2;
         written

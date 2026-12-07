@@ -51,7 +51,7 @@ pub(super) fn draft(
         return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
     }
     let mut state = Checkpoint::decode(observed.state())?;
-    let context = Context::read(engine)?.ok_or_else(unavailable)?;
+    let mut context = Context::read(engine)?.ok_or_else(unavailable)?;
     super::context::check_scope(state.scope, &engine.config.relay)?;
     state.scope = Some(context.scope);
     validate_plan(&state, &context)?;
@@ -84,6 +84,19 @@ pub(super) fn draft(
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;
     let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
+    if read.registry_changed {
+        // Refresh context and peer directions before planning outbound writes
+        // so devices removed by a just-received registry push receive nothing
+        // on this tick, while surviving pairs keep their read state (Review F2).
+        context = Context::read(engine)?.ok_or_else(unavailable)?;
+        let fresh = load_pairs(engine, &state, &context, now)?;
+        let mut existing: std::collections::BTreeMap<PairId, ObservedPair> =
+            pairs.into_iter().map(|p| (p.pair.id.clone(), p)).collect();
+        pairs = fresh
+            .into_iter()
+            .map(|new_pair| existing.remove(&new_pair.pair.id).unwrap_or(new_pair))
+            .collect();
+    }
     heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
     heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
@@ -103,6 +116,7 @@ pub(super) fn draft(
     state.roster = roster;
     let mut outbox_snap = engine.storage.stream().load_outbox_snapshot()?;
     super::stream::maintain_contact_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
+    super::stream::queue_pending_transport_acks(engine, &mut pairs)?;
     let stream_dirs: Vec<StreamDirectionId> = pairs
         .iter()
         .map(|pair| {

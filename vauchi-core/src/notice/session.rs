@@ -490,10 +490,13 @@ impl Session {
             }
             let rem_content = slots.contents.saturating_sub(contents.len());
             if rem_content > 0 {
-                let follow =
-                    sched
-                        .outbox
-                        .write_follow_up_records(now, rem_content, sched.batch_pub_order);
+                let allowed_dirs = sched.directions;
+                let follow = sched.outbox.write_follow_up_records_for(
+                    now,
+                    rem_content,
+                    sched.batch_pub_order,
+                    &|dir| allowed_dirs.contains(dir),
+                );
                 contents.extend(follow.contents);
                 stream_receipt.merge(follow.receipt);
             }
@@ -507,6 +510,7 @@ impl Session {
         let mut tagged: Vec<(Notice, Option<(usize, bool)>)> = Vec::with_capacity(slots.notices);
         let mut next_pair_id = 0usize;
         let mut wrote = vec![Grant::default(); directions];
+        let mut emitted_stream_notices: Vec<(StreamDirectionId, [u8; 31])> = Vec::new();
         for (i, (sender, auth)) in senders.iter_mut().enumerate() {
             let written = if use_stream_reserve {
                 sender.write_within_for_stream(
@@ -530,6 +534,16 @@ impl Session {
                     }
                 }
             };
+            if let Some(sched) = stream.as_ref()
+                && let Some(&dir_id) = sched.directions.get(i)
+            {
+                for &comm in sender.last_written_stream_commitments() {
+                    emitted_stream_notices.push((dir_id, comm));
+                }
+                if let Some((floor, bitmap)) = sender.last_written_stream_ack() {
+                    stream_receipt.transport_acks.push((dir_id, floor, bitmap));
+                }
+            }
             let counts = sender.last_written();
             wrote[i] = Grant {
                 update: counts.update,
@@ -596,6 +610,9 @@ impl Session {
             {
                 tagged.swap(r, s);
             }
+        }
+        if use_stream_reserve {
+            stream_receipt.retain_emitted_notices(&emitted_stream_notices);
         }
         let notices = tagged.into_iter().map(|(notice, _)| notice).collect();
 

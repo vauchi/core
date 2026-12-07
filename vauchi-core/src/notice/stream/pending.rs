@@ -111,7 +111,22 @@ impl StreamPending {
     /// Matches content records downloaded in one session against pending
     /// message keys, returning every completed body (erasing its key).
     pub fn read(&mut self, records: &[ContentRecord], now: u64) -> Vec<Zeroizing<Vec<u8>>> {
+        self.read_with_progress(records, now).0
+    }
+
+    /// As [`Self::read`], also reporting `changed = true` whenever any
+    /// intermediate chunk was added to an assembly, any entry expired, or any
+    /// body completed so callers persist partial assemblies across ticks
+    /// (Review F4 / Redteam F2).
+    pub fn read_with_progress(
+        &mut self,
+        records: &[ContentRecord],
+        now: u64,
+    ) -> (Vec<Zeroizing<Vec<u8>>>, bool) {
+        let before_entries = self.entries.len();
+        let before_held = self.held.len();
         self.expire(now);
+        let mut changed = self.entries.len() != before_entries || self.held.len() != before_held;
         let wanted = self.wanted(now);
         for (record, (entry_idx, pub_week, index, transmission)) in
             match_wanted_records(records, &wanted)
@@ -124,8 +139,8 @@ impl StreamPending {
             else {
                 continue;
             };
-            if chunk.index == index && entry.assembly.add(&entry.message_key, chunk).is_err() {
-                continue;
+            if chunk.index == index && entry.assembly.add(&entry.message_key, chunk).is_ok() {
+                changed = true;
             }
         }
 
@@ -136,12 +151,13 @@ impl StreamPending {
                 kept.push_back(entry);
                 continue;
             }
+            changed = true;
             if let Some(body) = entry.assembly.complete() {
                 bodies.push(body);
             }
         }
         self.entries = kept;
-        bodies
+        (bodies, changed)
     }
 
     /// Holds an authenticated body whose `sequence >= floor + 64` without

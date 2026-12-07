@@ -91,13 +91,23 @@ impl StreamOutbox {
             return 0;
         };
         let before = dir.entries.len();
-        dir.entries
-            .retain(|e| !(e.subject_key == subject_key && e.is_unwritten()));
+        let mut removed_seqs = Vec::new();
+        dir.entries.retain(|e| {
+            if e.subject_key == subject_key && e.is_unwritten() {
+                removed_seqs.push(e.sequence);
+                false
+            } else {
+                true
+            }
+        });
         let removed = before - dir.entries.len();
         if removed > 0 {
-            let max_remaining = dir.entries.iter().map(|e| e.sequence).max().unwrap_or(0);
-            let min_next = dir.low.max(dir.last_acked_floor);
-            dir.next_sequence = max_remaining.saturating_add(1).max(min_next);
+            // Only rewind `next_sequence` across a contiguous suffix of removed
+            // unwritten entries at the tail; never rewind past a higher sequence
+            // that was already delivered or selectively bitmap-acked (Rev F7 / RT F4).
+            while dir.next_sequence > 1 && removed_seqs.contains(&(dir.next_sequence - 1)) {
+                dir.next_sequence -= 1;
+            }
             dir.recompute_low();
             self.gc_shared_bodies(None);
         }
@@ -703,9 +713,19 @@ impl StreamOutbox {
         this_week: u32,
         slots: usize,
         current_batch_pub_order: u64,
+        allowed: &impl Fn(&StreamDirectionId) -> bool,
         out: &mut FollowUpWrite,
     ) {
+        let allowed_bodies: BTreeSet<u64> = self
+            .directions
+            .iter()
+            .filter(|(dir_id, _)| allowed(dir_id))
+            .flat_map(|(_, d)| d.entries.iter().filter_map(|e| e.shared_body_id))
+            .collect();
         for (&body_id, body) in &mut self.shared_bodies {
+            if !allowed_bodies.contains(&body_id) {
+                continue;
+            }
             if out.contents.len() >= slots {
                 return;
             }
@@ -768,4 +788,122 @@ fn validate_v2_targets(
         }
     }
     Ok(())
+}
+
+/// Magic prefix for version-2 (`format = 2` / shared-body capable) serialized
+/// [`StreamOutbox`] rows in `stream_states` (Review F1 / Redteam F1).
+const OUTBOX_V2_MAGIC: [u8; 2] = [0x53, 0x02];
+
+#[derive(serde::Deserialize)]
+struct OutboxEntryV124 {
+    sequence: u32,
+    envelope_low: u32,
+    kind: u8,
+    subject_key: [u8; 16],
+    is_small: bool,
+    payload_bytes: usize,
+    message_key: Zeroizing<[u8; 32]>,
+    commitment: [u8; COMMITMENT_BYTES],
+    encoded_body: Zeroizing<Vec<u8>>,
+    records_total: u16,
+    enqueued_at: u64,
+    notice_written: bool,
+    notice_acked: bool,
+    notice_batch_pub_order: Option<u64>,
+    pub_week: Option<u32>,
+    next_transmission: Vec<u8>,
+    acked_records: Vec<bool>,
+}
+
+#[derive(serde::Deserialize)]
+struct DirectionOutboxV124 {
+    next_sequence: u32,
+    low: u32,
+    last_acked_floor: u32,
+    entries: Vec<OutboxEntryV124>,
+}
+
+#[derive(serde::Deserialize)]
+struct StreamOutboxV124 {
+    directions: std::collections::BTreeMap<StreamDirectionId, DirectionOutboxV124>,
+    written_history: std::collections::VecDeque<(u64, u16)>,
+}
+
+impl StreamOutbox {
+    /// Encodes this outbox with an explicit version prefix so v124 and v125
+    /// blobs never collide in positional postcard decoding (Review F1 / RT F1).
+    pub fn encode_versioned(&self) -> Result<Zeroizing<Vec<u8>>, postcard::Error> {
+        let payload = Zeroizing::new(postcard::to_allocvec(self)?);
+        let mut out = Zeroizing::new(Vec::with_capacity(OUTBOX_V2_MAGIC.len() + payload.len()));
+        out.extend_from_slice(&OUTBOX_V2_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    /// Decodes a versioned v125 outbox OR upgrades a legacy v124 postcard blob
+    /// (such as `[0x00, 0x00]` for an empty v124 outbox) transparently.
+    pub fn decode_compat(bytes: &[u8]) -> Result<Self, postcard::Error> {
+        if let Some(rest) = bytes.strip_prefix(&OUTBOX_V2_MAGIC) {
+            let (outbox, trailing) = postcard::take_from_bytes::<Self>(rest)?;
+            if trailing.is_empty() {
+                return Ok(outbox);
+            }
+            return Err(postcard::Error::SerdeDeCustom);
+        }
+        if let Ok((legacy, trailing)) = postcard::take_from_bytes::<StreamOutboxV124>(bytes)
+            && trailing.is_empty()
+        {
+            let directions = legacy
+                .directions
+                .into_iter()
+                .map(|(k, d)| {
+                    let entries = d
+                        .entries
+                        .into_iter()
+                        .map(|e| OutboxEntry {
+                            sequence: e.sequence,
+                            envelope_low: e.envelope_low,
+                            kind: e.kind,
+                            subject_key: e.subject_key,
+                            is_small: e.is_small,
+                            payload_bytes: e.payload_bytes,
+                            message_key: e.message_key,
+                            commitment: e.commitment,
+                            encoded_body: e.encoded_body,
+                            shared_body_id: None,
+                            records_total: e.records_total,
+                            enqueued_at: e.enqueued_at,
+                            notice_written: e.notice_written,
+                            notice_acked: e.notice_acked,
+                            notice_batch_pub_order: e.notice_batch_pub_order,
+                            pub_week: e.pub_week,
+                            next_transmission: e.next_transmission,
+                            acked_records: e.acked_records,
+                        })
+                        .collect();
+                    (
+                        k,
+                        super::outbox::DirectionOutbox {
+                            next_sequence: d.next_sequence,
+                            low: d.low,
+                            last_acked_floor: d.last_acked_floor,
+                            entries,
+                        },
+                    )
+                })
+                .collect();
+            return Ok(Self {
+                directions,
+                written_history: legacy.written_history,
+                shared_bodies: std::collections::BTreeMap::new(),
+                next_body_id: 0,
+            });
+        }
+        let (outbox, trailing) = postcard::take_from_bytes::<Self>(bytes)?;
+        if trailing.is_empty() {
+            Ok(outbox)
+        } else {
+            Err(postcard::Error::SerdeDeCustom)
+        }
+    }
 }

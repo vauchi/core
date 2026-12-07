@@ -162,7 +162,7 @@ pub fn split_registry_push(
 ///
 /// Responders without an outstanding push enqueue their own separate `0x05`
 /// registry push instead of echoing it inside `0x06` (ordered design §3.4 K5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StreamRegistryAck {
     pub push_nonce: [u8; 32],
     pub acked_version: u64,
@@ -220,9 +220,48 @@ struct AssemblingRegistry {
 pub struct RegistryPartAssembler {
     highest_applied_version: u64,
     assembling: Option<AssemblingRegistry>,
+    /// Deferred K5 `0x06` ack waiting for outbox capacity (Review F8 / RT F5).
+    pending_ack: Option<StreamRegistryAck>,
+    /// Durable kind-4 transport stream ack `(floor, bitmap)` surviving
+    /// `read_on` catch-up steps and process restarts until relay-accepted (RT F6).
+    pending_transport_ack: Option<(u32, u64)>,
 }
 
 impl RegistryPartAssembler {
+    /// Stores a K5 `0x06` acknowledgement to retry when outbox space returns.
+    pub fn set_pending_ack(&mut self, ack: StreamRegistryAck) {
+        self.pending_ack = Some(ack);
+    }
+
+    pub fn pending_ack(&self) -> Option<StreamRegistryAck> {
+        self.pending_ack
+    }
+
+    pub fn clear_pending_ack(&mut self) {
+        self.pending_ack = None;
+    }
+
+    /// Records a kind-4 transport stream ack `(floor, bitmap)` to emit on the
+    /// next write tick (survives `read_on` and restarts).
+    pub fn set_pending_transport_ack(&mut self, floor: u32, bitmap: u64) {
+        self.pending_transport_ack = Some((floor, bitmap));
+    }
+
+    pub fn pending_transport_ack(&self) -> Option<(u32, u64)> {
+        self.pending_transport_ack
+    }
+
+    /// Clears the pending transport ack only if it still matches `(floor, bitmap)`
+    /// (a newer receive in the meantime keeps its newer state).
+    pub fn clear_pending_transport_ack_if(&mut self, floor: u32, bitmap: u64) -> bool {
+        if self.pending_transport_ack == Some((floor, bitmap)) {
+            self.pending_transport_ack = None;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Records `version` as applied after signature verification & persistence succeed.
     pub fn mark_applied(&mut self, version: u64) {
         self.highest_applied_version = self.highest_applied_version.max(version);

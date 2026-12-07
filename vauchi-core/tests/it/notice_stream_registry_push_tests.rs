@@ -8,15 +8,22 @@
 //! duplicates and restarts (vauchi/private#1375; ordered-messages design
 //! sections 3.4, 3.6 & 8.3 K5).
 
+use std::time::Duration;
+
 use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::{SigningKeyPair, X25519KeyPair};
 use vauchi_core::identity::{
     DeviceInfo, DeviceNumber, DeviceRegistry, Identity, RegistryBroadcast,
 };
+use vauchi_core::notice::content::{commitment, seal_record};
+use vauchi_core::notice::direction::week;
+use vauchi_core::notice::pairing::open_directions;
+use vauchi_core::notice::session::{FAST, Session, StreamSchedule};
 use vauchi_core::notice::stream::{
-    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_PUSH_PARTS, RegistryPartAssembler,
-    RegistryPushPart, RegistryStreamError, StreamDelivery, StreamDirectionId, StreamEnvelopeV1,
-    StreamOutbox, StreamRegistryAck, StreamWindow, direction_label_digest, enqueue_registry_ack_v1,
+    EnqueueRequest, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, MAX_REGISTRY_PUSH_PARTS,
+    RegistryPartAssembler, RegistryPushPart, RegistryStreamError, SMALL_BUDGET_PER_DIRECTION,
+    StreamDelivery, StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamPending,
+    StreamRegistryAck, StreamWindow, direction_label_digest, enqueue_registry_ack_v1,
     enqueue_registry_push_v1, registry_subject_key, split_registry_push,
 };
 use vauchi_core::sync::registry_activation::ActivationState;
@@ -361,4 +368,761 @@ fn ten_device_multipart_registry_push_delivers_over_cohort_stream_and_pins_all_d
     for dev_id in expected_devices {
         assert!(bob_peers.contains(&dev_id));
     }
+}
+
+// ============================================================================
+// Regression tests for Stream slice 1b Codex review & redteam findings
+// ============================================================================
+
+// @internal
+#[test]
+fn rev_f1_stream_outbox_decodes_legacy_v124_positional_postcard_blobs() {
+    // Legacy v124 empty StreamOutbox serialized with positional postcard is
+    // `[0x00, 0x00]` (0 directions, 0 written_history), without the v2 magic
+    // or trailing shared_bodies/next_body_id fields.
+    let empty = StreamOutbox::decode_compat(&[0x00, 0x00])
+        .expect("empty v124 outbox blob must decode cleanly");
+    assert_eq!(empty.total_entries(), 0);
+
+    // Non-empty v124 blob: construct exact v124 positional postcard bytes
+    // (no `OUTBOX_V2_MAGIC`, no `shared_body_id` on entries, no `shared_bodies`
+    // or `next_body_id` on the outbox).
+    #[derive(serde::Serialize)]
+    struct EntryV124 {
+        sequence: u32,
+        envelope_low: u32,
+        kind: u8,
+        subject_key: [u8; 16],
+        is_small: bool,
+        payload_bytes: usize,
+        message_key: [u8; 32],
+        commitment: [u8; 31],
+        encoded_body: Vec<u8>,
+        records_total: u16,
+        enqueued_at: u64,
+        notice_written: bool,
+        notice_acked: bool,
+        notice_batch_pub_order: Option<u64>,
+        pub_week: Option<u32>,
+        next_transmission: Vec<u8>,
+        acked_records: Vec<bool>,
+    }
+    #[derive(serde::Serialize)]
+    struct DirV124 {
+        next_sequence: u32,
+        low: u32,
+        last_acked_floor: u32,
+        entries: Vec<EntryV124>,
+    }
+    #[derive(serde::Serialize)]
+    struct OutboxV124 {
+        directions: std::collections::BTreeMap<StreamDirectionId, DirV124>,
+        written_history: std::collections::VecDeque<(u64, u16)>,
+    }
+
+    let dir = StreamDirectionId::Contact([0x42; 32]);
+    let mut dirs = std::collections::BTreeMap::new();
+    dirs.insert(
+        dir,
+        DirV124 {
+            next_sequence: 2,
+            low: 1,
+            last_acked_floor: 1,
+            entries: vec![EntryV124 {
+                sequence: 1,
+                envelope_low: 1,
+                kind: 0x01,
+                subject_key: [0; 16],
+                is_small: true,
+                payload_bytes: 10,
+                message_key: [0x11; 32],
+                commitment: [0x22; 31],
+                encoded_body: b"v124-entry".to_vec(),
+                records_total: 1,
+                enqueued_at: T0,
+                notice_written: false,
+                notice_acked: false,
+                notice_batch_pub_order: None,
+                pub_week: None,
+                next_transmission: vec![0],
+                acked_records: vec![false],
+            }],
+        },
+    );
+    let legacy_v124_bytes = postcard::to_allocvec(&OutboxV124 {
+        directions: dirs,
+        written_history: std::collections::VecDeque::new(),
+    })
+    .expect("encode v124");
+
+    let decoded =
+        StreamOutbox::decode_compat(&legacy_v124_bytes).expect("non-empty v124 blob must decode");
+    assert_eq!(decoded.len_for(&dir), 1);
+    assert_eq!(
+        decoded.encoded_body(&dir, 1),
+        Some(b"v124-entry".as_slice())
+    );
+
+    // Re-encoding upgrades to versioned format and round-trips identically.
+    let reencoded = decoded.encode_versioned().expect("re-encode");
+    assert_eq!(&reencoded[..2], &[0x53, 0x02], "versioned v2 magic prefix");
+    let roundtrip = StreamOutbox::decode_compat(&reencoded).expect("roundtrip");
+    assert_eq!(roundtrip.len_for(&dir), 1);
+    assert_eq!(
+        roundtrip.encoded_body(&dir, 1),
+        Some(b"v124-entry".as_slice())
+    );
+}
+
+// @internal
+#[test]
+fn rev_f2_same_tick_registry_removal_excludes_removed_device_from_outbound_writes() {
+    let relays = Relays::start();
+    let alice_install = Install::new();
+    let bob_install = Install::new();
+    let mut alice = alice_install.open(&relays);
+    let mut bob = bob_install.open(&relays);
+    alice.create_identity("Alice").unwrap();
+    bob.create_identity("Bob").unwrap();
+    let now = relays.clock.unix_seconds();
+    cohort_meet(&alice, &bob, now);
+
+    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
+
+    // Step 1: Alice adds a second cohort device A2 and pushes so Bob pins [A1, A2].
+    let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
+    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut bob);
+    }
+    assert_eq!(bob.notice_peer_devices(&alice_id).unwrap().len(), 2);
+
+    // Step 2: Alice revokes A2 in her registry and sends the revocation push.
+    {
+        let identity = alice.identity().unwrap();
+        let mut reg = alice
+            .storage()
+            .device()
+            .load_own_device_registry(identity)
+            .unwrap()
+            .unwrap();
+        reg.revoke_device(
+            &alice_dev2,
+            identity.signing_keypair(),
+            relays.clock.unix_seconds(),
+        )
+        .expect("revoke A2");
+        alice.storage().device().save_device_registry(&reg).unwrap();
+    }
+    // Ensure Alice's push transmits completely onto the relay before Bob syncs.
+    let _ = alice.queue_registry_pushes().unwrap();
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+
+    // Step 3: Before Bob syncs this tick, snapshot A2's sender state and edit
+    // Bob's card (with everyone visibility) so Bob has a fresh card update on
+    // the exact tick he receives Alice's revocation.
+    let a2_sender_before = bob
+        .storage()
+        .notices()
+        .snapshot(
+            &alice_id,
+            vauchi_core::storage::NoticeStateKind::Sender,
+            &alice_dev2,
+        )
+        .unwrap()
+        .state()
+        .map(|s| s.to_vec());
+    let mut card = bob.own_card().unwrap().expect("bob own card");
+    let field = vauchi_core::contact_card::ContactField::new(
+        vauchi_core::contact_card::FieldType::Email,
+        "Work",
+        "bob-after-revoke@example.invalid",
+        relays.clock.unix_seconds(),
+    );
+    let field_id = field.id().to_owned();
+    card.add_field(field).unwrap();
+    card.field_visibility_mut().set_everyone(&field_id);
+    bob.update_own_card(&card).expect("edit bob card");
+
+    // On this single tick Bob receives Alice's revocation push AND schedules
+    // his card update; A2 must be excluded on THIS tick (sender state untouched).
+    tick_and_deliver(&relays, &mut bob);
+    let a2_sender_after = bob
+        .storage()
+        .notices()
+        .snapshot(
+            &alice_id,
+            vauchi_core::storage::NoticeStateKind::Sender,
+            &alice_dev2,
+        )
+        .unwrap()
+        .state()
+        .map(|s| s.to_vec());
+    assert_eq!(
+        a2_sender_after, a2_sender_before,
+        "revoked A2 sender direction must receive ZERO writes on the revocation tick"
+    );
+    let bob_peers_after = bob.notice_peer_devices(&alice_id).unwrap();
+    assert_eq!(
+        bob_peers_after.len(),
+        1,
+        "Bob must drop revoked A2 on the same tick"
+    );
+    assert!(
+        !bob_peers_after.contains(&alice_dev2),
+        "revoked A2 must no longer be pinned"
+    );
+
+    // Surviving A1 receives Bob's updated card cleanly.
+    for _ in 0..3 {
+        tick_and_deliver(&relays, &mut bob);
+    }
+    for _ in 0..3 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+    let bob_id = hex::encode(bob.identity().unwrap().signing_public_key());
+    let bob_on_alice = alice
+        .get_contact(&bob_id)
+        .unwrap()
+        .expect("bob contact on alice");
+    assert!(
+        bob_on_alice
+            .card()
+            .fields()
+            .iter()
+            .any(|f| f.value() == "bob-after-revoke@example.invalid"),
+        "surviving A1 must still receive Bob's card update"
+    );
+}
+
+// @internal
+#[test]
+fn rev_f3_blocked_contact_omitted_from_roster_emits_no_stream_follow_up_records() {
+    let shared = [0x33; 32];
+    let own_ex = X25519KeyPair::generate();
+    let peer_a_ex = X25519KeyPair::generate();
+    let peer_b_ex = X25519KeyPair::generate();
+    let signer = SigningKeyPair::generate();
+
+    let (mut s_a, mut r_a) = open_directions(&shared, &own_ex, peer_a_ex.public_key(), T0);
+    let (mut s_b, mut r_b) = open_directions(&shared, &own_ex, peer_b_ex.public_key(), T0);
+    let dir_a = StreamDirectionId::Contact([0xA1; 32]);
+    let dir_b = StreamDirectionId::Contact([0xB2; 32]);
+
+    let mut outbox = StreamOutbox::new();
+    // Enqueue a multi-record bulk message (2,200 B -> 3 content records) for BOTH A and B.
+    let big_payload = vec![0x5Au8; 2_200];
+    let seq_a = outbox
+        .enqueue_v1(
+            dir_a,
+            [0x11; 16],
+            &signer,
+            EnqueueRequest {
+                kind: 0x05,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: big_payload.clone(),
+                coalesce: false,
+                bypass_admission: true,
+            },
+            T0,
+        )
+        .expect("enqueue A");
+    let seq_b = outbox
+        .enqueue_v1(
+            dir_b,
+            [0x22; 16],
+            &signer,
+            EnqueueRequest {
+                kind: 0x05,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: big_payload,
+                coalesce: false,
+                bypass_admission: true,
+            },
+            T0,
+        )
+        .expect("enqueue B");
+
+    // Tick 1: both A and B are active; FAST has 2 content slots -> record 0 for A and B.
+    let mut session = Session::default();
+    let dirs_both = [dir_a, dir_b];
+    let (_, receipt1) = {
+        let mut senders = [(&mut s_a, None), (&mut s_b, None)];
+        let mut receivers = [(&mut r_a, None), (&mut r_b, None)];
+        session.write_with_own_auth_and_stream(
+            &mut senders,
+            &mut receivers,
+            &mut [],
+            FAST,
+            T0,
+            Some(StreamSchedule {
+                outbox: &mut outbox,
+                directions: &dirs_both,
+                batch_pub_order: 1,
+            }),
+        )
+    };
+    outbox.acknowledge_receipt(&receipt1, T0);
+    // Acknowledge session so senders advance cleanly.
+    {
+        let mut senders = [&mut s_a, &mut s_b];
+        let mut receivers = [&mut r_a, &mut r_b];
+        Session::acknowledge(&mut senders, &mut receivers, &mut [], T0);
+    }
+
+    // Tick 2: B is now blocked -> omitted from active roster (`dirs_only_a`).
+    // B still has unwritten follow-up records (1..3) in `outbox`, which MUST NOT be emitted!
+    let mut session2 = Session::default();
+    let dirs_only_a = [dir_a];
+    let (_, receipt2) = {
+        let mut senders = [(&mut s_a, None)];
+        let mut receivers = [(&mut r_a, None)];
+        session2.write_with_own_auth_and_stream(
+            &mut senders,
+            &mut receivers,
+            &mut [],
+            FAST,
+            T0 + 60,
+            Some(StreamSchedule {
+                outbox: &mut outbox,
+                directions: &dirs_only_a,
+                batch_pub_order: 2,
+            }),
+        )
+    };
+    assert!(
+        !receipt2.is_empty(),
+        "active direction A must still emit its follow-up records"
+    );
+    outbox.acknowledge_receipt(&receipt2, T0 + 60);
+    // Verify dir_b's follow-up records were NOT marked written (2,200 B + 84 B
+    // envelope spans 5 content records -> 4 follow-up records 1..=4 all still pending):
+    let b_followups =
+        outbox.write_follow_up_records_for(T0 + 120, 10, 3, &|d: &StreamDirectionId| *d == dir_b);
+    assert_eq!(
+        b_followups.contents.len(),
+        4,
+        "blocked contact B must still have all 4 follow-up records (1..=4) unwritten after tick 2"
+    );
+    let _ = (seq_a, seq_b);
+}
+
+// @internal
+#[test]
+fn rev_f4_stream_pending_marks_dirty_on_intermediate_chunk_across_ticks() {
+    let key = [0x77u8; 32];
+    let body = vec![0xABu8; 1_200]; // 3 content records (512 B chunks)
+    let comm = commitment(&key, &body);
+    let w = week(T0);
+    let r0 = seal_record(&key, &body, w, 0, 0, &[1u8; 24]).expect("r0");
+    let r1 = seal_record(&key, &body, w, 1, 0, &[2u8; 24]).expect("r1");
+    let r2 = seal_record(&key, &body, w, 2, 0, &[3u8; 24]).expect("r2");
+
+    let mut pending = StreamPending::new();
+    assert!(pending.note(&key, &comm, T0));
+    assert_eq!(pending.len(), 1);
+
+    // Tick 1: chunk 0 arrives -> incomplete, pending.len() is STILL 1, but progressed == true!
+    let (bodies0, progressed0) = pending.read_with_progress(&[r0], T0);
+    assert!(bodies0.is_empty());
+    assert!(
+        progressed0,
+        "receiving chunk 0 of a 3-record message must report progressed = true"
+    );
+    assert_eq!(pending.len(), 1);
+
+    // Persist & reload (simulating tick boundary / process restart).
+    let saved0 = postcard::to_allocvec(&pending).expect("save0");
+    let mut pending: StreamPending = postcard::from_bytes(&saved0).expect("load0");
+
+    // Tick 2: chunk 1 arrives -> still incomplete, progressed == true!
+    let (bodies1, progressed1) = pending.read_with_progress(&[r1], T0 + 60);
+    assert!(bodies1.is_empty());
+    assert!(
+        progressed1,
+        "receiving chunk 1 of a 3-record message must report progressed = true"
+    );
+
+    // Duplicate chunk 1 on a later tick reports progressed == false (no unnecessary write).
+    let (bodies1_dup, progressed1_dup) = pending.read_with_progress(&[r1], T0 + 61);
+    assert!(bodies1_dup.is_empty());
+    assert!(!progressed1_dup, "duplicate chunk must not report progress");
+
+    // Persist & reload again.
+    let saved1 = postcard::to_allocvec(&pending).expect("save1");
+    let mut pending: StreamPending = postcard::from_bytes(&saved1).expect("load1");
+
+    // Tick 3: chunk 2 arrives -> completes and returns exact original body!
+    let (bodies2, progressed2) = pending.read_with_progress(&[r2], T0 + 120);
+    assert!(progressed2);
+    assert_eq!(bodies2.len(), 1);
+    assert_eq!(bodies2[0].as_slice(), body.as_slice());
+    assert!(pending.is_empty());
+}
+
+// @internal
+#[test]
+fn rev_f6_ninety_five_position_boundary_never_acks_unemitted_stream_notice() {
+    let shared = [0x44; 32];
+    let own_ex = X25519KeyPair::generate();
+    let peer_ex = X25519KeyPair::generate();
+    let signer = SigningKeyPair::generate();
+    let (mut sender, mut receiver) = open_directions(&shared, &own_ex, peer_ex.public_key(), T0);
+    let (_peer_sender, mut peer_receiver) =
+        open_directions(&shared, &peer_ex, own_ex.public_key(), T0);
+    let dir = StreamDirectionId::Contact([0x95; 32]);
+
+    // Advance sender to 95 recent positions (1 bulk position remaining before
+    // E10's 96-position bulk boundary) and keep peer_receiver in lockstep.
+    for i in 0..95u32 {
+        let ts = T0 + u64::from(i) * 60;
+        sender.queue_stream_ack(i + 1, 0);
+        let written = sender.write_within(ts, 40, 40);
+        assert_eq!(written.len(), 1);
+        sender.acknowledge();
+        let _ = peer_receiver.read_stream(&written, ts);
+    }
+    let t95 = T0 + 95 * 60;
+    assert!(
+        sender.can_take_stream_position(t95, false, false, 0),
+        "bulk stream message should see exactly 1 free position at 95/96"
+    );
+    assert!(
+        !sender.can_take_stream_position(t95, false, false, 1),
+        "second bulk position must not fit at 95/96"
+    );
+
+    // Queue BOTH a kind-4 transport ACK AND a bulk stream message (> 1,000 B).
+    // Before Rev F6 / RT F3, the kind-4 ACK took slot 96 first, starving the
+    // bulk message while `stream_receipt` still marked the bulk notice written!
+    sender.queue_stream_ack(96, 0);
+    let mut outbox = StreamOutbox::new();
+    let _seq = outbox
+        .enqueue_v1(
+            dir,
+            [0x55; 16],
+            &signer,
+            EnqueueRequest {
+                kind: 0x05,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![0x42; 1_200],
+                coalesce: false,
+                bypass_admission: true,
+            },
+            t95,
+        )
+        .expect("enqueue bulk");
+
+    let mut session = Session::default();
+    let dirs = [dir];
+    let (write, receipt) = {
+        let mut senders = [(&mut sender, None)];
+        let mut receivers = [(&mut receiver, None)];
+        session.write_with_own_auth_and_stream(
+            &mut senders,
+            &mut receivers,
+            &mut [],
+            FAST,
+            t95,
+            Some(StreamSchedule {
+                outbox: &mut outbox,
+                directions: &dirs,
+                batch_pub_order: 96,
+            }),
+        )
+    };
+    let read = peer_receiver.read_stream(&write.notices, t95);
+    assert_eq!(
+        read.message_keys.len(),
+        1,
+        "coupled bulk stream notice must emit at slot 96 instead of being starved by kind-4 ACK"
+    );
+    assert_eq!(
+        read.stream_acks.len(),
+        0,
+        "kind-4 transport ACK defers once slot 96 is taken so E10's 32-position small reserve stays intact"
+    );
+    assert!(
+        !receipt.is_empty(),
+        "receipt records the emitted bulk notice and content record 0"
+    );
+    outbox.acknowledge_receipt(&receipt, t95);
+}
+
+// @internal
+#[test]
+fn rev_f7_remove_unwritten_by_subject_never_reuses_selectively_acked_sequence() {
+    let identity = Identity::create("Alice", T0);
+    let signer = SigningKeyPair::generate();
+    let digest = [0x7Au8; 16];
+    let dir = StreamDirectionId::Contact([0xF7; 32]);
+
+    // Build a 10-device registry push that splits into 3 parts (sequences 1, 2, 3).
+    let b10 = build_n_device_broadcast(&identity, 10, T0);
+    let b10_json = b10.to_json().into_bytes();
+    let mut ob = StreamOutbox::new();
+    let seqs = enqueue_registry_push_v1(
+        &mut ob,
+        dir,
+        digest,
+        identity.signing_public_key(),
+        &signer,
+        b10.version(),
+        [0x11; 32],
+        &b10_json,
+        T0,
+    )
+    .expect("enqueue 3-part push");
+    assert!(
+        seqs.len() >= 2,
+        "need at least 2 parts to test selective ack"
+    );
+    let acked_seq = seqs[1];
+
+    // Peer selectively bitmap-acks `acked_seq` (bit `seq - floor` = bit 1 for
+    // seq=2 when floor=1): seq 1 stays unacked, seq 2 is erased by bitmap ack!
+    let erased = ob.apply_ack(&dir, 1, 1u64 << (acked_seq - 1));
+    assert_eq!(erased, 1);
+
+    // Enqueue a replacement push with the same subject_key (triggers
+    // `remove_unwritten_by_subject`): replacement MUST NOT reuse `acked_seq`!
+    let b10_v2 = build_n_device_broadcast(&identity, 10, T0 + 60);
+    let b10_v2_json = b10_v2.to_json().into_bytes();
+    let new_seqs = enqueue_registry_push_v1(
+        &mut ob,
+        dir,
+        digest,
+        identity.signing_public_key(),
+        &signer,
+        b10_v2.version() + 1,
+        [0x22; 32],
+        &b10_v2_json,
+        T0 + 60,
+    )
+    .expect("enqueue replacement push");
+    assert!(
+        new_seqs.iter().all(|&s| s > acked_seq),
+        "replacement sequences {new_seqs:?} must all be strictly above selectively-acked sequence {acked_seq}"
+    );
+}
+
+// @internal
+#[test]
+fn rev_f8_full_small_outbox_defers_k5_ack_durably_and_retries_once_space_frees() {
+    let relays = Relays::start();
+    let alice_install = Install::new();
+    let bob_install = Install::new();
+    let mut alice = alice_install.open(&relays);
+    let mut bob = bob_install.open(&relays);
+    alice.create_identity("Alice").unwrap();
+    bob.create_identity("Bob").unwrap();
+    let now = relays.clock.unix_seconds();
+    cohort_meet(&alice, &bob, now);
+
+    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
+    let bob_id = hex::encode(bob.identity().unwrap().signing_public_key());
+    let alice_dev0 = *alice.identity().unwrap().device_id();
+    let alice_dir = StreamDirectionId::Contact(alice_dev0);
+
+    // Fill Bob's small-message outbox toward Alice to the exact 32-entry cap.
+    {
+        let bob_signer = SigningKeyPair::generate();
+        let mut snap = bob.storage().stream().load_outbox_snapshot().unwrap();
+        for i in 0..SMALL_BUDGET_PER_DIRECTION {
+            snap.outbox
+                .enqueue_v1(
+                    alice_dir,
+                    [0x99; 16],
+                    &bob_signer,
+                    EnqueueRequest {
+                        kind: 0x01,
+                        barrier_key: [0; 16],
+                        subject_key: [0; 16],
+                        payload: vec![i as u8; 16],
+                        coalesce: false,
+                        bypass_admission: true,
+                    },
+                    now,
+                )
+                .expect("fill small outbox");
+        }
+        bob.storage().stream().save_outbox_cas(&snap).unwrap();
+    }
+
+    // Alice adds device 2 and sends her 0x05 push.
+    let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
+    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+
+    // Bob receives Alice's 0x05 push while his small outbox is completely full:
+    // Bob pins Alice's device 2 AND durably stores the deferred K5 0x06 ack!
+    for _ in 0..3 {
+        tick_and_deliver(&relays, &mut bob);
+    }
+    assert!(
+        bob.notice_peer_devices(&alice_id)
+            .unwrap()
+            .contains(&alice_dev2)
+    );
+    let asm = bob
+        .storage()
+        .stream()
+        .load_registry_parts(&alice_dir)
+        .unwrap();
+    assert!(
+        asm.pending_ack().is_some(),
+        "deferred K5 0x06 ack must be persisted in RegistryPartAssembler when outbox is full"
+    );
+
+    // Free space in Bob's outbox (simulating prior small messages being acked).
+    {
+        let mut snap = bob.storage().stream().load_outbox_snapshot().unwrap();
+        snap.outbox
+            .apply_ack(&alice_dir, (SMALL_BUDGET_PER_DIRECTION + 1) as u32, 0);
+        bob.storage().stream().save_outbox_cas(&snap).unwrap();
+    }
+
+    // Bob syncs -> `maintain_contact_outbox` retries and enqueues the deferred 0x06 ack!
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut bob);
+    }
+    let asm_after = bob
+        .storage()
+        .stream()
+        .load_registry_parts(&alice_dir)
+        .unwrap();
+    assert!(
+        asm_after.pending_ack().is_none(),
+        "pending K5 0x06 ack must clear once enqueued onto outbox"
+    );
+
+    // Alice receives Bob's retried K5 0x06 ack and activates!
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+    let alice_tracker = alice
+        .storage()
+        .registry_activation()
+        .load_activation(&bob_id)
+        .unwrap()
+        .expect("alice tracker");
+    assert_eq!(
+        alice_tracker.state(),
+        ActivationState::Active,
+        "Alice must activate once Bob's deferred K5 0x06 ack is retried"
+    );
+}
+
+// @internal
+#[test]
+fn rt_f6_read_on_catch_up_persists_kind4_transport_ack_across_restart() {
+    let relays = Relays::start();
+    let alice_install = Install::new();
+    let bob_install = Install::new();
+    let mut alice = alice_install.open(&relays);
+    let mut bob = bob_install.open(&relays);
+    alice.create_identity("Alice").unwrap();
+    bob.create_identity("Bob").unwrap();
+    let now = relays.clock.unix_seconds();
+    cohort_meet(&alice, &bob, now);
+
+    let alice_dev0 = *alice.identity().unwrap().device_id();
+    let bob_dev0 = *bob.identity().unwrap().device_id();
+    let alice_dir = StreamDirectionId::Contact(alice_dev0);
+    let bob_dir = StreamDirectionId::Contact(bob_dev0);
+
+    // Initial sync so Bob has a valid checkpoint and cursors.
+    tick_and_deliver(&relays, &mut bob);
+
+    // Bob goes offline for 70 minutes (> STEP_CHUNKS = 65), then Alice publishes
+    // a 0x05 registry push at the end of those 70 minutes.
+    relays.clock.advance(Duration::from_secs(70 * 60));
+    let _alice_dev2 = add_cohort_device_to_profile(&alice, 1, relays.clock.unix_seconds());
+    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
+    for _ in 0..4 {
+        tick_and_deliver(&relays, &mut alice);
+    }
+    assert!(
+        alice
+            .storage()
+            .stream()
+            .load_outbox()
+            .unwrap()
+            .len_for(&bob_dir)
+            > 0,
+        "Alice's outbox holds her unacked 0x05 push"
+    );
+
+    // Bob comes back in minute M: first sync reads the first 65 empty periods and
+    // sends Bob's single allowed write tick for minute M (no stream push yet).
+    sync(&mut bob);
+    assert_eq!(
+        bob.storage()
+            .stream()
+            .load_window(&alice_dir)
+            .unwrap()
+            .floor(),
+        1,
+        "first step only covered the 65 empty periods before Alice's push"
+    );
+
+    // Advance 2 seconds (still SAME minute M): second sync runs `read_on`
+    // catch-up (NO write tick!), receives Alice's 0x05 push, advances window,
+    // and durably records `pending_transport_ack`!
+    relays.clock.advance(Duration::from_secs(2));
+    sync(&mut bob);
+    let win_after_read_on = bob.storage().stream().load_window(&alice_dir).unwrap();
+    assert!(
+        win_after_read_on.floor() > 1,
+        "read_on must receive and settle Alice's 0x05 push"
+    );
+    let asm_after_read_on = bob
+        .storage()
+        .stream()
+        .load_registry_parts(&alice_dir)
+        .unwrap();
+    assert_eq!(
+        asm_after_read_on.pending_transport_ack(),
+        Some((win_after_read_on.floor(), win_after_read_on.bitmap())),
+        "read_on must durably persist kind-4 transport ACK across process restarts"
+    );
+
+    // Process restart right after `read_on` (drops all in-memory Sender state!).
+    drop(bob);
+    let mut bob = bob_install.open(&relays);
+    // Move into minute M+1 and sync Bob -> emits the persisted kind-4 transport ACK!
+    relays.clock.advance(Duration::from_secs(60));
+    tick_and_deliver(&relays, &mut bob);
+    let asm_after_send = bob
+        .storage()
+        .stream()
+        .load_registry_parts(&alice_dir)
+        .unwrap();
+    assert!(
+        asm_after_send.pending_transport_ack().is_none(),
+        "persisted transport ACK must clear once relay accepts the tick"
+    );
+
+    // Alice syncs -> receives Bob's kind-4 transport ACK and erases her acked 0x05 entry!
+    tick_and_deliver(&relays, &mut alice);
+    assert_eq!(
+        alice
+            .storage()
+            .stream()
+            .load_outbox()
+            .unwrap()
+            .len_for(&bob_dir),
+        0,
+        "Alice must receive Bob's post-restart kind-4 transport ACK and erase her outbox entry"
+    );
 }

@@ -27,6 +27,10 @@ pub(super) struct ReadResult {
     /// Contacts whose registry handshake state updated and should be journaled
     /// for sibling devices after the outer transaction commits.
     pub(super) handshake_contacts: Vec<String>,
+    /// Set when a received stream registry push updated a contact's pinned
+    /// device registry so `prepare::draft` refreshes `context` and `pairs`
+    /// before scheduling outbound updates on the same tick (Review F2).
+    pub(super) registry_changed: bool,
 }
 
 impl ProfileEngine {

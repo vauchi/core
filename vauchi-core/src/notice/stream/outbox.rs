@@ -90,17 +90,36 @@ pub struct StreamSessionReceipt {
     pub(super) notices: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES])>,
     pub(super) records: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES], usize)>,
     pub(super) shared_records: Vec<(u64, usize)>,
+    /// Kind-4 transport stream acknowledgements emitted in this session
+    /// `(direction, floor, bitmap)` so `Prepared::finish` clears durable
+    /// pending transport ACKs only once the relay accepts the tick (RT F6).
+    #[serde(default)]
+    pub(crate) transport_acks: Vec<(StreamDirectionId, u32, u64)>,
 }
 
 impl StreamSessionReceipt {
     pub fn is_empty(&self) -> bool {
-        self.notices.is_empty() && self.records.is_empty() && self.shared_records.is_empty()
+        self.notices.is_empty()
+            && self.records.is_empty()
+            && self.shared_records.is_empty()
+            && self.transport_acks.is_empty()
     }
 
     pub fn merge(&mut self, mut other: Self) {
         self.notices.append(&mut other.notices);
         self.records.append(&mut other.records);
         self.shared_records.append(&mut other.shared_records);
+        self.transport_acks.append(&mut other.transport_acks);
+    }
+
+    /// Retains only notice entries whose commitment was actually emitted by
+    /// `Sender` in this session (Review F6 / Redteam F3).
+    pub(crate) fn retain_emitted_notices(
+        &mut self,
+        emitted: &[(StreamDirectionId, [u8; COMMITMENT_BYTES])],
+    ) {
+        self.notices
+            .retain(|(dir, _, comm)| emitted.iter().any(|(d, c)| d == dir && c == comm));
     }
 }
 
@@ -791,6 +810,19 @@ impl StreamOutbox {
         slots: usize,
         current_batch_pub_order: u64,
     ) -> FollowUpWrite {
+        self.write_follow_up_records_for(now, slots, current_batch_pub_order, &|_| true)
+    }
+
+    /// As [`Self::write_follow_up_records`], restricted to directions where
+    /// `allowed(dir)` is `true` (so blocked contacts receive zero follow-up
+    /// content records, Review F3).
+    pub fn write_follow_up_records_for(
+        &mut self,
+        now: u64,
+        slots: usize,
+        current_batch_pub_order: u64,
+        allowed: &impl Fn(&StreamDirectionId) -> bool,
+    ) -> FollowUpWrite {
         let mut out = FollowUpWrite::default();
         if slots == 0 {
             return out;
@@ -798,6 +830,9 @@ impl StreamOutbox {
         let this_week = week(now);
 
         for (&dir_id, dir) in &mut self.directions {
+            if !allowed(&dir_id) {
+                continue;
+            }
             for entry in &mut dir.entries {
                 if entry.shared_body_id.is_some() {
                     continue;
@@ -834,7 +869,13 @@ impl StreamOutbox {
                 );
             }
         }
-        self.write_shared_follow_up_records(this_week, slots, current_batch_pub_order, &mut out);
+        self.write_shared_follow_up_records(
+            this_week,
+            slots,
+            current_batch_pub_order,
+            allowed,
+            &mut out,
+        );
         out
     }
 

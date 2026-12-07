@@ -183,6 +183,15 @@ impl<'a> Prepared<'a> {
                         let mut outbox_snap = self.storage.stream().load_outbox_snapshot()?;
                         outbox_snap.outbox.acknowledge_receipt(&stream_receipt, now);
                         self.storage.stream().save_outbox_cas(&outbox_snap)?;
+                        for &(dir_id, floor, bitmap) in &stream_receipt.transport_acks {
+                            let mut assembler =
+                                self.storage.stream().load_registry_parts(&dir_id)?;
+                            if assembler.clear_pending_transport_ack_if(floor, bitmap) {
+                                self.storage
+                                    .stream()
+                                    .save_registry_parts(&dir_id, &assembler)?;
+                            }
+                        }
                         self.storage.stream().clear_pending_receipt()?;
                     }
                 }

@@ -157,6 +157,12 @@ pub struct Sender {
     /// Transient per-session kind-4 stream acknowledgement `(floor, bitmap)`.
     #[serde(skip)]
     pub(super) pending_stream_ack: Option<(u32, u64)>,
+    /// Commitments of kind-3 stream notices actually emitted in the last write.
+    #[serde(skip)]
+    pub(super) last_written_stream_commitments: Vec<[u8; 31]>,
+    /// Kind-4 stream acknowledgement actually emitted in the last write.
+    #[serde(skip)]
+    pub(super) last_written_stream_ack: Option<(u32, u64)>,
 }
 
 /// One period and three days: a receiver whose refreshes arrive further
@@ -195,6 +201,8 @@ impl Clone for Sender {
             pending_own_refreshes: self.pending_own_refreshes.clone(),
             stream_messages: VecDeque::new(),
             pending_stream_ack: self.pending_stream_ack,
+            last_written_stream_commitments: Vec::new(),
+            last_written_stream_ack: None,
         }
     }
 }
@@ -233,6 +241,8 @@ impl Sender {
             pending_own_refreshes: Vec::new(),
             stream_messages: VecDeque::new(),
             pending_stream_ack: None,
+            last_written_stream_commitments: Vec::new(),
+            last_written_stream_ack: None,
         }
     }
 
@@ -850,6 +860,8 @@ impl Sender {
         self.pull_back(now);
         self.retain(now);
         self.written_groups.clear();
+        self.last_written_stream_commitments.clear();
+        self.last_written_stream_ack = None;
         let hold_seed_epoch = own_auth.is_some();
         let mut control_left = control_slots;
         let views_waiting = self
@@ -860,6 +872,16 @@ impl Sender {
         let mut written = self.write_opening_if_due(&mut control_left, views_waiting, own_auth);
         let openings_written = written.len();
         self.openings.retain(|opening| !opening.spent);
+        let mut update_left = update_slots;
+        let mut written_updates = 0usize;
+        let mut written_views = 0usize;
+        // Coupled stream kind-3 notices are already paired with this session's
+        // record 0 (ordered design 3.6) and must run BEFORE both uncoupled
+        // kind-4 stream ACKs (Review F6 / RT F3) and uncoupled group updates
+        // (Review F3 / RT F3).
+        let stream_written = self.write_stream_messages(now, &mut update_left, hold_seed_epoch);
+        written_updates += stream_written.len();
+        written.extend(stream_written);
         let mut acks_written = 0usize;
         if let Some(ack_notice) =
             self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch)
@@ -867,15 +889,6 @@ impl Sender {
             written.push(ack_notice);
             acks_written = 1;
         }
-        let mut update_left = update_slots;
-        let mut written_updates = 0usize;
-        let mut written_views = 0usize;
-        // Coupled stream kind-3 notices are already paired with this session's
-        // record 0 (ordered design 3.6) and must take their update slots before
-        // uncoupled card group updates (Review F3 / Redteam F3).
-        let stream_written = self.write_stream_messages(now, &mut update_left, hold_seed_epoch);
-        written_updates += stream_written.len();
-        written.extend(stream_written);
         let group_cap = if reserve_small {
             super::stream::NON_SMALL_POSITIONS_A_PERIOD
         } else {

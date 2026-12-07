@@ -144,7 +144,7 @@ impl<'a> StreamStore<'a> {
     pub fn load_outbox_snapshot(&self) -> Result<StreamOutboxSnapshot, StorageError> {
         match self.load_blob_with_version(DIR_KIND_PROFILE, &PROFILE_PEER_ID, STATE_KIND_OUTBOX)? {
             Some((bytes, version)) => {
-                let outbox = postcard::from_bytes(&bytes).map_err(|e| {
+                let outbox = StreamOutbox::decode_compat(&bytes).map_err(|e| {
                     StorageError::Serialization(format!("decode stream outbox: {e}"))
                 })?;
                 Ok(StreamOutboxSnapshot {
@@ -163,10 +163,10 @@ impl<'a> StreamStore<'a> {
     /// against `snapshot`'s loaded row version, returning
     /// [`StorageError::NoticeMoved`] if another writer modified it first.
     pub fn save_outbox_cas(&self, snapshot: &StreamOutboxSnapshot) -> Result<(), StorageError> {
-        let bytes = Zeroizing::new(
-            postcard::to_allocvec(&snapshot.outbox)
-                .map_err(|e| StorageError::Serialization(format!("encode stream outbox: {e}")))?,
-        );
+        let bytes = snapshot
+            .outbox
+            .encode_versioned()
+            .map_err(|e| StorageError::Serialization(format!("encode stream outbox: {e}")))?;
         self.save_blob_cas(
             DIR_KIND_PROFILE,
             &PROFILE_PEER_ID,
@@ -178,10 +178,9 @@ impl<'a> StreamStore<'a> {
 
     /// Saves the profile-wide durable stream outbox encrypted at rest.
     pub fn save_outbox(&self, outbox: &StreamOutbox) -> Result<(), StorageError> {
-        let bytes = Zeroizing::new(
-            postcard::to_allocvec(outbox)
-                .map_err(|e| StorageError::Serialization(format!("encode stream outbox: {e}")))?,
-        );
+        let bytes = outbox
+            .encode_versioned()
+            .map_err(|e| StorageError::Serialization(format!("encode stream outbox: {e}")))?;
         self.save_blob(
             DIR_KIND_PROFILE,
             &PROFILE_PEER_ID,

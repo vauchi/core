@@ -311,6 +311,11 @@ impl ProfileEngine {
         Ok(())
     }
 
+    /// Attempts to enqueue a registry push onto the contact's cohort stream
+    /// directions. Cohort devices have no legacy mailbox send path (`sync_inner`
+    /// runs `sync_cohort` exclusively); introducing a newly linked device to
+    /// contacts before its pinned sibling pushes the updated registry is handled
+    /// by Slice 7 (vauchi/private#1486).
     #[cfg(all(feature = "network-http", feature = "notice-core"))]
     #[allow(clippy::too_many_arguments)]
     fn try_queue_cohort_registry_push(

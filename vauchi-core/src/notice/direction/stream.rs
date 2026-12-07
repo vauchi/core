@@ -225,9 +225,20 @@ impl Sender {
         let (_, at) = writer.and_then(ChainWriter::assign)?;
         self.positions_assigned_at.push_back(now);
         self.pending_stream_ack = None;
+        self.last_written_stream_ack = Some((floor, bitmap));
         *control_left -= 1;
         let record = Record::StreamAck { floor, bitmap };
         Some(seal(&at, &record.to_plaintext()))
+    }
+
+    /// Kind-3 stream message commitments actually emitted by the last write.
+    pub(crate) fn last_written_stream_commitments(&self) -> &[[u8; 31]] {
+        &self.last_written_stream_commitments
+    }
+
+    /// Kind-4 transport stream ack actually emitted by the last write, if any.
+    pub(crate) fn last_written_stream_ack(&self) -> Option<(u32, u64)> {
+        self.last_written_stream_ack
     }
 
     /// Writes queued kind-3 `MessageKey` notices within `update_left` slots,
@@ -266,6 +277,7 @@ impl Sender {
                 continue;
             };
             self.positions_assigned_at.push_back(now);
+            self.last_written_stream_commitments.push(msg.commitment);
             let record = Record::MessageKey {
                 message_key: msg.message_key,
                 commitment: msg.commitment,

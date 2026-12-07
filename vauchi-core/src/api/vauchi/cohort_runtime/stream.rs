@@ -72,9 +72,8 @@ pub(super) fn apply_contact_stream_receive(
     let completed = if pending.is_empty() {
         Vec::new()
     } else {
-        let before_len = pending.len();
-        let bodies = pending.read(&window.contents, now);
-        if !bodies.is_empty() || pending.len() != before_len {
+        let (bodies, progressed) = pending.read_with_progress(&window.contents, now);
+        if progressed {
             pending_dirty = true;
         }
         bodies
@@ -156,6 +155,8 @@ pub(super) fn apply_contact_stream_receive(
     if win_changed {
         stream_store.save_window(&stream_dir, &win)?;
         pair.pair.sender.queue_stream_ack(win.floor(), win.bitmap());
+        assembler.set_pending_transport_ack(win.floor(), win.bitmap());
+        assembler_dirty = true;
     }
     if pending_dirty {
         stream_store.save_pending(&stream_dir, &pending)?;
@@ -237,7 +238,10 @@ fn handle_registry_push_part(
         sender_pk,
         u64::MAX,
     ) {
-        Ok(()) => broadcast.version(),
+        Ok(()) => {
+            result.registry_changed = true;
+            broadcast.version()
+        }
         Err(StorageError::InvalidData(_)) => {
             match engine
                 .storage
@@ -269,7 +273,7 @@ fn handle_registry_push_part(
         push_nonce: completed.push_nonce,
         acked_version: held_version,
     };
-    let _ack_enqueued = enqueue_registry_ack_v1(
+    if enqueue_registry_ack_v1(
         &mut snap.outbox,
         stream_dir,
         out_digest,
@@ -277,7 +281,19 @@ fn handle_registry_push_part(
         ack,
         now,
     )
-    .is_ok();
+    .is_ok()
+    {
+        if assembler
+            .pending_ack()
+            .is_some_and(|p| p.acked_version <= ack.acked_version)
+        {
+            assembler.clear_pending_ack();
+        }
+    } else {
+        // Small-message outbox full: persist the K5 `0x06` ack so
+        // `maintain_contact_outbox` retries once capacity frees (Review F8 / RT F5).
+        assembler.set_pending_ack(ack);
+    }
 
     if tracker.outstanding_push().is_none() {
         let own_broadcast = engine.own_registry_broadcast(identity)?;
@@ -399,6 +415,27 @@ pub(super) fn maintain_contact_outbox(
         }
     }
 
+    // Retry any K5 `0x06` ack deferred when the small-message outbox was full
+    // (Review F8 / RT F5).
+    let stream_store = engine.storage.stream();
+    for (&dir_id, &digest) in &digests {
+        let mut assembler = stream_store.load_registry_parts(&dir_id)?;
+        if let Some(pending_ack) = assembler.pending_ack()
+            && enqueue_registry_ack_v1(
+                outbox,
+                dir_id,
+                digest,
+                &context.own_signing,
+                pending_ack,
+                now,
+            )
+            .is_ok()
+        {
+            assembler.clear_pending_ack();
+            stream_store.save_registry_parts(&dir_id, &assembler)?;
+        }
+    }
+
     // Reconcile any unconfirmed contact registries onto the cohort stream after
     // `receive::apply` has processed incoming pushes/acks (so K5 responder pushes
     // fire first without pre-emption or same-version duplicates).
@@ -484,4 +521,26 @@ pub(in crate::api::vauchi) fn enqueue_cohort_registry_push_for_peers(
         }
     }
     any_ok
+}
+
+/// Restores any durably persisted kind-4 transport stream ACKs onto contact
+/// senders before `Session::write_with_own_auth_and_stream` runs so ACKs
+/// queued during a `read_on` catch-up step or deferred by a full 96-position
+/// window survive across restarts and ticks (RT F6).
+pub(super) fn queue_pending_transport_acks(
+    engine: &ProfileEngine,
+    pairs: &mut [ObservedPair],
+) -> VauchiResult<()> {
+    let stream_store = engine.storage.stream();
+    for observed in pairs {
+        if observed.pair.id.contact_id().is_none() {
+            continue;
+        }
+        let dir_id = StreamDirectionId::Contact(observed.pair.id.peer());
+        let assembler = stream_store.load_registry_parts(&dir_id)?;
+        if let Some((floor, bitmap)) = assembler.pending_transport_ack() {
+            observed.pair.sender.queue_stream_ack(floor, bitmap);
+        }
+    }
+    Ok(())
 }

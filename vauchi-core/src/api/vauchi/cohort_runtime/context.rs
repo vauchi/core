@@ -71,10 +71,12 @@ impl Context {
             .iter()
             .filter_map(|view| view.contact.exchange_timestamp())
             .min();
-        match (earliest_contact, self.own_peers.is_empty()) {
-            (Some(first), _) => first.max(self.created_at).min(now),
-            (None, false) => self.created_at.min(now),
-            (None, true) => now,
+        if !self.own_peers.is_empty() {
+            return self.created_at.min(now);
+        }
+        match earliest_contact {
+            Some(first) => first.max(self.created_at).min(now),
+            None => now,
         }
     }
 

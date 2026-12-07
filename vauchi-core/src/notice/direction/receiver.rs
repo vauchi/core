@@ -94,6 +94,10 @@ pub struct Receiver {
     last_flagged_at: Option<u64>,
     pub(super) first_records: FirstRecords,
     alarms: Vec<Alarm>,
+    /// AEAD-decrypted own-device opening half-pairs awaiting companion
+    /// signatures across consecutive read windows.
+    #[serde(skip)]
+    pub(super) pending_own_openings: Vec<super::own_device::PendingOwnOpening>,
 }
 
 #[cfg(feature = "testing")]
@@ -131,6 +135,7 @@ impl Clone for Receiver {
             last_flagged_at: self.last_flagged_at,
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
+            pending_own_openings: self.pending_own_openings.clone(),
         }
     }
 }
@@ -159,6 +164,7 @@ impl Receiver {
             last_flagged_at: None,
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
+            pending_own_openings: Vec::new(),
         }
     }
 

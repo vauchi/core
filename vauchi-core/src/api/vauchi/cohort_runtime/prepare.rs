@@ -117,19 +117,21 @@ pub(super) fn draft(
                     .map(|auth| auth.receiver_auth(&context.own_signing))
             })
             .collect();
-        let sender_auth_refs: Vec<Option<&OwnDeviceAuth<'_>>> =
-            sender_auths.iter().map(Option::as_ref).collect();
-        let receiver_auth_refs: Vec<Option<&OwnDeviceAuth<'_>>> =
-            receiver_auths.iter().map(Option::as_ref).collect();
-        let (mut senders, mut receivers): (Vec<_>, Vec<_>) = pairs
-            .iter_mut()
-            .map(|pair| (&mut pair.pair.sender, &mut pair.pair.receiver))
-            .unzip();
+        let mut sender_pairs: Vec<(
+            &mut crate::notice::direction::Sender,
+            Option<&OwnDeviceAuth<'_>>,
+        )> = Vec::with_capacity(pairs.len());
+        let mut receiver_pairs: Vec<(
+            &mut crate::notice::direction::Receiver,
+            Option<&OwnDeviceAuth<'_>>,
+        )> = Vec::with_capacity(pairs.len());
+        for (i, pair) in pairs.iter_mut().enumerate() {
+            sender_pairs.push((&mut pair.pair.sender, sender_auths[i].as_ref()));
+            receiver_pairs.push((&mut pair.pair.receiver, receiver_auths[i].as_ref()));
+        }
         state.session.write_with_own_auth(
-            &mut senders,
-            &sender_auth_refs,
-            &mut receivers,
-            &receiver_auth_refs,
+            &mut sender_pairs,
+            &mut receiver_pairs,
             state.groups.publications_mut(),
             FAST,
             now,

@@ -168,27 +168,33 @@ impl OwnDeviceNoticeStore<'_> {
         kind: OwnDeviceNoticeKind,
         state: &[u8],
     ) -> Result<(), StorageError> {
+        let write = || {
+            let (seen, previous, registry_version) =
+                match self.version_seen(peer_device_id, kind)? {
+                    Some(entry) => entry,
+                    None => (-1, Vec::new(), self.current_registry_version()?),
+                };
+            self.save_observed(
+                peer_device_id,
+                kind,
+                state,
+                seen,
+                &previous,
+                registry_version,
+            )
+        };
+        if let Some(storage) = self.storage
+            && self.conn.is_autocommit()
+        {
+            return storage.with_notice_transaction(write);
+        }
         self.ensure_seal_usable()?;
         let _durable = crate::storage::full_sync::FullSync::full(self.conn)?;
         super::run_in_savepoint(
             self.conn,
             "own_device_notice_save",
             "own_device_notice",
-            || {
-                let (seen, previous, registry_version) =
-                    match self.version_seen(peer_device_id, kind)? {
-                        Some(entry) => entry,
-                        None => (-1, Vec::new(), self.current_registry_version()?),
-                    };
-                self.save_observed(
-                    peer_device_id,
-                    kind,
-                    state,
-                    seen,
-                    &previous,
-                    registry_version,
-                )
-            },
+            write,
         )
     }
 
@@ -497,7 +503,7 @@ fn has_temp_versions_table(conn: &Connection) -> Result<bool, StorageError> {
 
 /// Removes cached observation rows for `peer_device_id` if this connection
 /// created `temp.own_device_notice_versions_seen`.
-pub(in crate::storage) fn clear_temp_versions_for_device(
+fn clear_temp_versions_for_device(
     conn: &Connection,
     peer_device_id: &[u8; 32],
 ) -> Result<(), StorageError> {

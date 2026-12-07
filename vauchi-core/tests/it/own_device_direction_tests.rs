@@ -141,6 +141,8 @@ impl OwnFixture {
     }
 }
 
+type RefreshSigner<'a> = (&'a SigningKeyPair, &'a [u8; 32], &'a [u8; 32], &'a [u8; 32]);
+
 fn forge_refresh_pair(
     seed: &vauchi_core::notice::keys::Epoch,
     now: u64,
@@ -148,7 +150,7 @@ fn forge_refresh_pair(
     number: u32,
     refresh_public: [u8; 32],
     named_epoch: [u8; 16],
-    signer: Option<(&SigningKeyPair, &[u8; 32], &[u8; 32], &[u8; 32])>,
+    signer: Option<RefreshSigner<'_>>,
 ) -> Vec<[u8; NOTICE_BYTES]> {
     let w = week(now);
     let at = refresh_address(seed.control_key(), w, attempt);
@@ -531,17 +533,21 @@ fn indexed_signed_refresh_acceptance_is_order_independent() {
     }
 }
 
-/// Consult F5: five waiting 2-slot own-device receivers under continuous
-/// update saturation all get served within two FAST ticks (zero starvation).
+/// Consult F5 & Review F8: five waiting 2-slot own-device receivers under
+/// continuous eligible update saturation all get served within two FAST ticks
+/// while the saturating sender actively writes updates on both ticks.
 // @internal
 #[test]
 fn five_waiting_two_slot_own_directions_are_served_under_update_saturation() {
+    use vauchi_core::notice::publish::Publisher;
+
     let mut session = Session::default();
     let fixtures: Vec<OwnFixture> = (0u8..5).map(|i| OwnFixture::new(20 + i)).collect();
     let (keys, mut receivers_owned): (Vec<OwnKeys>, Vec<Receiver>) =
         fixtures.into_iter().map(|f| (f.keys, f.b_receiver)).unzip();
 
-    // Add a dummy contact sender with continuous 40-slot update demand.
+    // Add a contact sender with 32 eligible queued group updates backed by real
+    // published Publishers (so `first_record_written() == true`).
     let mut saturator = Sender::new(
         seed_epoch(&[0xEE; 32], &Label::new(&[1; 32], &[2; 32])),
         Label::new(&[1; 32], &[2; 32]),
@@ -549,39 +555,53 @@ fn five_waiting_two_slot_own_directions_are_served_under_update_saturation() {
         [2; 32],
         NOW,
     );
-    for g in 0..32u32 {
-        saturator
-            .queue_group_update(g, &[g as u8 + 1; 32], &[g as u8 + 1; 31])
-            .unwrap();
-    }
+    let mut publishers: Vec<Publisher> = (0..32u32)
+        .map(|g| {
+            let key = [g as u8 + 1; 32];
+            let mut p = Publisher::for_group(g, key, b"saturated-card-body");
+            let _ = p.write(NOW, 1);
+            p.acknowledge(NOW);
+            saturator
+                .queue_group_update(g, &key, &[g as u8 + 1; 31])
+                .unwrap();
+            p
+        })
+        .collect();
 
     let mut served = [false; 5];
     for tick in 0..2u64 {
         let now = NOW + tick * 60;
         let auths: Vec<OwnDeviceAuth<'_>> = keys.iter().map(OwnKeys::receiver_auth).collect();
-        let recv_auth_refs: Vec<Option<&OwnDeviceAuth<'_>>> = auths.iter().map(Some).collect();
-        let mut receivers: Vec<&mut Receiver> = receivers_owned.iter_mut().collect();
-        let mut senders = [&mut saturator];
+        let mut receiver_pairs: Vec<(&mut Receiver, Option<&OwnDeviceAuth<'_>>)> = receivers_owned
+            .iter_mut()
+            .zip(auths.iter())
+            .map(|(r, a)| (r, Some(a)))
+            .collect();
+        let mut sender_pairs: [(&mut Sender, Option<&OwnDeviceAuth<'_>>); 1] =
+            [(&mut saturator, None)];
         let write = session.write_with_own_auth(
-            &mut senders,
-            &[None],
-            &mut receivers,
-            &recv_auth_refs,
-            &mut [],
+            &mut sender_pairs,
+            &mut receiver_pairs,
+            &mut publishers,
             FAST,
             now,
         );
         assert_eq!(write.notices.len(), FAST.notices);
-        for (i, recv) in receivers.iter_mut().enumerate() {
+        assert!(
+            saturator.last_written().update > 0,
+            "tick {tick}: saturator must actively write eligible updates (got 0)"
+        );
+        for (i, recv) in receivers_owned.iter_mut().enumerate() {
             recv.acknowledge();
             if recv.wants_own(now) == 0 {
                 served[i] = true;
             }
         }
-        // Re-queue saturator so updates never run dry.
+        // Re-queue saturator so updates stay saturated into the next tick.
         for g in 0..32u32 {
+            let key = [g as u8 + 1; 32];
             saturator
-                .queue_group_update(g, &[g as u8 + 1; 32], &[g as u8 + 1; 31])
+                .queue_group_update(g, &key, &[g as u8 + 1; 31])
                 .unwrap();
         }
     }
@@ -589,6 +609,109 @@ fn five_waiting_two_slot_own_directions_are_served_under_update_saturation() {
         served, [true; 5],
         "all 5 waiting 2-slot own directions must be served within 2 FAST ticks"
     );
+}
+
+/// Review F3 & Redteam F2: a signed refresh or opening whose record and
+/// companion signature arrive in consecutive read windows still advances the
+/// direction cleanly, and `Session::write_with_own_auth` always orders the
+/// record before its companion signature.
+// @internal
+#[test]
+fn split_window_delivery_of_signed_refresh_and_opening_still_advances() {
+    let mut f = OwnFixture::new(71);
+    let r_auth = f.keys.receiver_auth();
+    let s_auth = f.keys.sender_auth();
+
+    let refresh_pair = f.b_receiver.write_own(NOW, &r_auth);
+    assert_eq!(refresh_pair.len(), 2);
+    f.b_receiver.acknowledge();
+
+    // Deliver record in window 1, companion signature in window 2.
+    f.a_sender.read_own(&refresh_pair[..1], NOW, &s_auth);
+    assert_eq!(
+        f.a_sender.kept_numbers(),
+        vec![0],
+        "record alone must not advance before signature arrives"
+    );
+    f.a_sender.read_own(&refresh_pair[1..], NOW + 60, &s_auth);
+    assert_eq!(
+        f.a_sender.kept_numbers(),
+        vec![0, 1],
+        "companion signature in next window must complete the handshake"
+    );
+
+    let opening_pair = f.a_sender.write_own(NOW + 60, &s_auth);
+    assert_eq!(opening_pair.len(), 2);
+    f.a_sender.acknowledge();
+
+    // Deliver opening record in window 1, companion signature in window 2.
+    let _ = f.b_receiver.read_own(&opening_pair[..1], NOW + 60, &r_auth);
+    assert_eq!(f.b_receiver.current_number(), 0);
+    let _ = f
+        .b_receiver
+        .read_own(&opening_pair[1..], NOW + 120, &r_auth);
+    assert_eq!(f.b_receiver.current_number(), 1);
+    assert!(f.a_sender.alarms().is_empty());
+    assert!(f.b_receiver.alarms().is_empty());
+
+    // Verify Session::write_with_own_auth always places record before signature.
+    for trial in 0u8..16 {
+        let mut t = OwnFixture::new(100 + trial);
+        let ra = t.keys.receiver_auth();
+        let sa = t.keys.sender_auth();
+        let mut sess = Session::default();
+        let mut r_pairs = [(&mut t.b_receiver, Some(&ra))];
+        let out = sess.write_with_own_auth(&mut [], &mut r_pairs, &mut [], FAST, NOW);
+        // Find where the refresh record lands by feeding prefixes one notice at a time:
+        // the record must appear strictly before the signature so reading first half
+        // then second half always succeeds for EVERY split point.
+        let mut first_half_end = None;
+        for split in 1..=out.notices.len() {
+            let mut probe = t.a_sender.clone();
+            probe.read_own(&out.notices[..split], NOW, &sa);
+            if probe.kept_numbers().contains(&1) {
+                first_half_end = Some(split);
+                break;
+            }
+        }
+        let sig_end = first_half_end.expect("pair must be present in FAST session write");
+        assert!(sig_end >= 2);
+        // Splitting right before `sig_end - 1` puts record in window 1 and sig in window 2.
+        let mut split_probe = t.a_sender.clone();
+        split_probe.read_own(&out.notices[..sig_end - 1], NOW, &sa);
+        assert_eq!(split_probe.kept_numbers(), vec![0]);
+        split_probe.read_own(&out.notices[sig_end - 1..], NOW + 60, &sa);
+        assert_eq!(
+            split_probe.kept_numbers(),
+            vec![0, 1],
+            "trial {trial}: record must precede signature in shuffled FAST write"
+        );
+    }
+}
+
+/// Redteam F4: an expired refresh drops its queued opening instead of leaving
+/// `wants_own` requesting two dead control slots forever.
+// @internal
+#[test]
+fn expired_refresh_drops_queued_opening_instead_of_requesting_dead_slots() {
+    let mut f = OwnFixture::new(72);
+    let r_auth = f.keys.receiver_auth();
+    let s_auth = f.keys.sender_auth();
+
+    let refresh = f.b_receiver.write_own(NOW, &r_auth);
+    f.a_sender.read_own(&refresh, NOW, &s_auth);
+    assert_eq!(f.a_sender.wants_own(NOW).control, 2);
+
+    // Suspend the sender for 20 weeks so refresh history expires before writing.
+    let later = NOW + 20 * PERIOD_SECONDS;
+    f.a_sender.read_own(&[], later, &s_auth);
+    assert_eq!(
+        f.a_sender.wants_own(later).control,
+        0,
+        "expired refresh must not keep requesting control slots"
+    );
+    assert!(f.a_sender.write_own(later, &s_auth).is_empty());
+    assert_eq!(f.a_sender.wants_own(later + 60).control, 0);
 }
 
 proptest! {

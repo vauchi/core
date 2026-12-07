@@ -39,6 +39,7 @@ use vauchi_core::storage::{
 };
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
+use crate::common::cohort_relay::cohort_meet;
 use crate::common::relay_installs::{Install, Relays};
 use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::NOW;
@@ -241,9 +242,10 @@ fn two_linked_devices_open_epoch_one_with_zero_contacts_and_zero_spurious_moves_
     assert!(tablet_s.kept_numbers().contains(&1));
     assert_eq!(tablet_s.writes_in_number(), 0);
     assert_eq!(tablet_r.current_number(), 1);
-    // R15: honest relay delivery triggers zero moves back.
-    assert_eq!(phone_s.moved_back_count(), 0);
-    assert_eq!(tablet_s.moved_back_count(), 0);
+    // R15: honest relay delivery triggers zero moves back (checked via live
+    // cumulative engine counter, not a freshly reloaded `#[serde(skip)]` field).
+    assert_eq!(pair.phone.own_device_moves_back(), 0);
+    assert_eq!(pair.tablet.own_device_moves_back(), 0);
 
     // Run 6 additional honest relay rounds (10 total) to verify steady state,
     // R15 (zero moves back without an attacker), and zero address reuse.
@@ -260,8 +262,8 @@ fn two_linked_devices_open_epoch_one_with_zero_contacts_and_zero_spurious_moves_
     assert_eq!(phone_r2.current_number(), 1);
     assert!(tablet_s2.kept_numbers().contains(&1));
     assert_eq!(tablet_r2.current_number(), 1);
-    assert_eq!(phone_s2.moved_back_count(), 0);
-    assert_eq!(tablet_s2.moved_back_count(), 0);
+    assert_eq!(pair.phone.own_device_moves_back(), 0);
+    assert_eq!(pair.tablet.own_device_moves_back(), 0);
 
     assert!(!pair.phone_written.is_empty());
     assert!(!pair.tablet_written.is_empty());
@@ -563,7 +565,113 @@ fn own_device_state_loss_refuses_sync_and_never_reuses_any_address() {
         find_reused_tags_with_different_records(&guarded.phone_written),
         Vec::<String>::new()
     );
+}
 
-    // Sanity check timestamp anchor used in helper tests.
-    assert!(NOW > 0);
+// @internal
+#[test]
+fn later_contact_exchange_does_not_skip_earlier_sibling_refresh() {
+    // Review F5 / Redteam F3: tablet publishes its refresh before phone's first
+    // sync, then phone exchanges with a contact 5 minutes later; phone's first
+    // sync must still start at `created_at` and process tablet's earlier refresh.
+    let mut pair = LinkedPair::new(Install::new(), Install::new());
+    let tablet_id = pair.tablet_id();
+
+    // Tablet syncs at NOW and publishes its signed seed-epoch refresh.
+    pair.sync_side(false).expect("tablet publishes refresh");
+
+    // Advance 5 minutes before phone's first sync, and exchange a new contact on phone.
+    pair.relays.clock.advance(Duration::from_secs(5 * 60));
+    let bob_install = Install::new();
+    let mut bob = bob_install.open(&pair.relays);
+    bob.create_identity("Bob").unwrap();
+    let _met = cohort_meet(&pair.phone, &bob, pair.relays.clock.unix_seconds());
+
+    // Phone's very first cohort sync must still read the period at NOW and open epoch 1!
+    pair.sync_side(true).expect("phone first sync");
+    let phone_s = pair
+        .sender_state(&pair.phone, &tablet_id)
+        .expect("phone sender saved");
+    assert!(
+        phone_s.kept_numbers().contains(&1),
+        "later contact exchange must not skip earlier sibling refresh (kept: {:?})",
+        phone_s.kept_numbers()
+    );
+}
+
+// @internal
+#[test]
+fn revoking_local_device_invalidates_locked_receive_lease() {
+    // Review F2: revoking the local device in its own saved registry must
+    // invalidate its saved locked-receive lease so locked receive cannot keep
+    // advancing active sibling directions.
+    let mut pair = LinkedPair::new(Install::new(), Install::new());
+    let phone_id = pair.phone_id();
+
+    assert_eq!(
+        pair.phone.biometric_unlock_check().unwrap(),
+        BiometricUnlockOutcome::Unlocked
+    );
+    // Phone syncs and stores a valid Lease v4.
+    pair.sync_side(true).expect("phone initial sync");
+    pair.sync_side(false).expect("tablet emits signed opening");
+
+    // Apply a signed registry that revokes the LOCAL device (phone) itself.
+    let identity = pair.phone.identity().unwrap();
+    let mut registry = pair
+        .phone
+        .storage()
+        .device()
+        .load_device_registry()
+        .unwrap()
+        .expect("registry saved");
+    registry
+        .revoke_device(&phone_id, identity.signing_keypair(), NOW + 120)
+        .unwrap();
+    pair.phone
+        .storage()
+        .device()
+        .save_device_registry(&registry)
+        .unwrap();
+
+    // Lock phone and attempt locked receive: the invalidated lease must return NothingStored.
+    let phone_dir = pair.phone_install.dir.path().to_path_buf();
+    let brk_bytes: [u8; 32] = pair
+        .phone_install
+        .keychain()
+        .unwrap()
+        .load_key("brk")
+        .unwrap()
+        .expect("BRK enrolled")
+        .try_into()
+        .unwrap();
+    let placeholder = Install::new().open(&pair.relays);
+    let dropped_phone = std::mem::replace(&mut pair.phone, placeholder);
+    drop(dropped_phone);
+
+    let locked = LockedReceiveStorage::open(
+        phone_dir.join("vauchi.db"),
+        SymmetricKey::from_bytes(brk_bytes),
+    )
+    .unwrap()
+    .with_clock(pair.relays.clock.clone());
+    let relay_cfg = VauchiConfig::with_profile_directory(&phone_dir)
+        .with_relay_url(pair.relays.application.url())
+        .with_ohttp_relay_url(pair.relays.outer.url())
+        .with_test_request_limit()
+        .relay;
+    let outcome = receive_while_locked_with_ohttp_and_pacer(
+        &locked,
+        &relay_cfg,
+        pair.relays.clock.clone(),
+        OhttpClient::new(pair.relays.outer.ohttp_key_config()).unwrap(),
+        Arc::new(RequestPacer::ohttp_with(
+            Arc::new(FakeMonotonicClock::new()),
+            Arc::new(FakeSleeper::new()),
+        )),
+    )
+    .expect("locked receive succeeds with NothingStored");
+    assert!(
+        matches!(outcome, LockedRunOutcome::NothingStored),
+        "revoking local device must invalidate locked-receive lease, got {outcome:?}"
+    );
 }

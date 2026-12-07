@@ -18,6 +18,31 @@ mod state;
 
 pub(in crate::api) use locked::receive as receive_locked;
 
+use std::collections::BTreeMap;
+
+use crate::notice::direction::{PendingOwnOpening, PendingOwnRefresh};
+
+/// In-memory per-engine cache for own-device split-window half-pairs and
+/// cumulative R15 backward-move observations across sync ticks.
+#[derive(Default)]
+pub(super) struct OwnRuntimeCache {
+    pub(super) pending_refreshes: BTreeMap<[u8; 32], Vec<PendingOwnRefresh>>,
+    pub(super) pending_openings: BTreeMap<[u8; 32], Vec<PendingOwnOpening>>,
+    pub(super) moves_back: u64,
+}
+
+#[cfg(feature = "testing")]
+impl ProfileEngine {
+    /// Cumulative number of times any own-device `Sender` moved `writes_in`
+    /// to a lower epoch number during this engine's lifetime (R15).
+    pub fn own_device_moves_back(&self) -> u64 {
+        self.own_runtime_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .moves_back
+    }
+}
+
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortRegisterRequest;
 

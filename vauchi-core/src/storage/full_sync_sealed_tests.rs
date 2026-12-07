@@ -394,3 +394,50 @@ fn own_device_save_many_reaches_backing_file_before_drop_and_fails_on_rejected_s
         Some(b"own-durable".as_slice())
     );
 }
+
+// @internal
+#[test]
+fn own_device_standalone_save_reaches_backing_file_before_drop() {
+    use crate::storage::{OwnDeviceNoticeKind, OwnDeviceNoticeWrite};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("vauchi.db");
+    let storage = sealed_profile(&path);
+    let key = storage.encryption_key.clone();
+    let sibling = [0x55u8; 32];
+
+    let store = storage.own_device_notices();
+    let initial = store
+        .snapshot(&sibling, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+    store
+        .save_many(&[OwnDeviceNoticeWrite::new(&initial, b"state-A")])
+        .unwrap();
+    assert_eq!(
+        store
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"state-A".as_slice())
+    );
+
+    // Keep the store handle alive and perform a standalone save; an independent
+    // handle must already read state-B from the backing file before drop.
+    store
+        .save(&sibling, OwnDeviceNoticeKind::Sender, b"state-B")
+        .unwrap();
+    let reopened = Storage::open_mask_profile(&path, key).unwrap();
+    assert_eq!(
+        reopened
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"state-B".as_slice())
+    );
+    drop(reopened);
+    drop(store);
+    drop(storage);
+}

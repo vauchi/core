@@ -5,10 +5,10 @@
 //! Own-device signed refresh/opening handling and Rule E entrypoints for
 //! [`Sender`] and [`Receiver`] (vauchi/private#1486 slice 4b).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::receiver::{OpeningRead, Receiver};
-use super::sender::{RefreshFound, Sender};
+use super::sender::{OpeningQueued, RefreshFound, Sender};
 use super::*;
 use crate::notice::keys::{
     Keyed, key_id, opening_address, own_opening_signature_address, own_refresh_signature_address,
@@ -20,6 +20,46 @@ use crate::notice::own_pairing::{
 };
 use crate::notice::record::Record;
 use crate::notice::seal::{TAG_BYTES, open, seal};
+
+/// Maximum unmatched AEAD-decrypted own-device half-pairs retained across
+/// consecutive read windows per direction (bounded to prevent state growth).
+const MAX_PENDING_OWN_HALVES: usize = 16;
+
+/// An AEAD-decrypted own-device refresh waiting for its companion signature
+/// notice to arrive in a subsequent read window (e.g. across a minute boundary).
+#[derive(Clone)]
+pub(crate) struct PendingOwnRefresh {
+    seen_at: u64,
+    rec_hash: [u8; 32],
+    sig_at: Keyed,
+    read_in: EpochId,
+    address_week: u32,
+    attempt: u8,
+    number: u32,
+    refresh_public: [u8; 32],
+    proof_tag: [u8; 16],
+    send_again: bool,
+    tag: [u8; TAG_BYTES],
+    notice: Notice,
+}
+
+/// An AEAD-decrypted own-device opening waiting for its companion signature
+/// notice to arrive in a subsequent read window.
+#[derive(Clone)]
+pub(crate) struct PendingOwnOpening {
+    seen_at: u64,
+    rec_hash: [u8; 32],
+    sig_at: Keyed,
+    base: EpochId,
+    number: u32,
+    attempt: u8,
+    ephemeral_public: [u8; 32],
+    refresh_public: [u8; 32],
+    key_id: [u8; 8],
+    confirmation: [u8; 16],
+    tag: [u8; TAG_BYTES],
+    notice: Notice,
+}
 
 /// A watched refresh or opening address with its epoch and slot metadata.
 struct WatchedSlot {
@@ -48,11 +88,30 @@ impl Sender {
     pub fn wants_own_for(&self, now: u64, eligible: impl Fn(GroupId, &[u8; 32]) -> bool) -> Wants {
         let chosen = self.admitted_inner(now, &eligible, true);
         let update = chosen.iter().filter(|(_, is_update)| *is_update).count();
-        let opening_slots = self.openings.len().saturating_mul(2);
+        let signable_openings = self
+            .openings
+            .iter()
+            .filter(|opening| self.has_refresh_public(opening))
+            .count();
+        let opening_slots = signable_openings.saturating_mul(2);
         Wants {
             update,
             control: opening_slots.saturating_add(chosen.len() - update),
         }
+    }
+
+    pub(super) fn has_refresh_public(&self, opening: &OpeningQueued) -> bool {
+        self.refreshes
+            .iter()
+            .any(|read| read.number == opening.number && key_id(&read.public) == opening.key_id)
+    }
+
+    pub(crate) fn take_pending_own_refreshes(&mut self) -> Vec<PendingOwnRefresh> {
+        std::mem::take(&mut self.pending_own_refreshes)
+    }
+
+    pub(crate) fn restore_pending_own_refreshes(&mut self, pending: Vec<PendingOwnRefresh>) {
+        self.pending_own_refreshes = pending;
     }
 
     /// Writes signed openings and Rule-E-gated updates for an own-device
@@ -119,6 +178,53 @@ impl Sender {
         let by_tag = index_notices_by_tag(notices);
         let mut found = Vec::new();
         let mut in_batch: BTreeMap<[u8; TAG_BYTES], [u8; 32]> = BTreeMap::new();
+        let mut checked_records: HashSet<[u8; 32]> = HashSet::new();
+
+        // First, check previously stashed half-pair refreshes whose companion
+        // signature arrived in this read window (pruning expired entries).
+        let mut remaining = Vec::new();
+        for mut pending in std::mem::take(&mut self.pending_own_refreshes) {
+            if age(now, &mut pending.seen_at) >= PERIOD_SECONDS {
+                continue;
+            }
+            let payload = OwnRefreshTranscript {
+                identity_public: &auth.identity_public,
+                sender_device_id: &auth.sender_device_id,
+                receiver_device_id: &auth.receiver_device_id,
+                base_epoch_id: &pending.read_in,
+                week: pending.address_week,
+                attempt: pending.attempt,
+                number: pending.number,
+                refresh_public: &pending.refresh_public,
+                proof_tag: &pending.proof_tag,
+                send_again: pending.send_again,
+            }
+            .payload();
+            if has_valid_signature(&by_tag, &pending.sig_at, &auth.peer_signing, &payload) {
+                checked_records.insert(pending.rec_hash);
+                if self.record_verified_refresh(
+                    &mut in_batch,
+                    pending.tag,
+                    &pending.notice,
+                    pending.rec_hash,
+                ) {
+                    found.push(RefreshFound {
+                        number: pending.number,
+                        public: pending.refresh_public,
+                        proof: pending.proof_tag,
+                        read_in: pending.read_in,
+                        tag: pending.tag,
+                        notice: pending.notice,
+                        address_week: pending.address_week,
+                        send_again: pending.send_again,
+                    });
+                }
+            } else {
+                remaining.push(pending);
+            }
+        }
+        self.pending_own_refreshes = remaining;
+
         for notice in notices {
             let tag = tag_of(notice);
             let Some(slot) = watched.get(&tag) else {
@@ -126,6 +232,10 @@ impl Sender {
             };
             let (read_in, control_key, address_week, attempt) =
                 (slot.epoch_id, slot.slot_key, slot.index, slot.attempt);
+            let rec_hash = record_hash(notice);
+            if !checked_records.insert(rec_hash) {
+                continue;
+            }
             let Some(plaintext) = open(&slot.at, notice) else {
                 continue;
             };
@@ -138,7 +248,6 @@ impl Sender {
             else {
                 continue;
             };
-            let rec_hash = record_hash(notice);
             let sig_at =
                 own_refresh_signature_address(&control_key, address_week, attempt, &rec_hash);
             let payload = OwnRefreshTranscript {
@@ -155,18 +264,33 @@ impl Sender {
             }
             .payload();
             if !has_valid_signature(&by_tag, &sig_at, &auth.peer_signing, &payload) {
+                if !self
+                    .pending_own_refreshes
+                    .iter()
+                    .any(|p| p.rec_hash == rec_hash)
+                {
+                    if self.pending_own_refreshes.len() >= MAX_PENDING_OWN_HALVES {
+                        self.pending_own_refreshes.remove(0);
+                    }
+                    self.pending_own_refreshes.push(PendingOwnRefresh {
+                        seen_at: now,
+                        rec_hash,
+                        sig_at,
+                        read_in,
+                        address_week,
+                        attempt,
+                        number,
+                        refresh_public,
+                        proof_tag,
+                        send_again,
+                        tag,
+                        notice: *notice,
+                    });
+                }
                 continue;
             }
-            match self.first_records.seen(&tag, notice) {
-                Seen::Again => continue,
-                Seen::Different => self.alarms.push(Alarm::TwoRecordsAtOneAddress),
-                Seen::First => match in_batch.get(&tag) {
-                    Some(earlier) if *earlier == rec_hash => continue,
-                    Some(_) => self.alarms.push(Alarm::TwoRecordsAtOneAddress),
-                    None => {
-                        in_batch.insert(tag, rec_hash);
-                    }
-                },
+            if !self.record_verified_refresh(&mut in_batch, tag, notice, rec_hash) {
+                continue;
             }
             found.push(RefreshFound {
                 number,
@@ -180,6 +304,27 @@ impl Sender {
             });
         }
         found
+    }
+
+    fn record_verified_refresh(
+        &mut self,
+        in_batch: &mut BTreeMap<[u8; TAG_BYTES], [u8; 32]>,
+        tag: [u8; TAG_BYTES],
+        notice: &Notice,
+        rec_hash: [u8; 32],
+    ) -> bool {
+        match self.first_records.seen(&tag, notice) {
+            Seen::Again => return false,
+            Seen::Different => self.alarms.push(Alarm::TwoRecordsAtOneAddress),
+            Seen::First => match in_batch.get(&tag) {
+                Some(earlier) if *earlier == rec_hash => return false,
+                Some(_) => self.alarms.push(Alarm::TwoRecordsAtOneAddress),
+                None => {
+                    in_batch.insert(tag, rec_hash);
+                }
+            },
+        }
+        true
     }
 
     /// Emits the next queued opening (1 notice for contacts, or 2 paired
@@ -209,6 +354,10 @@ impl Sender {
                 })
                 .map(|read| read.public);
             let Some(public) = found else {
+                // Refresh history expired before this opening was emitted;
+                // drop the un-signable opening instead of requesting dead slots.
+                opening.spent = true;
+                self.openings.retain(|o| !o.spent);
                 return Vec::new();
             };
             Some(public)
@@ -305,6 +454,14 @@ impl Receiver {
         self.write_within_inner(now, control_slots, Some(auth))
     }
 
+    pub(crate) fn take_pending_own_openings(&mut self) -> Vec<PendingOwnOpening> {
+        std::mem::take(&mut self.pending_own_openings)
+    }
+
+    pub(crate) fn restore_pending_own_openings(&mut self, pending: Vec<PendingOwnOpening>) {
+        self.pending_own_openings = pending;
+    }
+
     /// Indexed scan of own-device signed openings: verifies the paired
     /// signature notice covering the full 32-byte `refresh_public` before
     /// touching `first_records`, alarms, or epochs (consult F2/F3).
@@ -344,6 +501,46 @@ impl Receiver {
 
         let by_tag = index_notices_by_tag(notices);
         let mut found = Vec::new();
+        let mut checked_records: HashSet<[u8; 32]> = HashSet::new();
+
+        // Check previously stashed half-pair openings whose companion signature
+        // arrived in this read window.
+        let mut remaining = Vec::new();
+        for mut pending in std::mem::take(&mut self.pending_own_openings) {
+            if age(now, &mut pending.seen_at) >= PERIOD_SECONDS {
+                continue;
+            }
+            let payload = OwnOpeningTranscript {
+                identity_public: &auth.identity_public,
+                sender_device_id: &auth.sender_device_id,
+                receiver_device_id: &auth.receiver_device_id,
+                base_epoch_id: &pending.base,
+                number: pending.number,
+                attempt: pending.attempt,
+                ephemeral_public: &pending.ephemeral_public,
+                refresh_public: &pending.refresh_public,
+                key_id: &pending.key_id,
+                confirmation: &pending.confirmation,
+            }
+            .payload();
+            if has_valid_signature(&by_tag, &pending.sig_at, &auth.peer_signing, &payload) {
+                checked_records.insert(pending.rec_hash);
+                if self.record_verified_opening(pending.tag, &pending.notice, pending.base, now) {
+                    found.push(OpeningRead {
+                        number: pending.number,
+                        attempt: pending.attempt,
+                        base: pending.base,
+                        ephemeral_public: pending.ephemeral_public,
+                        key_id: pending.key_id,
+                        confirmation: pending.confirmation,
+                    });
+                }
+            } else {
+                remaining.push(pending);
+            }
+        }
+        self.pending_own_openings = remaining;
+
         for notice in notices {
             let tag = tag_of(notice);
             let Some(slot) = watched.get(&tag) else {
@@ -351,6 +548,10 @@ impl Receiver {
             };
             let (base, opening_key, number, attempt) =
                 (slot.epoch_id, slot.slot_key, slot.index, slot.attempt);
+            let rec_hash = record_hash(notice);
+            if !checked_records.insert(rec_hash) {
+                continue;
+            }
             let Some(plaintext) = open(&slot.at, notice) else {
                 continue;
             };
@@ -374,8 +575,7 @@ impl Receiver {
             else {
                 continue;
             };
-            let sig_at =
-                own_opening_signature_address(&opening_key, number, attempt, &record_hash(notice));
+            let sig_at = own_opening_signature_address(&opening_key, number, attempt, &rec_hash);
             let payload = OwnOpeningTranscript {
                 identity_public: &auth.identity_public,
                 sender_device_id: &auth.sender_device_id,
@@ -390,12 +590,33 @@ impl Receiver {
             }
             .payload();
             if !has_valid_signature(&by_tag, &sig_at, &auth.peer_signing, &payload) {
+                if !self
+                    .pending_own_openings
+                    .iter()
+                    .any(|p| p.rec_hash == rec_hash)
+                {
+                    if self.pending_own_openings.len() >= MAX_PENDING_OWN_HALVES {
+                        self.pending_own_openings.remove(0);
+                    }
+                    self.pending_own_openings.push(PendingOwnOpening {
+                        seen_at: now,
+                        rec_hash,
+                        sig_at,
+                        base,
+                        number,
+                        attempt,
+                        ephemeral_public,
+                        refresh_public,
+                        key_id,
+                        confirmation,
+                        tag,
+                        notice: *notice,
+                    });
+                }
                 continue;
             }
-            match self.first_records.seen(&tag, notice) {
-                Seen::Again => continue,
-                Seen::Different => self.raise(Alarm::TwoRecordsAtOneAddress, base, now),
-                Seen::First => self.first_records.remember(tag, notice, now, None),
+            if !self.record_verified_opening(tag, notice, base, now) {
+                continue;
             }
             found.push(OpeningRead {
                 number,
@@ -407,6 +628,21 @@ impl Receiver {
             });
         }
         found
+    }
+
+    fn record_verified_opening(
+        &mut self,
+        tag: [u8; TAG_BYTES],
+        notice: &Notice,
+        base: EpochId,
+        now: u64,
+    ) -> bool {
+        match self.first_records.seen(&tag, notice) {
+            Seen::Again => return false,
+            Seen::Different => self.raise(Alarm::TwoRecordsAtOneAddress, base, now),
+            Seen::First => self.first_records.remember(tag, notice, now, None),
+        }
+        true
     }
 }
 

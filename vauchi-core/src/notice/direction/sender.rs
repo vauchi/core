@@ -123,6 +123,10 @@ pub struct Sender {
     /// only for the queue served (gate review 11, Codex).
     #[serde(skip)]
     last_written: Wants,
+    /// Whether the last write emitted a 2-notice own-device opening pair at
+    /// indices `0..2` of the returned vector.
+    #[serde(skip)]
+    last_written_opening_pair: bool,
     /// Control turns alternate between the opening and the views, so
     /// neither waits more than one turn for the other (owner, 2026-11-23,
     /// after gates 10 to 12 each found a stall in ordering them).
@@ -142,6 +146,10 @@ pub struct Sender {
     /// lifetime (R15 observation, vauchi/private#1486 slice 4b).
     #[serde(skip)]
     moved_back_count: usize,
+    /// AEAD-decrypted own-device refresh half-pairs awaiting companion
+    /// signatures across consecutive read windows.
+    #[serde(skip)]
+    pub(super) pending_own_refreshes: Vec<super::own_device::PendingOwnRefresh>,
 }
 
 /// One period and three days: a receiver whose refreshes arrive further
@@ -169,6 +177,7 @@ impl Clone for Sender {
             view_due: self.view_due,
             written_groups: self.written_groups.clone(),
             last_written: self.last_written,
+            last_written_opening_pair: self.last_written_opening_pair,
             opening_next: self.opening_next,
             positions_assigned_at: self.positions_assigned_at.clone(),
             highest_opened_this_session: self.highest_opened_this_session,
@@ -176,6 +185,7 @@ impl Clone for Sender {
             alarms: self.alarms.clone(),
             returned: self.returned,
             moved_back_count: self.moved_back_count,
+            pending_own_refreshes: self.pending_own_refreshes.clone(),
         }
     }
 }
@@ -203,6 +213,7 @@ impl Sender {
             view_due: false,
             written_groups: Vec::new(),
             last_written: Wants::default(),
+            last_written_opening_pair: false,
             opening_next: true,
             positions_assigned_at: VecDeque::new(),
             highest_opened_this_session: None,
@@ -210,6 +221,7 @@ impl Sender {
             alarms: Vec::new(),
             returned: false,
             moved_back_count: 0,
+            pending_own_refreshes: Vec::new(),
         }
     }
 
@@ -218,9 +230,16 @@ impl Sender {
         self.moved_back_count
     }
 
-    /// Whether this sender has a queued opening awaiting control slots.
+    /// Returns and resets the number of backward write-epoch moves since last check.
+    pub fn take_moved_back_count(&mut self) -> usize {
+        std::mem::take(&mut self.moved_back_count)
+    }
+
+    /// Whether this sender has a signable queued opening awaiting control slots.
     pub(crate) fn has_queued_opening(&self) -> bool {
-        !self.openings.is_empty()
+        self.openings
+            .iter()
+            .any(|opening| self.has_refresh_public(opening))
     }
 
     /// Whether the last read followed the receiver's refresh after a gap of
@@ -860,7 +879,13 @@ impl Sender {
             update: written_updates,
             control: openings_written + written_views,
         };
+        self.last_written_opening_pair = own_auth.is_some() && openings_written == 2;
         written
+    }
+
+    /// Whether the last write emitted a paired `(opening, sig)` at `0..2`.
+    pub(crate) fn last_written_opening_pair(&self) -> bool {
+        self.last_written_opening_pair
     }
 
     /// The times the queues are ordered by, pulled back to the clock as

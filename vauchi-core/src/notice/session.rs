@@ -334,13 +334,13 @@ impl Session {
         slots: Slots,
         now: u64,
     ) -> SessionWrite {
-        let no_sender_auth: Vec<Option<&OwnDeviceAuth<'_>>> = vec![None; senders.len()];
-        let no_receiver_auth: Vec<Option<&OwnDeviceAuth<'_>>> = vec![None; receivers.len()];
+        let mut sender_pairs: Vec<(&mut Sender, Option<&OwnDeviceAuth<'_>>)> =
+            senders.iter_mut().map(|s| (&mut **s, None)).collect();
+        let mut receiver_pairs: Vec<(&mut Receiver, Option<&OwnDeviceAuth<'_>>)> =
+            receivers.iter_mut().map(|r| (&mut **r, None)).collect();
         self.write_with_own_auth(
-            senders,
-            &no_sender_auth,
-            receivers,
-            &no_receiver_auth,
+            &mut sender_pairs,
+            &mut receiver_pairs,
             publishers,
             slots,
             now,
@@ -348,14 +348,15 @@ impl Session {
     }
 
     /// As [`Self::write`], applying Rule E and paired per-device signatures
-    /// (with 2-slot control grants) to directions whose auth entry is `Some`.
-    #[allow(clippy::too_many_arguments)]
+    /// (with 2-slot control grants) to directions paired with `Some(auth)`.
+    ///
+    /// Pairing each direction with its auth in one slice prevents a missing
+    /// auth entry from silently falling back to the unauthenticated contact
+    /// writer.
     pub fn write_with_own_auth(
         &mut self,
-        senders: &mut [&mut Sender],
-        sender_auth: &[Option<&OwnDeviceAuth<'_>>],
-        receivers: &mut [&mut Receiver],
-        receiver_auth: &[Option<&OwnDeviceAuth<'_>>],
+        senders: &mut [(&mut Sender, Option<&OwnDeviceAuth<'_>>)],
+        receivers: &mut [(&mut Receiver, Option<&OwnDeviceAuth<'_>>)],
         publishers: &mut [Publisher],
         slots: Slots,
         now: u64,
@@ -376,18 +377,17 @@ impl Session {
         let directions = senders.len() + receivers.len();
         let mut wants: Vec<Wants> = senders
             .iter()
-            .enumerate()
-            .map(|(i, sender)| {
-                if sender_auth.get(i).copied().flatten().is_some() {
+            .map(|(sender, auth)| {
+                if auth.is_some() {
                     sender.wants_own_for(now, eligible)
                 } else {
                     sender.wants_for(now, eligible)
                 }
             })
             .collect();
-        wants.extend(receivers.iter().enumerate().map(|(j, receiver)| Wants {
+        wants.extend(receivers.iter().map(|(receiver, auth)| Wants {
             update: 0,
-            control: if receiver_auth.get(j).copied().flatten().is_some() {
+            control: if auth.is_some() {
                 receiver.wants_own(now)
             } else {
                 receiver.wants(now)
@@ -395,28 +395,29 @@ impl Session {
         }));
         let mut control_units: Vec<usize> = senders
             .iter()
-            .enumerate()
-            .map(|(i, sender)| {
-                if sender_auth.get(i).copied().flatten().is_some() && sender.has_queued_opening() {
+            .map(|(sender, auth)| {
+                if auth.is_some() && sender.has_queued_opening() {
                     2
                 } else {
                     1
                 }
             })
             .collect();
-        control_units.extend((0..receivers.len()).map(|j| {
-            if receiver_auth.get(j).copied().flatten().is_some() {
-                2
-            } else {
-                1
-            }
-        }));
+        control_units.extend(
+            receivers
+                .iter()
+                .map(|(_, auth)| if auth.is_some() { 2 } else { 1 }),
+        );
         let grants = self.plan_turns_with_units(slots.notices, &wants, &control_units, now);
 
-        let mut notices = Vec::with_capacity(slots.notices);
+        // Tag paired own-device `(record, sig)` notices so shuffling keeps
+        // uniform slot placement while ensuring `record` always precedes `sig`
+        // across any minute boundary (review F3 / redteam F2).
+        let mut tagged: Vec<(Notice, Option<(usize, bool)>)> = Vec::with_capacity(slots.notices);
+        let mut next_pair_id = 0usize;
         let mut wrote = vec![Grant::default(); directions];
-        for (i, sender) in senders.iter_mut().enumerate() {
-            let written = match sender_auth.get(i).copied().flatten() {
+        for (i, (sender, auth)) in senders.iter_mut().enumerate() {
+            let written = match *auth {
                 Some(auth) => sender.write_own_within_for(
                     now,
                     grants[i].control,
@@ -431,11 +432,22 @@ impl Session {
                 update: counts.update,
                 control: counts.control,
             };
-            notices.extend(written);
+            let opening_pair = sender.last_written_opening_pair() && written.len() >= 2;
+            for (idx, notice) in written.into_iter().enumerate() {
+                let tag = if opening_pair && idx < 2 {
+                    Some((next_pair_id, idx == 1))
+                } else {
+                    None
+                };
+                tagged.push((notice, tag));
+            }
+            if opening_pair {
+                next_pair_id += 1;
+            }
         }
-        for (j, receiver) in receivers.iter_mut().enumerate() {
+        for (j, (receiver, auth)) in receivers.iter_mut().enumerate() {
             let i = senders.len() + j;
-            let written = match receiver_auth.get(j).copied().flatten() {
+            let written = match *auth {
                 Some(auth) => receiver.write_own_within(now, grants[i].control, auth),
                 None => receiver.write_within(now, grants[i].control),
             };
@@ -443,14 +455,46 @@ impl Session {
                 update: 0,
                 control: written.len(),
             };
-            notices.extend(written);
+            if auth.is_some() {
+                for chunk in written.chunks_exact(2) {
+                    tagged.push((chunk[0], Some((next_pair_id, false))));
+                    tagged.push((chunk[1], Some((next_pair_id, true))));
+                    next_pair_id += 1;
+                }
+            } else {
+                for notice in written {
+                    tagged.push((notice, None));
+                }
+            }
         }
         // A queue is served when it wrote, not when it was granted a slot
         // it could not use (gate review 6).
         self.record_turns(&wrote, now);
-        notices.truncate(slots.notices);
-        notices.resize_with(slots.notices, random_bytes::<NOTICE_BYTES>);
-        shuffle(&mut notices);
+        tagged.truncate(slots.notices);
+        tagged.resize_with(slots.notices, || (random_bytes::<NOTICE_BYTES>(), None));
+        shuffle(&mut tagged);
+
+        // Enforce `pos(record) < pos(sig)` per pair without biasing slot
+        // distribution (both ciphertexts are indistinguishable 96-byte blobs).
+        let mut record_pos = vec![None::<usize>; next_pair_id];
+        let mut sig_pos = vec![None::<usize>; next_pair_id];
+        for (pos, (_, pair)) in tagged.iter().enumerate() {
+            if let Some((pid, is_sig)) = *pair {
+                if is_sig {
+                    sig_pos[pid] = Some(pos);
+                } else {
+                    record_pos[pid] = Some(pos);
+                }
+            }
+        }
+        for pid in 0..next_pair_id {
+            if let (Some(r), Some(s)) = (record_pos[pid], sig_pos[pid])
+                && s < r
+            {
+                tagged.swap(r, s);
+            }
+        }
+        let notices = tagged.into_iter().map(|(notice, _)| notice).collect();
 
         SessionWrite { notices, contents }
     }

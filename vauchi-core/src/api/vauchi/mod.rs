@@ -488,6 +488,9 @@ pub struct ProfileEngine {
     /// [`guardian_backups_are_delivered`], unless a test overrides it
     /// (vauchi/private#1509).
     guardian_backups_delivered: bool,
+    /// In-memory cache for own-device split-window half-pairs and R15 moves.
+    #[cfg(feature = "notice-core")]
+    own_runtime_cache: std::sync::Mutex<cohort_runtime::OwnRuntimeCache>,
 }
 
 #[cfg(feature = "network-http")]
@@ -668,6 +671,8 @@ impl ProfileEngine {
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
             guardian_backups_delivered: guardian_backups_are_delivered(),
+            #[cfg(feature = "notice-core")]
+            own_runtime_cache: std::sync::Mutex::new(cohort_runtime::OwnRuntimeCache::default()),
         };
         if wb.identity.is_some() && wb.secure_storage.is_some() {
             wb.migrate_to_smk()?;
@@ -917,6 +922,8 @@ impl ProfileEngine {
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
             guardian_backups_delivered: guardian_backups_are_delivered(),
+            #[cfg(feature = "notice-core")]
+            own_runtime_cache: std::sync::Mutex::new(cohort_runtime::OwnRuntimeCache::default()),
         })
     }
 
@@ -956,6 +963,8 @@ impl ProfileEngine {
             notice_state_untrusted: false,
             stands_in_for_a_sealed_profile: false,
             guardian_backups_delivered: self.guardian_backups_delivered,
+            #[cfg(feature = "notice-core")]
+            own_runtime_cache: std::sync::Mutex::new(cohort_runtime::OwnRuntimeCache::default()),
         }
     }
 }

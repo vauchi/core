@@ -459,21 +459,19 @@ impl DeviceStore<'_> {
                     )?;
                     if deleted > 0 {
                         erased = true;
-                        if let Ok(id) = <[u8; 32]>::try_from(peer_bytes.as_slice()) {
-                            super::own_device_notice::clear_temp_versions_for_device(
-                                self.conn, &id,
-                            )?;
-                        }
                     }
                 }
             }
             if erased || newly_revoked_or_dropped {
                 // Invalidate any pre-revocation runtime checkpoint observation so
-                // an in-flight writer cannot recreate erased own-device rows.
+                // an in-flight writer cannot recreate erased own-device rows, and
+                // revoke any cached locked-receive lease so neither a revoked local
+                // device nor a revoked sibling keeps advancing under an old lease.
                 self.conn.execute(
                     "UPDATE notice_runtime SET row_version = row_version + 1 WHERE singleton = 1",
                     [],
                 )?;
+                self.conn.execute("DELETE FROM receive_tokens_ahead", [])?;
             }
             Ok(())
         })

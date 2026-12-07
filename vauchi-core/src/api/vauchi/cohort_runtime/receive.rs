@@ -112,6 +112,28 @@ pub(super) fn apply(
                     .note(&update.update_key, &update.commitment, now);
             }
             pair.sender.read_own(&window.notices, now, &send_auth);
+            let moved_back = pair.sender.take_moved_back_count() as u64;
+            let pending_refreshes = pair.sender.take_pending_own_refreshes();
+            let pending_openings = pair.receiver.take_pending_own_openings();
+            let mut cache = engine
+                .own_runtime_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            cache.moves_back = cache.moves_back.saturating_add(moved_back);
+            if pending_refreshes.is_empty() {
+                cache.pending_refreshes.remove(&own_auth.peer_device_id);
+            } else {
+                cache
+                    .pending_refreshes
+                    .insert(own_auth.peer_device_id, pending_refreshes);
+            }
+            if pending_openings.is_empty() {
+                cache.pending_openings.remove(&own_auth.peer_device_id);
+            } else {
+                cache
+                    .pending_openings
+                    .insert(own_auth.peer_device_id, pending_openings);
+            }
             continue;
         }
         for update in pair.receiver.read(&window.notices, now) {

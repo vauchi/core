@@ -523,3 +523,52 @@ fn context_digest_defers_resumed_plan_when_own_sibling_changes() {
         "expected TooSoon when resuming incomplete plan after sibling change at same registry version, got {second:?}"
     );
 }
+
+// @internal
+#[test]
+fn same_connection_revocation_refuses_stale_standalone_save() {
+    let relays = Relays::start();
+    let install = Install::new();
+    let mut vauchi = install.open(&relays);
+    vauchi.create_identity("Alice").unwrap();
+    let (mut registry, sibling_b, _sibling_c) = seed_two_siblings(&vauchi, 0x91, 0x92);
+    let identity = vauchi.identity().unwrap();
+
+    // Load sibling B on this connection (caching its pre-revocation observation).
+    let loaded = vauchi
+        .storage()
+        .own_device_notices()
+        .load(&sibling_b.device_id, OwnDeviceNoticeKind::Sender)
+        .unwrap()
+        .expect("sibling B sender present");
+
+    // Revoke sibling B on the SAME connection.
+    registry
+        .revoke_device(&sibling_b.device_id, identity.signing_keypair(), NOW + 10)
+        .unwrap();
+    vauchi
+        .storage()
+        .device()
+        .save_device_registry(&registry)
+        .unwrap();
+
+    // A stale standalone save using the pre-revocation observation must fail
+    // with NoticeMoved and leave sibling B's row absent.
+    let err = vauchi
+        .storage()
+        .own_device_notices()
+        .save(&sibling_b.device_id, OwnDeviceNoticeKind::Sender, &loaded)
+        .unwrap_err();
+    assert!(
+        matches!(err, StorageError::NoticeMoved),
+        "expected NoticeMoved after same-connection revocation, got {err:?}"
+    );
+    assert!(
+        vauchi
+            .storage()
+            .own_device_notices()
+            .load(&sibling_b.device_id, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+}

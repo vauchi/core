@@ -184,9 +184,21 @@ pub(super) fn load_pairs(
                 .map_err(|_| unavailable())
             },
         )?;
-        let Some((sending, receiving, reading)) = held else {
+        let Some((mut sending, mut receiving, reading)) = held else {
             continue;
         };
+        {
+            let cache = engine
+                .own_runtime_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(pending) = cache.pending_refreshes.get(&own_peer.device_id) {
+                sending.restore_pending_own_refreshes(pending.clone());
+            }
+            if let Some(pending) = cache.pending_openings.get(&own_peer.device_id) {
+                receiving.restore_pending_own_openings(pending.clone());
+            }
+        }
         pairs.push(ObservedPair {
             pair: Pair {
                 id: own_peer.id.clone(),

@@ -174,5 +174,6 @@ mod receiver;
 mod sender;
 mod sender_retain;
 
+pub(crate) use own_device::{PendingOwnOpening, PendingOwnRefresh};
 pub use receiver::Receiver;
 pub use sender::{RETURN_GAP_SECONDS, Sender};

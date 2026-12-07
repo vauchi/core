@@ -97,6 +97,8 @@ fn device_sync_send_chunking_reassembles_all_contact_card_updates() {
             contact_id,
             card_json: serde_json::to_string(&large_card(index)).unwrap(),
             timestamp: index as u64 + 1,
+            source_device: None,
+            revision: None,
         };
         sender_orchestrator
             .record_local_change(item.clone())

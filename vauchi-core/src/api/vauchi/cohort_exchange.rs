@@ -76,11 +76,12 @@ impl ProfileEngine {
             && let Some(mut stored) = self.storage.contacts().load_contact(contact.id())?
         {
             stored.update_card(contact.card().clone(), self.clock.unix_seconds());
-            let event = self.storage.with_transaction(|| -> VauchiResult<_> {
+            let (event, cover) = self.storage.with_transaction(|| -> VauchiResult<_> {
                 let event = self.persist_exchanged_card(&stored)?;
-                self.save_exchange_registry(contact, Some(registry))?;
-                Ok(event)
+                let cover = self.save_exchange_registry(contact, Some(registry))?;
+                Ok((event, cover))
             })?;
+            self.finish_staged_sync_item(cover);
             if let Some(event) = event {
                 self.finish_contact_upsert(event);
             }

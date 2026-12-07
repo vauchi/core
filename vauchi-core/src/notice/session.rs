@@ -453,52 +453,71 @@ impl Session {
         let mut stream_receipt = StreamSessionReceipt::default();
         let use_stream_reserve = stream.is_some();
         if let Some(sched) = stream.as_mut() {
-            for (i, (sender, auth)) in senders.iter_mut().enumerate() {
-                let Some(dir_id) = sched.directions.get(i) else {
-                    continue;
-                };
-                let notice_grant = grants[i].update;
-                if notice_grant == 0 {
-                    continue;
+            // Two-phase stream content scheduling (vauchi/private#1486 slice 5b):
+            // 1. Own-device coupled record-0 + own-device follow-up records first
+            //    so multi-record sibling sync items complete without losing their
+            //    follow-up slot to a background contact `0x05` registry push.
+            // 2. Contact coupled record-0 + contact follow-up records with any
+            //    remaining content slots.
+            for want_own in [true, false] {
+                for (i, (sender, auth)) in senders.iter_mut().enumerate() {
+                    let Some(dir_id) = sched.directions.get(i) else {
+                        continue;
+                    };
+                    let is_own = matches!(dir_id, StreamDirectionId::OwnDevice(_));
+                    if is_own != want_own {
+                        continue;
+                    }
+                    let notice_grant = grants[i].update;
+                    if notice_grant == 0 {
+                        continue;
+                    }
+                    let rem_content = slots.contents.saturating_sub(contents.len());
+                    let mut taken = 0usize;
+                    let coupled = sched.outbox.write_coupled(
+                        dir_id,
+                        now,
+                        notice_grant,
+                        rem_content,
+                        |is_small| {
+                            let ok = sender.can_take_stream_position(
+                                now,
+                                is_small,
+                                auth.is_some(),
+                                taken,
+                            );
+                            if ok {
+                                taken += 1;
+                            }
+                            ok
+                        },
+                        sched.batch_pub_order,
+                    );
+                    for notice in coupled.notices {
+                        sender.queue_stream_message(
+                            *notice.message_key,
+                            notice.commitment,
+                            notice.is_small,
+                        );
+                    }
+                    contents.extend(coupled.contents);
+                    stream_receipt.merge(coupled.receipt);
                 }
                 let rem_content = slots.contents.saturating_sub(contents.len());
-                let mut taken = 0usize;
-                let coupled = sched.outbox.write_coupled(
-                    dir_id,
-                    now,
-                    notice_grant,
-                    rem_content,
-                    |is_small| {
-                        let ok =
-                            sender.can_take_stream_position(now, is_small, auth.is_some(), taken);
-                        if ok {
-                            taken += 1;
-                        }
-                        ok
-                    },
-                    sched.batch_pub_order,
-                );
-                for notice in coupled.notices {
-                    sender.queue_stream_message(
-                        *notice.message_key,
-                        notice.commitment,
-                        notice.is_small,
+                if rem_content > 0 {
+                    let allowed_dirs = sched.directions;
+                    let follow = sched.outbox.write_follow_up_records_for(
+                        now,
+                        rem_content,
+                        sched.batch_pub_order,
+                        &|dir| {
+                            let is_own = matches!(dir, StreamDirectionId::OwnDevice(_));
+                            is_own == want_own && allowed_dirs.contains(dir)
+                        },
                     );
+                    contents.extend(follow.contents);
+                    stream_receipt.merge(follow.receipt);
                 }
-                contents.extend(coupled.contents);
-                stream_receipt.merge(coupled.receipt);
-            }
-            let rem_content = slots.contents.saturating_sub(contents.len());
-            if rem_content > 0 {
-                let allowed_dirs = sched.directions;
-                let follow = sched.outbox.write_follow_up_records_for(
-                    now,
-                    rem_content,
-                    sched.batch_pub_order,
-                    &|dir| allowed_dirs.contains(dir),
-                );
-                contents.extend(follow.contents);
-                stream_receipt.merge(follow.receipt);
             }
         }
         contents.resize_with(slots.contents, random_bytes::<RECORD_BYTES>);

@@ -24,6 +24,17 @@ pub const MAX_PARKED_ITEMS_PER_CONTACT: usize = 64;
 /// (DC-01 bounded allocation).
 pub const MAX_PARKED_ITEMS_PER_PROFILE: usize = 4_096;
 
+/// One stored contact-card revision watermark for deterministic cross-device
+/// ordering of direct and sibling-passed-on contact cards (T19, consult F4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactCardRevisionRow {
+    pub contact_id: String,
+    pub source_device: [u8; 32],
+    pub highest_revision: u32,
+    pub card_hash: [u8; 32],
+    pub is_winner: bool,
+}
+
 /// One stored pending row: `(conflict_key, item, sequence)`.
 pub type PendingSyncRow = (String, SyncItem, u64);
 
@@ -48,6 +59,42 @@ fn conflict_key_hash(conflict_key: &str) -> [u8; 32] {
     hasher.update((conflict_key.len() as u64).to_le_bytes());
     hasher.update(conflict_key.as_bytes());
     hasher.finalize().into()
+}
+
+type RawRevisionTuple = (String, Vec<u8>, i64, Vec<u8>, i64);
+
+fn read_revision_tuple(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRevisionTuple> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+    ))
+}
+
+fn decode_revision_rows(
+    rows: Vec<RawRevisionTuple>,
+) -> Result<Vec<ContactCardRevisionRow>, StorageError> {
+    let mut out = Vec::with_capacity(rows.len());
+    for (contact_id, dev, rev, hash, winner) in rows {
+        let source_device: [u8; 32] = dev
+            .try_into()
+            .map_err(|_| StorageError::InvalidData("revision source_device length".into()))?;
+        let card_hash: [u8; 32] = hash
+            .try_into()
+            .map_err(|_| StorageError::InvalidData("revision card_hash length".into()))?;
+        let highest_revision = u32::try_from(rev)
+            .map_err(|_| StorageError::InvalidData("revision negative".into()))?;
+        out.push(ContactCardRevisionRow {
+            contact_id,
+            source_device,
+            highest_revision,
+            card_hash,
+            is_winner: winner != 0,
+        });
+    }
+    Ok(out)
 }
 
 impl SyncStore<'_> {
@@ -164,6 +211,155 @@ impl SyncStore<'_> {
             "DELETE FROM device_sync_pending WHERE device_id = ?1 AND sequence <= ?2",
             params![device_id.as_slice(), version as i64],
         )?;
+        Ok(())
+    }
+
+    /// Compare-and-deletes `(device_id, conflict_key)` from `device_sync_pending`
+    /// ONLY when its stored sequence still equals `expected_seq`, so a newer edit
+    /// coalesced while an earlier item was in flight is never removed (consult F1/F3).
+    pub fn delete_pending_item_if_seq(
+        &self,
+        device_id: &[u8; 32],
+        conflict_key: &str,
+        expected_seq: u64,
+    ) -> Result<bool, StorageError> {
+        let key_hash = conflict_key_hash(conflict_key);
+        let deleted = self.conn.execute(
+            "DELETE FROM device_sync_pending
+             WHERE device_id = ?1 AND key_hash = ?2 AND sequence = ?3",
+            params![
+                device_id.as_slice(),
+                key_hash.as_slice(),
+                expected_seq as i64
+            ],
+        )?;
+        Ok(deleted > 0)
+    }
+
+    /// Returns whether `contact_id` already holds any versioned contact-card
+    /// revision watermark (so an unversioned legacy `ContactCardUpdated` cannot
+    /// overwrite a versioned card, consult F4).
+    pub fn has_contact_card_revision(&self, contact_id: &str) -> Result<bool, StorageError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM contact_card_revisions WHERE contact_id = ?1",
+            params![contact_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    /// Evaluates deterministic total-order acceptance for a versioned contact card
+    /// `(source_device, revision, card_hash)` (T19, consult F4):
+    /// - Rejects if `source_device` already reached `highest_revision >= revision`.
+    /// - Always records `source_device`'s new watermark if higher.
+    /// - Promotes `(revision, source_device, card_hash)` as the winning displayed
+    ///   card iff no current winner exists or `(revision, source_device, card_hash) >
+    ///   (winner.highest_revision, winner.source_device, winner.card_hash)`.
+    ///
+    /// Returns `true` iff the caller should install this card onto `contact_id`.
+    pub fn try_accept_contact_card_revision(
+        &self,
+        contact_id: &str,
+        source_device: &[u8; 32],
+        revision: u32,
+        card_hash: &[u8; 32],
+    ) -> Result<bool, StorageError> {
+        if revision == 0 {
+            return Ok(false);
+        }
+        let rows = self.load_contact_card_revisions_for(contact_id)?;
+        if rows
+            .iter()
+            .any(|r| r.source_device == *source_device && r.highest_revision >= revision)
+        {
+            return Ok(false);
+        }
+        let current_winner = rows.iter().find(|r| r.is_winner);
+        let incoming_key = (revision, *source_device, *card_hash);
+        let wins = match current_winner {
+            None => true,
+            Some(w) => {
+                if w.source_device == *source_device {
+                    revision > w.highest_revision
+                } else {
+                    incoming_key > (w.highest_revision, w.source_device, w.card_hash)
+                }
+            }
+        };
+        if wins {
+            self.conn.execute(
+                "UPDATE contact_card_revisions SET is_winner = 0 WHERE contact_id = ?1",
+                params![contact_id],
+            )?;
+        }
+        self.conn.execute(
+            "INSERT INTO contact_card_revisions
+                 (contact_id, source_device, highest_revision, card_hash, is_winner)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(contact_id, source_device) DO UPDATE SET
+                 highest_revision = excluded.highest_revision,
+                 card_hash = excluded.card_hash,
+                 is_winner = CASE WHEN excluded.is_winner = 1 THEN 1 ELSE contact_card_revisions.is_winner END",
+            params![
+                contact_id,
+                source_device.as_slice(),
+                i64::from(revision),
+                card_hash.as_slice(),
+                i64::from(u8::from(wins)),
+            ],
+        )?;
+        Ok(wins)
+    }
+
+    /// Loads all revision watermarks for one contact.
+    pub fn load_contact_card_revisions_for(
+        &self,
+        contact_id: &str,
+    ) -> Result<Vec<ContactCardRevisionRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT contact_id, source_device, highest_revision, card_hash, is_winner
+             FROM contact_card_revisions
+             WHERE contact_id = ?1
+             ORDER BY source_device ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![contact_id], read_revision_tuple)?
+            .collect::<Result<Vec<_>, _>>()?;
+        decode_revision_rows(rows)
+    }
+
+    /// Loads all contact-card revision watermarks for full-sync link snapshots.
+    pub fn load_all_contact_card_revisions(
+        &self,
+    ) -> Result<Vec<ContactCardRevisionRow>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT contact_id, source_device, highest_revision, card_hash, is_winner
+             FROM contact_card_revisions
+             ORDER BY contact_id ASC, source_device ASC",
+        )?;
+        let rows = stmt
+            .query_map([], read_revision_tuple)?
+            .collect::<Result<Vec<_>, _>>()?;
+        decode_revision_rows(rows)
+    }
+
+    /// Imports contact-card revision watermarks from a device-link snapshot,
+    /// keeping the higher revision per `(contact_id, source_device)`.
+    pub fn save_contact_card_revisions_snapshot(
+        &self,
+        rows: &[ContactCardRevisionRow],
+    ) -> Result<(), StorageError> {
+        for row in rows {
+            if row.highest_revision == 0 {
+                continue;
+            }
+            let _ = self.try_accept_contact_card_revision(
+                &row.contact_id,
+                &row.source_device,
+                row.highest_revision,
+                &row.card_hash,
+            )?;
+        }
         Ok(())
     }
 

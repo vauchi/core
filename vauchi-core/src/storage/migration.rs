@@ -917,21 +917,58 @@ const MIGRATIONS: [Migration; 126] = [
     },
     Migration {
         version: 126,
+        name: "own_device_sync_stream_state",
+        action: MigrationAction::Sql(MIGRATION_V126_OWN_DEVICE_SYNC_STREAM_STATE),
+    },
+    Migration {
+        version: 127,
         name: "device_link_ceremonies",
-        action: MigrationAction::Sql(MIGRATION_V126_DEVICE_LINK_CEREMONIES),
+        action: MigrationAction::Sql(MIGRATION_V127_DEVICE_LINK_CEREMONIES),
     },
 ];
 
-/// v126 (vauchi/private#1486 / #1528, slice 9b): durable encrypted host and
+/// v127 (vauchi/private#1486 / #1528, slice 9b): durable encrypted host and
 /// joiner ceremony records (`role = 0` host keyed by `device_id`, `role = 1`
 /// joiner singleton keyed by 32 zero bytes).
-const MIGRATION_V126_DEVICE_LINK_CEREMONIES: &str = "
+const MIGRATION_V127_DEVICE_LINK_CEREMONIES: &str = "
 CREATE TABLE IF NOT EXISTS device_link_ceremonies (
     role INTEGER NOT NULL CHECK (role IN (0, 1)),
     ceremony_id BLOB NOT NULL CHECK (length(ceremony_id) = 32),
     state_encrypted BLOB NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (role, ceremony_id)
+);
+";
+
+/// v126 (vauchi/private#1486, slice 5b): widen `stream_states.state_kind` to
+/// include `6` (per-sibling own-device sync part assembler + durable transport
+/// ACK) and `7` (profile-wide own-device sync sender transfers + durable remote
+/// wipe intent), and add `contact_card_revisions` for deterministic cross-device
+/// ordering of passed-on contact cards (T19, consult F4).
+const MIGRATION_V126_OWN_DEVICE_SYNC_STREAM_STATE: &str = "
+CREATE TABLE stream_states_v126 (
+    direction_kind INTEGER NOT NULL CHECK (direction_kind IN (0, 1, 2)),
+    peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
+    state_kind INTEGER NOT NULL CHECK (state_kind IN (1, 2, 3, 4, 5, 6, 7)),
+    state_encrypted BLOB NOT NULL,
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (direction_kind, peer_id, state_kind)
+);
+INSERT INTO stream_states_v126
+    (direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at)
+SELECT direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at
+FROM stream_states;
+DROP TABLE stream_states;
+ALTER TABLE stream_states_v126 RENAME TO stream_states;
+
+CREATE TABLE IF NOT EXISTS contact_card_revisions (
+    contact_id TEXT NOT NULL,
+    source_device BLOB NOT NULL CHECK (length(source_device) = 32),
+    highest_revision INTEGER NOT NULL CHECK (highest_revision > 0),
+    card_hash BLOB NOT NULL CHECK (length(card_hash) = 32),
+    is_winner INTEGER NOT NULL DEFAULT 0 CHECK (is_winner IN (0, 1)),
+    PRIMARY KEY (contact_id, source_device)
 );
 ";
 

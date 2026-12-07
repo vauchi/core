@@ -104,7 +104,14 @@ impl ProfileEngine {
                 })
             },
         )?;
-        self.finish_read(result.events, result.incoming, result.handshake_contacts);
+        self.finish_read(
+            result.events,
+            result.incoming,
+            result.handshake_contacts,
+            result.sync_events,
+            result.wipe_requested,
+            result.deferred_covers,
+        );
         Ok(result.received)
     }
 }

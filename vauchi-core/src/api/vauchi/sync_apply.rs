@@ -5,13 +5,33 @@
 //! Own-device sync item application, out-of-order parking, and contact-arrival
 //! draining (vauchi/private#1486, slice 5a).
 
+use sha2::{Digest, Sha256};
+
 use crate::api::sync::DeviceSyncOrchestrator;
-use crate::card::ContactField;
+use crate::card::{ContactCard, ContactField};
 use crate::sync::device_sync::{FieldStamp, SyncItem};
 
 use super::super::error::{VauchiError, VauchiResult};
 use super::super::events::{EventOrigin, VauchiEvent};
 use super::ProfileEngine;
+
+/// Deterministic content hash of a contact card used as tie-breaker in
+/// cross-source card revision ordering (T19, consult F4).
+pub(super) fn contact_card_hash(card: &ContactCard) -> VauchiResult<[u8; 32]> {
+    let bytes = serde_json::to_vec(card)
+        .map_err(|e| VauchiError::Serialization(format!("hash contact card: {e}")))?;
+    Ok(Sha256::digest(&bytes).into())
+}
+
+/// Outcome of applying one own-device sync item inside `cohort_runtime`'s
+/// existing SQLite transaction (zero nested `prepare_runtime`, consult F2).
+#[cfg(all(feature = "network-http", feature = "notice-core"))]
+pub(super) struct CohortSyncApplyResult {
+    pub(super) applied: bool,
+    pub(super) events: Vec<VauchiEvent>,
+    pub(super) wipe_requested: bool,
+    pub(super) registry_changed: bool,
+}
 
 const MAX_DRAIN_DEPTH: u8 = 4;
 
@@ -77,6 +97,44 @@ impl ProfileEngine {
         }
 
         Ok(applied)
+    }
+
+    /// Applies one own-device sync item inside `cohort_runtime`'s open SQLite
+    /// transaction (caller handles `ContactUnblocked` checkpoint marking before
+    /// calling, and flushes events + wipe flag only after the outer transaction
+    /// commits — consult F2).
+    #[cfg(all(feature = "network-http", feature = "notice-core"))]
+    pub(super) fn apply_sync_item_in_cohort_tx(
+        &self,
+        item: SyncItem,
+    ) -> VauchiResult<CohortSyncApplyResult> {
+        let is_registry = matches!(
+            item,
+            SyncItem::DeviceRegistryChanged { .. } | SyncItem::ContactRegistryReceived { .. }
+        );
+        let outcome = self.apply_single_sync_item(item, 0)?;
+        match outcome {
+            ApplyOutcome::Applied {
+                events,
+                wipe_requested,
+            } => {
+                if wipe_requested {
+                    self.storage.stream().set_pending_remote_wipe()?;
+                }
+                Ok(CohortSyncApplyResult {
+                    applied: true,
+                    events,
+                    wipe_requested,
+                    registry_changed: is_registry,
+                })
+            }
+            ApplyOutcome::SkippedDomainRejection => Ok(CohortSyncApplyResult {
+                applied: false,
+                events: Vec::new(),
+                wipe_requested: false,
+                registry_changed: false,
+            }),
+        }
     }
 
     fn apply_single_sync_item(&self, item: SyncItem, depth: u8) -> VauchiResult<ApplyOutcome> {
@@ -180,6 +238,8 @@ impl ProfileEngine {
                 ref contact_id,
                 ref card_json,
                 timestamp,
+                source_device,
+                revision,
             } => {
                 let Some(mut contact) = self.storage.contacts().load_contact(contact_id)? else {
                     return self.park_for_absent_contact(contact_id, &item);
@@ -190,6 +250,21 @@ impl ProfileEngine {
                             "invalid device-synced contact card: {error}"
                         ))
                     })?;
+                match (source_device, revision) {
+                    (Some(src_dev), Some(rev)) => {
+                        let card_hash = contact_card_hash(&card)?;
+                        if !self.storage.sync().try_accept_contact_card_revision(
+                            contact_id, &src_dev, rev, &card_hash,
+                        )? {
+                            return Ok(ApplyOutcome::SkippedDomainRejection);
+                        }
+                    }
+                    _ => {
+                        if self.storage.sync().has_contact_card_revision(contact_id)? {
+                            return Ok(ApplyOutcome::SkippedDomainRejection);
+                        }
+                    }
+                }
                 contact.update_card(card, timestamp);
                 self.storage.contacts().save_contact(&contact)?;
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))

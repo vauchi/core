@@ -3,13 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::sync_apply::contact_card_hash;
 use super::super::{ProfileEngine, contacts::ContactUpsert};
 use super::context::Context;
 use super::fetch::BatchWindow;
 use super::pairs::ObservedPair;
 use super::state::{Checkpoint, PairId, PairTarget, unavailable};
-use crate::api::VauchiResult;
+use crate::api::{VauchiError, VauchiEvent, VauchiResult};
 use crate::notice::card::{SignedCard, VerifiedCard};
+use crate::sync::SyncItem;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Inbox {
@@ -31,6 +33,15 @@ pub(super) struct ReadResult {
     /// device registry so `prepare::draft` refreshes `context` and `pairs`
     /// before scheduling outbound updates on the same tick (Review F2).
     pub(super) registry_changed: bool,
+    /// Events produced by own-device sync item application, dispatched only
+    /// after `prepare_runtime`'s transaction commits.
+    pub(super) sync_events: Vec<VauchiEvent>,
+    /// Set when an own-device `WipeThisDevice` applied inside the transaction;
+    /// arms `ProfileEngine::wipe_requested` only after commit (consult F2).
+    pub(super) wipe_requested: bool,
+    /// Mask-mode duress covers produced by `stage_sync_item` inside the
+    /// transaction, handed off to session state only after commit (consult F2).
+    pub(super) deferred_covers: Vec<(String, SyncItem)>,
 }
 
 impl ProfileEngine {
@@ -42,13 +53,26 @@ impl ProfileEngine {
         events: Vec<ContactUpsert>,
         incoming: Vec<String>,
         handshake_contacts: Vec<String>,
+        sync_events: Vec<VauchiEvent>,
+        wipe_requested: bool,
+        deferred_covers: Vec<(String, SyncItem)>,
     ) {
+        if wipe_requested {
+            self.wipe_requested
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        for cover in deferred_covers {
+            self.finish_staged_sync_item(Some(cover));
+        }
         for event in events {
             self.finish_contact_upsert(event);
         }
         for contact_id in incoming {
             self.events
                 .dispatch(crate::api::VauchiEvent::IncomingUpdate { contact_id });
+        }
+        for event in sync_events {
+            self.events.dispatch(event);
         }
         if let Some(identity) = self.identity.as_ref() {
             for contact_id in handshake_contacts {
@@ -89,6 +113,27 @@ pub(super) fn install(
     if card.revision <= highest {
         return Ok(());
     }
+    let card_hash = contact_card_hash(&card.card)?;
+    let source_device = id.peer();
+    let revision = card.revision;
+    if !engine.storage.sync().try_accept_contact_card_revision(
+        contact_id,
+        &source_device,
+        revision,
+        &card_hash,
+    )? {
+        let inbox = Inbox {
+            target: id.target.clone(),
+            highest: revision,
+        };
+        match old {
+            Some(index) => state.inboxes[index] = inbox,
+            None => state.inboxes.push(inbox),
+        }
+        return Ok(());
+    }
+    let card_json = serde_json::to_string(&card.card)
+        .map_err(|e| VauchiError::Serialization(format!("serialize received card: {e}")))?;
     let mut contact = engine
         .storage
         .contacts()
@@ -99,9 +144,21 @@ pub(super) fn install(
         result.events.push(event);
         result.incoming.push(contact_id.to_owned());
     }
+    // OQ3 / OQ11 (vauchi/private#1486 slice 5b): pass every received contact
+    // card to every other active device in the same transaction (and as a
+    // same-length cover item under duress, T17).
+    if let Some(cover) = engine.stage_sync_item(SyncItem::ContactCardUpdated {
+        contact_id: contact_id.to_owned(),
+        card_json,
+        timestamp: now,
+        source_device: Some(source_device),
+        revision: Some(revision),
+    })? {
+        result.deferred_covers.push(cover);
+    }
     let inbox = Inbox {
         target: id.target.clone(),
-        highest: card.revision,
+        highest: revision,
     };
     match old {
         Some(index) => state.inboxes[index] = inbox,
@@ -128,7 +185,10 @@ pub(super) fn apply(
         if let Some(own_auth) = pair.own_auth {
             let recv_auth = own_auth.receiver_auth(&context.own_signing);
             let send_auth = own_auth.sender_auth(&context.own_signing);
-            for update in pair.receiver.read_own(&window.notices, now, &recv_auth) {
+            let own_stream = pair
+                .receiver
+                .read_own_stream(&window.notices, now, &recv_auth);
+            for update in own_stream.update_keys {
                 pair.pending
                     .note(&update.update_key, &update.commitment, now);
             }
@@ -154,25 +214,40 @@ pub(super) fn apply(
             let moved_back = pair.sender.take_moved_back_count() as u64;
             let pending_refreshes = pair.sender.take_pending_own_refreshes();
             let pending_openings = pair.receiver.take_pending_own_openings();
-            let mut cache = engine
-                .own_runtime_cache
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            cache.moves_back = cache.moves_back.saturating_add(moved_back);
-            if pending_refreshes.is_empty() {
-                cache.pending_refreshes.remove(&own_auth.peer_device_id);
-            } else {
-                cache
-                    .pending_refreshes
-                    .insert(own_auth.peer_device_id, pending_refreshes);
+            {
+                let mut cache = engine
+                    .own_runtime_cache
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                cache.moves_back = cache.moves_back.saturating_add(moved_back);
+                if pending_refreshes.is_empty() {
+                    cache.pending_refreshes.remove(&own_auth.peer_device_id);
+                } else {
+                    cache
+                        .pending_refreshes
+                        .insert(own_auth.peer_device_id, pending_refreshes);
+                }
+                if pending_openings.is_empty() {
+                    cache.pending_openings.remove(&own_auth.peer_device_id);
+                } else {
+                    cache
+                        .pending_openings
+                        .insert(own_auth.peer_device_id, pending_openings);
+                }
             }
-            if pending_openings.is_empty() {
-                cache.pending_openings.remove(&own_auth.peer_device_id);
-            } else {
-                cache
-                    .pending_openings
-                    .insert(own_auth.peer_device_id, pending_openings);
-            }
+            super::own_sync::apply_own_stream_receive(
+                engine,
+                state,
+                context,
+                own_auth.peer_device_id,
+                own_auth.peer_signing,
+                observed,
+                &own_stream.message_keys,
+                &own_stream.stream_acks,
+                window,
+                now,
+                &mut result,
+            )?;
             continue;
         }
         let stream_read = pair.receiver.read_stream(&window.notices, now);

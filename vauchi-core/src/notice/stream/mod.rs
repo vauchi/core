@@ -16,6 +16,7 @@ pub mod outbox;
 pub mod outbox_v2;
 pub mod pending;
 pub mod registry_push;
+pub mod sync_item;
 pub mod window;
 
 pub use envelope::{
@@ -39,6 +40,15 @@ pub use registry_push::{
     RegistryPartAssembler, RegistryPushPart, RegistryStreamError, STREAM_REGISTRY_ACK_BYTES,
     StreamRegistryAck, enqueue_registry_ack_v1, enqueue_registry_push_v1, registry_subject_key,
     split_registry_push,
+};
+pub use sync_item::{
+    AdmittedSingleItem, CompletedPendingDelivery, DecodedSyncItem, InFlightTransfer,
+    KIND_SYNC_ITEM, KIND_SYNC_ITEM_PART, MAX_CONCURRENT_INBOUND_TRANSFERS,
+    MAX_IN_FLIGHT_PARTS_PER_TRANSFER, MAX_OUTBOUND_TRANSFERS, MAX_SYNC_ITEM_BYTES,
+    MAX_SYNC_ITEM_PARTS, OwnSyncDirectionState, OwnSyncSenderState, RecipientTransferProgress,
+    SYNC_ITEM_HEADER_BYTES, SYNC_PART_CHUNK_BYTES, SYNC_PART_HEADER_BYTES, SyncItemPart,
+    SyncPartAssembler, SyncStreamError, build_sync_item_part, decode_sync_item, encode_sync_item,
+    sync_item_part_count,
 };
 pub use window::{StreamDelivery, StreamWindow};
 

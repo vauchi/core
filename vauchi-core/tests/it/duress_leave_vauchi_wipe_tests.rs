@@ -48,6 +48,14 @@ fn alice_with_the_phone_unlocked(credential: &str, expected_mode: AuthMode) -> A
     let tablet_install = Install::new();
     let mut tablet = tablet_install.open(&relays);
     link_tablet(&phone, &mut tablet);
+    for _ in 0..3 {
+        let mark = relays.mark();
+        sync(&mut phone);
+        relays.deliver_since(mark);
+        let mark = relays.mark();
+        sync(&mut tablet);
+        relays.deliver_since(mark);
+    }
     phone.setup_app_password(APP_PIN).unwrap();
     phone
         .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
@@ -91,8 +99,8 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWip
         relays,
         phone_install,
         mut phone,
+        _tablet_install,
         mut tablet,
-        ..
     } = alice_with_the_phone_unlocked(credential, expected_mode);
 
     tablet.schedule_identity_deletion(LEAVE_AND_WIPE).unwrap();
@@ -116,7 +124,6 @@ fn wiped_from_the_tablet(credential: &str, expected_mode: AuthMode) -> AfterAWip
 
 // @internal
 #[test]
-#[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
     let after = wiped_from_the_tablet(APP_PIN, AuthMode::Normal);
 
@@ -125,7 +132,6 @@ fn a_wipe_from_the_tablet_after_a_normal_unlock_leaves_nothing() {
 
 // @scenario: duress_mode :: Leaving Vauchi on another device with the wipe choice wipes a phone in duress
 #[test]
-#[ignore = "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map"]
 fn a_wipe_from_the_tablet_under_duress_leaves_no_profile_and_tells_the_app() {
     let after = duress_worker::leave_vauchi_on_the_tablet_and_wipe(
         duress_worker::phone_in_duress_with_a_linked_tablet(),
@@ -183,7 +189,6 @@ fn the_phone_left(credential: &str, expected_mode: AuthMode) -> Alice {
 
 // @internal
 #[test]
-#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
     assert_eq!(
         the_phone_left(APP_PIN, AuthMode::Normal).tablet(),
@@ -193,7 +198,6 @@ fn leaving_with_the_wipe_choice_after_a_normal_unlock_wipes_the_tablet() {
 
 // @internal
 #[test]
-#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
     let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
     let after_the_duress_leave = alice.tablet();
@@ -211,7 +215,6 @@ fn leaving_with_the_wipe_choice_under_duress_leaves_the_tablet_untouched() {
 
 // @internal
 #[test]
-#[ignore = "private#1486: no own-device carrier (sibling carriage) yet, so a linked device is never told; device-link bootstrap gate in the cohort retirement map"]
 fn no_later_sync_of_the_phone_delivers_a_wipe_it_asked_for_under_duress() {
     let mut alice = the_phone_left(DURESS_PIN, AuthMode::Duress);
 

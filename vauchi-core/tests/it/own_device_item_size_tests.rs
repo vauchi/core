@@ -22,11 +22,15 @@ use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::identity::MAX_DEVICES;
+use vauchi_core::notice::stream::{SyncPartAssembler, build_sync_item_part, sync_item_part_count};
+use vauchi_core::sync::SyncItem;
 use vauchi_core::{Identity, Vauchi};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
 use crate::common::avatars::max_size_avatar;
-use crate::common::own_devices::{device_of, met_then_linked, rounds_to_carry, sync_both_until};
+use crate::common::own_devices::{
+    Linked, device_of, met_then_linked, publish, rounds_to_carry, sync_both_until,
+};
 
 /// The largest card a contact can hold: the largest picture and full
 /// fields, the last one cut so the card is exactly at the size limit.
@@ -77,14 +81,8 @@ fn link_up_to_the_most_devices(phone: &Vauchi) {
 /// text, and JSON escapes it as `\u0001`.
 const NOTE_CHAR: &str = "\u{1}";
 
-// T16: the phone meets Carol, whose card is at the limit, writes the
-// longest note on her, lists ten devices, then blocks her: the block is the
-// last and smallest item. The phone is the control: it holds all of it.
-// @scenario: sync_updates :: Large sync queue handling
-#[test]
-#[ignore = "private#1486: no own-device carrier yet, and items over one stream message are not cut; slice 5b carries them in parts"]
-fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
-    let mut alice = met_then_linked(link_tablet);
+fn arrange_largest_items_then_block() -> (Linked, ContactCard, String, String) {
+    let alice = met_then_linked(link_tablet);
     let card = the_largest_card();
     let carol = Contact::from_exchange(
         *Identity::create("Carol", 0).signing_public_key(),
@@ -98,6 +96,16 @@ fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
     alice.phone.add_personal_note(&id, &note).expect("note");
     link_up_to_the_most_devices(&alice.phone);
     alice.phone.block_contact(&id).expect("block");
+    (alice, card, id, note)
+}
+
+// T16: the phone meets Carol, whose card is at the limit, writes the
+// longest note on her, lists ten devices, then blocks her: the block is the
+// last and smallest item. The phone is the control: it holds all of it.
+// @scenario: sync_updates :: Large sync queue handling
+#[test]
+fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
+    let (mut alice, card, id, note) = arrange_largest_items_then_block();
 
     let rounds = rounds_to_carry(&alice.phone, &alice.tablet);
 
@@ -126,4 +134,154 @@ fn the_largest_valid_item_of_each_kind_reaches_the_tablet() {
         (all, all),
         "within {rounds} rounds (took {took:?})"
     );
+}
+
+// T16 second half (G16): a small item (ContactBlocked) queued AFTER the
+// 67 KiB contact, 6 KiB note, and 10-device registry overtakes them and lands
+// at the tablet (parked for the absent contact) strictly before the large
+// contact finishes transferring.
+// @scenario: sync_updates :: Large sync queue handling
+#[test]
+fn a_block_queued_after_large_items_arrives_at_the_tablet_before_they_complete() {
+    let (mut alice, _, id, _) = arrange_largest_items_then_block();
+
+    // Two ticks are ample for the small prioritized ContactBlocked to travel
+    // while the 19-part 67 KiB ContactAdded is still mid-transfer.
+    for _ in 0..2 {
+        publish(&alice.relays, &mut alice.phone);
+        publish(&alice.relays, &mut alice.tablet);
+    }
+
+    let carol_already_arrived = alice.tablet.get_contact(&id).expect("lookup").is_some();
+    let parked_blocks = alice
+        .tablet
+        .storage()
+        .sync()
+        .list_parked_items_for_contact(&id)
+        .expect("parked")
+        .into_iter()
+        .filter(|entry| matches!(entry.item, SyncItem::ContactBlocked { .. }))
+        .count();
+
+    assert!(
+        !carol_already_arrived,
+        "67 KiB ContactAdded must not finish in 2 ticks"
+    );
+    assert_eq!(
+        parked_blocks, 1,
+        "ContactBlocked must overtake the large multi-part items and park at the tablet"
+    );
+}
+
+// T16 group coverage (§0.6 / §3.8): a group with 100 member IDs exceeds one V2
+// body and is carried whole in parts over the own-device stream.
+// @scenario: sync_updates :: Large sync queue handling
+#[test]
+fn a_group_of_one_hundred_members_reaches_the_tablet_in_parts() {
+    let mut alice = met_then_linked(link_tablet);
+    let group = alice.phone.create_group("Hundred").expect("group");
+    let group_id = group.id().to_string();
+    let mut member_ids = Vec::with_capacity(100);
+    for i in 0..100u16 {
+        let member_id = format!("{i:064x}");
+        alice
+            .phone
+            .add_contact_to_group(&group_id, &member_id)
+            .expect("add member");
+        member_ids.push(member_id);
+    }
+
+    let rounds = rounds_to_carry(&alice.phone, &alice.tablet).max(20);
+    let took = sync_both_until(
+        &alice.relays,
+        &mut alice.phone,
+        &mut alice.tablet,
+        rounds,
+        |_, tablet| {
+            tablet
+                .storage()
+                .labels()
+                .load_group(&group_id)
+                .ok()
+                .is_some_and(|g| g.contacts().len() == 100)
+        },
+    );
+    let tablet_group = alice
+        .tablet
+        .storage()
+        .labels()
+        .load_group(&group_id)
+        .expect("group must reach tablet");
+    assert!(
+        took.is_some(),
+        "100-member group did not arrive in {rounds} rounds"
+    );
+    assert_eq!(tablet_group.name(), "Hundred");
+    assert_eq!(tablet_group.contacts().len(), 100);
+    for id in &member_ids {
+        assert!(tablet_group.contains_contact(id), "missing member {id}");
+    }
+}
+
+// T16 registry integrity (§3.8): tampering with a byte inside one part of a
+// multi-part 10-device `DeviceRegistryChanged` item makes the reassembled
+// registry fail signature verification at apply time.
+// @internal
+#[test]
+fn a_tampered_part_of_a_ten_device_registry_fails_signature_verification() {
+    let alice = met_then_linked(link_tablet);
+    link_up_to_the_most_devices(&alice.phone);
+    let identity = alice.phone.identity().expect("identity");
+    let registry = alice
+        .phone
+        .storage()
+        .device()
+        .load_device_registry_if_own(identity)
+        .expect("registry")
+        .expect("phone registry");
+    let item = SyncItem::DeviceRegistryChanged {
+        registry_json: registry.to_json(),
+        version: registry.version(),
+    };
+    let mut json = serde_json::to_vec(&item).expect("serialize");
+    let part_count = sync_item_part_count(json.len()).expect("part count");
+    assert!(part_count >= 2, "10-device registry must span >= 2 parts");
+
+    // Flip a signed field (`revoked: false -> true`) inside a non-zero part
+    // (after `SYNC_PART_CHUNK_BYTES`? Actually tamper part 1's wire bytes directly)
+    // so JSON stays valid while the signed registry content is altered.
+    let needle = b"\\\"revoked\\\":false";
+    let pos = json
+        .windows(needle.len())
+        .rposition(|w| w == needle)
+        .expect("revoked field in serialized registry");
+    json.splice(
+        pos..pos + needle.len(),
+        b"\\\"revoked\\\":true".iter().copied(),
+    );
+
+    let mut assembler = SyncPartAssembler::default();
+    let mut reassembled = None;
+    for idx in 0..part_count {
+        let part = build_sync_item_part([0xAA; 16], 1, &json, idx).expect("part");
+        let wire = part.encode().expect("encode");
+        let decoded_part =
+            vauchi_core::notice::stream::SyncItemPart::decode(&wire).expect("decode");
+        if let Some(done) = assembler.insert_part(decoded_part, 1_000) {
+            reassembled = Some(done);
+        }
+    }
+    let decoded = reassembled.expect("reassembled tampered registry");
+    let tampered: SyncItem = serde_json::from_slice(&decoded.payload_json).expect("valid JSON");
+
+    let before_count = alice.tablet.list_devices().expect("before").len();
+    let applied = alice
+        .tablet
+        .apply_sync_items(vec![tampered])
+        .expect("domain rejection does not error batch");
+    let after_count = alice.tablet.list_devices().expect("after").len();
+
+    assert_eq!(applied, 0, "tampered 10-device registry must be rejected");
+    assert_eq!(before_count, 2);
+    assert_eq!(after_count, 2);
 }

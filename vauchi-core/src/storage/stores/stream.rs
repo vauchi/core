@@ -19,8 +19,8 @@ use super::super::{Storage, StorageError};
 use crate::crypto::{decrypt, encrypt};
 #[cfg(feature = "notice-core")]
 use crate::notice::stream::{
-    RegistryPartAssembler, StreamDelivery, StreamDirectionId, StreamOutbox, StreamPending,
-    StreamSessionReceipt, StreamWindow,
+    OwnSyncDirectionState, OwnSyncSenderState, RegistryPartAssembler, StreamDelivery,
+    StreamDirectionId, StreamOutbox, StreamPending, StreamSessionReceipt, StreamWindow,
 };
 
 const STREAM_KEY_DOMAIN: &[u8] = b"vauchi-stream-state-v1|";
@@ -38,6 +38,10 @@ const STATE_KIND_OUTBOX: u8 = 3;
 const STATE_KIND_REGISTRY_PARTS: u8 = 4;
 #[cfg(feature = "notice-core")]
 const STATE_KIND_PENDING_RECEIPT: u8 = 5;
+#[cfg(feature = "notice-core")]
+const STATE_KIND_OWN_SYNC_PEER: u8 = 6;
+#[cfg(feature = "notice-core")]
+const STATE_KIND_OWN_SYNC_SENDER: u8 = 7;
 
 /// Derives the per-row symmetric encryption key for `stream_states`.
 /// Ungated on `notice-core` so `Storage::rekey` always re-encrypts every row.
@@ -296,6 +300,80 @@ impl<'a> StreamStore<'a> {
             ],
         )?;
         Ok(())
+    }
+
+    /// Loads one own-device sibling's sync part assembler + durable transport ACK.
+    pub fn load_own_sync_direction(
+        &self,
+        dir: &StreamDirectionId,
+    ) -> Result<OwnSyncDirectionState, StorageError> {
+        match self.load_blob(dir.kind_tag(), dir.peer_id(), STATE_KIND_OWN_SYNC_PEER)? {
+            Some(bytes) => postcard::from_bytes(&bytes)
+                .map_err(|e| StorageError::Serialization(format!("decode own sync dir: {e}"))),
+            None => Ok(OwnSyncDirectionState::default()),
+        }
+    }
+
+    /// Saves one own-device sibling's sync part assembler + durable transport ACK.
+    pub fn save_own_sync_direction(
+        &self,
+        dir: &StreamDirectionId,
+        state: &OwnSyncDirectionState,
+    ) -> Result<(), StorageError> {
+        let plain = Zeroizing::new(
+            postcard::to_allocvec(state)
+                .map_err(|e| StorageError::Serialization(format!("encode own sync dir: {e}")))?,
+        );
+        self.save_blob(
+            dir.kind_tag(),
+            dir.peer_id(),
+            STATE_KIND_OWN_SYNC_PEER,
+            &plain,
+        )
+    }
+
+    /// Loads the profile-wide encrypted own-device sync sender & remote-wipe state.
+    pub fn load_own_sync_sender(&self) -> Result<OwnSyncSenderState, StorageError> {
+        match self.load_blob(
+            DIR_KIND_PROFILE,
+            &PROFILE_PEER_ID,
+            STATE_KIND_OWN_SYNC_SENDER,
+        )? {
+            Some(bytes) => postcard::from_bytes(&bytes)
+                .map_err(|e| StorageError::Serialization(format!("decode own sync sender: {e}"))),
+            None => Ok(OwnSyncSenderState::default()),
+        }
+    }
+
+    /// Saves the profile-wide encrypted own-device sync sender & remote-wipe state.
+    pub fn save_own_sync_sender(&self, state: &OwnSyncSenderState) -> Result<(), StorageError> {
+        let plain =
+            Zeroizing::new(postcard::to_allocvec(state).map_err(|e| {
+                StorageError::Serialization(format!("encode own sync sender: {e}"))
+            })?);
+        self.save_blob(
+            DIR_KIND_PROFILE,
+            &PROFILE_PEER_ID,
+            STATE_KIND_OWN_SYNC_SENDER,
+            &plain,
+        )
+    }
+
+    /// Persists durable remote-wipe intent inside the current transaction so a
+    /// crash after `StreamWindow` settlement cannot drop an acknowledged
+    /// `WipeThisDevice` (consult F2).
+    pub fn set_pending_remote_wipe(&self) -> Result<(), StorageError> {
+        let mut sender = self.load_own_sync_sender()?;
+        if !sender.pending_remote_wipe {
+            sender.pending_remote_wipe = true;
+            self.save_own_sync_sender(&sender)?;
+        }
+        Ok(())
+    }
+
+    /// Returns whether a committed remote `WipeThisDevice` is awaiting execution.
+    pub fn has_pending_remote_wipe(&self) -> Result<bool, StorageError> {
+        Ok(self.load_own_sync_sender()?.pending_remote_wipe)
     }
 
     /// Deletes all stream state rows for `dir`.

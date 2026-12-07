@@ -722,10 +722,28 @@ impl StreamOutbox {
             .filter(|(dir_id, _)| allowed(dir_id))
             .flat_map(|(_, d)| d.entries.iter().filter_map(|e| e.shared_body_id))
             .collect();
-        for (&body_id, body) in &mut self.shared_bodies {
-            if !allowed_bodies.contains(&body_id) {
+        let mut body_ids: Vec<u64> = self
+            .shared_bodies
+            .iter()
+            .filter(|(id, _)| allowed_bodies.contains(id))
+            .map(|(&id, _)| id)
+            .collect();
+        // Serve bodies with fewer remaining follow-up records first so small
+        // items (G16) are never delayed behind an 8-record multi-part body.
+        body_ids.sort_by_key(|id| {
+            let rem = self.shared_bodies.get(id).map_or(usize::MAX, |b| {
+                b.acked_records
+                    .iter()
+                    .skip(1)
+                    .filter(|&&acked| !acked)
+                    .count()
+            });
+            (rem, *id)
+        });
+        for body_id in body_ids {
+            let Some(body) = self.shared_bodies.get_mut(&body_id) else {
                 continue;
-            }
+            };
             if out.contents.len() >= slots {
                 return;
             }

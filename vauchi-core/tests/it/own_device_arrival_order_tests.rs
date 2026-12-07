@@ -7,12 +7,9 @@
 //! applies each item once and in no fixed order, so a block can reach a
 //! sibling before the contact it blocks.
 //!
-//! The items are carried in process through `process_incoming`, the one
-//! public receive path, which hands every item on with no sequence: these
-//! tests exercise the stamps and the apply, not the per-origin sequence
-//! floor, which no public path reaches today (`process_ordered_items` is
-//! private to the orchestrator). Slice 5b points `carry` at its carrier's
-//! receive path, sequences included, and these tests then run through it.
+//! The items are carried through `process_ordered_items_for_testing`, the
+//! carrier's sequenced receive path (vauchi/private#1486 slice 5b), so both
+//! conflict stamps and per-origin sequence floors are exercised.
 
 use proptest::prelude::*;
 use vauchi_core::api::VauchiConfig;
@@ -24,7 +21,8 @@ use vauchi_core::{Identity, Vauchi};
 
 use crate::common::helpers::offline;
 use crate::common::own_devices::{
-    carry, device_id, device_of, list_together, orchestrator, own_devices, take_journal,
+    carry_sequenced, device_id, device_of, list_together, orchestrator, own_devices,
+    take_sequenced_journal,
 };
 
 const NOTE: &str = "met at the station";
@@ -113,18 +111,18 @@ proptest! {
         let (phone, tablet) = (&devices[0], &devices[1]);
         let bob = adds_bob(phone);
         change.make(phone, &bob);
-        let mut items: Vec<_> = take_journal(phone, tablet)
+        let mut items: Vec<_> = take_sequenced_journal(phone, tablet)
             .into_iter()
             .zip(arrival.iter().cycle())
             .collect();
         items.sort_by_key(|(_, order)| **order);
         let order: Vec<String> = items
             .iter()
-            .map(|(item, _)| format!("{item:?}").split(' ').next().unwrap_or_default().into())
+            .map(|((item, _), _)| format!("{item:?}").split(' ').next().unwrap_or_default().into())
             .collect();
 
         for (item, _) in items {
-            carry(phone, tablet, vec![item]);
+            carry_sequenced(phone, tablet, vec![item]);
         }
 
         prop_assert_eq!(
@@ -169,11 +167,11 @@ fn three_devices_agree_on_a_block_made_on_a_device_that_heard_of_the_contact_sec
     c.set_identity(device_of(a, 2)).expect("device 2");
     list_together(&[a, b, &c]);
     let bob = adds_bob(a);
-    carry(a, b, take_journal(a, b));
+    carry_sequenced(a, b, take_sequenced_journal(a, b));
     b.block_contact(&bob).expect("B blocks Bob");
-    let add_for_c = take_journal(a, &c);
+    let add_for_c = take_sequenced_journal(a, &c);
 
-    carry(b, &c, take_journal(b, &c));
+    carry_sequenced(b, &c, take_sequenced_journal(b, &c));
     drop(c);
     // The profile keeps no identity of its own here; the restart hands it
     // the same device back.
@@ -182,10 +180,11 @@ fn three_devices_agree_on_a_block_made_on_a_device_that_heard_of_the_contact_sec
     // The failure hits the transaction that records the batch, so nothing
     // of it is settled and the batch comes again.
     c.storage().arm_commit_fault();
-    let failed = orchestrator(&c).process_incoming(add_for_c.clone(), &device_id(a));
+    let failed =
+        orchestrator(&c).process_ordered_items_for_testing(add_for_c.clone(), &device_id(a));
     let held_after_the_failure = c.get_contact(&bob).expect("lookup").is_some();
-    carry(a, &c, add_for_c);
-    carry(b, a, take_journal(b, a));
+    carry_sequenced(a, &c, add_for_c);
+    carry_sequenced(b, a, take_sequenced_journal(b, a));
 
     assert_eq!(
         (

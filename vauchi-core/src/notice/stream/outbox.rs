@@ -829,6 +829,19 @@ impl StreamOutbox {
         }
         let this_week = week(now);
 
+        // Own-device V2 follow-ups first so background contact `0x05` registry
+        // pushes never starve sibling sync items (vauchi/private#1486 slice 5b).
+        self.write_shared_follow_up_records(
+            this_week,
+            slots,
+            current_batch_pub_order,
+            allowed,
+            &mut out,
+        );
+        if out.contents.len() >= slots {
+            return out;
+        }
+
         for (&dir_id, dir) in &mut self.directions {
             if !allowed(&dir_id) {
                 continue;
@@ -869,13 +882,6 @@ impl StreamOutbox {
                 );
             }
         }
-        self.write_shared_follow_up_records(
-            this_week,
-            slots,
-            current_batch_pub_order,
-            allowed,
-            &mut out,
-        );
         out
     }
 

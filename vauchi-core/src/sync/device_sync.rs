@@ -27,7 +27,7 @@ mod compact_types;
 mod payload;
 
 pub use compact_snapshot::COMPACT_SNAPSHOT_VERSION;
-pub use payload::DeviceSyncPayload;
+pub use payload::{ContactCardRevisionSyncData, DeviceSyncPayload};
 
 pub(crate) mod stamp_groups;
 
@@ -163,6 +163,14 @@ pub enum SyncItem {
         card_json: String,
         /// Timestamp when this device accepted the peer update.
         timestamp: u64,
+        /// Originating contact device that signed this card revision (Slice 5b,
+        /// T19, consult F4). `None` for legacy/unversioned items.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_device: Option<[u8; 32]>,
+        /// Monotonic `SignedCard.revision` assigned by `source_device` (Slice 5b,
+        /// T19, consult F4). `None` for legacy/unversioned items.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
     },
 
     /// The identity's signed active-device registry expanded or changed.

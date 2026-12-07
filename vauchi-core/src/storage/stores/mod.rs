@@ -101,7 +101,8 @@ pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlert
 pub use stream::{StreamOutboxSnapshot, StreamStore};
 pub use sync::{ReceiveCheckpoint, ReceiveScope, SyncStore};
 pub use sync_journal::{
-    MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE, ParkedSyncItem,
+    ContactCardRevisionRow, MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE,
+    ParkedSyncItem,
 };
 pub use tag::TagStore;
 pub use ux::UxStore;

@@ -29,7 +29,7 @@ impl DeviceSyncOrchestrator<'_> {
         )
     }
 
-    pub(super) fn process_ordered_items(
+    pub(crate) fn process_ordered_items(
         &mut self,
         items: Vec<(SyncItem, Option<u64>)>,
         sender: &[u8; 32],
@@ -113,6 +113,21 @@ impl DeviceSyncOrchestrator<'_> {
             }
             if let Some(sequence) = sequence {
                 state.remember_sequence(key.clone(), sequence)?;
+            }
+            // Versioned ContactCardUpdated items are ordered deterministically
+            // by the contact's own signed (revision, source_device, card_hash)
+            // in `sync_apply`, never by the passing sibling's wall clock
+            // (T19, consult F4). Still apply the per-origin sequence floor above.
+            if matches!(
+                item,
+                SyncItem::ContactCardUpdated {
+                    source_device: Some(_),
+                    revision: Some(_),
+                    ..
+                }
+            ) {
+                applied.push(item);
+                continue;
             }
             let incoming = FieldStamp {
                 timestamp: item.timestamp(),

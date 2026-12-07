@@ -111,7 +111,9 @@ pub(super) fn draft(
     state.roster = roster;
     let mut outbox_snap = engine.storage.stream().load_outbox_snapshot()?;
     super::stream::maintain_contact_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
+    super::own_sync::maintain_own_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
     super::stream::queue_pending_transport_acks(engine, &mut pairs)?;
+    super::own_sync::queue_pending_own_transport_acks(engine, &mut pairs)?;
     let stream_dirs: Vec<StreamDirectionId> = pairs
         .iter()
         .map(|pair| {

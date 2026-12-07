@@ -108,38 +108,6 @@ pub struct WireMessage {
     pub ciphertext: String,
 }
 
-/// The `send`s the gateway took after the first `seen` inner requests.
-fn sends_after(relays: &Relays, seen: usize) -> Vec<WireMessage> {
-    use base64::Engine as _;
-    relays
-        .outer
-        .ohttp_inner_requests()
-        .into_iter()
-        .skip(seen)
-        .filter_map(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
-        .filter(|request| request.get("action").and_then(|a| a.as_str()) == Some("send"))
-        .map(|mut request| {
-            let ciphertext = request["ciphertext"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
-            let ciphertext_len = base64::engine::general_purpose::STANDARD
-                .decode(&ciphertext)
-                .map_or(0, |bytes| bytes.len());
-            for field in ["ciphertext", "recipient_id", "origin_hint"] {
-                if let Some(value) = request.get_mut(field) {
-                    *value = serde_json::json!("<set aside>");
-                }
-            }
-            WireMessage {
-                ciphertext_len,
-                shape: request,
-                ciphertext,
-            }
-        })
-        .collect()
-}
-
 /// The cohort slot writes the gateway took after the first `seen` inner
 /// requests: a write's record is its ciphertext, and the writing device's
 /// routing key is set aside as the recipient token of a send was.
@@ -416,6 +384,14 @@ fn phone_and_tablet(credential: &str, expected_mode: AuthMode) -> PhoneInDuress 
     let tablet_install = Install::new();
     let mut tablet = tablet_install.open(&relays);
     link_tablet(&phone, &mut tablet);
+    for _ in 0..5 {
+        let mark = relays.mark();
+        sync(&mut phone);
+        relays.deliver_since(mark);
+        let mark = relays.mark();
+        sync(&mut tablet);
+        relays.deliver_since(mark);
+    }
     phone.setup_app_password(APP_PIN).expect("app password");
     phone
         .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
@@ -463,7 +439,8 @@ fn edit_and_sync_to_the_tablet(credential: &str, expected_mode: AuthMode) -> Dev
     }
     let seen = inner_requests_so_far(&alice.relays);
     sync(&mut alice.phone);
-    let on_the_wire = sends_after(&alice.relays, seen);
+    let on_the_wire = cohort_writes_after(&alice.relays, seen);
+    alice.relays.deliver_since(seen);
     sync(&mut alice.tablet);
     let tablet_holds = alice
         .tablet

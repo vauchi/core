@@ -300,6 +300,7 @@ impl Receiver {
             },
         };
         self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch, consume_stream);
+        let prev_number = self.current_number();
         let mut openings = match own_auth {
             Some(auth) => self.find_signed_openings(notices, now, auth),
             None => self.find_openings(notices, now),
@@ -312,6 +313,15 @@ impl Receiver {
                 }
                 self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch, consume_stream);
             }
+        }
+        // Own-device Rule E bootstrap (vauchi/private#1486 slice 5b, consult F5):
+        // when an own-device receiver leaves the seed epoch for epoch 1,
+        // immediately queue a confirmation refresh naming epoch 1 so the sibling
+        // sender can leave epoch 0 on the next tick instead of waiting a week.
+        // Strictly confined to `own_auth.is_some()` so contact refresh cadence
+        // is untouched.
+        if own_auth.is_some() && prev_number == 0 && self.current_number() == 1 {
+            let _ = self.make_refresh(now, false);
         }
         out
     }

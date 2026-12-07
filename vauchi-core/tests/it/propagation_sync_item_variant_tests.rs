@@ -548,6 +548,8 @@ fn apply_sync_contact_card_updated_preserves_relationship_state() {
         contact_id: bob_id.clone(),
         card_json: serde_json::to_string(&updated).unwrap(),
         timestamp: now(),
+        source_device: None,
+        revision: None,
     }])
     .unwrap();
 
@@ -574,6 +576,8 @@ fn apply_sync_contact_card_updated_does_not_resurrect_removed_contact() {
         contact_id: missing_id.to_string(),
         card_json: serde_json::to_string(&card).unwrap(),
         timestamp: now(),
+        source_device: None,
+        revision: None,
     }])
     .unwrap();
 

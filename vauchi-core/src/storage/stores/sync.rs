@@ -648,6 +648,10 @@ impl SyncStore<'_> {
             "DELETE FROM device_sync_parked WHERE contact_id = ?1",
             params![contact_id],
         )?;
+        self.conn.execute(
+            "DELETE FROM contact_card_revisions WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
         Ok(())
     }
 
@@ -664,6 +668,8 @@ impl SyncStore<'_> {
         self.conn
             .execute("DELETE FROM device_sync_checkpoints", [])?;
         self.conn.execute("DELETE FROM sync_field_timestamps", [])?;
+        self.conn
+            .execute("DELETE FROM contact_card_revisions", [])?;
         Ok(())
     }
 }

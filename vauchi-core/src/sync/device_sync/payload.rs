@@ -17,6 +17,17 @@ use super::{
     PlaceSyncData, RecoveryRekeySyncData, TagSyncData,
 };
 
+/// One contact-card revision watermark snapshotted during device linking
+/// so a newly linked device refuses older passed-on cards (T19, consult F4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactCardRevisionSyncData {
+    pub contact_id: String,
+    pub source_device: [u8; 32],
+    pub highest_revision: u32,
+    pub card_hash: [u8; 32],
+    pub is_winner: bool,
+}
+
 /// Payload for syncing all contacts during device linking.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceSyncPayload {
@@ -77,6 +88,9 @@ pub struct DeviceSyncPayload {
     /// which leaves the new device's stamps as they are.
     #[serde(default)]
     pub conflict_stamps: Option<GroupedStamps>,
+    /// Per-contact signed card revision watermarks (Slice 5b, T19, consult F4).
+    #[serde(default)]
+    pub contact_card_revisions: Vec<ContactCardRevisionSyncData>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -99,6 +113,7 @@ impl DeviceSyncPayload {
             personal_notes: None,
             field_notes: None,
             conflict_stamps: None,
+            contact_card_revisions: Vec::new(),
             version: 0,
         }
     }
@@ -139,6 +154,7 @@ impl DeviceSyncPayload {
             personal_notes: None,
             field_notes: None,
             conflict_stamps: None,
+            contact_card_revisions: Vec::new(),
             version,
         }
     }
@@ -217,6 +233,16 @@ impl DeviceSyncPayload {
     #[must_use]
     pub fn with_conflict_stamps(mut self, stamps: GroupedStamps) -> Self {
         self.conflict_stamps = Some(stamps);
+        self
+    }
+
+    /// Attaches contact-card revision watermarks (Slice 5b, T19, consult F4).
+    #[must_use]
+    pub fn with_contact_card_revisions(
+        mut self,
+        revisions: Vec<ContactCardRevisionSyncData>,
+    ) -> Self {
+        self.contact_card_revisions = revisions;
         self
     }
 

@@ -382,20 +382,7 @@ fn main() {
 /// Wired scenarios this branch's Core does not pass yet, each with the gate
 /// that tracks it. They run apart from the rest and must fail, so the entry
 /// goes as soon as one passes; the steps stay bound and compiled.
-const NOT_YET_PASSING: &[(&str, &str)] = &[
-    (
-        // Maintainer, 2026-12-01: gate the scenario, build the carrier next.
-        "Leaving Vauchi on another device with the wipe choice wipes a phone in duress",
-        "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map",
-    ),
-    (
-        // Maintainer, 2026-12-01: gate it the same way; the linked tablet
-        // cannot sync. Its sent-count Then is also checked by
-        // duress_real_worker_tests::the_cover_a_duress_edit_owes_leaves_with_the_workers_sync.
-        "Duress mode sync is real but carries nothing real",
-        "private#1375: no own-device carrier yet, so other devices are never told; release gate in the cohort retirement map",
-    ),
-];
+const NOT_YET_PASSING: &[(&str, &str)] = &[];
 
 fn not_yet_passing(scenario: &cucumber::gherkin::Scenario) -> bool {
     NOT_YET_PASSING

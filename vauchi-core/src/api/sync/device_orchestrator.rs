@@ -405,7 +405,22 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                         super::rekey_snapshot::rekey_snapshot(self.storage)
                             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?,
                     )
-                    .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(self.storage)?),
+                    .with_conflict_stamps(super::stamp_snapshot::stamp_snapshot(self.storage)?)
+                    .with_contact_card_revisions(
+                        self.storage
+                            .sync()
+                            .load_all_contact_card_revisions()
+                            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                            .into_iter()
+                            .map(|r| crate::sync::device_sync::ContactCardRevisionSyncData {
+                                contact_id: r.contact_id,
+                                source_device: r.source_device,
+                                highest_revision: r.highest_revision,
+                                card_hash: r.card_hash,
+                                is_winner: r.is_winner,
+                            })
+                            .collect(),
+                    ),
             )
         })?;
         super::snapshot_scope::refuse_over_limit(&payload)?;
@@ -612,6 +627,24 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     self.current_device.device_id(),
                     stamps,
                 )?;
+            }
+
+            if !payload.contact_card_revisions.is_empty() {
+                let rows: Vec<crate::storage::ContactCardRevisionRow> = payload
+                    .contact_card_revisions
+                    .iter()
+                    .map(|r| crate::storage::ContactCardRevisionRow {
+                        contact_id: r.contact_id.clone(),
+                        source_device: r.source_device,
+                        highest_revision: r.highest_revision,
+                        card_hash: r.card_hash,
+                        is_winner: r.is_winner,
+                    })
+                    .collect();
+                self.storage
+                    .sync()
+                    .save_contact_card_revisions_snapshot(&rows)
+                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
             }
 
             // Update version vector to match received version

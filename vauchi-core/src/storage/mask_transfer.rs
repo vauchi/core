@@ -195,6 +195,7 @@ impl Storage {
              DELETE FROM device_sync_checkpoints;
              DELETE FROM sync_checkpoints;
              DELETE FROM contact_sync_timestamps;
+             DELETE FROM contact_card_revisions;
              DELETE FROM receive_inbox;
              DELETE FROM receive_checkpoints;
              DELETE FROM receive_tokens_ahead;

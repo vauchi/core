@@ -80,10 +80,14 @@ impl ProfileEngine {
     /// this one to (#916); `sync` calls it once the received items are
     /// applied. Returns whether this device was wiped.
     pub fn apply_pending_wipe(&mut self) -> VauchiResult<bool> {
-        if !self
+        let mut requested = self
             .wipe_requested
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(feature = "notice-core")]
+        if !requested && self.storage.stream().has_pending_remote_wipe()? {
+            requested = true;
+        }
+        if !requested {
             return Ok(false);
         }
         self.perform_emergency_wipe(true)?;

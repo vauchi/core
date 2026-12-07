@@ -43,6 +43,8 @@ fn own_device_order_actual_send_chunks_survive_reordering_retry_and_reload() {
                 contact_id: id.clone(),
                 card_json: serde_json::to_string(&card).unwrap(),
                 timestamp: NOW,
+                source_device: None,
+                revision: None,
             })
             .unwrap();
     }

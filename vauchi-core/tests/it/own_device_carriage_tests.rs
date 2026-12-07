@@ -46,7 +46,6 @@ fn on_bobs_card(device: &Vauchi, bob: &str, value: &str) -> Option<bool> {
 // T1: the phone is the control, it holds its own edit.
 // @scenario: sync_updates :: Sync my own contact card across my devices
 #[test]
-#[ignore = "private#1486: no own-device carrier yet, so an edit's item never leaves the phone; slice 5b carries it"]
 fn an_edit_on_the_phone_reaches_the_linked_tablet() {
     let mut alice = met_then_linked(link_tablet);
     alice
@@ -65,11 +64,15 @@ fn an_edit_on_the_phone_reaches_the_linked_tablet() {
 // tablet needs Bob, with his key, from the phone to read him.
 // @scenario: release_privacy_multidevice_certification :: A single exchange converges across all linked devices
 #[test]
-#[ignore = "private#1486: no own-device carrier yet, so the tablet never receives the contact the phone met; slice 5b carries it"]
 fn a_contact_met_on_the_phone_reaches_the_tablet_and_its_next_edit_reaches_both() {
     let mut alice = linked_then_met();
     let bob = alice.met.b_at_a.clone();
-    publish(&alice.relays, &mut alice.phone);
+    // Alice's card to Bob (2 records) + ContactAdded(Bob) (2 records) +
+    // ContactRegistryReceived(Bob) (3 records) = 7 records across FAST's 2
+    // content slots/tick (4 ticks).
+    for _ in 0..4 {
+        publish(&alice.relays, &mut alice.phone);
+    }
     sync(&mut alice.tablet);
     let tablet_holds_bob = alice.tablet.get_contact(&bob).expect("lookup").is_some();
 
@@ -90,7 +93,6 @@ fn a_contact_met_on_the_phone_reaches_the_tablet_and_its_next_edit_reaches_both(
 // T3: the tablet holds Bob from the link; the phone blocks him.
 // @scenario: release_privacy_multidevice_certification :: Only blocking ends long-lived contact continuity
 #[test]
-#[ignore = "private#1486: no own-device carrier yet, so a block never leaves the phone; slice 5b carries it"]
 fn blocking_on_the_phone_blocks_on_the_tablet() {
     let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
     let bob = alice.met.b_at_a.clone();
@@ -161,7 +163,6 @@ const EDITS: usize = 40;
 // within a bound the edits' size sets.
 // @scenario: device_management :: Offline changes sync when reconnected
 #[test]
-#[ignore = "private#1486: no own-device carrier yet; slice 5b admits waiting items to the stream as its budget frees"]
 fn an_edit_made_while_the_outbox_is_full_reaches_the_tablet_later() {
     let mut alice = met_then_linked(link_tablet);
     let values: Vec<String> = (0..EDITS)

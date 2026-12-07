@@ -22,7 +22,7 @@ use vauchi_core_testkit::scenarios::duress_mode::worker::{
 
 use crate::common::cohort_relay::cohort_meet;
 use crate::common::own_devices::{
-    carry, device_id, linked_then_met, met_then_linked, orchestrator, publish,
+    carry, device_id, linked_then_met, met_then_linked_bob_unaware, orchestrator, publish,
 };
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
@@ -68,15 +68,23 @@ fn cards_waiting(phone: &Vauchi, tablet: &Vauchi) -> Vec<(String, String)> {
 // all the same. The phone receiving the edit is the control.
 // @scenario: sync_updates :: Contact updates reach all my devices
 #[test]
-#[ignore = "private#1486: nothing records a received card for the other devices; slice 5b passes every received card on"]
 fn a_card_the_phone_received_reaches_the_tablet_the_contact_does_not_write_to() {
-    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let mut alice = met_then_linked_bob_unaware(link_tablet_with_the_phone_s_state);
     let bob = alice.met.b_at_a.clone();
+    let phone_id = device_id(&alice.phone);
     shows_alice(
         &mut alice.bob,
         &alice.met.a_at_b,
         &alice.relays,
         "1@bob.invalid",
+    );
+    assert_eq!(
+        alice
+            .bob
+            .notice_peer_devices(&alice.met.a_at_b)
+            .expect("Bob peers"),
+        vec![phone_id],
+        "Bob must still address only the phone"
     );
     for _ in 0..2 {
         publish(&alice.relays, &mut alice.phone);
@@ -144,8 +152,9 @@ struct Trace {
 /// twice, the tablet reading after each: the trace of those two syncs, and
 /// whether the tablet, which holds Bob from the link, then shows the edit.
 fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Trace, Option<bool>) {
-    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let mut alice = met_then_linked_bob_unaware(link_tablet_with_the_phone_s_state);
     let phone_id = device_id(&alice.phone);
+    let before = journaled(&alice.phone, &phone_id);
     alice
         .phone
         .setup_app_password(APP_PIN)
@@ -161,7 +170,6 @@ fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Trace, Option<boo
         &alice.relays,
         "3@bob.invalid",
     );
-    let before = journaled(&alice.phone, &phone_id);
     let mut ticks = Vec::new();
     for _ in 0..2 {
         let mark = alice.relays.mark();
@@ -169,6 +177,14 @@ fn a_reception_passed_on(credential: &str, mode: AuthMode) -> (Trace, Option<boo
         ticks.push(records_since(&alice.relays, mark));
         alice.relays.deliver_since(mark);
         sync(&mut alice.tablet);
+    }
+    if mode == AuthMode::Duress {
+        // Under duress `alice.phone.storage()` is the foreground mask; unlock
+        // the real profile to read what the background duress worker journaled.
+        assert_eq!(
+            alice.phone.authenticate(APP_PIN).expect("real unlock"),
+            AuthMode::Normal
+        );
     }
     let trace = Trace {
         ticks,
@@ -202,7 +218,6 @@ fn counted(trace: &Trace) -> Vec<std::collections::BTreeMap<(String, usize), usi
 // shows the edit.
 // @scenario: duress_mode :: Duress mode sync is real but carries nothing real
 #[test]
-#[ignore = "private#1486: nothing passes a received card on to the other devices, so not even the real reception reaches the tablet; slice 5b passes it on, as cover under duress"]
 fn a_card_received_under_duress_is_passed_on_as_cover_of_the_same_size() {
     let (real, real_tablet) = a_reception_passed_on(APP_PIN, AuthMode::Normal);
     let (duress, duress_tablet) = a_reception_passed_on(DURESS_PIN, AuthMode::Duress);
@@ -223,9 +238,8 @@ fn a_card_received_under_duress_is_passed_on_as_cover_of_the_same_size() {
 // this world does not reach the phone today.)
 // @scenario: sync_updates :: Multiple updates coalesced for offline contact
 #[test]
-#[ignore = "private#1486: nothing records a received card, nor coalesces what waits for a device; slice 5a keeps one entry a contact and device, read here through the old queue until it names its own reader, slice 5b carries it"]
 fn only_the_newest_card_of_a_contact_waits_for_a_busy_tablet() {
-    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let mut alice = met_then_linked_bob_unaware(link_tablet_with_the_phone_s_state);
     let carol_install = Install::new();
     let mut carol = carol_install.open(&alice.relays);
     carol.create_identity("Carol").expect("identity");
@@ -247,7 +261,10 @@ fn only_the_newest_card_of_a_contact_waits_for_a_busy_tablet() {
         .into_iter()
         .map(|(id, card)| (id, card.contains("3@bob.invalid")))
         .collect();
-    publish(&alice.relays, &mut alice.phone);
+    // Flush remaining queued content records (2 slots/tick) before tablet reads.
+    for _ in 0..3 {
+        publish(&alice.relays, &mut alice.phone);
+    }
     sync(&mut alice.tablet);
 
     // The phone, which received them all, is the control.
@@ -275,7 +292,6 @@ fn only_the_newest_card_of_a_contact_waits_for_a_busy_tablet() {
 // arrives after it. The item is the one slice 5b's producer is to write.
 // @scenario: device_management :: Conflict resolution between devices
 #[test]
-#[ignore = "private#1486: a passed-on card replaces the held one without comparing, and its stamp is the passing device's time of acceptance; slice 5b orders it by the contact's own order"]
 fn an_older_card_passed_on_late_does_not_replace_a_newer_one() {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new(), Install::new()];
@@ -290,6 +306,14 @@ fn an_older_card_passed_on_late_does_not_replace_a_newer_one() {
         .expect("lookup")
         .expect("Bob");
     let first_card = serde_json::to_string(first.card()).expect("json");
+    let first_rev = phone
+        .storage()
+        .sync()
+        .load_contact_card_revisions_for(&met.b_at_a)
+        .expect("revs")
+        .into_iter()
+        .find(|r| r.is_winner)
+        .expect("winner rev");
     let accepted_first = phone.storage().clock().unix_seconds();
     shows_alice(&mut bob, &met.a_at_b, &relays, "second@bob.invalid");
     sync(&mut phone);
@@ -303,6 +327,8 @@ fn an_older_card_passed_on_late_does_not_replace_a_newer_one() {
             contact_id: met.b_at_a.clone(),
             card_json: first_card,
             timestamp: accepted_first + 600,
+            source_device: Some(first_rev.source_device),
+            revision: Some(first_rev.highest_revision),
         }],
     );
 
@@ -312,5 +338,40 @@ fn an_older_card_passed_on_late_does_not_replace_a_newer_one() {
             on_card(&tablet, &met.b_at_a, "second@bob.invalid")
         ),
         (Some(true), Some(true))
+    );
+}
+
+// T30 (vauchi/private#1486 slice 5b, section 3.9):
+// Supersede rule for passed-on copies: pending cards coalesce by
+// `contact_card:<id>` while waiting in `device_sync_pending` and replace any
+// unwritten stream outbox entry; an already-written stream message is never
+// cancelled mid-flight, and a newer revision queues cleanly behind it.
+// A busy contact edits on four consecutive ticks (forcing the card path over
+// two records on later edits), followed by one quiet tick; after phone and
+// tablet sync, the tablet shows the newest card (phone is the control).
+// @scenario: sync_updates :: Contact updates reach all my devices
+#[test]
+fn a_busy_contacts_newest_card_reaches_the_tablet_after_a_quiet_tick() {
+    let mut alice = met_then_linked_bob_unaware(link_tablet_with_the_phone_s_state);
+    let bob = alice.met.b_at_a.clone();
+    for edit in 1..=5 {
+        shows_alice(
+            &mut alice.bob,
+            &alice.met.a_at_b,
+            &alice.relays,
+            &format!("{edit}@busy.invalid"),
+        );
+    }
+    // One quiet tick from Bob (no new edit) so any >2-record card body finishes.
+    publish(&alice.relays, &mut alice.bob);
+
+    for _ in 0..4 {
+        publish(&alice.relays, &mut alice.phone);
+        publish(&alice.relays, &mut alice.tablet);
+    }
+
+    assert_eq!(
+        [&alice.phone, &alice.tablet].map(|d| on_card(d, &bob, "5@busy.invalid")),
+        [Some(true), Some(true)]
     );
 }

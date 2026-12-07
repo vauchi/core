@@ -10,6 +10,7 @@ mod heal;
 mod inbox;
 mod lease;
 mod locked;
+mod own_sync;
 mod pairs;
 mod prepare;
 mod receipt;
@@ -136,6 +137,9 @@ impl ProfileEngine {
                         std::mem::take(&mut read.events),
                         std::mem::take(&mut read.incoming),
                         std::mem::take(&mut read.handshake_contacts),
+                        std::mem::take(&mut read.sync_events),
+                        read.wipe_requested,
+                        std::mem::take(&mut read.deferred_covers),
                     );
                     return Ok(VauchiSyncOutcome::Ok {
                         received: read.received,
@@ -159,6 +163,9 @@ impl ProfileEngine {
                 std::mem::take(&mut value.read.events),
                 std::mem::take(&mut value.read.incoming),
                 std::mem::take(&mut value.read.handshake_contacts),
+                std::mem::take(&mut value.read.sync_events),
+                value.read.wipe_requested,
+                std::mem::take(&mut value.read.deferred_covers),
             );
             let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
                 && !self.is_mask()

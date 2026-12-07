@@ -184,12 +184,25 @@ impl<'a> Prepared<'a> {
                         outbox_snap.outbox.acknowledge_receipt(&stream_receipt, now);
                         self.storage.stream().save_outbox_cas(&outbox_snap)?;
                         for &(dir_id, floor, bitmap) in &stream_receipt.transport_acks {
-                            let mut assembler =
-                                self.storage.stream().load_registry_parts(&dir_id)?;
-                            if assembler.clear_pending_transport_ack_if(floor, bitmap) {
-                                self.storage
-                                    .stream()
-                                    .save_registry_parts(&dir_id, &assembler)?;
+                            match dir_id {
+                                crate::notice::stream::StreamDirectionId::Contact(_) => {
+                                    let mut assembler =
+                                        self.storage.stream().load_registry_parts(&dir_id)?;
+                                    if assembler.clear_pending_transport_ack_if(floor, bitmap) {
+                                        self.storage
+                                            .stream()
+                                            .save_registry_parts(&dir_id, &assembler)?;
+                                    }
+                                }
+                                crate::notice::stream::StreamDirectionId::OwnDevice(_) => {
+                                    let mut dir_state =
+                                        self.storage.stream().load_own_sync_direction(&dir_id)?;
+                                    if dir_state.clear_pending_transport_ack_if(floor, bitmap) {
+                                        self.storage
+                                            .stream()
+                                            .save_own_sync_direction(&dir_id, &dir_state)?;
+                                    }
+                                }
                             }
                         }
                         self.storage.stream().clear_pending_receipt()?;

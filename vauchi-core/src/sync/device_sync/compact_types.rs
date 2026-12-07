@@ -241,5 +241,6 @@ pub(super) struct CompactSnapshot {
     pub(super) stamp_devices: Vec<[u8; 32]>,
     pub(super) other_stamps: Vec<(CompactHex, StampEntries)>,
     pub(super) other_received_sequences: Vec<(CompactHex, SequenceEntries)>,
+    pub(super) contact_card_revisions: Vec<(CompactHex, [u8; 32], u32, [u8; 32], bool)>,
     pub(super) version: u64,
 }

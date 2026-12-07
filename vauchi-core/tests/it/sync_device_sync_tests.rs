@@ -194,6 +194,8 @@ fn contact_card_updated_wire_roundtrip_preserves_snapshot() {
         contact_id: "contact-789".to_string(),
         card_json: serde_json::to_string(&ContactCard::new("Alice Updated")).unwrap(),
         timestamp: 5000,
+        source_device: Some([0x33; 32]),
+        revision: Some(2),
     };
 
     let encoded = serde_json::to_vec(&item).unwrap();

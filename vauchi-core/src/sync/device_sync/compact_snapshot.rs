@@ -541,6 +541,19 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
         stamp_devices,
         other_stamps,
         other_received_sequences,
+        contact_card_revisions: payload
+            .contact_card_revisions
+            .iter()
+            .map(|r| {
+                (
+                    CompactHex::encode(&r.contact_id),
+                    r.source_device,
+                    r.highest_revision,
+                    r.card_hash,
+                    r.is_winner,
+                )
+            })
+            .collect(),
         version: payload.version,
     }
 }
@@ -741,6 +754,21 @@ fn expand_compact_snapshot(snap: CompactSnapshot) -> Result<DeviceSyncPayload, D
         personal_notes: snap.has_personal_notes.then_some(maps.personal_notes),
         field_notes: snap.has_field_notes.then_some(maps.field_notes),
         conflict_stamps,
+        contact_card_revisions: snap
+            .contact_card_revisions
+            .into_iter()
+            .map(
+                |(cid, source_device, highest_revision, card_hash, is_winner)| {
+                    super::payload::ContactCardRevisionSyncData {
+                        contact_id: cid.decode(),
+                        source_device,
+                        highest_revision,
+                        card_hash,
+                        is_winner,
+                    }
+                },
+            )
+            .collect(),
         version: snap.version,
     })
 }

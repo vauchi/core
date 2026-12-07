@@ -48,7 +48,7 @@ impl ProfileEngine {
         &self,
         contact: &Contact,
         registry: Option<&crate::identity::RegistryBroadcast>,
-    ) -> VauchiResult<()> {
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
         if let Some(registry) = registry {
             let identity = contact.public_key().ok_or_else(|| {
                 VauchiError::InvalidState("an exchange bootstrap requires a peer identity".into())
@@ -91,7 +91,7 @@ impl ProfileEngine {
                     .map_err(|_| {
                         VauchiError::InvalidState("invalid repeated exchange registry".into())
                     })?;
-                return Ok(());
+                return Ok(None);
             }
             self.storage.device().save_contact_device_registry(
                 contact.id(),
@@ -99,8 +99,20 @@ impl ProfileEngine {
                 identity,
                 u64::MAX,
             )?;
+            let pins = self
+                .storage
+                .device()
+                .load_contact_device_pins(contact.id())?
+                .unwrap_or_default();
+            return self.stage_sync_item(crate::sync::SyncItem::ContactRegistryReceived {
+                contact_id: contact.id().to_owned(),
+                registry_json: registry.to_json(),
+                version: registry.version(),
+                pins,
+                timestamp: self.now_timestamp(),
+            });
         }
-        Ok(())
+        Ok(None)
     }
     /// Generates exchange QR data for contact exchange.
     ///
@@ -232,6 +244,7 @@ impl ProfileEngine {
     ) -> VauchiResult<()> {
         let mut first_contact_name = None;
         let mut contact_event = None;
+        let mut registry_cover = None;
         self.storage.with_transaction(|| -> VauchiResult<()> {
             if let Some(mut stored) = self.storage.contacts().load_contact(contact.id())? {
                 stored.update_card(contact.card().clone(), self.clock.unix_seconds());
@@ -242,7 +255,7 @@ impl ProfileEngine {
                 // (vauchi/private#796, D20).
                 if !self.restored_waiting_for_rekey(contact.id())? {
                     contact_event = self.persist_exchanged_card(&stored)?;
-                    self.save_exchange_registry(contact, registry)?;
+                    registry_cover = self.save_exchange_registry(contact, registry)?;
                     return Ok(());
                 }
                 self.adopt_exchange_key(&mut stored, contact)?;
@@ -252,7 +265,7 @@ impl ProfileEngine {
                 contact_event = self.persist_exchanged_card(contact)?;
                 first_contact_name = Some(contact.card().display_name().to_owned());
             }
-            self.save_exchange_registry(contact, registry)?;
+            registry_cover = self.save_exchange_registry(contact, registry)?;
             self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
             // Bootstrap card-update sync to the freshly-exchanged contact. The
             // initiator's first send establishes the responder's Double-Ratchet
@@ -275,6 +288,7 @@ impl ProfileEngine {
             }
             Ok(())
         })?;
+        self.finish_staged_sync_item(registry_cover);
         if let Some(event) = contact_event {
             self.finish_contact_upsert(event);
         }
@@ -351,6 +365,7 @@ impl ProfileEngine {
         registry: Option<&crate::identity::RegistryBroadcast>,
     ) -> VauchiResult<()> {
         let mut contact_event = None;
+        let mut registry_cover = None;
         self.storage.with_transaction(|| -> VauchiResult<()> {
             let mut stored = self
                 .storage
@@ -360,7 +375,7 @@ impl ProfileEngine {
             stored.update_card(contact.card().clone(), self.clock.unix_seconds());
             self.adopt_exchange_key(&mut stored, contact)?;
             contact_event = self.persist_exchanged_card(&stored)?;
-            self.save_exchange_registry(contact, registry)?;
+            registry_cover = self.save_exchange_registry(contact, registry)?;
             self.drop_single_device_sessions(contact.id())?;
             self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
             self.mark_own_card_repropagate()?;
@@ -369,6 +384,7 @@ impl ProfileEngine {
             }
             Ok(())
         })?;
+        self.finish_staged_sync_item(registry_cover);
         if let Some(event) = contact_event {
             self.finish_contact_upsert(event);
         }

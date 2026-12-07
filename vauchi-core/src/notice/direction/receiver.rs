@@ -258,10 +258,8 @@ impl Receiver {
         now: u64,
         own_auth: Option<&OwnDeviceAuth<'_>>,
     ) -> Vec<UpdateKeyRead> {
-        let mut read = self.read_stream_inner(notices, now, own_auth);
-        self.pending_message_keys.append(&mut read.message_keys);
-        self.pending_stream_acks.append(&mut read.stream_acks);
-        read.update_keys
+        self.read_configured(notices, now, own_auth, false)
+            .update_keys
     }
 
     pub(super) fn read_stream_inner(
@@ -270,14 +268,32 @@ impl Receiver {
         now: u64,
         own_auth: Option<&OwnDeviceAuth<'_>>,
     ) -> super::ReceiverStreamRead {
+        self.read_configured(notices, now, own_auth, true)
+    }
+
+    fn read_configured(
+        &mut self,
+        notices: &[Notice],
+        now: u64,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+        consume_stream: bool,
+    ) -> super::ReceiverStreamRead {
         self.expire(now);
         let ignore_seed_epoch = own_auth.is_some();
         let mut out = super::ReceiverStreamRead {
             update_keys: Vec::new(),
-            message_keys: std::mem::take(&mut self.pending_message_keys),
-            stream_acks: std::mem::take(&mut self.pending_stream_acks),
+            message_keys: if consume_stream {
+                std::mem::take(&mut self.pending_message_keys)
+            } else {
+                Vec::new()
+            },
+            stream_acks: if consume_stream {
+                std::mem::take(&mut self.pending_stream_acks)
+            } else {
+                Vec::new()
+            },
         };
-        self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch);
+        self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch, consume_stream);
         let mut openings = match own_auth {
             Some(auth) => self.find_signed_openings(notices, now, auth),
             None => self.find_openings(notices, now),
@@ -285,7 +301,7 @@ impl Receiver {
         openings.sort_by_key(|opening| (opening.number, opening.attempt));
         for opening in openings {
             if self.accept(&opening, now) {
-                self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch);
+                self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch, consume_stream);
             }
         }
         out
@@ -297,6 +313,7 @@ impl Receiver {
         now: u64,
         out: &mut super::ReceiverStreamRead,
         ignore_seed_epoch: bool,
+        consume_stream: bool,
     ) {
         for notice in notices {
             for epoch in &mut self.epochs {
@@ -309,7 +326,16 @@ impl Receiver {
                 let Some(reader) = epoch.reader.as_mut() else {
                     continue;
                 };
-                let Some((_, plaintext)) = reader.read(notice, now) else {
+                // Ordinary `read`/`read_own` must NOT consume kind-3/kind-4 chain
+                // positions so stream keys/acks survive checkpoint save/load until
+                // `read_stream`/`read_own_stream` consumes them (Review F2 / RT F1).
+                let Some((_, plaintext)) = reader.read_if(notice, now, |pt| {
+                    consume_stream
+                        || !matches!(
+                            Record::from_plaintext(pt),
+                            Ok(Record::MessageKey { .. } | Record::StreamAck { .. })
+                        )
+                }) else {
                     continue;
                 };
                 match Record::from_plaintext(&plaintext) {

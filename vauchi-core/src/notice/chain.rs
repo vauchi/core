@@ -138,15 +138,30 @@ impl ChainReader {
         notice: &[u8; NOTICE_BYTES],
         now: u64,
     ) -> Option<(u32, Zeroizing<[u8; PLAINTEXT_BYTES]>)> {
+        self.read_if(notice, now, |_| true)
+    }
+
+    /// Reads a notice only if `accept(&plaintext)` returns `true`; otherwise
+    /// leaves the chain position unconsumed so a stream-aware caller can still
+    /// read it after checkpoint save/reload (Review F2 / Redteam F1).
+    pub fn read_if(
+        &mut self,
+        notice: &[u8; NOTICE_BYTES],
+        now: u64,
+        accept: impl FnOnce(&[u8; PLAINTEXT_BYTES]) -> bool,
+    ) -> Option<(u32, Zeroizing<[u8; PLAINTEXT_BYTES]>)> {
         let (tag, _) = notice.split_first_chunk::<TAG_BYTES>()?;
         if let Some((position, _)) = self.skipped.iter().find(|(_, s)| &s.at.tag == tag) {
             let position = *position;
             let plaintext = open(&self.skipped.get(&position)?.at, notice)?;
+            if !accept(&plaintext) {
+                return None;
+            }
             self.skipped.remove(&position);
             return Some((position, plaintext));
         }
         let ahead = self.window_tags.iter().position(|known| known == tag)?;
-        self.read_ahead(ahead, notice, now)
+        self.read_ahead(ahead, notice, now, accept)
     }
 
     fn read_ahead(
@@ -154,6 +169,7 @@ impl ChainReader {
         ahead: usize,
         notice: &[u8; NOTICE_BYTES],
         now: u64,
+        accept: impl FnOnce(&[u8; PLAINTEXT_BYTES]) -> bool,
     ) -> Option<(u32, Zeroizing<[u8; PLAINTEXT_BYTES]>)> {
         let mut chain_key = self.chain_key.clone();
         let mut passed = Vec::with_capacity(ahead);
@@ -163,9 +179,12 @@ impl ChainReader {
             chain_key = step.next;
         }
         let step = chain_step(&chain_key);
-        // Nothing is kept from the steps above unless the record opens:
-        // a seal that fails leaves the chain exactly as it was.
+        // Nothing is kept from the steps above unless the record opens and is accepted:
+        // a failed seal or unaccepted record leaves the chain exactly as it was.
         let plaintext = open(&step.at, notice)?;
+        if !accept(&plaintext) {
+            return None;
+        }
 
         let first_passed = self.position;
         for (offset, at) in passed.into_iter().enumerate() {

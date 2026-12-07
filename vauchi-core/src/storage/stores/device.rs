@@ -491,6 +491,14 @@ impl DeviceStore<'_> {
             }
             #[cfg(feature = "notice-core")]
             super::stream::purge_revoked_own_device_outbox(self.conn, self.key, now, &active_ids)?;
+            #[cfg(not(feature = "notice-core"))]
+            if erased || newly_revoked_or_dropped || has_revoked {
+                // Fail-closed key erasure (Review F4): without `notice-core` we cannot
+                // selectively deserialize the outbox blob, so drop the profile outbox
+                // row on revocation rather than leaving revoked-sibling keys at rest.
+                self.conn
+                    .execute("DELETE FROM stream_states WHERE direction_kind = 0", [])?;
+            }
             if erased || newly_revoked_or_dropped {
                 // Invalidate any pre-revocation runtime checkpoint observation so
                 // an in-flight writer cannot recreate erased own-device rows, and

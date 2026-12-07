@@ -34,6 +34,10 @@ pub(super) fn age(now: u64, stamp: &mut u64) -> u64 {
     now - *stamp
 }
 
+pub(super) fn is_expired_at(now: u64, enqueued_at: u64) -> bool {
+    now.saturating_sub(enqueued_at) >= STREAM_RETENTION_SECONDS
+}
+
 /// Request to enqueue one application message onto a stream direction.
 #[derive(Debug, Clone)]
 pub struct EnqueueRequest {
@@ -78,13 +82,13 @@ pub struct CoupledNotice {
     pub is_small: bool,
 }
 
-/// Identifies exactly the notices and content records written by one session
-/// so acknowledging a later session can never suppress retries for an earlier
-/// failed session (Review F2 / Redteam F2).
+/// Identifies exactly the notices and content records written by one session,
+/// bound by entry commitment so a delayed receipt can never acknowledge a
+/// replacement entry at a reused sequence (Review F2 / Redteam F2 / Redteam F4).
 #[derive(Debug, Clone, Default)]
 pub struct StreamSessionReceipt {
-    pub(super) notices: Vec<(StreamDirectionId, u32)>,
-    pub(super) records: Vec<(StreamDirectionId, u32, usize)>,
+    pub(super) notices: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES])>,
+    pub(super) records: Vec<(StreamDirectionId, u32, [u8; COMMITMENT_BYTES], usize)>,
     pub(super) shared_records: Vec<(u64, usize)>,
 }
 
@@ -551,6 +555,15 @@ impl StreamOutbox {
         let mut need_low_advance = Vec::new();
 
         for (&dir_id, dir) in &mut self.directions {
+            // Own-device directions with V2 shared bodies or without a V1 signing
+            // context belong to `expire_v2` so contact expiry never suppresses an
+            // own-device V2 low-advance (Redteam F6).
+            if matches!(dir_id, StreamDirectionId::OwnDevice(_))
+                && (dir.entries.iter().any(|e| e.shared_body_id.is_some())
+                    || sign_context(dir_id).is_none())
+            {
+                continue;
+            }
             if expire_direction_entries(dir_id, dir, now, &mut expired) {
                 need_low_advance.push(dir_id);
             }
@@ -697,19 +710,28 @@ impl StreamOutbox {
             if entry.notice_acked && entry.acked_records[0] {
                 continue;
             }
+            // Check pub_week rollover BEFORE enforcing the per-week TRANSMISSIONS
+            // limit so 4 failed writes in an old week retry cleanly in a fresh
+            // publication week while still within retention (Review F6).
+            let pub_week = match entry.pub_week {
+                Some(w) if this_week <= w.saturating_add(1) => w,
+                Some(_) => {
+                    entry.pub_week = Some(this_week);
+                    entry.next_transmission.fill(0);
+                    entry.acked_records.fill(false);
+                    this_week
+                }
+                None => {
+                    entry.pub_week = Some(this_week);
+                    this_week
+                }
+            };
             if entry.next_transmission[0] >= TRANSMISSIONS {
                 continue;
             }
             if !can_take_position(entry.is_small) {
                 continue;
             }
-            let pub_week = match entry.pub_week {
-                Some(w) if this_week <= w.saturating_add(1) => w,
-                _ => {
-                    entry.pub_week = Some(this_week);
-                    this_week
-                }
-            };
             let tx = entry.next_transmission[0];
             let record = seal_record(
                 &entry.message_key,
@@ -736,8 +758,12 @@ impl StreamOutbox {
                 is_small: entry.is_small,
             });
             out.contents.push(record);
-            out.receipt.notices.push((*direction, entry.sequence));
-            out.receipt.records.push((*direction, entry.sequence, 0));
+            out.receipt
+                .notices
+                .push((*direction, entry.sequence, entry.commitment));
+            out.receipt
+                .records
+                .push((*direction, entry.sequence, entry.commitment, 0));
             notice_slots -= 1;
             content_slots -= 1;
         }
@@ -781,6 +807,8 @@ impl StreamOutbox {
                         this_week
                     }
                 };
+                let comm = entry.commitment;
+                let seq = entry.sequence;
                 seal_follow_up_chunks(
                     &entry.message_key,
                     &entry.encoded_body,
@@ -790,7 +818,7 @@ impl StreamOutbox {
                     &mut entry.next_transmission,
                     slots,
                     &mut out.contents,
-                    |idx| out.receipt.records.push((dir_id, entry.sequence, idx)),
+                    |idx| out.receipt.records.push((dir_id, seq, comm, idx)),
                 );
             }
         }
@@ -799,25 +827,25 @@ impl StreamOutbox {
     }
 
     /// Marks ONLY the notices and content records recorded in `receipt` as
-    /// relay-acknowledged, leaving any earlier failed sessions eligible for
-    /// retry (Review F2 / Redteam F2).
+    /// relay-acknowledged (matching sequence AND commitment), leaving failed
+    /// sessions and recreated directions untouched (Review F2 / Redteam F2 / F4).
     pub fn acknowledge_receipt(&mut self, receipt: &StreamSessionReceipt, now: u64) {
-        for &(dir_id, seq) in &receipt.notices {
-            if let Some(entry) = self
-                .directions
-                .get_mut(&dir_id)
-                .and_then(|d| d.entries.iter_mut().find(|e| e.sequence == seq))
-            {
+        for &(dir_id, seq, comm) in &receipt.notices {
+            if let Some(entry) = self.directions.get_mut(&dir_id).and_then(|d| {
+                d.entries
+                    .iter_mut()
+                    .find(|e| e.sequence == seq && e.commitment == comm)
+            }) {
                 entry.notice_acked = true;
             }
         }
         let mut newly_written = 0u16;
-        for &(dir_id, seq, idx) in &receipt.records {
-            if let Some(entry) = self
-                .directions
-                .get_mut(&dir_id)
-                .and_then(|d| d.entries.iter_mut().find(|e| e.sequence == seq))
-                && let Some(slot) = entry.acked_records.get_mut(idx)
+        for &(dir_id, seq, comm, idx) in &receipt.records {
+            if let Some(entry) = self.directions.get_mut(&dir_id).and_then(|d| {
+                d.entries
+                    .iter_mut()
+                    .find(|e| e.sequence == seq && e.commitment == comm)
+            }) && let Some(slot) = entry.acked_records.get_mut(idx)
             {
                 *slot = true;
                 newly_written = newly_written.saturating_add(1);

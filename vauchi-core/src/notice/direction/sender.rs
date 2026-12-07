@@ -862,7 +862,7 @@ impl Sender {
         self.openings.retain(|opening| !opening.spent);
         let mut acks_written = 0usize;
         if let Some(ack_notice) =
-            self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch, reserve_small)
+            self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch)
         {
             written.push(ack_notice);
             acks_written = 1;
@@ -870,6 +870,12 @@ impl Sender {
         let mut update_left = update_slots;
         let mut written_updates = 0usize;
         let mut written_views = 0usize;
+        // Coupled stream kind-3 notices are already paired with this session's
+        // record 0 (ordered design 3.6) and must take their update slots before
+        // uncoupled card group updates (Review F3 / Redteam F3).
+        let stream_written = self.write_stream_messages(now, &mut update_left, hold_seed_epoch);
+        written_updates += stream_written.len();
+        written.extend(stream_written);
         let group_cap = if reserve_small {
             super::stream::NON_SMALL_POSITIONS_A_PERIOD
         } else {
@@ -912,9 +918,6 @@ impl Sender {
                 written_views += 1;
             }
         }
-        let stream_written = self.write_stream_messages(now, &mut update_left, hold_seed_epoch);
-        written_updates += stream_written.len();
-        written.extend(stream_written);
         match (openings_written > 0, written_views > 0) {
             (true, false) => self.opening_next = false,
             (false, true) => self.opening_next = true,

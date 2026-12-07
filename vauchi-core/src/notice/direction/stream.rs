@@ -171,26 +171,20 @@ impl Sender {
     }
 
     /// Writes at most one queued kind-4 `StreamAck` on the control turn.
-    /// Under `reserve_small`, stops at `NON_SMALL_POSITIONS_A_PERIOD` (96) so
-    /// acknowledgements never consume any of the 32 positions reserved for
-    /// user-sent small messages (Review F7 / Redteam F6).
+    /// Always stops at `NON_SMALL_POSITIONS_A_PERIOD` (96) so acknowledgements
+    /// never consume any of the 32 positions reserved for user-sent small
+    /// messages under either session writer (Review F7 / F8 / Redteam F6).
     pub(super) fn write_stream_ack_if_due(
         &mut self,
         now: u64,
         control_left: &mut usize,
         hold_seed_epoch: bool,
-        reserve_small: bool,
     ) -> Option<Notice> {
         if *control_left == 0 || (hold_seed_epoch && self.writes_in_number() == 0) {
             return None;
         }
         let (floor, bitmap) = self.pending_stream_ack?;
-        let ack_cap = if reserve_small {
-            NON_SMALL_POSITIONS_A_PERIOD
-        } else {
-            POSITIONS_A_PERIOD
-        };
-        if self.positions_assigned_at.len() >= ack_cap {
+        if self.positions_assigned_at.len() >= NON_SMALL_POSITIONS_A_PERIOD {
             return None;
         }
         let writes_in = self.writes_in;

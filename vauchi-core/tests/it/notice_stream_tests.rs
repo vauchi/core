@@ -10,6 +10,7 @@ use vauchi_core::crypto::{SigningKeyPair, SymmetricKey, X25519KeyPair};
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
 use vauchi_core::notice::chain::PERIOD_SECONDS;
 use vauchi_core::notice::content::{CHUNK_BYTES, MAX_BODY_BYTES};
+use vauchi_core::notice::direction::Receiver;
 use vauchi_core::notice::own_pairing::{OwnDeviceAuth, open_own_directions};
 use vauchi_core::notice::pairing::open_directions;
 use vauchi_core::notice::record::{Malformed, Record};
@@ -812,18 +813,30 @@ fn review_and_redteam_stream_1a_regressions() {
     let notices = sender.write_within(T0, wants.control, wants.update);
     assert_eq!(notices.len(), 2);
     let _updates = receiver.read(&notices, T0 + 1);
+    // Stream 5s Review F2 / RT F1: ordinary `read` must NOT consume kind-3/4 chain
+    // positions so stream keys and acks survive a Receiver checkpoint save/load!
+    let saved_rx = receiver.save().expect("save receiver");
+    let mut reloaded_rx = Receiver::load(&saved_rx, T0 + 1).expect("reload receiver");
+    let stream_rx = reloaded_rx.read_stream(&notices, T0 + 2);
     assert_eq!(
-        receiver.take_message_keys().len(),
+        stream_rx.message_keys.len(),
         1,
-        "F4: receiver.read must retain kind-3 message keys"
+        "F4/5s-F2: kind-3 message key survives ordinary read + checkpoint reload"
     );
     assert_eq!(
-        receiver.take_stream_acks(),
+        stream_rx.stream_acks,
         vec![vauchi_core::notice::direction::StreamAckRead {
             floor: 5,
             bitmap: 0b110,
         }],
-        "F4: receiver.read must retain kind-4 stream acks"
+        "F4/5s-F2: kind-4 stream ack survives ordinary read + checkpoint reload"
+    );
+    assert!(
+        reloaded_rx
+            .read_stream(&notices, T0 + 3)
+            .message_keys
+            .is_empty(),
+        "replaying already-consumed kind-3 notice yields nothing"
     );
 
     // Review F6 / Redteam F5: HeldAboveWindow persists low advancement in StreamStore.

@@ -160,26 +160,13 @@ impl<'a> Prepared<'a> {
         for (pair, (sender_bytes, receiver_bytes, pending_bytes)) in
             self.pairs.into_iter().zip(states)
         {
-            match pair.snapshots {
-                ObservedSnapshots::Contact {
-                    sender,
-                    receiver,
-                    pending,
-                } => {
-                    writes.push((sender, sender_bytes));
-                    writes.push((receiver, receiver_bytes));
-                    writes.push((pending, pending_bytes));
-                }
-                ObservedSnapshots::OwnDevice {
-                    sender,
-                    receiver,
-                    pending,
-                } => {
-                    own_writes.push((sender, sender_bytes));
-                    own_writes.push((receiver, receiver_bytes));
-                    own_writes.push((pending, pending_bytes));
-                }
-            }
+            pair.snapshots.push_writes(
+                sender_bytes,
+                receiver_bytes,
+                pending_bytes,
+                &mut writes,
+                &mut own_writes,
+            );
         }
         let encoded = self.state.encode()?;
         self.storage

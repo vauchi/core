@@ -42,7 +42,6 @@ impl Drop for FullSync<'_> {
     }
 }
 
-#[cfg(feature = "notice-core")]
 impl super::Storage {
     /// The result leaves only after all notice state has committed durably.
     /// A savepoint is insufficient: its outer transaction could still roll back.

@@ -106,10 +106,12 @@ impl Sender {
             .any(|read| read.number == opening.number && key_id(&read.public) == opening.key_id)
     }
 
+    #[cfg(feature = "network-http")]
     pub(crate) fn take_pending_own_refreshes(&mut self) -> Vec<PendingOwnRefresh> {
         std::mem::take(&mut self.pending_own_refreshes)
     }
 
+    #[cfg(feature = "network-http")]
     pub(crate) fn restore_pending_own_refreshes(&mut self, pending: Vec<PendingOwnRefresh>) {
         self.pending_own_refreshes = pending;
     }
@@ -454,10 +456,12 @@ impl Receiver {
         self.write_within_inner(now, control_slots, Some(auth))
     }
 
+    #[cfg(feature = "network-http")]
     pub(crate) fn take_pending_own_openings(&mut self) -> Vec<PendingOwnOpening> {
         std::mem::take(&mut self.pending_own_openings)
     }
 
+    #[cfg(feature = "network-http")]
     pub(crate) fn restore_pending_own_openings(&mut self, pending: Vec<PendingOwnOpening>) {
         self.pending_own_openings = pending;
     }

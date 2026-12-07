@@ -174,6 +174,7 @@ mod receiver;
 mod sender;
 mod sender_retain;
 
+#[cfg(feature = "network-http")]
 pub(crate) use own_device::{PendingOwnOpening, PendingOwnRefresh};
 pub use receiver::Receiver;
 pub use sender::{RETURN_GAP_SECONDS, Sender};

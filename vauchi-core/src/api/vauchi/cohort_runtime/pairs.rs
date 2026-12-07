@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use zeroize::Zeroizing;
+
 use super::super::ProfileEngine;
 use super::context::Context;
 use super::state::{Checkpoint, PairId, unavailable};
@@ -64,6 +66,38 @@ pub(super) enum ObservedSnapshots {
         receiver: OwnDeviceNoticeSnapshot,
         pending: OwnDeviceNoticeSnapshot,
     },
+}
+
+impl ObservedSnapshots {
+    pub(super) fn push_writes(
+        self,
+        sender_bytes: Zeroizing<Vec<u8>>,
+        receiver_bytes: Zeroizing<Vec<u8>>,
+        pending_bytes: Zeroizing<Vec<u8>>,
+        writes: &mut Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
+        own_writes: &mut Vec<(OwnDeviceNoticeSnapshot, Zeroizing<Vec<u8>>)>,
+    ) {
+        match self {
+            ObservedSnapshots::Contact {
+                sender,
+                receiver,
+                pending,
+            } => {
+                writes.push((sender, sender_bytes));
+                writes.push((receiver, receiver_bytes));
+                writes.push((pending, pending_bytes));
+            }
+            ObservedSnapshots::OwnDevice {
+                sender,
+                receiver,
+                pending,
+            } => {
+                own_writes.push((sender, sender_bytes));
+                own_writes.push((receiver, receiver_bytes));
+                own_writes.push((pending, pending_bytes));
+            }
+        }
+    }
 }
 
 pub(super) struct ObservedPair {

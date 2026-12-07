@@ -5,7 +5,7 @@ use super::super::ProfileEngine;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
 use super::heal;
-use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
+use super::pairs::{ObservedPair, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
@@ -352,26 +352,13 @@ fn save_into(
     let sender_bytes = pair.pair.sender.save().map_err(|_| unavailable())?;
     let receiver_bytes = pair.pair.receiver.save().map_err(|_| unavailable())?;
     let pending_bytes = pair.pair.pending.save().map_err(|_| unavailable())?;
-    match pair.snapshots {
-        ObservedSnapshots::Contact {
-            sender,
-            receiver,
-            pending,
-        } => {
-            writes.push((sender, sender_bytes));
-            writes.push((receiver, receiver_bytes));
-            writes.push((pending, pending_bytes));
-        }
-        ObservedSnapshots::OwnDevice {
-            sender,
-            receiver,
-            pending,
-        } => {
-            own_writes.push((sender, sender_bytes));
-            own_writes.push((receiver, receiver_bytes));
-            own_writes.push((pending, pending_bytes));
-        }
-    }
+    pair.snapshots.push_writes(
+        sender_bytes,
+        receiver_bytes,
+        pending_bytes,
+        writes,
+        own_writes,
+    );
     Ok(pair.pair)
 }
 

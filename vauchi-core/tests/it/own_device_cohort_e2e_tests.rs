@@ -203,6 +203,45 @@ fn find_reused_tags_with_different_records(notices: &[RecordedNotice]) -> Vec<St
     reused
 }
 
+fn run_locked_receive_on_phone(pair: &mut LinkedPair) -> LockedRunOutcome {
+    let phone_dir = pair.phone_install.dir.path().to_path_buf();
+    let brk_bytes: [u8; 32] = pair
+        .phone_install
+        .keychain()
+        .unwrap()
+        .load_key("brk")
+        .unwrap()
+        .expect("BRK enrolled")
+        .try_into()
+        .unwrap();
+    let placeholder = Install::new().open(&pair.relays);
+    let dropped_phone = std::mem::replace(&mut pair.phone, placeholder);
+    drop(dropped_phone);
+
+    let locked = LockedReceiveStorage::open(
+        phone_dir.join("vauchi.db"),
+        SymmetricKey::from_bytes(brk_bytes),
+    )
+    .unwrap()
+    .with_clock(pair.relays.clock.clone());
+    let relay_cfg = VauchiConfig::with_profile_directory(&phone_dir)
+        .with_relay_url(pair.relays.application.url())
+        .with_ohttp_relay_url(pair.relays.outer.url())
+        .with_test_request_limit()
+        .relay;
+    receive_while_locked_with_ohttp_and_pacer(
+        &locked,
+        &relay_cfg,
+        pair.relays.clock.clone(),
+        OhttpClient::new(pair.relays.outer.ohttp_key_config()).unwrap(),
+        Arc::new(RequestPacer::ohttp_with(
+            Arc::new(FakeMonotonicClock::new()),
+            Arc::new(FakeSleeper::new()),
+        )),
+    )
+    .expect("locked receive succeeds")
+}
+
 // @internal
 #[test]
 fn two_linked_devices_open_epoch_one_with_zero_contacts_and_zero_spurious_moves_back() {
@@ -303,50 +342,12 @@ fn locked_receive_advances_own_device_receiver_without_signing_key() {
 
     // Lock the phone: drop the unlocked Vauchi instance and run locked receive
     // using only BRK (no own signing key!).
-    let phone_dir = pair.phone_install.dir.path().to_path_buf();
-    let brk_bytes: [u8; 32] = pair
-        .phone_install
-        .keychain()
-        .unwrap()
-        .load_key("brk")
-        .unwrap()
-        .expect("BRK enrolled")
-        .try_into()
-        .unwrap();
     let mark_before_locked = pair.relays.mark();
-
-    let dummy_install = Install::new();
-    let placeholder = dummy_install.open(&pair.relays);
-    let dropped_phone = std::mem::replace(&mut pair.phone, placeholder);
-    drop(dropped_phone);
-
-    let locked = LockedReceiveStorage::open(
-        phone_dir.join("vauchi.db"),
-        SymmetricKey::from_bytes(brk_bytes),
-    )
-    .unwrap()
-    .with_clock(pair.relays.clock.clone());
-    let relay_cfg = VauchiConfig::with_profile_directory(&phone_dir)
-        .with_relay_url(pair.relays.application.url())
-        .with_ohttp_relay_url(pair.relays.outer.url())
-        .with_test_request_limit()
-        .relay;
-    let outcome = receive_while_locked_with_ohttp_and_pacer(
-        &locked,
-        &relay_cfg,
-        pair.relays.clock.clone(),
-        OhttpClient::new(pair.relays.outer.ohttp_key_config()).unwrap(),
-        Arc::new(RequestPacer::ohttp_with(
-            Arc::new(FakeMonotonicClock::new()),
-            Arc::new(FakeSleeper::new()),
-        )),
-    )
-    .expect("locked receive succeeds");
+    let outcome = run_locked_receive_on_phone(&mut pair);
     assert!(
         matches!(outcome, LockedRunOutcome::Received { .. }),
         "expected Received, got {outcome:?}"
     );
-    drop(locked);
 
     // Locked receive must perform zero outbound writes.
     let writes_during_locked = pair.relays.outer.ohttp_inner_requests()[mark_before_locked..]
@@ -634,42 +635,7 @@ fn revoking_local_device_invalidates_locked_receive_lease() {
         .unwrap();
 
     // Lock phone and attempt locked receive: the invalidated lease must return NothingStored.
-    let phone_dir = pair.phone_install.dir.path().to_path_buf();
-    let brk_bytes: [u8; 32] = pair
-        .phone_install
-        .keychain()
-        .unwrap()
-        .load_key("brk")
-        .unwrap()
-        .expect("BRK enrolled")
-        .try_into()
-        .unwrap();
-    let placeholder = Install::new().open(&pair.relays);
-    let dropped_phone = std::mem::replace(&mut pair.phone, placeholder);
-    drop(dropped_phone);
-
-    let locked = LockedReceiveStorage::open(
-        phone_dir.join("vauchi.db"),
-        SymmetricKey::from_bytes(brk_bytes),
-    )
-    .unwrap()
-    .with_clock(pair.relays.clock.clone());
-    let relay_cfg = VauchiConfig::with_profile_directory(&phone_dir)
-        .with_relay_url(pair.relays.application.url())
-        .with_ohttp_relay_url(pair.relays.outer.url())
-        .with_test_request_limit()
-        .relay;
-    let outcome = receive_while_locked_with_ohttp_and_pacer(
-        &locked,
-        &relay_cfg,
-        pair.relays.clock.clone(),
-        OhttpClient::new(pair.relays.outer.ohttp_key_config()).unwrap(),
-        Arc::new(RequestPacer::ohttp_with(
-            Arc::new(FakeMonotonicClock::new()),
-            Arc::new(FakeSleeper::new()),
-        )),
-    )
-    .expect("locked receive succeeds with NothingStored");
+    let outcome = run_locked_receive_on_phone(&mut pair);
     assert!(
         matches!(outcome, LockedRunOutcome::NothingStored),
         "revoking local device must invalidate locked-receive lease, got {outcome:?}"

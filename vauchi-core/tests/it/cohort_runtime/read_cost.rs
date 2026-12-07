@@ -33,6 +33,7 @@ use vauchi_core_testkit::cohort_store::{
     CHUNK_BYTES, CONTENT_BYTES, FAST_SLOTS, NOTICE_BYTES, ReadMeter, opaque_records, testers_open,
 };
 use vauchi_core_testkit::keychain::Keychain;
+use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::{Met, cohort_meet};
@@ -204,6 +205,21 @@ impl Cohort {
     /// `open` devices write each fast tick; R has `contacts` contacts.
     pub(super) fn new(open: usize, contacts: usize) -> Self {
         Self::met_at(open, contacts, NOW, 0)
+    }
+
+    /// [`Self::new`] with one linked sibling device on R's identity
+    /// (`vauchi/private#1486` slice 4b).
+    pub(super) fn with_linked_sibling(mut self) -> Self {
+        let (mut sibling, _) = client(
+            (&self.outer, &self.application),
+            (&self.clock, &self.monotonic),
+            &mut self.dirs,
+            (0x1486_0001, ""),
+            (Arc::new(FakeSleeper::new()), None),
+        );
+        link_tablet(&self.reader, &mut sibling);
+        self.peers.push(sibling);
+        self
     }
 
     /// [`Self::new`] with R and W each guarded by a keychain, as an install
@@ -663,7 +679,10 @@ fn outcome(cost: &Cost) -> String {
 /// wrong: R missing the edit, a fast period R did not read, a chunk R read
 /// twice.
 fn steady(open: usize, contacts: usize) -> (String, Vec<String>) {
-    let mut cohort = Cohort::new(open, contacts);
+    steady_on(Cohort::new(open, contacts), &format!("{open} | {contacts}"))
+}
+
+fn steady_on(mut cohort: Cohort, label: &str) -> (String, Vec<String>) {
     cohort.advance_to(NOW);
     cohort.sync(false);
     let mut chunks = cohort.sync(true).chunks;
@@ -676,7 +695,7 @@ fn steady(open: usize, contacts: usize) -> (String, Vec<String>) {
         }
         assert!(cohort.sync(false).ok());
         let cost = cohort.sync(true);
-        assert_eq!(outcome(&cost), "ok", "open {open}, contacts {contacts}");
+        assert_eq!(outcome(&cost), "ok", "{label}");
         read = plus(read, cost.read);
         chunks.extend(cost.chunks.iter().cloned());
         times.push(cost.took);
@@ -702,7 +721,7 @@ fn steady(open: usize, contacts: usize) -> (String, Vec<String>) {
     let per_day = |value: usize| value as f64 / ticks * 1_440.0;
     let mean = times.iter().sum::<Duration>() / u32::try_from(times.len()).unwrap();
     let row = format!(
-        "{open} | {contacts} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}\n",
+        "{label} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}\n",
         kib(read.body_bytes / TICKS as usize),
         kib(read.json_bytes / TICKS as usize),
         kib(read.chunk_bytes / TICKS as usize),
@@ -861,5 +880,29 @@ fn a_testers_day_of_reading_is_measured() {
 #[test]
 fn a_device_back_after_9_hours_catches_up_in_bounded_steps() {
     let (row, wrong) = returning(Cohort::new(4, 1), "4 open", 9 * HOUR, "9 h");
+    assert_eq!(wrong, Vec::<String>::new(), "{row}");
+}
+
+// @internal
+#[test]
+#[ignore = "measurement (vauchi/private#1486): run with --run-ignored only --no-capture"]
+fn steady_reading_is_measured_with_one_linked_sibling() {
+    let (row, wrong) = steady_on(
+        Cohort::new(4, 10).with_linked_sibling(),
+        "4 open + 1 sibling | 10",
+    );
+    eprint!("{row}");
+    assert_eq!(wrong, Vec::<String>::new(), "{row}");
+}
+
+// @internal
+#[test]
+fn a_device_with_one_linked_sibling_catches_up_in_bounded_steps() {
+    let (row, wrong) = returning(
+        Cohort::new(4, 1).with_linked_sibling(),
+        "4 open + 1 sibling",
+        9 * HOUR,
+        "9 h",
+    );
     assert_eq!(wrong, Vec::<String>::new(), "{row}");
 }

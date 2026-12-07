@@ -12,6 +12,7 @@
 
 use super::content::RECORD_BYTES;
 use super::direction::{GroupId, Receiver, Sender, Wants};
+use super::own_pairing::OwnDeviceAuth;
 use super::publish::{ContentRecord, Publisher};
 use super::seal::NOTICE_BYTES;
 use crate::crypto::random_bytes;
@@ -69,26 +70,53 @@ pub fn plan_ordered(
     update_order: &[usize],
     control_order: &[usize],
 ) -> Vec<Grant> {
+    let units = vec![1usize; wants.len()];
+    plan_ordered_with_units(slots, wants, &units, update_order, control_order)
+}
+
+/// As [`plan_ordered`], allocating each direction's control grants in atomic
+/// chunks of `control_units[i]` (1 for contacts, 2 for signed own-device
+/// control pairs) so two-slot directions never starve under update saturation
+/// (vauchi/private#1486 slice 4b, consult F5).
+pub(crate) fn plan_ordered_with_units(
+    slots: usize,
+    wants: &[Wants],
+    control_units: &[usize],
+    update_order: &[usize],
+    control_order: &[usize],
+) -> Vec<Grant> {
     let mut grants = vec![Grant::default(); wants.len()];
     let mut next_update = 0;
     let mut next_control = 0;
+    let unit_of = |i: usize| control_units.get(i).copied().unwrap_or(1).max(1);
     let update_left = |grants: &[Grant], i: usize| grants[i].update < wants[i].update;
-    let control_left = |grants: &[Grant], i: usize| grants[i].control < wants[i].control;
-    for slot in 1..=slots {
+    let control_left = |grants: &[Grant], i: usize, remaining: usize| {
+        let unit = unit_of(i);
+        wants[i].control.saturating_sub(grants[i].control) >= unit && remaining >= unit
+    };
+    let mut used = 0usize;
+    let mut turn = 0usize;
+    while used < slots {
+        let remaining = slots - used;
+        turn += 1;
         let any_update = (0..wants.len()).any(|i| update_left(&grants, i));
-        let any_control = (0..wants.len()).any(|i| control_left(&grants, i));
-        let take_control = any_control && (slot % CONTROL_EVERY == 0 || !any_update);
+        let any_control = (0..wants.len()).any(|i| control_left(&grants, i, remaining));
+        let take_control = any_control && (turn.is_multiple_of(CONTROL_EVERY) || !any_update);
         if take_control {
             let place = next_turn(control_order.len(), next_control, |place| {
-                control_left(&grants, control_order[place])
+                control_left(&grants, control_order[place], remaining)
             });
-            grants[control_order[place]].control += 1;
+            let dir = control_order[place];
+            let unit = unit_of(dir);
+            grants[dir].control += unit;
+            used += unit;
             next_control = place + 1;
         } else if any_update {
             let place = next_turn(update_order.len(), next_update, |place| {
                 update_left(&grants, update_order[place])
             });
             grants[update_order[place]].update += 1;
+            used += 1;
             next_update = place + 1;
         } else {
             break;
@@ -241,6 +269,19 @@ impl Session {
     /// Shares `slots` among directions, each queue taking turns by when
     /// it was last served, the one served longest ago first.
     pub fn plan_turns(&mut self, slots: usize, wants: &[Wants], now: u64) -> Vec<Grant> {
+        let units = vec![1usize; wants.len()];
+        self.plan_turns_with_units(slots, wants, &units, now)
+    }
+
+    /// As [`Self::plan_turns`], granting control slots in `control_units`
+    /// increments per direction.
+    pub(crate) fn plan_turns_with_units(
+        &mut self,
+        slots: usize,
+        wants: &[Wants],
+        control_units: &[usize],
+        now: u64,
+    ) -> Vec<Grant> {
         let directions = wants.len();
         self.served_update.resize(directions, 0);
         self.served_control.resize(directions, 0);
@@ -257,7 +298,7 @@ impl Session {
         update_order.sort_by_key(|i| (self.served_update[*i], *i));
         let mut control_order: Vec<usize> = (0..directions).collect();
         control_order.sort_by_key(|i| (self.served_control[*i], *i));
-        plan_ordered(slots, wants, &update_order, &control_order)
+        plan_ordered_with_units(slots, wants, control_units, &update_order, &control_order)
     }
 
     /// Records which queues of which directions wrote at `now`.
@@ -293,6 +334,32 @@ impl Session {
         slots: Slots,
         now: u64,
     ) -> SessionWrite {
+        let no_sender_auth: Vec<Option<&OwnDeviceAuth<'_>>> = vec![None; senders.len()];
+        let no_receiver_auth: Vec<Option<&OwnDeviceAuth<'_>>> = vec![None; receivers.len()];
+        self.write_with_own_auth(
+            senders,
+            &no_sender_auth,
+            receivers,
+            &no_receiver_auth,
+            publishers,
+            slots,
+            now,
+        )
+    }
+
+    /// As [`Self::write`], applying Rule E and paired per-device signatures
+    /// (with 2-slot control grants) to directions whose auth entry is `Some`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_with_own_auth(
+        &mut self,
+        senders: &mut [&mut Sender],
+        sender_auth: &[Option<&OwnDeviceAuth<'_>>],
+        receivers: &mut [&mut Receiver],
+        receiver_auth: &[Option<&OwnDeviceAuth<'_>>],
+        publishers: &mut [Publisher],
+        slots: Slots,
+        now: u64,
+    ) -> SessionWrite {
         // Content first: a new edit's notice goes only once record 0 of its
         // publication is written, in this session or before (section 4).
         let contents = write_contents(publishers, slots.contents, now);
@@ -309,19 +376,56 @@ impl Session {
         let directions = senders.len() + receivers.len();
         let mut wants: Vec<Wants> = senders
             .iter()
-            .map(|sender| sender.wants_for(now, eligible))
+            .enumerate()
+            .map(|(i, sender)| {
+                if sender_auth.get(i).copied().flatten().is_some() {
+                    sender.wants_own_for(now, eligible)
+                } else {
+                    sender.wants_for(now, eligible)
+                }
+            })
             .collect();
-        wants.extend(receivers.iter().map(|receiver| Wants {
+        wants.extend(receivers.iter().enumerate().map(|(j, receiver)| Wants {
             update: 0,
-            control: receiver.wants(now),
+            control: if receiver_auth.get(j).copied().flatten().is_some() {
+                receiver.wants_own(now)
+            } else {
+                receiver.wants(now)
+            },
         }));
-        let grants = self.plan_turns(slots.notices, &wants, now);
+        let mut control_units: Vec<usize> = senders
+            .iter()
+            .enumerate()
+            .map(|(i, sender)| {
+                if sender_auth.get(i).copied().flatten().is_some() && sender.has_queued_opening() {
+                    2
+                } else {
+                    1
+                }
+            })
+            .collect();
+        control_units.extend((0..receivers.len()).map(|j| {
+            if receiver_auth.get(j).copied().flatten().is_some() {
+                2
+            } else {
+                1
+            }
+        }));
+        let grants = self.plan_turns_with_units(slots.notices, &wants, &control_units, now);
 
         let mut notices = Vec::with_capacity(slots.notices);
         let mut wrote = vec![Grant::default(); directions];
         for (i, sender) in senders.iter_mut().enumerate() {
-            let written =
-                sender.write_within_for(now, grants[i].control, grants[i].update, eligible);
+            let written = match sender_auth.get(i).copied().flatten() {
+                Some(auth) => sender.write_own_within_for(
+                    now,
+                    grants[i].control,
+                    grants[i].update,
+                    eligible,
+                    auth,
+                ),
+                None => sender.write_within_for(now, grants[i].control, grants[i].update, eligible),
+            };
             let counts = sender.last_written();
             wrote[i] = Grant {
                 update: counts.update,
@@ -331,7 +435,10 @@ impl Session {
         }
         for (j, receiver) in receivers.iter_mut().enumerate() {
             let i = senders.len() + j;
-            let written = receiver.write_within(now, grants[i].control);
+            let written = match receiver_auth.get(j).copied().flatten() {
+                Some(auth) => receiver.write_own_within(now, grants[i].control, auth),
+                None => receiver.write_within(now, grants[i].control),
+            };
             wrote[i] = Grant {
                 update: 0,
                 control: written.len(),

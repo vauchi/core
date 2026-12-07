@@ -5,15 +5,18 @@ use super::super::ProfileEngine;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
 use super::heal;
-use super::pairs::{ObservedPair, Pair, load_pairs};
+use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::groups::VisibleCard;
+use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::rollback_guard::StateId;
 use crate::notice::session::FAST;
 use crate::notice::session_plan::SessionPlan;
-use crate::storage::{NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot};
+use crate::storage::{
+    NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot, OwnDeviceNoticeSnapshot,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortTier;
 use zeroize::Zeroizing;
@@ -21,6 +24,7 @@ use zeroize::Zeroizing;
 pub(super) struct Value {
     pub(super) state: Checkpoint,
     pub(super) pairs: Vec<Pair>,
+    pub(super) identity_public: [u8; 32],
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
     pub(super) created_at: u64,
@@ -97,13 +101,35 @@ pub(super) fn draft(
         .map_err(|_| unavailable())?;
     state.roster = roster;
     let write = {
+        let sender_auths: Vec<Option<OwnDeviceAuth<'_>>> = pairs
+            .iter()
+            .map(|pair| {
+                pair.pair
+                    .own_auth
+                    .map(|auth| auth.sender_auth(&context.own_signing))
+            })
+            .collect();
+        let receiver_auths: Vec<Option<OwnDeviceAuth<'_>>> = pairs
+            .iter()
+            .map(|pair| {
+                pair.pair
+                    .own_auth
+                    .map(|auth| auth.receiver_auth(&context.own_signing))
+            })
+            .collect();
+        let sender_auth_refs: Vec<Option<&OwnDeviceAuth<'_>>> =
+            sender_auths.iter().map(Option::as_ref).collect();
+        let receiver_auth_refs: Vec<Option<&OwnDeviceAuth<'_>>> =
+            receiver_auths.iter().map(Option::as_ref).collect();
         let (mut senders, mut receivers): (Vec<_>, Vec<_>) = pairs
             .iter_mut()
             .map(|pair| (&mut pair.pair.sender, &mut pair.pair.receiver))
             .unzip();
-        state.session.write(
+        state.session.write_with_own_auth(
             &mut senders,
+            &sender_auth_refs,
             &mut receivers,
+            &receiver_auth_refs,
             state.groups.publications_mut(),
             FAST,
             now,
@@ -147,13 +173,14 @@ fn read_on(
     }
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
     let mut writes = Vec::new();
+    let mut own_writes = Vec::new();
     for pair in pairs {
-        save_into(&mut writes, pair)?;
+        save_into(&mut writes, &mut own_writes, pair)?;
     }
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes,
-        own_writes: Vec::new(),
+        own_writes,
         value: Preparation::Read(Box::new(read)),
     })
 }
@@ -317,20 +344,32 @@ fn reconcile_groups(
 /// the snapshot it was loaded at; the pair, for what follows.
 fn save_into(
     writes: &mut Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
+    own_writes: &mut Vec<(OwnDeviceNoticeSnapshot, Zeroizing<Vec<u8>>)>,
     pair: ObservedPair,
 ) -> VauchiResult<Pair> {
-    writes.push((
-        pair.sender,
-        pair.pair.sender.save().map_err(|_| unavailable())?,
-    ));
-    writes.push((
-        pair.receiver,
-        pair.pair.receiver.save().map_err(|_| unavailable())?,
-    ));
-    writes.push((
-        pair.pending,
-        pair.pair.pending.save().map_err(|_| unavailable())?,
-    ));
+    let sender_bytes = pair.pair.sender.save().map_err(|_| unavailable())?;
+    let receiver_bytes = pair.pair.receiver.save().map_err(|_| unavailable())?;
+    let pending_bytes = pair.pair.pending.save().map_err(|_| unavailable())?;
+    match pair.snapshots {
+        ObservedSnapshots::Contact {
+            sender,
+            receiver,
+            pending,
+        } => {
+            writes.push((sender, sender_bytes));
+            writes.push((receiver, receiver_bytes));
+            writes.push((pending, pending_bytes));
+        }
+        ObservedSnapshots::OwnDevice {
+            sender,
+            receiver,
+            pending,
+        } => {
+            own_writes.push((sender, sender_bytes));
+            own_writes.push((receiver, receiver_bytes));
+            own_writes.push((pending, pending_bytes));
+        }
+    }
     Ok(pair.pair)
 }
 
@@ -342,10 +381,11 @@ fn finish_draft(
     read: ReadResult,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut writes = Vec::new();
+    let mut own_writes = Vec::new();
     let mut ready = Vec::new();
     for pair in pairs {
         let pair = if write_directions {
-            save_into(&mut writes, pair)?
+            save_into(&mut writes, &mut own_writes, pair)?
         } else {
             pair.pair
         };
@@ -354,10 +394,11 @@ fn finish_draft(
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes,
-        own_writes: Vec::new(),
+        own_writes,
         value: Preparation::Ready(Box::new(Value {
             state,
             pairs: ready,
+            identity_public: context.identity_public,
             device: context.device,
             cohort: context.cohort,
             created_at: context.created_at,

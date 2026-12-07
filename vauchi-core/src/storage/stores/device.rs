@@ -164,6 +164,19 @@ impl DeviceStore<'_> {
         self.open_device_signing_key(owner)
     }
 
+    /// Loads this device's random signing key for `identity` if one is already
+    /// stored, without creating one.
+    pub(crate) fn load_device_signing_key(
+        &self,
+        identity: &Identity,
+    ) -> Result<Option<SigningKeyPair>, StorageError> {
+        if self.stored_device_signing_key()?.is_none() {
+            return Ok(None);
+        }
+        self.open_device_signing_key(identity.signing_public_key())
+            .map(Some)
+    }
+
     /// Keeps the key a joining device generated before it had storage. A
     /// different key already here is refused: contacts accept only one.
     pub fn adopt_device_signing_key(

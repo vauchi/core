@@ -15,16 +15,17 @@ use crate::notice::chain::ChainReader;
 use crate::notice::keys::{
     Epoch, Keyed, Label, key_id, open_as_receiver, opening_address, proof_tag, refresh_address,
 };
+use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::record::Record;
 use crate::notice::seal::{TAG_BYTES, open, seal};
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Issued {
-    number: u32,
-    public: [u8; 32],
+pub(super) struct Issued {
+    pub(super) number: u32,
+    pub(super) public: [u8; 32],
     #[serde(with = "crate::notice::saved::optional_key_pair")]
     private: Option<X25519KeyPair>,
-    key_id: [u8; 8],
+    pub(super) key_id: [u8; 8],
     name: EpochId,
     made_at: u64,
     accepted: Option<[u8; 32]>,
@@ -35,11 +36,11 @@ struct Issued {
 
 #[cfg_attr(feature = "testing", derive(Clone))]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct ReceiverEpoch {
-    keys: Epoch,
+pub(super) struct ReceiverEpoch {
+    pub(super) keys: Epoch,
     reader: Option<ChainReader>,
     left_at: Option<u64>,
-    last_sealed_at: Option<u64>,
+    pub(super) last_sealed_at: Option<u64>,
     refresh_attempts: BTreeMap<u32, u8>,
 }
 
@@ -60,13 +61,13 @@ impl ReceiverEpoch {
 
 #[cfg_attr(feature = "testing", derive(Clone))]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct OpeningRead {
-    number: u32,
-    attempt: u8,
-    base: EpochId,
-    ephemeral_public: [u8; 32],
-    key_id: [u8; 8],
-    confirmation: [u8; 16],
+pub(super) struct OpeningRead {
+    pub(super) number: u32,
+    pub(super) attempt: u8,
+    pub(super) base: EpochId,
+    pub(super) ephemeral_public: [u8; 32],
+    pub(super) key_id: [u8; 8],
+    pub(super) confirmation: [u8; 16],
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -77,8 +78,8 @@ pub struct Receiver {
     sender_device_public: [u8; 32],
     seed: EpochId,
     /// Oldest first; the last is the current epoch.
-    epochs: Vec<ReceiverEpoch>,
-    issued: Vec<Issued>,
+    pub(super) epochs: Vec<ReceiverEpoch>,
+    pub(super) issued: Vec<Issued>,
     refresh_queued: bool,
     refresh_written: bool,
     /// The epochs the newest refresh was sealed in by an acknowledged
@@ -91,7 +92,7 @@ pub struct Receiver {
     /// When the last refresh asking to send again was made: one a period
     /// (heal on return, vauchi/private#1489).
     last_flagged_at: Option<u64>,
-    first_records: FirstRecords,
+    pub(super) first_records: FirstRecords,
     alarms: Vec<Alarm>,
 }
 
@@ -215,7 +216,7 @@ impl Receiver {
         self.issued.last().map_or(0, |issued| issued.number)
     }
 
-    fn raise(&mut self, alarm: Alarm, read_in: EpochId, now: u64) {
+    pub(super) fn raise(&mut self, alarm: Alarm, read_in: EpochId, now: u64) {
         self.alarms.push(alarm);
         self.alarm_epoch = Some((read_in, now));
         // R5: the epoch of the alarm is a refresh target at once, so the
@@ -231,22 +232,46 @@ impl Receiver {
     /// after each move so that notices the sender wrote in the new epoch
     /// in the same batches are not missed.
     pub fn read(&mut self, notices: &[Notice], now: u64) -> Vec<UpdateKeyRead> {
+        self.read_inner(notices, now, None)
+    }
+
+    pub(super) fn read_inner(
+        &mut self,
+        notices: &[Notice],
+        now: u64,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) -> Vec<UpdateKeyRead> {
         self.expire(now);
+        let ignore_seed_epoch = own_auth.is_some();
         let mut updates = Vec::new();
-        self.read_chains(notices, now, &mut updates);
-        let mut openings = self.find_openings(notices, now);
+        self.read_chains_inner(notices, now, &mut updates, ignore_seed_epoch);
+        let mut openings = match own_auth {
+            Some(auth) => self.find_signed_openings(notices, now, auth),
+            None => self.find_openings(notices, now),
+        };
         openings.sort_by_key(|opening| (opening.number, opening.attempt));
         for opening in openings {
             if self.accept(&opening, now) {
-                self.read_chains(notices, now, &mut updates);
+                self.read_chains_inner(notices, now, &mut updates, ignore_seed_epoch);
             }
         }
         updates
     }
 
-    fn read_chains(&mut self, notices: &[Notice], now: u64, updates: &mut Vec<UpdateKeyRead>) {
+    fn read_chains_inner(
+        &mut self,
+        notices: &[Notice],
+        now: u64,
+        updates: &mut Vec<UpdateKeyRead>,
+        ignore_seed_epoch: bool,
+    ) {
         for notice in notices {
             for epoch in &mut self.epochs {
+                // Rule E receiving side (vauchi/private#1486 slice 4b, T24):
+                // an own-device receiver ignores update keys in the seed epoch.
+                if ignore_seed_epoch && epoch.keys.number() == 0 {
+                    continue;
+                }
                 let Some(reader) = epoch.reader.as_mut() else {
                     continue;
                 };
@@ -268,7 +293,7 @@ impl Receiver {
         }
     }
 
-    fn watched_numbers(&mut self, now: u64) -> Vec<u32> {
+    pub(super) fn watched_numbers(&mut self, now: u64) -> Vec<u32> {
         let mut numbers: Vec<u32> = self
             .issued
             .iter_mut()
@@ -470,6 +495,15 @@ impl Receiver {
     /// Writes at most `copies` refresh copies, the current epoch first; a
     /// copy left out spends no address (protocol section 8).
     pub fn write_within(&mut self, now: u64, copies: usize) -> Vec<Notice> {
+        self.write_within_inner(now, copies, None)
+    }
+
+    pub(super) fn write_within_inner(
+        &mut self,
+        now: u64,
+        control_slots: usize,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) -> Vec<Notice> {
         self.expire(now);
         let request_unsent = self.request_unsent();
         self.refresh_written = false;
@@ -486,9 +520,16 @@ impl Receiver {
         let Some(newest) = self.issued.last() else {
             return Vec::new();
         };
+        if let Some(auth) = own_auth
+            && auth.own_signing.is_none()
+        {
+            return Vec::new();
+        }
         let (number, public, name, send_again) =
             (newest.number, newest.public, newest.name, newest.send_again);
 
+        let slot_unit = if own_auth.is_some() { 2 } else { 1 };
+        let copies = control_slots / slot_unit;
         let this_week = week(now);
         let required = self.refresh_targets(&self.sealed_in);
         let mut targets: Vec<usize> = required
@@ -508,17 +549,38 @@ impl Receiver {
             if *attempt >= ATTEMPTS {
                 continue;
             }
-            let at = refresh_address(epoch.keys.control_key(), this_week, *attempt);
+            let used_attempt = *attempt;
+            let control_key = *epoch.keys.control_key();
+            let base_epoch_id = epoch.keys.id();
+            let at = refresh_address(&control_key, this_week, used_attempt);
             *attempt = attempt.saturating_add(1);
+            let proof = proof_tag(epoch.keys.proof_key(), number, &public, &name, send_again);
             let record = Record::Refresh {
                 refresh_public: public,
                 number,
-                proof_tag: proof_tag(epoch.keys.proof_key(), number, &public, &name, send_again),
+                proof_tag: proof,
                 send_again,
             };
-            written.push(seal(&at, &record.to_plaintext()));
+            let refresh_notice = seal(&at, &record.to_plaintext());
+            written.push(refresh_notice);
+            if let Some(auth) = own_auth
+                && let Some(sig_notice) = super::own_device::seal_refresh_signature(
+                    auth,
+                    &control_key,
+                    &base_epoch_id,
+                    this_week,
+                    used_attempt,
+                    number,
+                    &public,
+                    &proof,
+                    send_again,
+                    &refresh_notice,
+                )
+            {
+                written.push(sig_notice);
+            }
             epoch.last_sealed_at = Some(now);
-            self.written_in.push(epoch.keys.id());
+            self.written_in.push(base_epoch_id);
         }
         self.refresh_written = !written.is_empty();
         written

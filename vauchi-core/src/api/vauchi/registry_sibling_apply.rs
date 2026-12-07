@@ -27,12 +27,25 @@ impl ProfileEngine {
             .identity
             .as_ref()
             .ok_or(VauchiError::IdentityNotInitialized)?;
+        let Some(own_entry) = registry.find_device(identity.device_id()) else {
+            return Err(VauchiError::InvalidState(
+                "invalid owner device registry update".to_string(),
+            ));
+        };
         if registry.device_count() > crate::identity::MAX_DEVICES
-            || registry.find_device(identity.device_id()).is_none()
             || !registry.verify(&identity.signing_keypair().public_key())
+            || own_entry.exchange_public_key != *identity.device_info().exchange_public_key()
         {
             return Err(VauchiError::InvalidState(
                 "invalid owner device registry update".to_string(),
+            ));
+        }
+        if let Some(incoming_signing) = own_entry.signing_public_key
+            && let Some(local_signing) = self.storage.device().load_device_signing_key(identity)?
+            && incoming_signing != *local_signing.public_key().as_bytes()
+        {
+            return Err(VauchiError::InvalidState(
+                "invalid owner device registry update: own signing key mismatch".to_string(),
             ));
         }
         let Some(current) = self

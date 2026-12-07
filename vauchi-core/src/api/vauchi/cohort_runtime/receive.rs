@@ -104,6 +104,16 @@ pub(super) fn apply(
     };
     for observed in pairs {
         let pair = &mut observed.pair;
+        if let Some(own_auth) = pair.own_auth {
+            let recv_auth = own_auth.receiver_auth(&context.own_signing);
+            let send_auth = own_auth.sender_auth(&context.own_signing);
+            for update in pair.receiver.read_own(&window.notices, now, &recv_auth) {
+                pair.pending
+                    .note(&update.update_key, &update.commitment, now);
+            }
+            pair.sender.read_own(&window.notices, now, &send_auth);
+            continue;
+        }
         for update in pair.receiver.read(&window.notices, now) {
             pair.pending
                 .note(&update.update_key, &update.commitment, now);

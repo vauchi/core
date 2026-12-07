@@ -11,8 +11,8 @@ use crate::api::{RelayConfig, VauchiError, VauchiResult};
 use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::contact::labels::ResolvedPresentation;
-use crate::crypto::PublicKey;
-use crate::notice::keys::{Label, seed_epoch};
+use crate::crypto::{PublicKey, SigningKeyPair};
+use crate::notice::keys::{Label, own_device_seed_epoch, seed_epoch};
 
 pub(super) struct Peer {
     pub(super) id: PairId,
@@ -28,11 +28,12 @@ pub(super) struct View {
     pub(super) peers: Vec<Peer>,
 }
 
-/// Cohort-capable active sibling device of this identity, hashed into the
-/// context digest so sibling roster changes invalidate stale resumed plans
-/// (vauchi/private#1486 slice 4a).
+/// Cohort-capable active sibling device of this identity, with its directional
+/// own-device `PairId` and pinned per-device signing key (vauchi/private#1486
+/// slices 4a/4b).
 #[derive(Serialize)]
 pub(super) struct OwnPeer {
+    pub(super) id: PairId,
     pub(super) device_id: [u8; 32],
     pub(super) public: [u8; 32],
     pub(super) signing: [u8; 32],
@@ -40,10 +41,13 @@ pub(super) struct OwnPeer {
 }
 
 pub(super) struct Context {
+    pub(super) identity_public: [u8; 32],
     pub(super) device: [u8; 32],
+    pub(super) own_signing: SigningKeyPair,
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) views: Vec<View>,
+    pub(super) own_peers: Vec<OwnPeer>,
     pub(super) own_device_ids: std::collections::BTreeSet<[u8; 32]>,
     pub(super) contacts: std::collections::BTreeSet<String>,
     /// The contacts blocked now.
@@ -56,18 +60,22 @@ pub(super) struct Context {
 impl Context {
     /// Where a device with no cursor starts reading: its first cohort
     /// exchange, never before the device existed, so a restored or linked
-    /// device starts at its own creation; with no cohort contact, `now`,
-    /// since nothing can be addressed to it yet (maintainer, 2026-12-03,
-    /// vauchi/private#1489). Never after `now`: an exchange stamped by a
-    /// clock set forward would otherwise move the cursor past periods
-    /// still to come.
+    /// device starts at its own creation; with no cohort contact and no linked
+    /// own sibling, `now`, since nothing can be addressed to it yet
+    /// (maintainer, 2026-12-03, vauchi/private#1489; #1486 slice 4b).
+    /// Never after `now`: an exchange stamped by a clock set forward would
+    /// otherwise move the cursor past periods still to come.
     pub(super) fn read_from(&self, now: u64) -> u64 {
-        self.views
+        let earliest_contact = self
+            .views
             .iter()
             .filter_map(|view| view.contact.exchange_timestamp())
-            .min()
-            .map_or(now, |first| first.max(self.created_at))
-            .min(now)
+            .min();
+        match (earliest_contact, self.own_peers.is_empty()) {
+            (Some(first), _) => first.max(self.created_at).min(now),
+            (None, false) => self.created_at.min(now),
+            (None, true) => now,
+        }
     }
 
     pub(super) fn read(engine: &ProfileEngine) -> VauchiResult<Option<Self>> {
@@ -147,21 +155,43 @@ impl Context {
                 .map(|view| (view.contact.id(), &view.card))
                 .collect::<Vec<_>>(),
         )?;
+        let identity_public = *identity.signing_public_key();
         let own_exchange = identity.device_info().exchange_keypair();
+        let own_public = *own_exchange.public_key();
+        let own_id = *identity.device_id();
         let mut own_peers: Vec<OwnPeer> = registry
             .active_devices()
             .into_iter()
             .filter(|device| {
-                device.device_id != *identity.device_id()
+                device.device_id != own_id
                     && device.notice_cohort == Some(1)
                     && device.notice_capability_version > 0
                     && device.signing_public_key.is_some()
-                    && own_exchange
-                        .diffie_hellman(&device.exchange_public_key)
-                        .is_ok()
             })
             .filter_map(|device| {
+                let dh = own_exchange
+                    .diffie_hellman(&device.exchange_public_key)
+                    .ok()?;
+                let outgoing_label = Label::new(&own_public, &device.exchange_public_key);
+                let incoming_label = Label::new(&device.exchange_public_key, &own_public);
+                let outgoing = own_device_seed_epoch(
+                    &dh,
+                    &identity_public,
+                    &own_id,
+                    &device.device_id,
+                    &outgoing_label,
+                )
+                .id();
+                let incoming = own_device_seed_epoch(
+                    &dh,
+                    &identity_public,
+                    &device.device_id,
+                    &own_id,
+                    &incoming_label,
+                )
+                .id();
                 Some(OwnPeer {
+                    id: PairId::own_device(device.device_id, outgoing, incoming),
                     device_id: device.device_id,
                     public: device.exchange_public_key,
                     signing: device.signing_public_key?,
@@ -173,7 +203,7 @@ impl Context {
         let own_device_ids: std::collections::BTreeSet<[u8; 32]> = registry
             .active_devices()
             .into_iter()
-            .filter(|device| device.device_id != *identity.device_id())
+            .filter(|device| device.device_id != own_id)
             .map(|device| device.device_id)
             .collect();
         let routing: Vec<_> = views
@@ -195,10 +225,13 @@ impl Context {
             &own_peers,
         ))?;
         Ok(Some(Self {
-            device: *identity.device_id(),
+            identity_public,
+            device: own_id,
+            own_signing: signing,
             cohort: 1,
             created_at: own.created_at,
             views,
+            own_peers,
             own_device_ids,
             contacts: ids,
             blocked,

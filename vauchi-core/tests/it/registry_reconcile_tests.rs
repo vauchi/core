@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use proptest::prelude::*;
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::identity::{
-    DeviceInfo, DeviceNumber, DeviceRegistry, Reconciled, RegisteredDevice,
+    DeviceError, DeviceInfo, DeviceNumber, DeviceRegistry, Reconciled, RegisteredDevice,
 };
 
 const SEED: [u8; 32] = [5u8; 32];
@@ -154,6 +154,67 @@ fn a_newer_registry_without_the_key_this_device_named_does_not_drop_it() {
     );
     assert!(at_phone.find_device(&device_id(2)).unwrap().revoked);
     assert!(at_phone.version() > laptop.version());
+}
+
+/// T22 (vauchi/private#1486 slice 4b, G17): an own registry naming a different
+/// signing or exchange key for a device that already has one is refused.
+// @scenario: device_management :: Device-specific keys
+// @internal
+#[test]
+fn a_pinned_device_signing_key_is_never_replaced_through_the_registry() {
+    let original_key = SigningKeyPair::generate();
+    let forged_key = SigningKeyPair::generate();
+    let held = named(&shared_registry(), 1, &original_key);
+
+    // Build a validly signed incoming registry naming a different signing key
+    // for sibling 1 at a higher version.
+    let mut incoming_signing = named(&shared_registry(), 1, &forged_key);
+    incoming_signing.lift_version_to(held.version() + 2, &identity_key());
+    assert!(incoming_signing.verify(&identity_key().public_key()));
+    assert_eq!(
+        held.reconcile(&incoming_signing, &identity_key())
+            .unwrap_err(),
+        DeviceError::DeviceKeyChanged,
+        "reconcile must refuse a different signing key for an already-pinned device"
+    );
+
+    // Also refuse a different exchange key for an already-known device.
+    let mut forged_dev = device(1);
+    forged_dev.exchange_public_key[0] ^= 0xFF;
+    let mut incoming_exchange = DeviceRegistry::new(device(0), &identity_key());
+    incoming_exchange
+        .add_device(forged_dev, &identity_key())
+        .unwrap();
+    incoming_exchange
+        .add_device(device(2), &identity_key())
+        .unwrap();
+    incoming_exchange.lift_version_to(held.version() + 2, &identity_key());
+    assert_eq!(
+        held.reconcile(&incoming_exchange, &identity_key())
+            .unwrap_err(),
+        DeviceError::DeviceKeyChanged,
+        "reconcile must refuse a different exchange key for an already-known device"
+    );
+}
+
+/// T23 (vauchi/private#1486 slice 4b, G17): naming a signing key for a device
+/// whose entry previously had `None` is still taken during reconcile.
+// @scenario: device_management :: Device-specific keys
+// @internal
+#[test]
+fn a_key_named_for_a_device_that_had_none_is_still_taken() {
+    let held = shared_registry();
+    assert_eq!(key_of(&held, 1), None);
+
+    let sibling_key = SigningKeyPair::generate();
+    let incoming = named(&shared_registry(), 1, &sibling_key);
+
+    let merged = deliver(&held, &incoming);
+    assert_eq!(
+        key_of(&merged, 1),
+        Some(*sibling_key.public_key().as_bytes()),
+        "naming a key for a device that had None must still be accepted"
+    );
 }
 
 #[derive(Debug, Clone)]

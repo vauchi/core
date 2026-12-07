@@ -13,8 +13,9 @@ use super::*;
 use crate::crypto::X25519KeyPair;
 use crate::notice::chain::{ChainWriter, PERIOD_SECONDS};
 use crate::notice::keys::{
-    Epoch, Keyed, Label, key_id, open_as_sender, opening_address, proof_tag, refresh_address,
+    Epoch, Keyed, Label, key_id, open_as_sender, proof_tag, refresh_address,
 };
+use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::record::Record;
 use crate::notice::seal::{TAG_BYTES, open, seal};
 
@@ -39,15 +40,15 @@ struct GroupUpdate {
 
 #[cfg_attr(feature = "testing", derive(Clone))]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct SenderEpoch {
-    keys: Epoch,
+pub(super) struct SenderEpoch {
+    pub(super) keys: Epoch,
     /// `None` only if the epoch's chain key was already taken.
     writer: Option<ChainWriter>,
-    opened_at: u64,
-    named_at: Option<u64>,
+    pub(super) opened_at: u64,
+    pub(super) named_at: Option<u64>,
     /// The next attempt of an opening under each number with this epoch
     /// as its base: an address is written once, whoever asks.
-    opening_attempts: BTreeMap<u32, u8>,
+    pub(super) opening_attempts: BTreeMap<u32, u8>,
 }
 
 impl SenderEpoch {
@@ -67,38 +68,38 @@ impl SenderEpoch {
 
 #[cfg_attr(feature = "testing", derive(Clone))]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct RefreshRead {
-    number: u32,
-    public: [u8; 32],
+pub(super) struct RefreshRead {
+    pub(super) number: u32,
+    pub(super) public: [u8; 32],
     named: Option<EpochId>,
     opened: bool,
-    read_at: u64,
+    pub(super) read_at: u64,
     /// The refresh asked to send the bodies again (heal on return).
     send_again: bool,
 }
 
 #[cfg_attr(feature = "testing", derive(Clone))]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct OpeningQueued {
-    number: u32,
-    base: EpochId,
-    epoch: EpochId,
-    ephemeral_public: [u8; 32],
-    key_id: [u8; 8],
-    confirmation: [u8; 16],
+pub(super) struct OpeningQueued {
+    pub(super) number: u32,
+    pub(super) base: EpochId,
+    pub(super) epoch: EpochId,
+    pub(super) ephemeral_public: [u8; 32],
+    pub(super) key_id: [u8; 8],
+    pub(super) confirmation: [u8; 16],
     /// No address is left for it under its number in its base.
-    spent: bool,
+    pub(super) spent: bool,
 }
 
-struct RefreshFound {
-    number: u32,
-    public: [u8; 32],
-    proof: [u8; 16],
-    read_in: EpochId,
-    tag: [u8; TAG_BYTES],
-    notice: Notice,
-    address_week: u32,
-    send_again: bool,
+pub(super) struct RefreshFound {
+    pub(super) number: u32,
+    pub(super) public: [u8; 32],
+    pub(super) proof: [u8; 16],
+    pub(super) read_in: EpochId,
+    pub(super) tag: [u8; TAG_BYTES],
+    pub(super) notice: Notice,
+    pub(super) address_week: u32,
+    pub(super) send_again: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -107,12 +108,12 @@ pub struct Sender {
     #[serde(with = "crate::notice::saved::key_pair")]
     device: X25519KeyPair,
     receiver_device_public: [u8; 32],
-    epochs: Vec<SenderEpoch>,
-    writes_in: EpochId,
-    highest_named: u32,
-    erased: VecDeque<EpochId>,
-    refreshes: Vec<RefreshRead>,
-    openings: Vec<OpeningQueued>,
+    pub(super) epochs: Vec<SenderEpoch>,
+    pub(super) writes_in: EpochId,
+    pub(super) highest_named: u32,
+    pub(super) erased: VecDeque<EpochId>,
+    pub(super) refreshes: Vec<RefreshRead>,
+    pub(super) openings: Vec<OpeningQueued>,
     /// Each group's latest update, by group ID (S5, section 8).
     groups: BTreeMap<GroupId, GroupUpdate>,
     view_due: bool,
@@ -125,11 +126,11 @@ pub struct Sender {
     /// Control turns alternate between the opening and the views, so
     /// neither waits more than one turn for the other (owner, 2026-11-23,
     /// after gates 10 to 12 each found a stall in ordering them).
-    opening_next: bool,
-    positions_assigned_at: VecDeque<u64>,
+    pub(super) opening_next: bool,
+    pub(super) positions_assigned_at: VecDeque<u64>,
     highest_opened_this_session: Option<u32>,
-    first_records: FirstRecords,
-    alarms: Vec<Alarm>,
+    pub(super) first_records: FirstRecords,
+    pub(super) alarms: Vec<Alarm>,
     /// The last read followed a refresh whose predecessor was read more
     /// than [`RETURN_GAP_SECONDS`] before: the receiver was away; or a
     /// refresh with a number above every one read that asks to send again:
@@ -137,6 +138,10 @@ pub struct Sender {
     /// read, so it is never saved.
     #[serde(skip)]
     returned: bool,
+    /// Counts moves to a lower write-epoch number during this runtime
+    /// lifetime (R15 observation, vauchi/private#1486 slice 4b).
+    #[serde(skip)]
+    moved_back_count: usize,
 }
 
 /// One period and three days: a receiver whose refreshes arrive further
@@ -170,6 +175,7 @@ impl Clone for Sender {
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
             returned: self.returned,
+            moved_back_count: self.moved_back_count,
         }
     }
 }
@@ -203,7 +209,18 @@ impl Sender {
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
             returned: false,
+            moved_back_count: 0,
         }
+    }
+
+    /// How many times a refresh moved `writes_in` to a lower epoch number.
+    pub fn moved_back_count(&self) -> usize {
+        self.moved_back_count
+    }
+
+    /// Whether this sender has a queued opening awaiting control slots.
+    pub(crate) fn has_queued_opening(&self) -> bool {
+        !self.openings.is_empty()
     }
 
     /// Whether the last read followed the receiver's refresh after a gap of
@@ -302,13 +319,26 @@ impl Sender {
     /// leaves the others unread so that a later delivery can still be
     /// read.
     pub fn read(&mut self, notices: &[Notice], now: u64) {
+        self.read_inner(notices, now, None);
+    }
+
+    pub(super) fn read_inner(
+        &mut self,
+        notices: &[Notice],
+        now: u64,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) {
         // Epochs are erased after the session's refreshes are handled
         // (protocol section 7, step 3): a late refresh may still name one
         // on the day its three periods end.
         self.forget(now);
         self.pull_back(now);
+        let found = match own_auth {
+            Some(auth) => self.find_signed_refreshes(notices, now, auth),
+            None => self.find_refreshes(notices, now),
+        };
         let mut new = Vec::new();
-        for refresh in self.find_refreshes(notices, now) {
+        for refresh in found {
             if self.knows(&refresh) {
                 self.first_records.remember(
                     refresh.tag,
@@ -491,6 +521,7 @@ impl Sender {
             .refreshes
             .iter()
             .all(|read| read.number < refresh.number);
+        let prev_write_number = self.writes_in_number();
         match named {
             Some(id) => {
                 if let Some(epoch) = self.epochs.iter_mut().find(|e| e.keys.id() == id) {
@@ -508,6 +539,9 @@ impl Sender {
                 self.writes_in = refresh.read_in;
                 self.view_is_due();
             }
+        }
+        if self.writes_in_number() < prev_write_number {
+            self.moved_back_count = self.moved_back_count.saturating_add(1);
         }
 
         if self
@@ -656,7 +690,7 @@ impl Sender {
     /// As `wants`, counting an update only for a group `eligible` allows:
     /// a new edit's notice goes only with its record 0 (section 4).
     pub fn wants_for(&self, now: u64, eligible: impl Fn(GroupId, &[u8; 32]) -> bool) -> Wants {
-        let chosen = self.admitted(now, &eligible);
+        let chosen = self.admitted_inner(now, &eligible, false);
         let update = chosen.iter().filter(|(_, is_update)| *is_update).count();
         Wants {
             update,
@@ -668,10 +702,11 @@ impl Sender {
     /// period can take, in queue order. The request and the write both use
     /// it, so the views that compete for control slots are the ones the
     /// request counted (gate review 12, Codex, Claude).
-    fn admitted(
+    pub(super) fn admitted_inner(
         &self,
         now: u64,
         eligible: &impl Fn(GroupId, &[u8; 32]) -> bool,
+        hold_seed_epoch: bool,
     ) -> Vec<(GroupId, bool)> {
         let recent = self
             .positions_assigned_at
@@ -688,7 +723,7 @@ impl Sender {
         if !room {
             return Vec::new();
         }
-        self.notice_queue(eligible)
+        self.notice_queue_inner(eligible, hold_seed_epoch)
             .into_iter()
             .take(POSITIONS_A_PERIOD - recent)
             .collect()
@@ -705,7 +740,16 @@ impl Sender {
 
     /// The notices this direction would write, updates (`true`) and views
     /// (`false`) in one queue: the group written longest ago first.
-    fn notice_queue(&self, eligible: &impl Fn(GroupId, &[u8; 32]) -> bool) -> Vec<(GroupId, bool)> {
+    /// Under Rule E (`hold_seed_epoch`), returns empty while `writes_in` is
+    /// epoch 0 so neither updates nor views escape in the seed epoch.
+    fn notice_queue_inner(
+        &self,
+        eligible: &impl Fn(GroupId, &[u8; 32]) -> bool,
+        hold_seed_epoch: bool,
+    ) -> Vec<(GroupId, bool)> {
+        if hold_seed_epoch && self.writes_in_number() == 0 {
+            return Vec::new();
+        }
         let mut queue: Vec<(GroupId, bool)> = self
             .groups
             .iter()
@@ -743,50 +787,34 @@ impl Sender {
         update_slots: usize,
         eligible: impl Fn(GroupId, &[u8; 32]) -> bool,
     ) -> Vec<Notice> {
+        self.write_within_inner(now, control_slots, update_slots, eligible, None)
+    }
+
+    pub(super) fn write_within_inner(
+        &mut self,
+        now: u64,
+        control_slots: usize,
+        update_slots: usize,
+        eligible: impl Fn(GroupId, &[u8; 32]) -> bool,
+        own_auth: Option<&OwnDeviceAuth<'_>>,
+    ) -> Vec<Notice> {
         self.pull_back(now);
         self.retain(now);
         self.written_groups.clear();
+        let hold_seed_epoch = own_auth.is_some();
         let mut control_left = control_slots;
-        let mut written = Vec::new();
         let views_waiting = self
-            .admitted(now, &eligible)
+            .admitted_inner(now, &eligible, hold_seed_epoch)
             .iter()
             .filter(|(_, is_update)| !is_update)
             .count();
-        let opening_turn =
-            control_slots > 0 && (self.opening_next || views_waiting == 0 || control_slots >= 2);
-        let mut openings_written = 0usize;
-        if let Some(opening) = self.openings.first_mut().filter(|_| opening_turn)
-            && let Some(base) = self.epochs.iter_mut().find(|e| e.keys.id() == opening.base)
-        {
-            let attempt = base.opening_attempts.entry(opening.number).or_insert(0);
-            if *attempt >= ATTEMPTS {
-                opening.spent = true;
-            } else {
-                let at = opening_address(base.keys.opening_key(), opening.number, *attempt);
-                *attempt = attempt.saturating_add(1);
-                // After its fourth attempt the opening leaves the queue
-                // at once (protocol section 8), so its base is no longer
-                // held for it.
-                if *attempt >= ATTEMPTS {
-                    opening.spent = true;
-                }
-                let record = Record::Opening {
-                    ephemeral_public: opening.ephemeral_public,
-                    number: opening.number,
-                    key_id: opening.key_id,
-                    confirmation: opening.confirmation,
-                };
-                written.push(seal(&at, &record.to_plaintext()));
-                openings_written = 1;
-                control_left -= 1;
-            }
-        }
+        let mut written = self.write_opening_if_due(&mut control_left, views_waiting, own_auth);
+        let openings_written = written.len();
         self.openings.retain(|opening| !opening.spent);
         let mut update_left = update_slots;
         let mut written_updates = 0usize;
         let mut written_views = 0usize;
-        let chosen = self.notice_queue(&eligible);
+        let chosen = self.notice_queue_inner(&eligible, hold_seed_epoch);
         for (group, is_update) in chosen {
             let slot_left = if is_update { update_left } else { control_left };
             if slot_left == 0
@@ -863,119 +891,5 @@ impl Sender {
         if self.groups.values().all(|entry| entry.viewed) {
             self.view_due = false;
         }
-    }
-
-    /// The epochs a queued opening is to be sealed in. Each waits for its
-    /// openings, which leave the queue after four attempts or a naming.
-    fn opening_bases(&self) -> Vec<EpochId> {
-        self.openings.iter().map(|opening| opening.base).collect()
-    }
-
-    fn erase(&mut self, id: EpochId) {
-        self.epochs.retain(|epoch| epoch.keys.id() != id);
-        self.openings
-            .retain(|opening| opening.epoch != id && opening.base != id);
-        self.erased.push_back(id);
-        while self.erased.len() > ERASED_IDS_KEPT {
-            self.erased.pop_front();
-        }
-    }
-
-    fn retain(&mut self, now: u64) {
-        let writes_in = self.writes_in;
-        let highest_named = self.highest_named;
-        let bases = self.opening_bases();
-        let mut to_erase = Vec::new();
-        for epoch in &mut self.epochs {
-            let id = epoch.keys.id();
-            if id == writes_in || bases.contains(&id) {
-                continue;
-            }
-            // The receiver only moves upwards and seals every refresh in
-            // its current epoch. Until a refresh names a higher epoch, an
-            // epoch may hold the receiver, named or not, whatever an older
-            // refresh delivered late made the sender write in meanwhile.
-            if epoch.keys.number() >= highest_named {
-                continue;
-            }
-            let expired = match epoch.named_at.as_mut() {
-                Some(named_at) => age(now, named_at) >= RETENTION_SECONDS,
-                None => age(now, &mut epoch.opened_at) >= RETENTION_SECONDS,
-            };
-            if expired {
-                to_erase.push(id);
-            }
-        }
-        for id in to_erase {
-            self.erase(id);
-        }
-
-        loop {
-            let named = self.epochs.iter().filter(|e| e.named_at.is_some()).count();
-            if named <= NAMED_EPOCHS_KEPT {
-                break;
-            }
-            let oldest = self
-                .epochs
-                .iter()
-                .filter(|e| e.keys.id() != writes_in && e.keys.number() < highest_named)
-                .filter(|e| !bases.contains(&e.keys.id()))
-                .filter_map(|e| e.named_at.map(|at| (at, e.keys.id())))
-                .min();
-            match oldest {
-                Some((_, id)) => self.erase(id),
-                None => break,
-            }
-        }
-        loop {
-            let unnamed = self.epochs.iter().filter(|e| e.named_at.is_none()).count();
-            if unnamed <= UNNAMED_EPOCHS_KEPT {
-                break;
-            }
-            let lowest = self
-                .epochs
-                .iter()
-                .filter(|e| {
-                    e.named_at.is_none()
-                        && e.keys.id() != writes_in
-                        && e.keys.number() < highest_named
-                        && !bases.contains(&e.keys.id())
-                })
-                .map(|e| (e.keys.number(), e.keys.id()))
-                .min();
-            match lowest {
-                Some((_, id)) => self.erase(id),
-                None => break,
-            }
-        }
-
-        self.forget(now);
-    }
-
-    /// What lapses with time alone: the refreshes remembered, the
-    /// positions counted against the period's cap, the first-record
-    /// hashes of addresses no longer watched.
-    fn forget(&mut self, now: u64) {
-        self.refreshes
-            .retain_mut(|read| age(now, &mut read.read_at) < REFRESH_MEMORY_SECONDS);
-        while self.refreshes.len() > REFRESHES_REMEMBERED {
-            let oldest = self
-                .refreshes
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, read)| read.read_at)
-                .map(|(index, _)| index);
-            match oldest {
-                Some(index) => {
-                    self.refreshes.remove(index);
-                }
-                None => break,
-            }
-        }
-        // Every position by its own age: after a set-back, older positions
-        // can sit behind younger ones (gate review 13, Claude).
-        self.positions_assigned_at
-            .retain_mut(|assigned_at| age(now, assigned_at) < PERIOD_SECONDS);
-        self.first_records.forget_unwatched(now);
     }
 }

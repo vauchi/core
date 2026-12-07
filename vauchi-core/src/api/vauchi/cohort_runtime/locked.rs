@@ -11,10 +11,12 @@ use crate::api::relay_transport::{
 };
 use crate::api::{RelayConfig, VauchiResult};
 use crate::clock::Clock;
+use crate::crypto::PublicKey;
 use crate::network::{DelayWindowAdvert, OhttpClient, request_pacer::RequestPacer};
-use crate::notice::{direction::Receiver, publish::Pending};
+use crate::notice::{direction::Receiver, own_pairing::OwnDeviceAuth, publish::Pending};
 use crate::storage::{
-    LockedReceiveStorage, NoticeSnapshot, NoticeStateKind, NoticeWrite, StorageError,
+    LockedReceiveStorage, NoticeSnapshot, NoticeStateKind, NoticeWrite, OwnDeviceNoticeKind,
+    OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite, StorageError,
 };
 
 pub(in crate::api) fn receive(
@@ -90,6 +92,7 @@ pub(in crate::api) fn receive(
 }
 
 type Advanced = (NoticeSnapshot, Zeroizing<Vec<u8>>);
+type OwnAdvanced = (OwnDeviceNoticeSnapshot, Zeroizing<Vec<u8>>);
 
 fn commit(
     storage: &LockedReceiveStorage,
@@ -99,6 +102,7 @@ fn commit(
     clock: &dyn Clock,
 ) -> VauchiResult<LockedRunOutcome> {
     let notices = storage.notices();
+    let own_notices = storage.own_device_notices();
     notices.with_notice_transaction(|| {
         let now = clock.unix_seconds();
         let current = storage
@@ -111,38 +115,68 @@ fn commit(
             return Ok(LockedRunOutcome::WindowEnded);
         }
         let mut writes: Vec<Advanced> = Vec::new();
+        let mut own_writes: Vec<OwnAdvanced> = Vec::new();
         let mut stored = 0;
         for id in &lease.pairs {
-            let Some(contact_id) = id.contact_id() else {
-                continue;
-            };
             let peer_device = id.peer();
-            let receiver = notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
-            let pending = notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
-            let (Some(receiving), Some(reading)) = (receiver.state(), pending.state()) else {
-                continue;
-            };
-            let mut receiving = Receiver::load(receiving, now).map_err(|_| unavailable())?;
-            if receiving.seed_epoch() != id.incoming {
-                continue;
+            if let Some(contact_id) = id.contact_id() {
+                let receiver =
+                    notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
+                let pending =
+                    notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
+                let (Some(receiving), Some(reading)) = (receiver.state(), pending.state()) else {
+                    continue;
+                };
+                let mut receiving = Receiver::load(receiving, now).map_err(|_| unavailable())?;
+                if receiving.seed_epoch() != id.incoming {
+                    continue;
+                }
+                let mut reading = Pending::load(reading, now).map_err(|_| unavailable())?;
+                for update in receiving.read(&window.notices, now) {
+                    reading.note(&update.update_key, &update.commitment, now);
+                }
+                for body in reading.read(&window.contents, now, |_| true) {
+                    let item = CohortInboxItem::new(id.clone(), body, now).encode()?;
+                    storage.receive_inbox().put(&item)?;
+                    stored += 1;
+                }
+                writes.push((receiver, receiving.save().map_err(|_| unavailable())?));
+                writes.push((pending, reading.save().map_err(|_| unavailable())?));
+            } else if let Some(peer_signing) = lease.own_peer_signing_key(&peer_device) {
+                let receiver = own_notices.snapshot(&peer_device, OwnDeviceNoticeKind::Receiver)?;
+                let pending = own_notices.snapshot(&peer_device, OwnDeviceNoticeKind::Pending)?;
+                let (Some(receiving), Some(reading)) = (receiver.state(), pending.state()) else {
+                    continue;
+                };
+                let mut receiving = Receiver::load(receiving, now).map_err(|_| unavailable())?;
+                if receiving.seed_epoch() != id.incoming {
+                    continue;
+                }
+                let mut reading = Pending::load(reading, now).map_err(|_| unavailable())?;
+                let auth = OwnDeviceAuth {
+                    identity_public: lease.identity_public,
+                    sender_device_id: peer_device,
+                    receiver_device_id: lease.device,
+                    own_signing: None,
+                    peer_signing: PublicKey::from_bytes(peer_signing),
+                };
+                for update in receiving.read_own(&window.notices, now, &auth) {
+                    reading.note(&update.update_key, &update.commitment, now);
+                }
+                own_writes.push((receiver, receiving.save().map_err(|_| unavailable())?));
+                own_writes.push((pending, reading.save().map_err(|_| unavailable())?));
             }
-            let mut reading = Pending::load(reading, now).map_err(|_| unavailable())?;
-            for update in receiving.read(&window.notices, now) {
-                reading.note(&update.update_key, &update.commitment, now);
-            }
-            for body in reading.read(&window.contents, now, |_| true) {
-                let item = CohortInboxItem::new(id.clone(), body, now).encode()?;
-                storage.receive_inbox().put(&item)?;
-                stored += 1;
-            }
-            writes.push((receiver, receiving.save().map_err(|_| unavailable())?));
-            writes.push((pending, reading.save().map_err(|_| unavailable())?));
         }
         let writes: Vec<_> = writes
             .iter()
             .map(|(held, state)| NoticeWrite::new(held, state))
             .collect();
         notices.save_many_inner(&writes)?;
+        let own_writes: Vec<_> = own_writes
+            .iter()
+            .map(|(held, state)| OwnDeviceNoticeWrite::new(held, state))
+            .collect();
+        own_notices.save_many_inner(&own_writes)?;
         lease.cursors = window.cursors;
         lease.store(&storage.receive_tokens())?;
         Ok(LockedRunOutcome::Received { stored, left: 0 })

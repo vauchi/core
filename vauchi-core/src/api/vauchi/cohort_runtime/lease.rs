@@ -17,12 +17,17 @@ use crate::storage::ReceiveTokenStore;
 pub(super) struct Lease {
     format: u8,
     generation: [u8; 32],
+    pub(super) identity_public: [u8; 32],
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) unlocked_at: u64,
     pub(super) cursors: Cursors,
     pub(super) pairs: Vec<PairId>,
+    /// Pinned per-device Ed25519 verifying keys for `PairTarget::OwnDevice`
+    /// pairs in `pairs` (`(peer_device_id, signing_public_key)`), enabling
+    /// authenticated locked receive (vauchi/private#1486 slice 4b).
+    pub(super) own_peer_signing_keys: Vec<([u8; 32], [u8; 32])>,
     pub(super) scope: [u8; 32],
 }
 
@@ -33,17 +38,35 @@ mod tests;
 
 impl Lease {
     pub(super) fn new(value: &Value, now: u64) -> VauchiResult<Self> {
+        let mut own_peer_signing_keys: Vec<([u8; 32], [u8; 32])> = value
+            .pairs
+            .iter()
+            .filter_map(|pair| {
+                pair.own_auth
+                    .map(|auth| (auth.peer_device_id, auth.peer_signing))
+            })
+            .collect();
+        own_peer_signing_keys.sort_by_key(|(peer, _)| *peer);
         Ok(Self {
-            format: 3,
+            format: 4,
             generation: crate::crypto::random_bytes(),
+            identity_public: value.identity_public,
             device: value.device,
             cohort: value.cohort,
             created_at: value.created_at,
             unlocked_at: now,
             cursors: value.state.cursors.clone(),
             pairs: value.pairs.iter().map(|pair| pair.id.clone()).collect(),
+            own_peer_signing_keys,
             scope: value.state.scope.ok_or_else(unavailable)?,
         })
+    }
+
+    pub(super) fn own_peer_signing_key(&self, peer: &[u8; 32]) -> Option<[u8; 32]> {
+        self.own_peer_signing_keys
+            .iter()
+            .find(|(id, _)| id == peer)
+            .map(|(_, key)| *key)
     }
 
     pub(super) fn valid_at(&self, now: u64) -> bool {
@@ -63,17 +86,24 @@ impl Lease {
         let lease: Self = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
         lease.cursors.validate()?;
         let mut pairs = std::collections::BTreeSet::new();
-        if lease.format != 3
+        let mut own_keys_seen = std::collections::BTreeSet::new();
+        let own_keys_valid = lease.own_peer_signing_keys.len() <= 16_384
+            && lease
+                .own_peer_signing_keys
+                .iter()
+                .all(|(peer, _)| own_keys_seen.insert(*peer));
+        if lease.format != 4
             || lease.cohort != 1
             || lease.unlocked_at / 86_400 != day
             || lease.created_at > lease.unlocked_at
             || lease.pairs.len() > 16_384
+            || !own_keys_valid
             || lease.pairs.iter().any(|pair| {
                 let valid_target = match &pair.target {
                     PairTarget::Contact { contact, .. } => {
                         contact.len() == 64 && contact.bytes().all(|c| c.is_ascii_hexdigit())
                     }
-                    PairTarget::OwnDevice { .. } => true,
+                    PairTarget::OwnDevice { peer } => own_keys_seen.contains(peer),
                 };
                 !valid_target || !pairs.insert(&pair.target)
             })

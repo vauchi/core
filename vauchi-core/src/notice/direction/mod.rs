@@ -169,8 +169,10 @@ pub(super) fn tag_of(notice: &Notice) -> [u8; TAG_BYTES] {
     tag
 }
 
+mod own_device;
 mod receiver;
 mod sender;
+mod sender_retain;
 
 pub use receiver::Receiver;
 pub use sender::{RETURN_GAP_SECONDS, Sender};

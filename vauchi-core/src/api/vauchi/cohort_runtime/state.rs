@@ -68,7 +68,6 @@ impl PairId {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn own_device(peer: [u8; 32], outgoing: [u8; 16], incoming: [u8; 16]) -> Self {
         Self {
             target: PairTarget::OwnDevice { peer },

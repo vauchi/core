@@ -72,9 +72,9 @@ impl DeviceRegistry {
             .iter()
             .map(|device| match other.find_device(&device.device_id) {
                 Some(twin) => merged_entry(device, twin),
-                None => device.clone(),
+                None => Ok(device.clone()),
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let mut only_other: Vec<RegisteredDevice> = other
             .devices
             .iter()
@@ -90,17 +90,24 @@ impl DeviceRegistry {
     }
 }
 
-/// One device's entry from both registries: a key either names (the
-/// smaller if both name different ones, so either order agrees), revoked
+/// One device's entry from both registries: a key either names (refusing
+/// any conflicting pinned signing or exchange key with
+/// [`DeviceError::DeviceKeyChanged`], vauchi/private#1486 slice 4b), revoked
 /// if either revoked it.
-fn merged_entry(base: &RegisteredDevice, other: &RegisteredDevice) -> RegisteredDevice {
-    let either = |a: Option<[u8; 32]>, b: Option<[u8; 32]>| match (a, b) {
-        (Some(a), Some(b)) => Some(a.min(b)),
+fn merged_entry(
+    base: &RegisteredDevice,
+    other: &RegisteredDevice,
+) -> Result<RegisteredDevice, DeviceError> {
+    if base.exchange_public_key != other.exchange_public_key {
+        return Err(DeviceError::DeviceKeyChanged);
+    }
+    let signing_public_key = match (base.signing_public_key, other.signing_public_key) {
+        (Some(a), Some(b)) if a != b => return Err(DeviceError::DeviceKeyChanged),
         (a, b) => a.or(b),
     };
-    RegisteredDevice {
-        exchange_public_key: base.exchange_public_key.min(other.exchange_public_key),
-        signing_public_key: either(base.signing_public_key, other.signing_public_key),
+    Ok(RegisteredDevice {
+        exchange_public_key: base.exchange_public_key,
+        signing_public_key,
         notice_cohort: match base
             .notice_capability_version
             .cmp(&other.notice_capability_version)
@@ -120,7 +127,7 @@ fn merged_entry(base: &RegisteredDevice, other: &RegisteredDevice) -> Registered
         created_at: base.created_at.min(other.created_at),
         last_sync_at: base.last_sync_at.max(other.last_sync_at),
         ..base.clone()
-    }
+    })
 }
 
 /// Whether two device lists sign the same: id, exchange key, signing key

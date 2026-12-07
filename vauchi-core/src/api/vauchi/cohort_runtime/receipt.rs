@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::lease::Lease;
-use super::pairs::ObservedPair;
+use super::pairs::{ObservedPair, ObservedSnapshots};
 use super::prepare::Value;
 use super::state::{Checkpoint, unavailable};
 use crate::api::{VauchiError, VauchiResult};
 use crate::network::{HttpTransport, NetworkError};
 use crate::notice::session::Session;
-use crate::storage::{NoticeRuntimeSnapshot, NoticeStateKind, NoticeWriter, Storage, StorageError};
+use crate::storage::{
+    NoticeRuntimeSnapshot, NoticeStateKind, NoticeWriter, OwnDeviceNoticeKind, Storage,
+    StorageError,
+};
 use vauchi_protocol::cohort::CohortResponse;
 
 pub(super) struct Prepared<'a> {
@@ -31,6 +34,7 @@ impl<'a> Prepared<'a> {
         now: u64,
     ) -> VauchiResult<Self> {
         let notices = storage.notices();
+        let own_notices = storage.own_device_notices();
         let observed = notices.runtime_snapshot(&value.device)?;
         if observed.state() != Some(value.state.encode()?.as_slice()) {
             return Err(StorageError::NoticeMoved.into());
@@ -38,25 +42,44 @@ impl<'a> Prepared<'a> {
         let lease = allow_locked.then(|| Lease::new(&value, now)).transpose()?;
         let mut pairs = Vec::new();
         for pair in value.pairs {
-            let contact_id = pair.id.contact_id().ok_or_else(unavailable)?;
+            let expected_sender = pair.sender.save().map_err(|_| unavailable())?;
+            let expected_receiver = pair.receiver.save().map_err(|_| unavailable())?;
+            let expected_pending = pair.pending.save().map_err(|_| unavailable())?;
             let peer_device = pair.id.peer();
-            let sender = notices.snapshot(contact_id, NoticeStateKind::Sender, &peer_device)?;
-            let receiver = notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
-            let pending = notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
-            if sender.state() != Some(pair.sender.save().map_err(|_| unavailable())?.as_slice())
-                || receiver.state()
-                    != Some(pair.receiver.save().map_err(|_| unavailable())?.as_slice())
-                || pending.state()
-                    != Some(pair.pending.save().map_err(|_| unavailable())?.as_slice())
-            {
-                return Err(StorageError::NoticeMoved.into());
-            }
-            pairs.push(ObservedPair {
-                pair,
-                sender,
-                receiver,
-                pending,
-            });
+            let snapshots = if let Some(contact_id) = pair.id.contact_id() {
+                let sender = notices.snapshot(contact_id, NoticeStateKind::Sender, &peer_device)?;
+                let receiver =
+                    notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
+                let pending =
+                    notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
+                if sender.state() != Some(expected_sender.as_slice())
+                    || receiver.state() != Some(expected_receiver.as_slice())
+                    || pending.state() != Some(expected_pending.as_slice())
+                {
+                    return Err(StorageError::NoticeMoved.into());
+                }
+                ObservedSnapshots::Contact {
+                    sender,
+                    receiver,
+                    pending,
+                }
+            } else {
+                let sender = own_notices.snapshot(&peer_device, OwnDeviceNoticeKind::Sender)?;
+                let receiver = own_notices.snapshot(&peer_device, OwnDeviceNoticeKind::Receiver)?;
+                let pending = own_notices.snapshot(&peer_device, OwnDeviceNoticeKind::Pending)?;
+                if sender.state() != Some(expected_sender.as_slice())
+                    || receiver.state() != Some(expected_receiver.as_slice())
+                    || pending.state() != Some(expected_pending.as_slice())
+                {
+                    return Err(StorageError::NoticeMoved.into());
+                }
+                ObservedSnapshots::OwnDevice {
+                    sender,
+                    receiver,
+                    pending,
+                }
+            };
+            pairs.push(ObservedPair { pair, snapshots });
         }
         Ok(Self {
             storage,
@@ -132,18 +155,32 @@ impl<'a> Prepared<'a> {
         } else {
             Vec::new()
         };
-        let writes: Vec<_> = self
-            .pairs
-            .into_iter()
-            .zip(states)
-            .flat_map(|(pair, (sender, receiver, pending))| {
-                [
-                    (pair.sender, sender),
-                    (pair.receiver, receiver),
-                    (pair.pending, pending),
-                ]
-            })
-            .collect();
+        let mut writes = Vec::new();
+        let mut own_writes = Vec::new();
+        for (pair, (sender_bytes, receiver_bytes, pending_bytes)) in
+            self.pairs.into_iter().zip(states)
+        {
+            match pair.snapshots {
+                ObservedSnapshots::Contact {
+                    sender,
+                    receiver,
+                    pending,
+                } => {
+                    writes.push((sender, sender_bytes));
+                    writes.push((receiver, receiver_bytes));
+                    writes.push((pending, pending_bytes));
+                }
+                ObservedSnapshots::OwnDevice {
+                    sender,
+                    receiver,
+                    pending,
+                } => {
+                    own_writes.push((sender, sender_bytes));
+                    own_writes.push((receiver, receiver_bytes));
+                    own_writes.push((pending, pending_bytes));
+                }
+            }
+        }
         let encoded = self.state.encode()?;
         self.storage
             .notices()
@@ -157,7 +194,7 @@ impl<'a> Prepared<'a> {
                 Ok(crate::storage::NoticeRuntimeDraft {
                     state: encoded,
                     writes,
-                    own_writes: Vec::new(),
+                    own_writes,
                     value: (),
                 })
             })?;

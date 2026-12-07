@@ -139,6 +139,20 @@ fn epoch_id(root: &[u8; KEY_BYTES]) -> [u8; TAG_BYTES] {
     *HKDF::derive_array::<TAG_BYTES>(Some(root), b"", b"Vauchi_Notice_Epoch_v7")
 }
 
+fn epoch_from_seed_okm(okm: &[u8; 192]) -> Epoch {
+    let root = key_at(okm, 0);
+    Epoch {
+        number: 0,
+        id: epoch_id(&root),
+        root,
+        notice_chain: Some(key_at(okm, 1)),
+        record: key_at(okm, 2),
+        control: key_at(okm, 3),
+        opening: key_at(okm, 4),
+        proof: key_at(okm, 5),
+    }
+}
+
 /// The epoch both devices start from, out of the seed handshake's
 /// Diffie-Hellman result. Counts as an epoch the sender opened and the
 /// receiver named.
@@ -153,17 +167,39 @@ pub fn seed_epoch(handshake_secret: &[u8; 32], label: &Label) -> Epoch {
         seed.as_ref(),
         &info(b"Vauchi_Notice_Seed_v7|", &[label.as_bytes()]),
     );
-    let root = key_at(okm.as_ref(), 0);
-    Epoch {
-        number: 0,
-        id: epoch_id(&root),
-        root,
-        notice_chain: Some(key_at(okm.as_ref(), 1)),
-        record: key_at(okm.as_ref(), 2),
-        control: key_at(okm.as_ref(), 3),
-        opening: key_at(okm.as_ref(), 4),
-        proof: key_at(okm.as_ref(), 5),
-    }
+    epoch_from_seed_okm(&okm)
+}
+
+/// The seed epoch for a direction between two own devices of `identity_public`
+/// (vauchi/private#1486 slice 4b). Domain-separated from contact [`seed_epoch`]
+/// and bound to the identity public key, ordered device IDs, and ordered
+/// exchange-key [`Label`].
+pub fn own_device_seed_epoch(
+    dh_secret: &[u8; 32],
+    identity_public: &[u8; 32],
+    sender_device_id: &[u8; 32],
+    receiver_device_id: &[u8; 32],
+    label: &Label,
+) -> Epoch {
+    let seed = HKDF::derive_array::<KEY_BYTES>(
+        None,
+        dh_secret,
+        &info(
+            b"Vauchi_OwnNotice_Handshake_v1|",
+            &[
+                identity_public,
+                sender_device_id,
+                receiver_device_id,
+                label.as_bytes(),
+            ],
+        ),
+    );
+    let okm = HKDF::derive_array::<192>(
+        None,
+        seed.as_ref(),
+        &info(b"Vauchi_OwnNotice_Seed_v1|", &[label.as_bytes()]),
+    );
+    epoch_from_seed_okm(&okm)
 }
 
 /// The three Diffie-Hellman results of an opening, as either side has them.
@@ -339,6 +375,42 @@ pub fn opening_address(opening_key: &[u8; 32], number: u32, attempt: u8) -> Keye
         &info(
             b"Vauchi_Notice_Open_v7|",
             &[&number.to_be_bytes(), &[attempt]],
+        ),
+    )
+}
+
+/// Where the receiver seals the companion Ed25519 signature notice for an
+/// own-device refresh sealed at `(week, attempt)` whose 96-byte record hashes
+/// to `record_hash` (vauchi/private#1486 slice 4b).
+pub fn own_refresh_signature_address(
+    control_key: &[u8; 32],
+    week: u32,
+    attempt: u8,
+    record_hash: &[u8; 32],
+) -> Keyed {
+    address(
+        control_key,
+        &info(
+            b"Vauchi_OwnNotice_RefreshSig_v1|",
+            &[&week.to_be_bytes(), &[attempt], record_hash],
+        ),
+    )
+}
+
+/// Where the sender seals the companion Ed25519 signature notice for an
+/// own-device opening sealed at `(number, attempt)` whose 96-byte record
+/// hashes to `record_hash` (vauchi/private#1486 slice 4b).
+pub fn own_opening_signature_address(
+    opening_key: &[u8; 32],
+    number: u32,
+    attempt: u8,
+    record_hash: &[u8; 32],
+) -> Keyed {
+    address(
+        opening_key,
+        &info(
+            b"Vauchi_OwnNotice_OpenSig_v1|",
+            &[&number.to_be_bytes(), &[attempt], record_hash],
         ),
     )
 }

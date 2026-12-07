@@ -470,6 +470,8 @@ mod notice_early_refresh_tests;
 mod notice_fairness_tests;
 mod notice_groups_tests;
 mod notice_key_schedule_tests;
+#[cfg(feature = "notice-core")]
+mod notice_own_device_vectors_tests;
 mod notice_pairing_tests;
 mod notice_publish_tests;
 mod notice_return_tests;
@@ -497,7 +499,11 @@ mod own_card_field_tests;
 mod own_card_repropagate_tests;
 mod own_device_arrival_order_tests;
 mod own_device_carriage_tests;
+#[cfg(feature = "notice-core")]
+mod own_device_cohort_e2e_tests;
 mod own_device_contact_routing_tests;
+#[cfg(feature = "notice-core")]
+mod own_device_direction_tests;
 mod own_device_item_size_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_notice_state_tests;

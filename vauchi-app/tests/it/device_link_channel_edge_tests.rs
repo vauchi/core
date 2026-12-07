@@ -11,7 +11,6 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -36,7 +35,9 @@ use crate::common::relay_like_broker::RelayLikeBroker;
 use crate::device_link_channel_tests::{
     PADDED_PART_B64_LEN, build_exact_40_part_phone, drive_pair, phone_with_unique_avatars,
 };
-use crate::device_link_size_tests::{ORDINARY, TIMEOUT_SECS, adopt, clone_phone, now, phone_with};
+use crate::device_link_size_tests::{
+    HOST_ANSWERS_TIMEOUT, ORDINARY, TIMEOUT_SECS, adopt, clone_phone, now, phone_with,
+};
 
 /// Review F5 / Redteam F3: a connection failure before transmission followed by
 /// an expired/unknown-code refusal on retry must NEVER count as `Stored` and
@@ -133,8 +134,7 @@ fn lan_clean_eof_after_stored_claim_retries_and_succeeds() {
         }
     });
 
-    let broker =
-        RemoteRendezvousBroker::new(addr, Duration::from_millis(500), Duration::from_millis(500));
+    let broker = RemoteRendezvousBroker::new(addr, HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT);
     let invitation = DeviceLinkJoinInvitation {
         qr_data: initiator.qr().to_data_string(),
         broker_code: "QR_CODE".to_string(),

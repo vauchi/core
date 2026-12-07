@@ -47,6 +47,10 @@ use crate::common::device_sync::full_sync_json_of;
 use crate::common::relay_like_broker::{RELAY_MAX_EXCHANGE_PAYLOAD_BYTES, RelayLikeBroker};
 
 pub(crate) const TIMEOUT_SECS: u64 = 300;
+/// Generous socket timeout for tests asserting successful local-socket ceremonies
+/// (not timeout behaviour): loaded CI runners routinely pause loopback threads
+/// past 200-500 ms during concurrent Argon2id tests (vauchi/private#1527).
+pub(crate) const HOST_ANSWERS_TIMEOUT: Duration = Duration::from_secs(10);
 /// No relay runs in these tests; this address refuses any connection.
 const NO_RELAY: &str = "http://127.0.0.1:9";
 const APP_PIN: &str = "real-pin-2468";
@@ -414,12 +418,12 @@ pub(crate) fn host_listener(rendezvous: &Arc<SingleCeremonyRendezvous>) -> Local
         clock: SystemMonotonicClock::shared(),
         sleeper: SystemSleeper::shared(),
     };
-    let window = Duration::from_secs(30);
+    let window = Duration::from_secs(120);
     LocalRendezvousListener::bind(
         Arc::clone(rendezvous),
         runtime,
         window,
-        Duration::from_millis(200),
+        HOST_ANSWERS_TIMEOUT,
     )
     .expect("the host listens")
 }
@@ -437,11 +441,7 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     let local = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
     let listener = matches!(path, Path::Socket).then(|| host_listener(&rendezvous));
     let remote = listener.as_ref().map(|listener| {
-        RemoteRendezvousBroker::new(
-            listener.addr(),
-            Duration::from_millis(500),
-            Duration::from_millis(500),
-        )
+        RemoteRendezvousBroker::new(listener.addr(), HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT)
     });
     let (host_side, joiner_side): (&dyn DeviceLinkBroker, &dyn DeviceLinkBroker) = match &remote {
         Some(remote) => (&local, remote),

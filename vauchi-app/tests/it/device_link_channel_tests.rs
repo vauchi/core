@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -40,8 +40,8 @@ use zeroize::Zeroizing;
 use crate::common::device_sync::full_sync_json_of;
 use crate::common::relay_like_broker::{RELAY_MAX_EXCHANGE_PAYLOAD_BYTES, RelayLikeBroker};
 use crate::device_link_size_tests::{
-    Counted, Link, ORDINARY, Path, Phone, TIMEOUT_SECS, adopt, clone_phone, device_names,
-    host_listener, link, now, phone_with,
+    Counted, HOST_ANSWERS_TIMEOUT, Link, ORDINARY, Path, Phone, TIMEOUT_SECS, adopt, clone_phone,
+    device_names, host_listener, link, now, phone_with,
 };
 
 pub(crate) const PADDED_PART_B64_LEN: usize = LINK_PART_CIPHERTEXT_BYTES.div_ceil(3) * 4;
@@ -534,13 +534,9 @@ fn run_t62_case(
     let rendezvous = Arc::new(SingleCeremonyRendezvous::new());
     let local = LocalDeviceLinkBroker::new("100001".to_string(), Arc::clone(&rendezvous));
     let listener = matches!(path, Path::Socket).then(|| host_listener(&rendezvous));
-    let remote = listener.as_ref().map(|l| {
-        RemoteRendezvousBroker::new(
-            l.addr(),
-            Duration::from_millis(500),
-            Duration::from_millis(500),
-        )
-    });
+    let remote = listener
+        .as_ref()
+        .map(|l| RemoteRendezvousBroker::new(l.addr(), HOST_ANSWERS_TIMEOUT, HOST_ANSWERS_TIMEOUT));
     let (host_base, joiner_base): (&dyn DeviceLinkBroker, &dyn DeviceLinkBroker) = match &remote {
         Some(remote) => (&local, remote),
         None => (&relay, &relay),

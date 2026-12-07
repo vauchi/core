@@ -16,6 +16,24 @@ fn untrusted(decoded: VauchiResult<Checkpoint>) -> bool {
     )
 }
 
+fn push_pair(state: &mut Checkpoint, id: PairId, highest: u32) {
+    state.spent.insert(id.outgoing);
+    state.spent.insert(id.incoming);
+    state.roster.push((id.clone(), true));
+    state.roster.push((id.clone(), false));
+    state.planned_updates.insert(id.target.clone());
+    state.inboxes.push(Inbox {
+        target: id.target.clone(),
+        highest,
+    });
+    state.known.push(KnownPair {
+        id,
+        group: None,
+        unreadable_since: None,
+        blocked_seen: false,
+    });
+}
+
 fn mixed_checkpoint(contacts: usize, own_devices: usize) -> Checkpoint {
     let mut state = Checkpoint {
         scope: Some([5; 32]),
@@ -28,21 +46,7 @@ fn mixed_checkpoint(contacts: usize, own_devices: usize) -> Checkpoint {
             [index as u8; 16],
             [(index + 64) as u8; 16],
         );
-        state.spent.insert(id.outgoing);
-        state.spent.insert(id.incoming);
-        state.roster.push((id.clone(), true));
-        state.roster.push((id.clone(), false));
-        state.planned_updates.insert(id.target.clone());
-        state.inboxes.push(Inbox {
-            target: id.target.clone(),
-            highest: index as u32 + 1,
-        });
-        state.known.push(KnownPair {
-            id,
-            group: None,
-            unreadable_since: None,
-            blocked_seen: false,
-        });
+        push_pair(&mut state, id, index as u32 + 1);
     }
     for index in 0..own_devices {
         let id = PairId::own_device(
@@ -50,21 +54,7 @@ fn mixed_checkpoint(contacts: usize, own_devices: usize) -> Checkpoint {
             [(index + 128) as u8; 16],
             [(index + 192) as u8; 16],
         );
-        state.spent.insert(id.outgoing);
-        state.spent.insert(id.incoming);
-        state.roster.push((id.clone(), true));
-        state.roster.push((id.clone(), false));
-        state.planned_updates.insert(id.target.clone());
-        state.inboxes.push(Inbox {
-            target: id.target.clone(),
-            highest: index as u32 + 1,
-        });
-        state.known.push(KnownPair {
-            id,
-            group: None,
-            unreadable_since: None,
-            blocked_seen: false,
-        });
+        push_pair(&mut state, id, index as u32 + 1);
     }
     state
         .session
@@ -384,7 +374,7 @@ fn context_digest_changes_when_only_own_peers_changes_at_same_registry_version()
 #[test]
 fn merge_cohort_inbox_refuses_v9_checkpoint_before_dropping_items() {
     use crate::api::{Vauchi, VauchiError};
-    use crate::crypto::{SymmetricKey, encrypt, hkdf::HKDF};
+    use crate::crypto::SymmetricKey;
     use crate::storage::StorageError;
 
     let mut vauchi = Vauchi::in_memory().unwrap();
@@ -404,22 +394,15 @@ fn merge_cohort_inbox_refuses_v9_checkpoint_before_dropping_items() {
     v9_bytes[1] = 9;
 
     let identity = vauchi.identity().unwrap();
-    let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
-    info.extend_from_slice(identity.device_id());
-    let runtime_key = SymmetricKey::from_bytes(*HKDF::derive_key(
-        None,
-        vauchi.storage().key().as_bytes(),
-        &info,
-    ));
-    let ciphertext = encrypt(&runtime_key, &v9_bytes).unwrap();
+    let observed = vauchi
+        .storage()
+        .notices()
+        .runtime_snapshot(identity.device_id())
+        .unwrap();
     vauchi
         .storage()
-        .connection()
-        .execute(
-            "INSERT INTO notice_runtime (singleton, own_device_id, state_encrypted, sealed_with_receive_key, row_version)
-             VALUES (1, ?1, ?2, 0, 0)",
-            rusqlite::params![identity.device_id().as_slice(), ciphertext],
-        )
+        .notices()
+        .save_runtime_many(&observed, &v9_bytes, &[])
         .unwrap();
 
     let err = vauchi.merge_cohort_inbox().unwrap_err();

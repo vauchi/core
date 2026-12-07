@@ -167,21 +167,19 @@ fn own_device_notice_store_roundtrips_enforces_cas_and_seals_under_brk() {
     );
 }
 
-// @internal
-#[test]
-fn revoking_sibling_erases_only_revoked_siblings_own_device_rows_atomically() {
-    let relays = Relays::start();
-    let install = Install::new();
-    let mut vauchi = install.open(&relays);
-    vauchi.create_identity("Alice").unwrap();
+fn seed_two_siblings(
+    vauchi: &vauchi_core::Vauchi,
+    seed_b: u8,
+    seed_c: u8,
+) -> (DeviceRegistry, RegisteredDevice, RegisteredDevice) {
     let identity = vauchi.identity().unwrap();
     let mut registry = vauchi
         .storage()
         .device()
         .own_device_registry(identity)
         .unwrap();
-    let sibling_b = sibling_device(0x31, "Tablet B", NOW);
-    let sibling_c = sibling_device(0x42, "Laptop C", NOW);
+    let sibling_b = sibling_device(seed_b, "Tablet B", NOW);
+    let sibling_c = sibling_device(seed_c, "Laptop C", NOW);
     registry
         .add_device(sibling_b.clone(), identity.signing_keypair())
         .unwrap();
@@ -193,9 +191,19 @@ fn revoking_sibling_erases_only_revoked_siblings_own_device_rows_atomically() {
         .device()
         .save_device_registry(&registry)
         .unwrap();
-
     seed_sibling_rows(vauchi.storage(), &sibling_b.device_id, b"tablet-b");
     seed_sibling_rows(vauchi.storage(), &sibling_c.device_id, b"laptop-c");
+    (registry, sibling_b, sibling_c)
+}
+
+// @internal
+#[test]
+fn revoking_sibling_erases_only_revoked_siblings_own_device_rows_atomically() {
+    let relays = Relays::start();
+    let install = Install::new();
+    let mut vauchi = install.open(&relays);
+    vauchi.create_identity("Alice").unwrap();
+    let (_registry, sibling_b, sibling_c) = seed_two_siblings(&vauchi, 0x31, 0x42);
 
     // Revoke sibling B (index 1 in registry).
     let revoked_name = vauchi.revoke_device(1).unwrap();
@@ -264,28 +272,8 @@ fn rolled_back_revocation_preserves_own_device_rows_and_inbound_revocation_erase
     let install = Install::new();
     let mut vauchi = install.open(&relays);
     vauchi.create_identity("Alice").unwrap();
+    let (registry, sibling_b, sibling_c) = seed_two_siblings(&vauchi, 0x33, 0x44);
     let identity = vauchi.identity().unwrap();
-    let mut registry = vauchi
-        .storage()
-        .device()
-        .own_device_registry(identity)
-        .unwrap();
-    let sibling_b = sibling_device(0x33, "Tablet B", NOW);
-    let sibling_c = sibling_device(0x44, "Laptop C", NOW);
-    registry
-        .add_device(sibling_b.clone(), identity.signing_keypair())
-        .unwrap();
-    registry
-        .add_device(sibling_c.clone(), identity.signing_keypair())
-        .unwrap();
-    vauchi
-        .storage()
-        .device()
-        .save_device_registry(&registry)
-        .unwrap();
-
-    seed_sibling_rows(vauchi.storage(), &sibling_b.device_id, b"tablet-b");
-    seed_sibling_rows(vauchi.storage(), &sibling_c.device_id, b"laptop-c");
 
     // 1. A rolled-back registry revocation transaction must preserve own-device rows.
     let mut revoked_registry = registry.clone();

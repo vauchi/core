@@ -28,16 +28,16 @@ that changes what they check.
 
 | Tool | Files | What they model |
 | --- | --- | --- |
-| [Tamarin](https://tamarin-prover.com/) | `vauchi-core/verification/*.spthy` (16) | Exchange, device link, card updates, recovery, mailbox tokens, duress cover traffic |
+| [Tamarin](https://tamarin-prover.com/) | `vauchi-core/verification/*.spthy` (18) | Exchange, device link, card updates, recovery, mailbox tokens, duress cover traffic |
 | [Quint](https://quint-lang.org/) | `vauchi-app/verification/*.qnt` (6) | Exchange and device-link state machines, guardian voting and succession |
 | [Kani](https://model-checking.github.io/kani/) | `vauchi-core/src/**/*proofs.rs` (6 files) | Parsers of bytes from outside the device never panic and read each field where the spec puts it; the Shamir recovery arithmetic never panics |
 
 Every model also runs with a deliberate weakening (a `-D` flag or an
 alternative module) that **must** make it fail. A model that cannot fail
-proves nothing; if a control passes, CI goes red. The exact list of
-models, flags and expected verdicts is the script itself,
+proves nothing; if a control passes, CI goes red. Each model's exact flags
+and expected verdicts live beside it in `<model>.checks.sh`, sourced by
 [`ci/formal-verification.sh`](ci/formal-verification.sh): each
-`tamarin_expect` line is one claim you can check.
+`tamarin_expect` / `quint_expect` line is one claim you can check.
 
 ## Run everything
 

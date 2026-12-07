@@ -69,25 +69,24 @@ printf '#!/bin/sh\n' > "$home/jre/bin/java"
 chmod +x "$home/bin/tamarin-prover" "$home/quint/node_modules/.bin/quint" \
     "$home/node/bin/node" "$home/jre/bin/java"
 
-# 1. Every model has a paired .checks.sh and is registered in the script;
-#    no orphan .checks.sh exists.
-for f in vauchi-core/verification/*.spthy; do
+# 1. Every model (recursively) has a paired .checks.sh and is registered by
+#    exact line in the script; no orphan .checks.sh exists anywhere under
+#    */verification/.
+for f in $(find vauchi-core/verification -name '*.spthy' | sort); do
     base=${f%.spthy}
     [ -f "$base.checks.sh" ] || fail "missing paired check file $base.checks.sh"
-    grep -qF "$f" "$script" || fail "$f is not registered in $script"
+    grep -qxF -- "$f" "$script" || fail "$f is not registered in $script"
 done
-for f in vauchi-core/verification/*.checks.sh; do
-    [ -e "$f" ] || continue
+for f in $(find vauchi-core/verification -name '*.checks.sh' | sort); do
     base=${f%.checks.sh}
     [ -f "$base.spthy" ] || fail "orphan check file $f has no matching $base.spthy"
 done
-for f in vauchi-app/verification/*.qnt; do
+for f in $(find vauchi-app/verification -name '*.qnt' | sort); do
     base=${f%.qnt}
     [ -f "$base.checks.sh" ] || fail "missing paired check file $base.checks.sh"
-    grep -qF "$(basename "$f")" "$script" || fail "$f is not registered in $script"
+    grep -qxF -- "$f" "$script" || fail "$f is not registered in $script"
 done
-for f in vauchi-app/verification/*.checks.sh; do
-    [ -e "$f" ] || continue
+for f in $(find vauchi-app/verification -name '*.checks.sh' | sort); do
     base=${f%.checks.sh}
     [ -f "$base.qnt" ] || fail "orphan check file $f has no matching $base.qnt"
 done
@@ -253,6 +252,12 @@ case "$1" in
     fetch)
         [ "${STUB_GIT_FETCH_OK:-1}" = "1" ] && exit 0 || exit 1
         ;;
+    -c)
+        shift 2
+        [ "$1" = diff ] || exit 1
+        printf '%s\n' "${STUB_GIT_DIFF:-}"
+        exit 0
+        ;;
     diff)
         printf '%s\n' "${STUB_GIT_DIFF:-}"
         exit 0
@@ -278,8 +283,8 @@ out=$(FORMAL_SET=models FORMAL_HOME="$home" \
 [ "$status" = 0 ] || fail "shallow merged_result MR run exited $status: $out"
 grep -qF "fetch -q --no-tags --depth=1 origin $base_sha" "$glog" ||
     fail "shallow merged_result did not fetch missing baseline"
-grep -qF "diff --no-renames --name-only $base_sha HEAD" "$glog" ||
-    fail "merged_result did not diff against target branch SHA"
+grep -qF -- "-c core.quotepath=false diff --no-renames --name-only $base_sha HEAD" "$glog" ||
+    fail "merged_result did not disable quotepath or diff against target branch SHA"
 grep -qF 'reciprocity.spthy' "$tlog" || fail "merged_result did not run reciprocity.spthy"
 if grep -qF 'qr_exchange.spthy' "$tlog"; then
     fail "merged_result ran unchanged qr_exchange.spthy"
@@ -301,7 +306,7 @@ out=$(FORMAL_SET=models FORMAL_HOME="$home" \
     STUB_GIT_LOG="$glog" STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
     sh "$script" 2>&1) || status=$?
 [ "$status" = 0 ] || fail "detached MR run exited $status: $out"
-grep -qF "diff --no-renames --name-only $base_sha HEAD" "$glog" ||
+grep -qF -- "-c core.quotepath=false diff --no-renames --name-only $base_sha HEAD" "$glog" ||
     fail "detached MR did not diff against CI_MERGE_REQUEST_DIFF_BASE_SHA"
 grep -qF 'reciprocity.spthy' "$tlog" || fail "detached MR run did not run reciprocity.spthy"
 if grep -qF 'qr_exchange.spthy' "$tlog"; then
@@ -343,21 +348,78 @@ if ! grep -qF 'qr_exchange.spthy' "$tlog" || ! grep -qF 'device_link_machines.qn
 fi
 pass "failed baseline fetch fails closed to full suite"
 
-# 12d. New unregistered .spthy file on disk fails loud (never silently skipped).
+# 12d. New unregistered .spthy file on disk fails loud even alongside a
+#      ci/formal-verification.sh change (never hidden by full-suite fallback).
 unreg=$home/unreg-fixture
-mkdir -p "$unreg/ci" "$unreg/vauchi-core/verification"
+mkdir -p "$unreg/ci" "$unreg/vauchi-core/verification" "$unreg/vauchi-app/verification"
 cp "$script" "$unreg/ci/formal-verification.sh"
 printf 'theory unregistered begin end\n' > "$unreg/vauchi-core/verification/unregistered.spthy"
 status=0
 out=$(cd "$unreg" && FORMAL_SET=models FORMAL_HOME="$home" \
-    FORMAL_CHANGED_FILES="vauchi-core/verification/unregistered.spthy" \
+    FORMAL_CHANGED_FILES="ci/formal-verification.sh
+vauchi-core/verification/unregistered.spthy" \
     sh ci/formal-verification.sh 2>&1) || status=$?
 [ "$status" != 0 ] || fail "unregistered .spthy model was silently skipped"
 printf '%s\n' "$out" | grep -qF 'not registered' ||
     fail "unregistered .spthy failure did not explain registration"
-pass "unregistered .spthy model fails loud"
+pass "unregistered .spthy model fails loud even alongside harness change"
 
-# 12e. Parallel multistage lane still works when multistage + another model change.
+# 12e. Empty .checks.sh fails loud (never succeeds with zero prover runs).
+empty_fix=$home/empty-check-fixture
+mkdir -p "$empty_fix/ci" "$empty_fix/vauchi-core/verification" "$empty_fix/vauchi-app/verification"
+cp "$script" "$empty_fix/ci/formal-verification.sh"
+cp vauchi-core/verification/mailbox_token.spthy "$empty_fix/vauchi-core/verification/"
+: > "$empty_fix/vauchi-core/verification/mailbox_token.checks.sh"
+status=0
+out=$(cd "$empty_fix" && FORMAL_SET=models FORMAL_HOME="$home" \
+    FORMAL_CHANGED_FILES="vauchi-core/verification/mailbox_token.checks.sh" \
+    sh ci/formal-verification.sh 2>&1) || status=$?
+[ "$status" != 0 ] || fail "empty .checks.sh succeeded without running any proof"
+printf '%s\n' "$out" | grep -qF 'ran no prover checks' ||
+    fail "empty .checks.sh failure did not report zero prover checks"
+pass "empty .checks.sh fails loud"
+
+# 12f. Empty FORMAL_CHANGED_FILES="" on schedule/tag still runs full suite.
+: > "$tlog"
+: > "$qlog"
+status=0
+out=$(CI_PIPELINE_SOURCE=schedule FORMAL_SET=models FORMAL_HOME="$home" \
+    FORMAL_CHANGED_ONLY=1 FORMAL_CHANGED_FILES="" \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "schedule with empty FORMAL_CHANGED_FILES exited $status"
+if ! grep -qF 'qr_exchange.spthy' "$tlog" || ! grep -qF 'device_link_machines.qnt' "$qlog"; then
+    fail "schedule with empty FORMAL_CHANGED_FILES did not run full suite"
+fi
+pass "empty FORMAL_CHANGED_FILES on schedule runs full suite"
+
+# 12g. Quoted path or nested orphan .checks.sh fails closed to full suite.
+: > "$tlog"
+: > "$qlog"
+status=0
+out=$(FORMAL_SET=models FORMAL_HOME="$home" \
+    FORMAL_CHANGED_FILES='"vauchi-core/verification/r\303\251sum\303\251.inc"' \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "quoted path exited $status"
+if ! grep -qF 'qr_exchange.spthy' "$tlog" || ! grep -qF 'device_link_machines.qnt' "$qlog"; then
+    fail "quoted path did not fall back to full suite"
+fi
+: > "$tlog"
+: > "$qlog"
+status=0
+out=$(FORMAL_SET=models FORMAL_HOME="$home" \
+    FORMAL_CHANGED_FILES="vauchi-core/verification/helpers/shared.checks.sh" \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "nested verification helper exited $status"
+if ! grep -qF 'qr_exchange.spthy' "$tlog" || ! grep -qF 'device_link_machines.qnt' "$qlog"; then
+    fail "nested verification file did not fall back to full suite"
+fi
+pass "quoted paths and nested verification files fail closed to full suite"
+
+# 12h. Parallel multistage lane prints AFTER its sibling model (proving it ran
+#      in the background lane, not sequentially before device_link.spthy).
 : > "$tlog"
 : > "$qlog"
 status=0
@@ -373,7 +435,12 @@ fi
 if grep -qF 'qr_exchange.spthy' "$tlog"; then
     fail "filtered multistage + device_link ran unchanged qr_exchange.spthy"
 fi
-pass "filtered multistage + sibling model uses lane and skips others"
+lane_line=$(printf '%s\n' "$out" | grep -nF -- 'multistage_exchange.spthy --prove=a_waiting_phone_saves_only_after_the_holders_yes -DREBIND:' | head -1 | cut -d: -f1)
+sibling_line=$(printf '%s\n' "$out" | grep -nF -- 'device_link.spthy -DHONEST_RELAY -DNO_CODE_CHECK:' | head -1 | cut -d: -f1)
+if [ -z "$lane_line" ] || [ -z "$sibling_line" ] || [ "$lane_line" -le "$sibling_line" ]; then
+    fail "multistage_exchange did not run in the background lane beside device_link (lane=$lane_line sibling=$sibling_line)"
+fi
+pass "filtered multistage + sibling model uses background lane and skips others"
 
 # 13. .gitlab-ci.yml enables FORMAL_CHANGED_ONLY on test:formal-models.
 job_block=$(awk '

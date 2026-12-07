@@ -208,6 +208,8 @@ is_registered_model() {
 }
 
 resolve_mr_changed_files() {
+    # On merge_train, CI_MERGE_REQUEST_TARGET_BRANCH_SHA..HEAD intentionally
+    # covers models changed by earlier unmerged train cars as a sound superset.
     case "${CI_MERGE_REQUEST_EVENT_TYPE:-}" in
         merged_result | merge_train)
             mr_base=${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}
@@ -228,15 +230,35 @@ resolve_mr_changed_files() {
     if ! git cat-file -e "${mr_base}^{commit}" 2>/dev/null; then
         git fetch -q --no-tags --depth=1 origin "$mr_base" 2>/dev/null || return 1
     fi
-    changed_list=$(git diff --no-renames --name-only "$mr_base" HEAD 2>/dev/null) || return 1
+    changed_list=$(git -c core.quotepath=false diff --no-renames --name-only "$mr_base" HEAD 2>/dev/null) || return 1
     [ -n "$changed_list" ] || return 1
     return 0
+}
+
+verify_all_models_registered() {
+    reg_tmp=$(mktemp)
+    find vauchi-core/verification vauchi-app/verification \
+        \( -name '*.spthy' -o -name '*.qnt' \) 2>/dev/null | sort > "$reg_tmp"
+    unregistered=""
+    while IFS= read -r r_path; do
+        [ -n "$r_path" ] || continue
+        if ! is_registered_model "$r_path"; then
+            unregistered=$r_path
+            break
+        fi
+    done < "$reg_tmp"
+    rm -f "$reg_tmp"
+    if [ -n "$unregistered" ]; then
+        echo "FAIL: $unregistered is not registered in ci/formal-verification.sh" >&2
+        exit 1
+    fi
 }
 
 run_all_models=1
 selected_models=""
 if wants models || wants extended; then
-    if [ "${FORMAL_CHANGED_FILES+set}" = "set" ]; then
+    verify_all_models_registered
+    if [ -n "${FORMAL_CHANGED_FILES:-}" ]; then
         changed_list=$FORMAL_CHANGED_FILES
         run_all_models=0
     elif [ "${FORMAL_CHANGED_ONLY:-0}" = "1" ] && [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
@@ -250,18 +272,31 @@ if wants models || wants extended; then
 
     if [ "$run_all_models" = "0" ]; then
         changed_tmp=$(mktemp)
-        unregistered_model=""
+        selector_error=""
         printf '%s\n' "$changed_list" > "$changed_tmp"
         while IFS= read -r c_path; do
             [ -n "$c_path" ] || continue
             case "$c_path" in
+                \"*)
+                    run_all_models=1
+                    ;;
                 ci/formal-verification.sh)
                     run_all_models=1
-                    break
+                    ;;
+                vauchi-core/verification/*/* | vauchi-app/verification/*/*)
+                    case "$c_path" in
+                        *.spthy | *.qnt)
+                            if [ -e "$c_path" ] && ! is_registered_model "$c_path"; then
+                                selector_error="$c_path is not registered in ci/formal-verification.sh"
+                                break
+                            fi
+                            ;;
+                    esac
+                    run_all_models=1
                     ;;
                 vauchi-core/verification/*.spthy)
                     if [ -e "$c_path" ] && ! is_registered_model "$c_path"; then
-                        unregistered_model=$c_path
+                        selector_error="$c_path is not registered in ci/formal-verification.sh"
                         break
                     fi
                     selected_models="$selected_models
@@ -269,8 +304,12 @@ $c_path"
                     ;;
                 vauchi-core/verification/*.checks.sh)
                     c_model="${c_path%.checks.sh}.spthy"
+                    if [ -e "$c_path" ] && [ ! -e "$c_model" ]; then
+                        selector_error="orphan check file $c_path has no matching $c_model"
+                        break
+                    fi
                     if [ -e "$c_model" ] && ! is_registered_model "$c_model"; then
-                        unregistered_model=$c_model
+                        selector_error="$c_model is not registered in ci/formal-verification.sh"
                         break
                     fi
                     selected_models="$selected_models
@@ -278,7 +317,7 @@ $c_model"
                     ;;
                 vauchi-app/verification/*.qnt)
                     if [ -e "$c_path" ] && ! is_registered_model "$c_path"; then
-                        unregistered_model=$c_path
+                        selector_error="$c_path is not registered in ci/formal-verification.sh"
                         break
                     fi
                     selected_models="$selected_models
@@ -286,8 +325,12 @@ $c_path"
                     ;;
                 vauchi-app/verification/*.checks.sh)
                     c_model="${c_path%.checks.sh}.qnt"
+                    if [ -e "$c_path" ] && [ ! -e "$c_model" ]; then
+                        selector_error="orphan check file $c_path has no matching $c_model"
+                        break
+                    fi
                     if [ -e "$c_model" ] && ! is_registered_model "$c_model"; then
-                        unregistered_model=$c_model
+                        selector_error="$c_model is not registered in ci/formal-verification.sh"
                         break
                     fi
                     selected_models="$selected_models
@@ -295,13 +338,12 @@ $c_model"
                     ;;
                 vauchi-core/verification/* | vauchi-app/verification/*)
                     run_all_models=1
-                    break
                     ;;
             esac
         done < "$changed_tmp"
         rm -f "$changed_tmp"
-        if [ -n "$unregistered_model" ]; then
-            echo "FAIL: $unregistered_model is not registered in ci/formal-verification.sh" >&2
+        if [ -n "$selector_error" ]; then
+            echo "FAIL: $selector_error" >&2
             exit 1
         fi
     fi
@@ -373,6 +415,23 @@ if [ "$need_tamarin" = "1" ] && [ ! -x "$FORMAL_HOME/bin/tamarin-prover" ]; then
     rm -rf "$scratch"
 fi
 
+prover_runs=0
+
+run_model_checks() {
+    r_checks=$1
+    if [ ! -f "$r_checks" ]; then
+        echo "FAIL: missing check file $r_checks" >&2
+        exit 1
+    fi
+    r_before=$prover_runs
+    # shellcheck disable=SC1090 # dynamic per-model check file
+    . "$r_checks"
+    if [ "$prover_runs" -le "$r_before" ]; then
+        echo "FAIL: $r_checks ran no prover checks" >&2
+        exit 1
+    fi
+}
+
 # Tamarin reads files in the locale's encoding; CI images default to C,
 # where the model's UTF-8 comments fail to decode.
 LC_ALL=C.UTF-8
@@ -380,6 +439,7 @@ export LC_ALL
 # tamarin_expect <model> <verdict> "<flags>" <lemma>...: every lemma must
 # reach <verdict> (verified or falsified) with those -D flags.
 tamarin_expect() {
+    prover_runs=$((prover_runs + 1))
     t_model=$1
     t_verdict=$2
     t_flags=$3
@@ -403,6 +463,7 @@ tamarin_expect() {
 # (`diff(...)`) must be observationally equivalent (verified) or
 # distinguishable (falsified) with those -D flags.
 tamarin_diff_expect() {
+    prover_runs=$((prover_runs + 1))
     d_model=$1
     d_verdict=$2
     d_flags=$3
@@ -422,6 +483,7 @@ tamarin_diff_expect() {
 # One lemma per prover run under a heap cap: ble_handshake.spthy proved
 # as a whole exhausts memory (private#842).
 tamarin_lemma_expect() {
+    prover_runs=$((prover_runs + 1))
     l_model=$1
     l_lemma=$2
     l_verdict=$3
@@ -444,6 +506,7 @@ tamarin_lemma_expect() {
 # own_device_directions.spthy; multistage_exchange.spthy also times out at
 # the default 5 seconds and passes with 120.
 tamarin_wellformed_lemma_expect() {
+    prover_runs=$((prover_runs + 1))
     w_model=$1
     w_lemma=$2
     w_verdict=$3
@@ -479,20 +542,17 @@ if [ -n "$active_tamarin_models" ]; then
             # taken, after the last Quint model of this set.
             multistage_log=$(mktemp)
             (
-                # shellcheck disable=SC1091 # per-model check file
-                . "vauchi-core/verification/multistage_exchange.checks.sh"
+                run_model_checks "vauchi-core/verification/multistage_exchange.checks.sh"
             ) > "$multistage_log" 2>&1 &
             multistage_pid=$!
         else
-            # shellcheck disable=SC1090 # dynamic per-model check file
-            . "${m%.spthy}.checks.sh"
+            run_model_checks "${m%.spthy}.checks.sh"
         fi
     done
 fi
 if [ -n "$active_tamarin_extended" ]; then
     for m in $active_tamarin_extended; do
-        # shellcheck disable=SC1090 # dynamic per-model check file
-        . "${m%.spthy}.checks.sh"
+        run_model_checks "${m%.spthy}.checks.sh"
     done
 fi
 
@@ -527,6 +587,7 @@ mkdir -p "$quint_home"
 # quint_expect <model> <main> <ok|violation> <run|verify|inductive> <invariant>:
 # exhaustive `verify` for the claims, the simulator for controls that must break.
 quint_expect() {
+    prover_runs=$((prover_runs + 1))
     q_model=$1
     q_main=$2
     q_verdict=$3
@@ -558,6 +619,7 @@ quint_expect() {
 # an explicit run that must reach the state it asserts (CC-27: the forks
 # and the stall show the checks are not vacuous).
 quint_trace() {
+    prover_runs=$((prover_runs + 1))
     q_out=$(HOME=$quint_home quint test --backend=typescript --main="$2" --match="^$3" \
         "vauchi-app/verification/$1" 2>&1) || true
     echo "$1 $2 traces $3:"
@@ -570,8 +632,7 @@ quint_trace() {
 }
 if [ -n "$active_quint_models" ]; then
     for m in $active_quint_models; do
-        # shellcheck disable=SC1090 # dynamic per-model check file
-        . "${m%.qnt}.checks.sh"
+        run_model_checks "${m%.qnt}.checks.sh"
     done
 fi
 if [ -n "$multistage_pid" ]; then
@@ -586,8 +647,7 @@ if [ -n "$multistage_pid" ]; then
 fi
 if [ -n "$active_quint_extended" ]; then
     for m in $active_quint_extended; do
-        # shellcheck disable=SC1090 # dynamic per-model check file
-        . "${m%.qnt}.checks.sh"
+        run_model_checks "${m%.qnt}.checks.sh"
     done
 fi
 echo "formal verification OK ($FORMAL_SET)"

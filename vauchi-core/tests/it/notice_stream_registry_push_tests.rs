@@ -79,6 +79,43 @@ fn add_cohort_device_to_profile(profile: &vauchi_core::Vauchi, index: u32, now: 
     new_id
 }
 
+struct CohortPairFixture {
+    relays: Relays,
+    _alice_install: Install,
+    bob_install: Install,
+    alice: vauchi_core::Vauchi,
+    bob: vauchi_core::Vauchi,
+    alice_id: String,
+    bob_id: String,
+    now: u64,
+}
+
+impl CohortPairFixture {
+    fn new() -> Self {
+        let relays = Relays::start();
+        let alice_install = Install::new();
+        let bob_install = Install::new();
+        let mut alice = alice_install.open(&relays);
+        let mut bob = bob_install.open(&relays);
+        alice.create_identity("Alice").unwrap();
+        bob.create_identity("Bob").unwrap();
+        let now = relays.clock.unix_seconds();
+        cohort_meet(&alice, &bob, now);
+        let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
+        let bob_id = hex::encode(bob.identity().unwrap().signing_public_key());
+        Self {
+            relays,
+            _alice_install: alice_install,
+            bob_install,
+            alice,
+            bob,
+            alice_id,
+            bob_id,
+            now,
+        }
+    }
+}
+
 fn tick_and_deliver(relays: &Relays, sender: &mut vauchi_core::Vauchi) {
     let mark = relays.mark();
     sync(sender);
@@ -234,18 +271,16 @@ fn registry_push_codec_splits_1_to_3_parts_with_part_0_barrier_and_k5_no_echo_ac
 // @internal
 #[test]
 fn k5_registry_ack_without_echo_activates_sender_and_responder_enqueues_own_push() {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    let now = relays.clock.unix_seconds();
-    cohort_meet(&alice, &bob, now);
-
-    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
-    let bob_id = hex::encode(bob.identity().unwrap().signing_public_key());
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        bob_id,
+        now,
+    } = CohortPairFixture::new();
 
     // Alice links a second cohort device (registry version advances) and queues a push.
     let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
@@ -328,17 +363,16 @@ fn k5_registry_ack_without_echo_activates_sender_and_responder_enqueues_own_push
 // @internal
 #[test]
 fn ten_device_multipart_registry_push_delivers_over_cohort_stream_and_pins_all_devices() {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    let now = relays.clock.unix_seconds();
-    cohort_meet(&alice, &bob, now);
-
-    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        now,
+        ..
+    } = CohortPairFixture::new();
 
     // Grow Alice's registry to 10 active cohort devices (> 3,860 B -> 2..=3 stream parts!).
     let mut expected_devices = vec![*alice.identity().unwrap().device_id()];
@@ -478,17 +512,16 @@ fn rev_f1_stream_outbox_decodes_legacy_v124_positional_postcard_blobs() {
 // @internal
 #[test]
 fn rev_f2_same_tick_registry_removal_excludes_removed_device_from_outbound_writes() {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    let now = relays.clock.unix_seconds();
-    cohort_meet(&alice, &bob, now);
-
-    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        now,
+        ..
+    } = CohortPairFixture::new();
 
     // Step 1: Alice adds a second cohort device A2 and pushes so Bob pins [A1, A2].
     let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
@@ -918,18 +951,16 @@ fn rev_f7_remove_unwritten_by_subject_never_reuses_selectively_acked_sequence() 
 // @internal
 #[test]
 fn rev_f8_full_small_outbox_defers_k5_ack_durably_and_retries_once_space_frees() {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    let now = relays.clock.unix_seconds();
-    cohort_meet(&alice, &bob, now);
-
-    let alice_id = hex::encode(alice.identity().unwrap().signing_public_key());
-    let bob_id = hex::encode(bob.identity().unwrap().signing_public_key());
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        bob_id,
+        now,
+    } = CohortPairFixture::new();
     let alice_dev0 = *alice.identity().unwrap().device_id();
     let alice_dir = StreamDirectionId::Contact(alice_dev0);
 
@@ -1027,15 +1058,14 @@ fn rev_f8_full_small_outbox_defers_k5_ack_durably_and_retries_once_space_frees()
 // @internal
 #[test]
 fn rt_f6_read_on_catch_up_persists_kind4_transport_ack_across_restart() {
-    let relays = Relays::start();
-    let alice_install = Install::new();
-    let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    let now = relays.clock.unix_seconds();
-    cohort_meet(&alice, &bob, now);
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install,
+        mut alice,
+        mut bob,
+        ..
+    } = CohortPairFixture::new();
 
     let alice_dev0 = *alice.identity().unwrap().device_id();
     let bob_dev0 = *bob.identity().unwrap().device_id();

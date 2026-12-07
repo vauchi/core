@@ -484,7 +484,7 @@ pub(super) fn maintain_contact_outbox(
 /// already have an in-flight `KIND_REGISTRY_PUSH` for `own_version`. Returns
 /// `true` iff at least one peer accepted a new push.
 #[allow(clippy::too_many_arguments)]
-pub(in crate::api::vauchi) fn enqueue_cohort_registry_push_for_peers(
+fn enqueue_cohort_registry_push_for_peers(
     outbox: &mut StreamOutbox,
     peers: &[([u8; 32], [u8; 32])],
     own_exchange_pk: &[u8; 32],

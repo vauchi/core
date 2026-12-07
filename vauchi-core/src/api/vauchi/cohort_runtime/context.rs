@@ -301,26 +301,6 @@ fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
     Ok(peers)
 }
 
-/// Cohort-capable peer device routing target for one contact (shared with
-/// `registry_push.rs` so Stream slice 1b enqueues onto the exact same peers).
-pub(in crate::api::vauchi) struct ContactCohortPeer {
-    pub(in crate::api::vauchi) device_id: [u8; 32],
-    pub(in crate::api::vauchi) exchange_public: [u8; 32],
-}
-
-pub(in crate::api::vauchi) fn contact_cohort_peers(
-    engine: &ProfileEngine,
-    contact: &Contact,
-) -> VauchiResult<Vec<ContactCohortPeer>> {
-    Ok(peers(engine, contact)?
-        .into_iter()
-        .map(|peer| ContactCohortPeer {
-            device_id: peer.id.peer(),
-            exchange_public: peer.public,
-        })
-        .collect())
-}
-
 #[cfg(feature = "testing")]
 impl ProfileEngine {
     /// The device ids of `contact_id`'s devices this device's writer

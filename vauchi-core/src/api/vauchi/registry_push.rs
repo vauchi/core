@@ -136,30 +136,6 @@ impl ProfileEngine {
             let mut nonce = [0u8; 32];
             self.rng.fill_bytes(&mut nonce);
 
-            #[cfg(all(feature = "network-http", feature = "notice-core"))]
-            match self.try_queue_cohort_registry_push(
-                identity,
-                &contact,
-                &contact_id,
-                own_version,
-                nonce,
-                &broadcast_bytes,
-                &mut tracker,
-                now,
-            )? {
-                CohortPushAttempt::Queued => {
-                    crate::api::sync::journal_handshake_state_for_siblings(
-                        identity,
-                        &self.storage,
-                        &contact_id,
-                    );
-                    queued += 1;
-                    continue;
-                }
-                CohortPushAttempt::Deferred => continue,
-                CohortPushAttempt::NotCohort => {}
-            }
-
             let push = RegistryPushPayload::new(nonce, broadcast_bytes.clone())
                 .map_err(|error| VauchiError::Serialization(error.to_string()))?;
             let payload = VersionedPayload::encode_registry_push(&push);
@@ -310,84 +286,4 @@ impl ProfileEngine {
         );
         Ok(())
     }
-
-    /// Attempts to enqueue a registry push onto the contact's cohort stream
-    /// directions. Cohort devices have no legacy mailbox send path (`sync_inner`
-    /// runs `sync_cohort` exclusively); introducing a newly linked device to
-    /// contacts before its pinned sibling pushes the updated registry is handled
-    /// by Slice 7 (vauchi/private#1486).
-    #[cfg(all(feature = "network-http", feature = "notice-core"))]
-    #[allow(clippy::too_many_arguments)]
-    fn try_queue_cohort_registry_push(
-        &self,
-        identity: &crate::identity::Identity,
-        contact: &crate::contact::Contact,
-        contact_id: &str,
-        own_version: u64,
-        nonce: [u8; 32],
-        broadcast_bytes: &[u8],
-        tracker: &mut crate::sync::registry_activation::ActivationTracker,
-        now: u64,
-    ) -> VauchiResult<CohortPushAttempt> {
-        let Some(own_reg) = self.storage.device().load_own_device_registry(identity)? else {
-            return Ok(CohortPushAttempt::NotCohort);
-        };
-        let own_cohort = own_reg.find_device(identity.device_id()).is_some_and(|d| {
-            !d.revoked && d.notice_cohort == Some(1) && d.notice_capability_version > 0
-        });
-        if !own_cohort {
-            return Ok(CohortPushAttempt::NotCohort);
-        }
-        let peers = super::cohort_runtime::contact_cohort_peers(self, contact)?;
-        if peers.is_empty() {
-            return Ok(CohortPushAttempt::NotCohort);
-        }
-        let signing = self
-            .storage
-            .device()
-            .load_or_create_device_signing_key(identity)?;
-        let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
-        let identity_pk = identity.signing_public_key();
-        let peer_targets: Vec<([u8; 32], [u8; 32])> = peers
-            .iter()
-            .map(|p| (p.device_id, p.exchange_public))
-            .collect();
-
-        let enqueued = self.storage.with_savepoint(|| -> VauchiResult<bool> {
-            let mut snap = self.storage.stream().load_outbox_snapshot()?;
-            let any_ok = super::cohort_runtime::enqueue_cohort_registry_push_for_peers(
-                &mut snap.outbox,
-                &peer_targets,
-                &own_exchange_pk,
-                identity_pk,
-                &signing,
-                own_version,
-                nonce,
-                broadcast_bytes,
-                tracker,
-                now,
-            );
-            if !any_ok {
-                return Ok(false);
-            }
-            tracker.record_push_sent(nonce, own_version);
-            self.storage.stream().save_outbox_cas(&snap)?;
-            self.storage
-                .registry_activation()
-                .save_activation(contact_id, tracker)?;
-            Ok(true)
-        })?;
-        Ok(if enqueued {
-            CohortPushAttempt::Queued
-        } else {
-            CohortPushAttempt::Deferred
-        })
-    }
-}
-
-#[cfg(all(feature = "network-http", feature = "notice-core"))]
-enum CohortPushAttempt {
-    Queued,
-    Deferred,
-    NotCohort,
 }

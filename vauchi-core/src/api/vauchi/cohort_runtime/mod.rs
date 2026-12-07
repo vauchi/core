@@ -17,9 +17,6 @@ mod receive;
 mod state;
 mod stream;
 
-pub(in crate::api::vauchi) use context::contact_cohort_peers;
-pub(in crate::api::vauchi) use stream::enqueue_cohort_registry_push_for_peers;
-
 pub(in crate::api) use locked::receive as receive_locked;
 
 use std::collections::BTreeMap;

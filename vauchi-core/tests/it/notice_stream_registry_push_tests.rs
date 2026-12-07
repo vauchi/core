@@ -290,8 +290,8 @@ fn k5_registry_ack_without_echo_activates_sender_and_responder_enqueues_own_push
         "Bob starts pinning only Alice's device 0"
     );
 
-    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
-    // Run enough fast ticks for Alice's 0x05 push (up to 3 content records) + card to land.
+    // Run enough fast ticks for Alice's 0x05 push (reconciled automatically by
+    // `maintain_contact_outbox`, up to 3 content records) + card to land.
     for _ in 0..4 {
         tick_and_deliver(&relays, &mut alice);
     }
@@ -380,7 +380,6 @@ fn ten_device_multipart_registry_push_delivers_over_cohort_stream_and_pins_all_d
         expected_devices.push(add_cohort_device_to_profile(&alice, i, now));
     }
 
-    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
     // Enough FAST ticks (2 content records/tick) for card + multi-part 10-device push.
     for _ in 0..10 {
         tick_and_deliver(&relays, &mut alice);
@@ -525,7 +524,6 @@ fn rev_f2_same_tick_registry_removal_excludes_removed_device_from_outbound_write
 
     // Step 1: Alice adds a second cohort device A2 and pushes so Bob pins [A1, A2].
     let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
-    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
     for _ in 0..4 {
         tick_and_deliver(&relays, &mut alice);
     }
@@ -552,7 +550,6 @@ fn rev_f2_same_tick_registry_removal_excludes_removed_device_from_outbound_write
         alice.storage().device().save_device_registry(&reg).unwrap();
     }
     // Ensure Alice's push transmits completely onto the relay before Bob syncs.
-    let _ = alice.queue_registry_pushes().unwrap();
     for _ in 0..4 {
         tick_and_deliver(&relays, &mut alice);
     }
@@ -991,7 +988,6 @@ fn rev_f8_full_small_outbox_defers_k5_ack_durably_and_retries_once_space_frees()
 
     // Alice adds device 2 and sends her 0x05 push.
     let alice_dev2 = add_cohort_device_to_profile(&alice, 1, now);
-    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
     for _ in 0..4 {
         tick_and_deliver(&relays, &mut alice);
     }
@@ -1079,7 +1075,6 @@ fn rt_f6_read_on_catch_up_persists_kind4_transport_ack_across_restart() {
     // a 0x05 registry push at the end of those 70 minutes.
     relays.clock.advance(Duration::from_secs(70 * 60));
     let _alice_dev2 = add_cohort_device_to_profile(&alice, 1, relays.clock.unix_seconds());
-    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
     for _ in 0..4 {
         tick_and_deliver(&relays, &mut alice);
     }

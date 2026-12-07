@@ -605,24 +605,7 @@ fn storage_stream_apply_is_atomic_across_crash_duplicate_rekey_and_revocation() 
     assert!(!win_after_fault.is_settled(2));
 
     // Rekey preserves encrypted stream states; sibling revocation erases only revoked sibling's rows.
-    let identity = Identity::create("Alice", T0);
-    let phone = identity.device_info().to_registered(identity.master_seed());
-    let tablet_dev = DeviceInfo::derive(
-        identity.master_seed(),
-        DeviceNumber::from_u32(1),
-        "Tablet".into(),
-        T0,
-    );
-    let tablet = tablet_dev.to_registered(identity.master_seed());
-    let tablet_id = tablet.device_id;
-    let mut registry = DeviceRegistry::new(phone, identity.signing_keypair());
-    registry
-        .add_device(tablet, identity.signing_keypair())
-        .expect("add tablet");
-    storage
-        .device()
-        .save_device_registry(&registry)
-        .expect("save reg");
+    let (identity, mut registry, tablet_id) = setup_two_device_registry(&storage);
 
     let own_dir = StreamDirectionId::OwnDevice(tablet_id);
     storage
@@ -644,17 +627,7 @@ fn storage_stream_apply_is_atomic_across_crash_duplicate_rekey_and_revocation() 
     assert_eq!(storage.stream().load_window(&dir).unwrap().floor(), 2);
 }
 
-// @internal
-#[test]
-fn review_and_redteam_stream_1a_regressions() {
-    let key = SymmetricKey::generate();
-    let storage = Storage::in_memory(key).expect("storage");
-    let signer = SigningKeyPair::generate();
-    let s_ex = X25519KeyPair::generate();
-    let r_ex = X25519KeyPair::generate();
-    let digest = direction_label_digest(s_ex.public_key(), r_ex.public_key());
-
-    // Review F1: revoking a sibling also removes its entries from the durable outbox.
+fn setup_two_device_registry(storage: &Storage) -> (Identity, DeviceRegistry, [u8; 32]) {
     let identity = Identity::create("Alice", T0);
     let phone = identity.device_info().to_registered(identity.master_seed());
     let tablet_dev = DeviceInfo::derive(
@@ -673,6 +646,21 @@ fn review_and_redteam_stream_1a_regressions() {
         .device()
         .save_device_registry(&registry)
         .expect("save reg");
+    (identity, registry, tablet_id)
+}
+
+// @internal
+#[test]
+fn review_and_redteam_stream_1a_regressions() {
+    let key = SymmetricKey::generate();
+    let storage = Storage::in_memory(key).expect("storage");
+    let signer = SigningKeyPair::generate();
+    let s_ex = X25519KeyPair::generate();
+    let r_ex = X25519KeyPair::generate();
+    let digest = direction_label_digest(s_ex.public_key(), r_ex.public_key());
+
+    // Review F1: revoking a sibling also removes its entries from the durable outbox.
+    let (identity, mut registry, tablet_id) = setup_two_device_registry(&storage);
 
     let own_dir = StreamDirectionId::OwnDevice(tablet_id);
     let contact_d = contact_dir(0xCD);

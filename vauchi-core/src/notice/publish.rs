@@ -389,21 +389,7 @@ impl Pending {
         let wanted = self.wanted(now);
         // Record 0 first: it carries the hashes the later chunks are
         // checked against, whatever order they came in.
-        let mut ordered: Vec<(&ContentRecord, u16)> = records
-            .iter()
-            .filter_map(|record| {
-                let mut id = [0u8; ID_BYTES];
-                id.copy_from_slice(&record[..ID_BYTES]);
-                wanted.get(&id).map(|found| (record, found.2))
-            })
-            .collect();
-        ordered.sort_by_key(|(_, index)| *index);
-        for (record, _) in ordered {
-            let mut id = [0u8; ID_BYTES];
-            id.copy_from_slice(&record[..ID_BYTES]);
-            let Some(&(entry, week, index, transmission)) = wanted.get(&id) else {
-                continue;
-            };
+        for (record, (entry, week, index, transmission)) in match_wanted_records(records, &wanted) {
             let Some(entry) = self.entries.get_mut(entry) else {
                 continue;
             };
@@ -457,4 +443,25 @@ impl Pending {
         }
         wanted
     }
+}
+
+/// `(entry_index, week, chunk_index, transmission)` for one wanted content record.
+pub(crate) type WantedSlot = (usize, u32, u16, u8);
+
+/// Matches downloaded content records against `wanted`, returning matches
+/// ordered by ascending chunk index so record 0 (carrying chunk hashes) is
+/// always processed first.
+pub(crate) fn match_wanted_records<'a>(
+    records: &'a [ContentRecord],
+    wanted: &BTreeMap<[u8; ID_BYTES], WantedSlot>,
+) -> Vec<(&'a ContentRecord, WantedSlot)> {
+    let mut ordered: Vec<_> = records
+        .iter()
+        .filter_map(|record| {
+            let id: [u8; ID_BYTES] = record[..ID_BYTES].try_into().ok()?;
+            wanted.get(&id).copied().map(|found| (record, found))
+        })
+        .collect();
+    ordered.sort_by_key(|(_, (_, _, index, _))| *index);
+    ordered
 }

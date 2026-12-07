@@ -19,7 +19,7 @@ use crate::notice::content::{
     Assembly, COMMITMENT_BYTES, ID_BYTES, TRANSMISSIONS, open_record, record_id,
 };
 use crate::notice::direction::week;
-use crate::notice::publish::ContentRecord;
+use crate::notice::publish::{ContentRecord, match_wanted_records};
 
 /// Defensive cap on pending stream keys per direction (bounds memory under
 /// hostile/spamming peer, far above 32 card entries).
@@ -113,22 +113,9 @@ impl StreamPending {
     pub fn read(&mut self, records: &[ContentRecord], now: u64) -> Vec<Zeroizing<Vec<u8>>> {
         self.expire(now);
         let wanted = self.wanted(now);
-        let mut ordered: Vec<(&ContentRecord, u16)> = records
-            .iter()
-            .filter_map(|record| {
-                let mut id = [0u8; ID_BYTES];
-                id.copy_from_slice(&record[..ID_BYTES]);
-                wanted.get(&id).map(|found| (record, found.2))
-            })
-            .collect();
-        ordered.sort_by_key(|(_, index)| *index);
-
-        for (record, _) in ordered {
-            let mut id = [0u8; ID_BYTES];
-            id.copy_from_slice(&record[..ID_BYTES]);
-            let Some(&(entry_idx, pub_week, index, transmission)) = wanted.get(&id) else {
-                continue;
-            };
+        for (record, (entry_idx, pub_week, index, transmission)) in
+            match_wanted_records(records, &wanted)
+        {
             let Some(entry) = self.entries.get_mut(entry_idx) else {
                 continue;
             };

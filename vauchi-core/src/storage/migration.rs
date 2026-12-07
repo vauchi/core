@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 122] = [
+const MIGRATIONS: [Migration; 123] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -900,7 +900,28 @@ const MIGRATIONS: [Migration; 122] = [
         name: "device_sync_pending_and_parked",
         action: MigrationAction::Callback(migrate_v122_device_sync_pending_and_parked),
     },
+    Migration {
+        version: 123,
+        name: "own_device_notice_states",
+        action: MigrationAction::Sql(MIGRATION_V123_OWN_DEVICE_NOTICE_STATES),
+    },
 ];
+
+/// v123 (vauchi/private#1486, slice 4a): per-sibling own-device notice state
+/// keyed by `(peer_device_id, kind)` with its own HKDF derivation and atomic
+/// revocation erasure, separate from contact-keyed `notice_states`.
+const MIGRATION_V123_OWN_DEVICE_NOTICE_STATES: &str = "
+CREATE TABLE IF NOT EXISTS own_device_notice_states (
+    peer_device_id BLOB NOT NULL CHECK (length(peer_device_id) = 32),
+    kind INTEGER NOT NULL CHECK (kind IN (1, 2, 4)),
+    state_encrypted BLOB NOT NULL,
+    sealed_with_receive_key INTEGER NOT NULL DEFAULT 0
+        CHECK (sealed_with_receive_key IN (0, 1)),
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (peer_device_id, kind)
+);
+";
 
 /// v122 (vauchi/private#1486, slice 5a): durable coalesced pending journal per
 /// sibling (`device_sync_pending`) and bounded parked-item table for changes

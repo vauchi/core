@@ -35,6 +35,7 @@ mod mask_seed;
 pub(super) mod notice;
 mod ohttp_cache;
 mod own_card;
+pub(in crate::storage) mod own_device_notice;
 mod pending;
 mod place;
 pub(super) mod ratchet;
@@ -78,6 +79,9 @@ pub use notice::{NoticeSnapshot, NoticeWrite};
 pub use notice::{NoticeStateKind, NoticeStore};
 pub use ohttp_cache::OhttpCacheStore;
 pub use own_card::OwnCardStore;
+pub use own_device_notice::{OwnDeviceNoticeKind, OwnDeviceNoticeStore};
+#[cfg(feature = "notice-core")]
+pub use own_device_notice::{OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite};
 pub use pending::PendingStore;
 pub use place::PlaceStore;
 pub use ratchet::RatchetStore;

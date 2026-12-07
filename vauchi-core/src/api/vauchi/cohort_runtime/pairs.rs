@@ -35,16 +35,17 @@ pub(super) fn load_pairs(
     let mut pairs = Vec::new();
     for view in &context.views {
         for peer in &view.peers {
+            let peer_device = peer.id.peer();
             let sender =
-                notices.snapshot(view.contact.id(), NoticeStateKind::Sender, &peer.id.peer)?;
+                notices.snapshot(view.contact.id(), NoticeStateKind::Sender, &peer_device)?;
             let receiver =
-                notices.snapshot(view.contact.id(), NoticeStateKind::Receiver, &peer.id.peer)?;
+                notices.snapshot(view.contact.id(), NoticeStateKind::Receiver, &peer_device)?;
             let pending =
-                notices.snapshot(view.contact.id(), NoticeStateKind::Pending, &peer.id.peer)?;
+                notices.snapshot(view.contact.id(), NoticeStateKind::Pending, &peer_device)?;
             let known = state
                 .known
                 .iter()
-                .find(|known| known.id.contact == peer.id.contact && known.id.peer == peer.id.peer);
+                .find(|known| known.id.target == peer.id.target);
             let same_seed = known.is_some_and(|known| known.id == peer.id);
             let held = match (sender.state(), receiver.state(), pending.state()) {
                 (Some(sender), Some(receiver), Some(pending)) if same_seed => Some((

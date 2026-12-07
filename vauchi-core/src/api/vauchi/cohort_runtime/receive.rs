@@ -7,15 +7,14 @@ use super::super::{ProfileEngine, contacts::ContactUpsert};
 use super::context::Context;
 use super::fetch::BatchWindow;
 use super::pairs::ObservedPair;
-use super::state::{Checkpoint, PairId, unavailable};
+use super::state::{Checkpoint, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::card::{SignedCard, VerifiedCard};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Inbox {
-    pub(super) contact: String,
-    pub(super) peer: [u8; 32],
-    highest: u32,
+    pub(super) target: PairTarget,
+    pub(super) highest: u32,
 }
 
 #[derive(Default)]
@@ -43,12 +42,13 @@ impl ProfileEngine {
 }
 
 pub(super) fn verify(context: &Context, id: &PairId, body: &[u8]) -> Option<VerifiedCard> {
+    let contact_id = id.contact_id()?;
     let view = context
         .views
         .iter()
-        .find(|view| view.contact.id() == id.contact)?;
+        .find(|view| view.contact.id() == contact_id)?;
     let peer = view.peers.iter().find(|peer| peer.id == *id)?;
-    SignedCard::verify(body, view.contact.public_key()?, &id.peer, &peer.signing).ok()
+    SignedCard::verify(body, view.contact.public_key()?, &id.peer(), &peer.signing).ok()
 }
 
 pub(super) fn install(
@@ -59,10 +59,11 @@ pub(super) fn install(
     now: u64,
     result: &mut ReadResult,
 ) -> VauchiResult<()> {
+    let contact_id = id.contact_id().ok_or_else(unavailable)?;
     let old = state
         .inboxes
         .iter()
-        .position(|inbox| inbox.contact == id.contact && inbox.peer == id.peer);
+        .position(|inbox| inbox.target == id.target);
     let highest = old.map_or(0, |index| state.inboxes[index].highest);
     if card.revision <= highest {
         return Ok(());
@@ -70,16 +71,15 @@ pub(super) fn install(
     let mut contact = engine
         .storage
         .contacts()
-        .load_contact(&id.contact)?
+        .load_contact(contact_id)?
         .ok_or_else(unavailable)?;
     contact.update_card(card.card, now);
     if let Some(event) = engine.persist_contact_upsert(&contact)? {
         result.events.push(event);
-        result.incoming.push(id.contact.clone());
+        result.incoming.push(contact_id.to_owned());
     }
     let inbox = Inbox {
-        contact: id.contact.clone(),
-        peer: id.peer,
+        target: id.target.clone(),
         highest: card.revision,
     };
     match old {

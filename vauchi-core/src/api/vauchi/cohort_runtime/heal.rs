@@ -33,7 +33,7 @@ impl KnownPair {
 }
 
 fn same_pair(known: &KnownPair, observed: &ObservedPair) -> bool {
-    known.id.contact == observed.pair.id.contact && known.id.peer == observed.pair.id.peer
+    known.id.target == observed.pair.id.target
 }
 
 /// Before the session's write: each loaded pair that returned asks its
@@ -70,7 +70,10 @@ pub(super) fn mark_passed_over(
 ) {
     for known in &mut state.known {
         if !pairs.iter().any(|observed| same_pair(known, observed)) {
-            let contact_blocked = blocked.contains(&known.id.contact);
+            let contact_blocked = known
+                .id
+                .contact_id()
+                .is_some_and(|contact| blocked.contains(contact));
             known.passed_over(contact_blocked, now);
         }
     }
@@ -82,7 +85,7 @@ pub(super) fn mark_passed_over(
 pub(super) fn mark_blocked(state: &mut Checkpoint, contact: &str) -> bool {
     let mut marked = false;
     for known in &mut state.known {
-        if known.id.contact == contact && known.unreadable_since.is_some() {
+        if known.id.contact_id() == Some(contact) && known.unreadable_since.is_some() {
             known.blocked_seen = true;
             marked = true;
         }
@@ -127,6 +130,7 @@ impl ProfileEngine {
                 Ok(NoticeRuntimeDraft {
                     state: state.encode()?,
                     writes: Vec::new(),
+                    own_writes: Vec::new(),
                     value: (),
                 })
             })

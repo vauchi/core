@@ -40,6 +40,9 @@ impl ProfileEngine {
             .storage
             .notices()
             .runtime_snapshot(identity.device_id())?;
+        if observed.state().is_none() && self.storage.notices().holds_direction_state()? {
+            return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
+        }
         let saved = Checkpoint::decode(observed.state())?;
         let guard = self.check_rollback(saved.lineage)?;
         context::check_scope(saved.scope, &self.config.relay)?;

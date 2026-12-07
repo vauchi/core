@@ -59,6 +59,12 @@ fn notice_subkey(sek: &SymmetricKey, contact_id: &str) -> SymmetricKey {
     SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
 }
 
+fn own_device_notice_subkey(sek: &SymmetricKey, peer_device_id: &[u8; 32]) -> SymmetricKey {
+    let mut info = b"vauchi-own-device-notice-storage-v1:".to_vec();
+    info.extend_from_slice(peer_device_id);
+    SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
+}
+
 fn runtime_subkey(sek: &SymmetricKey) -> SymmetricKey {
     let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
     info.extend_from_slice(&[0xA7; 32]);
@@ -215,6 +221,21 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
          (contact_id, kind, peer_device_id, state_encrypted, updated_at) \
          VALUES (?1, 1, ?2, ?3, ?4)",
         params![CONTACT_ID, [7u8; 32].as_slice(), notice_blob, now],
+    )
+    .unwrap();
+
+    // ── own-device notice state: per-sibling derived key ───────
+    let own_peer = [8u8; 32];
+    let own_notice_blob = encrypt(
+        &own_device_notice_subkey(key, &own_peer),
+        &fx("own_device_notice_states", "state_encrypted"),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO own_device_notice_states \
+         (peer_device_id, kind, state_encrypted, updated_at) \
+         VALUES (?1, 1, ?2, ?3)",
+        params![own_peer.as_slice(), own_notice_blob, now],
     )
     .unwrap();
 
@@ -715,6 +736,20 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
         decrypt(&notice_subkey(new_key, CONTACT_ID), &blob).unwrap(),
         fx("notice_states", "state_encrypted"),
         "notice state plaintext through new per-contact key"
+    );
+
+    let own_peer = [8u8; 32];
+    let own_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT state_encrypted FROM own_device_notice_states WHERE peer_device_id = ?1",
+            [own_peer.as_slice()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(&own_device_notice_subkey(new_key, &own_peer), &own_blob).unwrap(),
+        fx("own_device_notice_states", "state_encrypted"),
+        "own-device notice state plaintext through new per-sibling key"
     );
 
     let runtime_blob: Vec<u8> = conn

@@ -17,6 +17,7 @@ impl NoticeStore<'_> {
             Ok(NoticeRuntimeDraft {
                 state: Zeroizing::new(state.to_vec()),
                 writes: writes.iter().map(NoticeWrite::draft_for_test).collect(),
+                own_writes: Vec::new(),
                 value: (),
             })
         })

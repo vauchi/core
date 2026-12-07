@@ -25,7 +25,7 @@ pub(super) struct CohortInboxItem {
 impl CohortInboxItem {
     pub(super) fn new(pair: PairId, body: Zeroizing<Vec<u8>>, received_at: u64) -> Self {
         Self {
-            format: 1,
+            format: 2,
             pair,
             body,
             received_at,
@@ -48,7 +48,7 @@ impl CohortInboxItem {
             return None;
         }
         let item: Self = serde_json::from_slice(bytes).ok()?;
-        (item.format == 1 && item.body.len() <= 3_984).then_some(item)
+        (item.format == 2 && item.body.len() <= 3_984).then_some(item)
     }
 }
 
@@ -99,6 +99,7 @@ impl ProfileEngine {
                 Ok(NoticeRuntimeDraft {
                     state: state.encode()?,
                     writes: Vec::new(),
+                    own_writes: Vec::new(),
                     value: result,
                 })
             },

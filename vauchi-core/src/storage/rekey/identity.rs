@@ -139,6 +139,59 @@ impl Storage {
         Ok(())
     }
 
+    /// Re-encrypt own-device notice states sealed under the storage key
+    /// (vauchi/private#1486 slice 4a). Rows under the Background Receive Key
+    /// stay as they are.
+    pub(super) fn rekey_own_device_notice_states(
+        &self,
+        old_key: &SymmetricKey,
+        new_key: &SymmetricKey,
+    ) -> Result<(), StorageError> {
+        use super::super::stores::own_device_notice::own_device_notice_key_under_storage_key;
+        let rows: Vec<(Vec<u8>, i64, Vec<u8>)> = self
+            .conn
+            .prepare(
+                "SELECT peer_device_id, kind, state_encrypted
+                 FROM own_device_notice_states WHERE sealed_with_receive_key = 0",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|e| StorageError::Migration(format!("Read own-device notice states: {e}")))?;
+        for (peer_bytes, kind, encrypted) in &rows {
+            let peer_id: [u8; 32] = peer_bytes.as_slice().try_into().map_err(|_| {
+                StorageError::Migration("Invalid own-device peer_device_id length".into())
+            })?;
+            let plain = zeroize::Zeroizing::new(
+                decrypt(
+                    &own_device_notice_key_under_storage_key(old_key, &peer_id),
+                    encrypted,
+                )
+                .map_err(|e| {
+                    StorageError::Migration(format!("Decrypt own-device notice state: {e}"))
+                })?,
+            );
+            let resealed = encrypt(
+                &own_device_notice_key_under_storage_key(new_key, &peer_id),
+                &plain,
+            )
+            .map_err(|e| {
+                StorageError::Migration(format!("Encrypt own-device notice state: {e}"))
+            })?;
+            self.conn
+                .execute(
+                    "UPDATE own_device_notice_states SET state_encrypted = ?1
+                     WHERE peer_device_id = ?2 AND kind = ?3",
+                    params![resealed, peer_bytes.as_slice(), kind],
+                )
+                .map_err(|e| {
+                    StorageError::Migration(format!("Update own-device notice state: {e}"))
+                })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn rekey_notice_runtime(
         &self,
         old_key: &SymmetricKey,

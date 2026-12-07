@@ -7,7 +7,7 @@ use super::fetch::BatchWindow;
 use super::heal;
 use super::pairs::{ObservedPair, Pair, load_pairs};
 use super::receive::{self, ReadResult};
-use super::state::{Checkpoint, GroupMarker, KnownPair, unavailable};
+use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::groups::VisibleCard;
 use crate::notice::rollback_guard::StateId;
@@ -42,6 +42,9 @@ pub(super) fn draft(
     window: &BatchWindow,
     parent: Option<StateId>,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
+    if observed.state().is_none() && engine.storage.notices().holds_direction_state()? {
+        return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
+    }
     let mut state = Checkpoint::decode(observed.state())?;
     let context = Context::read(engine)?.ok_or_else(unavailable)?;
     super::context::check_scope(state.scope, &engine.config.relay)?;
@@ -61,7 +64,7 @@ pub(super) fn draft(
             return deferred(state, now);
         }
         let pairs = load_pairs(engine, &state, &context, now)?;
-        if pairs.len() * 2 != state.roster.len() {
+        if !roster_matches_pairs(&state.roster, &pairs) {
             return deferred(state, now);
         }
         return finish_draft(state, pairs, &context, false, ReadResult::default());
@@ -109,7 +112,7 @@ pub(super) fn draft(
     state.planned_updates = pairs
         .iter()
         .filter(|pair| pair.pair.sender.last_written().update > 0)
-        .map(|pair| pair.pair.id.contact.clone())
+        .map(|pair| pair.pair.id.target.clone())
         .collect();
     state.plan = Some(
         SessionPlan::prepare(
@@ -139,7 +142,7 @@ fn read_on(
     window: &BatchWindow,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut pairs = load_pairs(engine, &state, context, now)?;
-    if pairs.len() * 2 != state.roster.len() {
+    if !roster_matches_pairs(&state.roster, &pairs) {
         return deferred(state, now);
     }
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
@@ -150,6 +153,7 @@ fn read_on(
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes,
+        own_writes: Vec::new(),
         value: Preparation::Read(Box::new(read)),
     })
 }
@@ -168,6 +172,29 @@ fn validate_plan(state: &Checkpoint, context: &Context) -> VauchiResult<()> {
     Ok(())
 }
 
+/// Checks whether `roster` matches the exact ordered sender+receiver identities
+/// of `pairs` (including both targets and seed epochs), so replacing a peer
+/// while keeping the count unchanged defers instead of resuming with stale
+/// directions (vauchi/private#1486 slice 4a).
+pub(super) fn roster_matches_pair_ids(roster: &[(PairId, bool)], pair_ids: &[PairId]) -> bool {
+    if pair_ids.len() * 2 != roster.len() {
+        return false;
+    }
+    let expected = pair_ids
+        .iter()
+        .map(|id| (id, true))
+        .chain(pair_ids.iter().map(|id| (id, false)));
+    roster
+        .iter()
+        .zip(expected)
+        .all(|((saved_id, saved_sender), (id, sender))| saved_id == id && *saved_sender == sender)
+}
+
+fn roster_matches_pairs(roster: &[(PairId, bool)], pairs: &[ObservedPair]) -> bool {
+    let pair_ids: Vec<PairId> = pairs.iter().map(|p| p.pair.id.clone()).collect();
+    roster_matches_pair_ids(roster, &pair_ids)
+}
+
 fn deferred(state: Checkpoint, now: u64) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let until = state
         .tick
@@ -177,6 +204,7 @@ fn deferred(state: Checkpoint, now: u64) -> VauchiResult<NoticeRuntimeDraft<Prep
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes: Vec::new(),
+        own_writes: Vec::new(),
         value: Preparation::Deferred(until.saturating_sub(now).max(1)),
     })
 }
@@ -189,11 +217,15 @@ fn reconcile_groups(
 ) -> VauchiResult<()> {
     let active: std::collections::BTreeSet<_> = pairs
         .iter()
-        .map(|pair| pair.pair.id.contact.as_str())
+        .filter_map(|pair| pair.pair.id.contact_id())
         .collect();
     let projection = digest(&(
         context.projection,
-        pairs.iter().map(|pair| &pair.pair.id).collect::<Vec<_>>(),
+        pairs
+            .iter()
+            .filter(|pair| pair.pair.id.contact_id().is_some())
+            .map(|pair| &pair.pair.id)
+            .collect::<Vec<_>>(),
     ))?;
     let views: Vec<_> = context
         .views
@@ -225,47 +257,54 @@ fn reconcile_groups(
         state.groups.reconcile(cards).map_err(|_| unavailable())?;
         state.projection = Some(projection);
     }
-    state
-        .known
-        .retain(|known| context.contacts.contains(&known.id.contact));
-    state
-        .inboxes
-        .retain(|inbox| context.contacts.contains(&inbox.contact));
+    state.known.retain(|known| match &known.id.target {
+        PairTarget::Contact { contact, .. } => context.contacts.contains(contact),
+        PairTarget::OwnDevice { peer } => context.own_device_ids.contains(peer),
+    });
+    state.inboxes.retain(|inbox| match &inbox.target {
+        PairTarget::Contact { contact, .. } => context.contacts.contains(contact),
+        PairTarget::OwnDevice { peer } => context.own_device_ids.contains(peer),
+    });
     for observed in pairs {
         let pair = &mut observed.pair;
         let old = state
             .known
             .iter()
-            .find(|known| known.id.contact == pair.id.contact && known.id.peer == pair.id.peer);
-        let previous = old.and_then(|known| known.group.clone());
-        let audience = state
-            .groups
-            .for_contact(&pair.id.contact)
-            .ok_or_else(unavailable)?;
-        let current = GroupMarker {
-            group: audience.group,
-            commitment: audience.commitment,
+            .find(|known| known.id.target == pair.id.target);
+        let group = if let Some(contact_id) = pair.id.contact_id() {
+            let previous = old.and_then(|known| known.group.clone());
+            let audience = state
+                .groups
+                .for_contact(contact_id)
+                .ok_or_else(unavailable)?;
+            let current = GroupMarker {
+                group: audience.group,
+                commitment: audience.commitment,
+            };
+            if previous
+                .as_ref()
+                .is_some_and(|previous| previous.group != current.group)
+            {
+                pair.sender
+                    .leave_group(previous.as_ref().ok_or_else(unavailable)?.group);
+            }
+            if previous.as_ref() != Some(&current) || old.is_none_or(|known| known.id != pair.id) {
+                pair.sender
+                    .queue_group_update(audience.group, &audience.update_key, &audience.commitment)
+                    .map_err(|_| unavailable())?;
+            }
+            Some(current)
+        } else {
+            None
         };
-        if previous
-            .as_ref()
-            .is_some_and(|previous| previous.group != current.group)
-        {
-            pair.sender
-                .leave_group(previous.as_ref().ok_or_else(unavailable)?.group);
-        }
-        if previous.as_ref() != Some(&current) || old.is_none_or(|known| known.id != pair.id) {
-            pair.sender
-                .queue_group_update(audience.group, &audience.update_key, &audience.commitment)
-                .map_err(|_| unavailable())?;
-        }
         state.spent.insert(pair.id.outgoing);
         state.spent.insert(pair.id.incoming);
         state
             .known
-            .retain(|known| known.id.contact != pair.id.contact || known.id.peer != pair.id.peer);
+            .retain(|known| known.id.target != pair.id.target);
         state.known.push(KnownPair {
             id: pair.id.clone(),
-            group: Some(current),
+            group,
             unreadable_since: None,
             blocked_seen: false,
         });
@@ -315,6 +354,7 @@ fn finish_draft(
     Ok(NoticeRuntimeDraft {
         state: state.encode()?,
         writes,
+        own_writes: Vec::new(),
         value: Preparation::Ready(Box::new(Value {
             state,
             pairs: ready,

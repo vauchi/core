@@ -222,6 +222,7 @@ fn a_prepared_value_cannot_escape_a_refused_physical_runtime_seal() {
         Ok(crate::storage::NoticeRuntimeDraft {
             state: zeroize::Zeroizing::new(b"advanced".to_vec()),
             writes: vec![(direction, zeroize::Zeroizing::new(b"advanced".to_vec()))],
+            own_writes: Vec::new(),
             value: "must not reach transport",
         })
     });

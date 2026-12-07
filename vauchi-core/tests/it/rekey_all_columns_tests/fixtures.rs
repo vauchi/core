@@ -55,6 +55,11 @@ pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
         ),
         ("notice_states", "state_encrypted", b"notice-state-blob"),
         (
+            "own_device_notice_states",
+            "state_encrypted",
+            b"own-device-notice-state-blob",
+        ),
+        (
             "notice_runtime",
             "state_encrypted",
             b"runtime-checkpoint-blob",

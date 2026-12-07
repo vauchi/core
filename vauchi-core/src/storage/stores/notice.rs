@@ -94,7 +94,7 @@ pub(in crate::storage) fn notice_runtime_key_under_storage_key(
     )
 }
 
-fn scoped_key(root: &SymmetricKey, label: &[u8], context: &[u8]) -> SymmetricKey {
+pub(super) fn scoped_key(root: &SymmetricKey, label: &[u8], context: &[u8]) -> SymmetricKey {
     let mut info = label.to_vec();
     info.extend_from_slice(context);
     SymmetricKey::from_bytes(*HKDF::derive_key(None, root.as_bytes(), &info))
@@ -322,19 +322,13 @@ impl NoticeStore<'_> {
         contact_id: &str,
         kind: NoticeStateKind,
     ) -> Result<(SymmetricKey, bool), StorageError> {
-        if matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher) {
-            return self
-                .key
-                .map(|key| (notice_key_under_storage_key(key, contact_id), false))
-                .ok_or(StorageError::StorageKeyUnavailable);
-        }
-        match (self.receive_key, self.key) {
-            (Some(receive_key), _) => {
-                Ok((notice_key_under_receive_key(receive_key, contact_id), true))
-            }
-            (None, Some(key)) => Ok((notice_key_under_storage_key(key, contact_id), false)),
-            (None, None) => Err(StorageError::ReceiveKeyUnavailable),
-        }
+        resolve_sealing_key(
+            self.key,
+            self.receive_key,
+            matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher),
+            |k| notice_key_under_storage_key(k, contact_id),
+            |k| notice_key_under_receive_key(k, contact_id),
+        )
     }
 
     fn opening_key(
@@ -343,21 +337,15 @@ impl NoticeStore<'_> {
         kind: NoticeStateKind,
         sealed_with_receive_key: bool,
     ) -> Result<SymmetricKey, StorageError> {
-        if sealed_with_receive_key
-            && matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher)
-        {
-            return Err(StorageError::InvalidData(
-                "outgoing notice state requires storage protection".into(),
-            ));
-        }
-        match (sealed_with_receive_key, self.receive_key) {
-            (false, _) => self
-                .key
-                .map(|key| notice_key_under_storage_key(key, contact_id))
-                .ok_or(StorageError::StorageKeyUnavailable),
-            (true, Some(receive_key)) => Ok(notice_key_under_receive_key(receive_key, contact_id)),
-            (true, None) => Err(StorageError::ReceiveKeyUnavailable),
-        }
+        resolve_opening_key(
+            self.key,
+            self.receive_key,
+            matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher),
+            sealed_with_receive_key,
+            "outgoing notice state requires storage protection",
+            |k| notice_key_under_storage_key(k, contact_id),
+            |k| notice_key_under_receive_key(k, contact_id),
+        )
     }
 
     fn ensure_versions_seen(&self) -> Result<(), StorageError> {
@@ -415,6 +403,46 @@ impl NoticeStore<'_> {
             ],
         )?;
         Ok(())
+    }
+}
+
+pub(super) fn resolve_sealing_key(
+    storage_key: Option<&SymmetricKey>,
+    receive_key: Option<&SymmetricKey>,
+    storage_only: bool,
+    under_storage: impl FnOnce(&SymmetricKey) -> SymmetricKey,
+    under_receive: impl FnOnce(&SymmetricKey) -> SymmetricKey,
+) -> Result<(SymmetricKey, bool), StorageError> {
+    if storage_only {
+        return storage_key
+            .map(|key| (under_storage(key), false))
+            .ok_or(StorageError::StorageKeyUnavailable);
+    }
+    match (receive_key, storage_key) {
+        (Some(receive_key), _) => Ok((under_receive(receive_key), true)),
+        (None, Some(key)) => Ok((under_storage(key), false)),
+        (None, None) => Err(StorageError::ReceiveKeyUnavailable),
+    }
+}
+
+pub(super) fn resolve_opening_key(
+    storage_key: Option<&SymmetricKey>,
+    receive_key: Option<&SymmetricKey>,
+    storage_only: bool,
+    sealed_with_receive_key: bool,
+    storage_only_message: &str,
+    under_storage: impl FnOnce(&SymmetricKey) -> SymmetricKey,
+    under_receive: impl FnOnce(&SymmetricKey) -> SymmetricKey,
+) -> Result<SymmetricKey, StorageError> {
+    if sealed_with_receive_key && storage_only {
+        return Err(StorageError::InvalidData(storage_only_message.into()));
+    }
+    match (sealed_with_receive_key, receive_key) {
+        (false, _) => storage_key
+            .map(under_storage)
+            .ok_or(StorageError::StorageKeyUnavailable),
+        (true, Some(receive_key)) => Ok(under_receive(receive_key)),
+        (true, None) => Err(StorageError::ReceiveKeyUnavailable),
     }
 }
 

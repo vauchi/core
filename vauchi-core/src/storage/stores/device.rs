@@ -371,13 +371,56 @@ impl DeviceStore<'_> {
         Ok(Some(saved))
     }
 
-    /// Forgets this install's device registry.
+    /// Forgets this install's device registry and any own-device notice rows
+    /// bound to it (vauchi/private#1486 slice 4a).
     pub fn clear_device_registry(&self) -> Result<(), StorageError> {
-        self.conn.execute("DELETE FROM device_registry", [])?;
-        Ok(())
+        self.run_in_savepoint("clear_device_registry", || {
+            self.conn.execute("DELETE FROM device_registry", [])?;
+            let deleted = self
+                .conn
+                .execute("DELETE FROM own_device_notice_states", [])?;
+            super::own_device_notice::clear_all_temp_versions(self.conn)?;
+            if deleted > 0 {
+                self.conn.execute(
+                    "UPDATE notice_runtime SET row_version = row_version + 1 WHERE singleton = 1",
+                    [],
+                )?;
+            }
+            Ok(())
+        })
     }
 
-    /// Saves the device registry (encrypted).
+    fn run_in_savepoint<T>(
+        &self,
+        name: &str,
+        work: impl FnOnce() -> Result<T, StorageError>,
+    ) -> Result<T, StorageError> {
+        self.conn.execute_batch(&format!("SAVEPOINT {name}"))?;
+        match work() {
+            Ok(value) => {
+                self.conn
+                    .execute_batch(&format!("RELEASE SAVEPOINT {name}"))?;
+                Ok(value)
+            }
+            Err(err) => {
+                if let Err(rollback) = self.conn.execute_batch(&format!(
+                    "ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name};"
+                )) {
+                    tracing::warn!(
+                        target: "vauchi.storage.device",
+                        savepoint = name,
+                        error = %rollback,
+                        "savepoint rollback failed"
+                    );
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Saves the device registry (encrypted) and atomically erases
+    /// `own_device_notice_states` rows belonging to any revoked or absent
+    /// sibling device in the same transaction (vauchi/private#1486 slice 4a).
     pub fn save_device_registry(&self, registry: &DeviceRegistry) -> Result<(), StorageError> {
         let registry_json = serde_json::to_string(registry)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
@@ -386,13 +429,57 @@ impl DeviceStore<'_> {
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
 
         let now = self.now_secs();
+        let active_ids: std::collections::BTreeSet<[u8; 32]> = registry
+            .active_devices()
+            .into_iter()
+            .map(|d| d.device_id)
+            .collect();
+        let has_revoked = registry.all_devices().iter().any(|d| d.revoked);
 
-        self.conn.execute(
-            "INSERT OR REPLACE INTO device_registry (id, registry_json, registry_json_encrypted, version, updated_at)
-             VALUES (1, '', ?1, ?2, ?3)",
-            params![registry_encrypted, registry.version() as i64, now as i64,],
-        )?;
-        Ok(())
+        self.run_in_savepoint("save_device_registry", || {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO device_registry (id, registry_json, registry_json_encrypted, version, updated_at)
+                 VALUES (1, '', ?1, ?2, ?3)",
+                params![registry_encrypted, registry.version() as i64, now as i64,],
+            )?;
+
+            let stored_peers: Vec<Vec<u8>> = self
+                .conn
+                .prepare("SELECT DISTINCT peer_device_id FROM own_device_notice_states")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            let mut erased = false;
+            for peer_bytes in stored_peers {
+                let is_active = peer_bytes
+                    .as_slice()
+                    .try_into()
+                    .ok()
+                    .is_some_and(|id: [u8; 32]| active_ids.contains(&id));
+                if !is_active {
+                    let deleted = self.conn.execute(
+                        "DELETE FROM own_device_notice_states WHERE peer_device_id = ?1",
+                        [peer_bytes.as_slice()],
+                    )?;
+                    if deleted > 0 {
+                        erased = true;
+                        if let Ok(id) = <[u8; 32]>::try_from(peer_bytes.as_slice()) {
+                            super::own_device_notice::clear_temp_versions_for_device(
+                                self.conn, &id,
+                            )?;
+                        }
+                    }
+                }
+            }
+            if erased || has_revoked {
+                // Invalidate any pre-revocation runtime checkpoint observation so
+                // an in-flight writer cannot recreate erased own-device rows.
+                self.conn.execute(
+                    "UPDATE notice_runtime SET row_version = row_version + 1 WHERE singleton = 1",
+                    [],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     /// Loads the device registry (decrypted).

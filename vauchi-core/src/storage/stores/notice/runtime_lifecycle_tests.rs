@@ -187,3 +187,148 @@ fn runtime_lifecycle_mask_import_rejects_carried_runtime_but_preserves_profile_i
         before.device_info().device_number()
     );
 }
+
+// @internal
+#[test]
+fn runtime_lifecycle_mask_transfer_clears_own_device_notice_states() {
+    use crate::storage::OwnDeviceNoticeKind;
+    let source = Storage::in_memory(SymmetricKey::generate()).unwrap();
+    source.mask_seed().ensure().unwrap();
+    let profile = source.mask_profile();
+    let sibling = [0x44u8; 32];
+    profile
+        .own_device_notices()
+        .save(&sibling, OwnDeviceNoticeKind::Sender, b"own-sender")
+        .unwrap();
+    profile
+        .own_device_notices()
+        .save(&sibling, OwnDeviceNoticeKind::Receiver, b"own-receiver")
+        .unwrap();
+
+    // Export removes own-device notice rows before backup encryption.
+    let exported = source.mask_for_backup().unwrap();
+    let copy = Storage::empty_mask_profile(exported.key.clone(), None).unwrap();
+    copy.load_body(&exported.body, &exported.key).unwrap();
+    assert!(
+        copy.own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+
+    // Import also strips any carried own-device notice rows.
+    let raw_transfer = MaskTransfer {
+        key: profile.encryption_key.clone(),
+        body: profile.sealed_body().unwrap(),
+    };
+    let target = Storage::in_memory(SymmetricKey::generate()).unwrap();
+    target.restore_mask_from_backup(&raw_transfer).unwrap();
+    assert!(
+        target
+            .mask_profile()
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        target
+            .mask_profile()
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Receiver)
+            .unwrap()
+            .is_none()
+    );
+}
+
+// @internal
+#[test]
+fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidates_observation() {
+    use crate::crypto::X25519KeyPair;
+    use crate::identity::{DeviceRegistry, Identity, RegisteredDevice};
+    use crate::storage::{NoticeRuntimeDraft, OwnDeviceNoticeKind};
+    use zeroize::Zeroizing;
+
+    let world = World::new();
+    let storage = world.open();
+    let identity = Identity::create("Alice", 1_700_000_000);
+    let own_dev = RegisteredDevice {
+        device_id: *identity.device_id(),
+        exchange_public_key: *identity.device_info().exchange_public_key(),
+        device_name: "Phone".into(),
+        created_at: 1_700_000_000,
+        revoked: false,
+        revoked_at: None,
+        last_sync_at: None,
+        signing_public_key: Some([1; 32]),
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+    };
+    let sibling_id = [0x99u8; 32];
+    let sibling_dev = RegisteredDevice {
+        device_id: sibling_id,
+        exchange_public_key: *X25519KeyPair::from_bytes([0x99; 32]).public_key(),
+        device_name: "Tablet".into(),
+        created_at: 1_700_000_000,
+        revoked: false,
+        revoked_at: None,
+        last_sync_at: None,
+        signing_public_key: Some([2; 32]),
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+    };
+    let mut registry = DeviceRegistry::new(own_dev, identity.signing_keypair());
+    registry
+        .add_device(sibling_dev, identity.signing_keypair())
+        .unwrap();
+    storage.device().save_device_registry(&registry).unwrap();
+
+    // Atomically commit runtime checkpoint + own-device direction row.
+    storage
+        .notices()
+        .prepare_runtime(&OWN_DEVICE, |_| -> Result<_, StorageError> {
+            let snap = storage
+                .own_device_notices()
+                .snapshot(&sibling_id, OwnDeviceNoticeKind::Sender)?;
+            Ok(NoticeRuntimeDraft {
+                state: Zeroizing::new(b"rt-v1".to_vec()),
+                writes: Vec::new(),
+                own_writes: vec![(snap, Zeroizing::new(b"own-sender-v1".to_vec()))],
+                value: (),
+            })
+        })
+        .unwrap();
+    assert!(storage.notices().holds_direction_state().unwrap());
+
+    let pre_revoke = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
+    let stale_own = storage
+        .own_device_notices()
+        .snapshot(&sibling_id, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+
+    // Revoke sibling: erases own_device_notice_states row AND bumps notice_runtime.row_version.
+    registry
+        .revoke_device(&sibling_id, identity.signing_keypair(), 1_700_000_060)
+        .unwrap();
+    storage.device().save_device_registry(&registry).unwrap();
+
+    assert!(
+        storage
+            .own_device_notices()
+            .load(&sibling_id, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+    assert!(!storage.notices().holds_direction_state().unwrap());
+
+    // Stale pre-revocation runtime observation cannot commit or recreate rows.
+    let refused = storage
+        .notices()
+        .save_runtime_many(&pre_revoke, b"stale", &[]);
+    assert!(matches!(refused, Err(StorageError::NoticeMoved)));
+    let stale_write = crate::storage::OwnDeviceNoticeWrite::new(&stale_own, b"recreated");
+    assert!(matches!(
+        storage.own_device_notices().save_many(&[stale_write]),
+        Err(StorageError::NoticeMoved)
+    ));
+}

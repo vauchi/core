@@ -12,7 +12,7 @@ use vauchi_core::api::{AuthMode, VauchiError, VauchiResult};
 use vauchi_core::storage::StorageError;
 
 use super::rollback_guard::{ANCHOR, ROUNDS, starts_over};
-use super::state_loss::{warm, warmed};
+use super::state_loss::{EARLIER_FORMAT, NEXT_FORMAT, warm, warmed};
 use super::state_loss_world::{
     ALICE, APP_PASSWORD, BOB, Loss, REFUSED, World, copy_files, put_back,
 };
@@ -113,7 +113,7 @@ fn an_earlier_format_or_a_missing_anchor_is_refused_at_the_real_unlock() {
     for case in ["earlier format", "anchor gone"] {
         let mut world = warmed();
         match case {
-            "earlier format" => world.lose(ALICE, Loss::CheckpointVersion(5)),
+            "earlier format" => world.lose(ALICE, Loss::CheckpointVersion(EARLIER_FORMAT)),
             _ => {
                 world.keychain(ALICE).forget(ANCHOR);
                 world.with_closed(ALICE, |_| {});
@@ -255,7 +255,7 @@ fn a_profile_without_an_app_password_refused_in_a_sync_round_stays_readable() {
 #[test]
 fn a_checkpoint_this_build_cannot_decode_is_refused_at_the_real_unlock() {
     let cases: [(&str, Loss); 5] = [
-        ("later format", Loss::CheckpointVersion(10)),
+        ("later format", Loss::CheckpointVersion(NEXT_FORMAT)),
         ("other kind", Loss::CheckpointBytes(|state| state[0] = 2)),
         ("empty", Loss::CheckpointBytes(Vec::clear)),
         (

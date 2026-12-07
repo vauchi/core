@@ -38,12 +38,11 @@ impl<'a> Prepared<'a> {
         let lease = allow_locked.then(|| Lease::new(&value, now)).transpose()?;
         let mut pairs = Vec::new();
         for pair in value.pairs {
-            let sender =
-                notices.snapshot(&pair.id.contact, NoticeStateKind::Sender, &pair.id.peer)?;
-            let receiver =
-                notices.snapshot(&pair.id.contact, NoticeStateKind::Receiver, &pair.id.peer)?;
-            let pending =
-                notices.snapshot(&pair.id.contact, NoticeStateKind::Pending, &pair.id.peer)?;
+            let contact_id = pair.id.contact_id().ok_or_else(unavailable)?;
+            let peer_device = pair.id.peer();
+            let sender = notices.snapshot(contact_id, NoticeStateKind::Sender, &peer_device)?;
+            let receiver = notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
+            let pending = notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
             if sender.state() != Some(pair.sender.save().map_err(|_| unavailable())?.as_slice())
                 || receiver.state()
                     != Some(pair.receiver.save().map_err(|_| unavailable())?.as_slice())
@@ -103,7 +102,7 @@ impl<'a> Prepared<'a> {
             .as_ref()
             .ok_or_else(unavailable)?
             .is_complete();
-        let sent = self.state.planned_updates.len();
+        let sent = count_planned_updates(&self.state.planned_updates);
         if complete {
             let (mut senders, mut receivers): (Vec<_>, Vec<_>) = self
                 .pairs
@@ -158,11 +157,27 @@ impl<'a> Prepared<'a> {
                 Ok(crate::storage::NoticeRuntimeDraft {
                     state: encoded,
                     writes,
+                    own_writes: Vec::new(),
                     value: (),
                 })
             })?;
         Ok(if complete { sent } else { 0 })
     }
+}
+
+pub(super) fn count_planned_updates(
+    planned: &std::collections::BTreeSet<super::state::PairTarget>,
+) -> usize {
+    let contact_sent = planned
+        .iter()
+        .filter_map(|target| target.contact_id())
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let own_sent = planned
+        .iter()
+        .filter(|target| target.is_own_device())
+        .count();
+    contact_sent + own_sent
 }
 
 pub(super) fn registration_accepted(response: &CohortResponse) -> VauchiResult<()> {

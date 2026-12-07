@@ -113,8 +113,12 @@ fn commit(
         let mut writes: Vec<Advanced> = Vec::new();
         let mut stored = 0;
         for id in &lease.pairs {
-            let receiver = notices.snapshot(&id.contact, NoticeStateKind::Receiver, &id.peer)?;
-            let pending = notices.snapshot(&id.contact, NoticeStateKind::Pending, &id.peer)?;
+            let Some(contact_id) = id.contact_id() else {
+                continue;
+            };
+            let peer_device = id.peer();
+            let receiver = notices.snapshot(contact_id, NoticeStateKind::Receiver, &peer_device)?;
+            let pending = notices.snapshot(contact_id, NoticeStateKind::Pending, &peer_device)?;
             let (Some(receiving), Some(reading)) = (receiver.state(), pending.state()) else {
                 continue;
             };

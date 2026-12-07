@@ -28,11 +28,23 @@ pub(super) struct View {
     pub(super) peers: Vec<Peer>,
 }
 
+/// Cohort-capable active sibling device of this identity, hashed into the
+/// context digest so sibling roster changes invalidate stale resumed plans
+/// (vauchi/private#1486 slice 4a).
+#[derive(Serialize)]
+pub(super) struct OwnPeer {
+    pub(super) device_id: [u8; 32],
+    pub(super) public: [u8; 32],
+    pub(super) signing: [u8; 32],
+    pub(super) capability: u64,
+}
+
 pub(super) struct Context {
     pub(super) device: [u8; 32],
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) views: Vec<View>,
+    pub(super) own_device_ids: std::collections::BTreeSet<[u8; 32]>,
     pub(super) contacts: std::collections::BTreeSet<String>,
     /// The contacts blocked now.
     pub(super) blocked: std::collections::BTreeSet<String>,
@@ -135,6 +147,35 @@ impl Context {
                 .map(|view| (view.contact.id(), &view.card))
                 .collect::<Vec<_>>(),
         )?;
+        let own_exchange = identity.device_info().exchange_keypair();
+        let mut own_peers: Vec<OwnPeer> = registry
+            .active_devices()
+            .into_iter()
+            .filter(|device| {
+                device.device_id != *identity.device_id()
+                    && device.notice_cohort == Some(1)
+                    && device.notice_capability_version > 0
+                    && device.signing_public_key.is_some()
+                    && own_exchange
+                        .diffie_hellman(&device.exchange_public_key)
+                        .is_ok()
+            })
+            .filter_map(|device| {
+                Some(OwnPeer {
+                    device_id: device.device_id,
+                    public: device.exchange_public_key,
+                    signing: device.signing_public_key?,
+                    capability: device.notice_capability_version,
+                })
+            })
+            .collect();
+        own_peers.sort_by_key(|peer| peer.device_id);
+        let own_device_ids: std::collections::BTreeSet<[u8; 32]> = registry
+            .active_devices()
+            .into_iter()
+            .filter(|device| device.device_id != *identity.device_id())
+            .map(|device| device.device_id)
+            .collect();
         let routing: Vec<_> = views
             .iter()
             .flat_map(|view| {
@@ -151,12 +192,14 @@ impl Context {
             registry.version(),
             &projection,
             routing,
+            &own_peers,
         ))?;
         Ok(Some(Self {
             device: *identity.device_id(),
             cohort: 1,
             created_at: own.created_at,
             views,
+            own_device_ids,
             contacts: ids,
             blocked,
             projection,
@@ -207,19 +250,19 @@ fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {
         )
         .id();
         peers.push(Peer {
-            id: PairId {
-                contact: contact.id().to_owned(),
-                peer: device.device_id,
+            id: PairId::contact(
+                contact.id().to_owned(),
+                device.device_id,
                 outgoing,
                 incoming,
-            },
+            ),
             public: device.exchange_public_key,
             signing: device.signing_public_key.ok_or_else(unavailable)?,
             capability: device.notice_capability_version,
             registry: registry.version(),
         });
     }
-    peers.sort_by_key(|peer| peer.id.peer);
+    peers.sort_by_key(|peer| peer.id.peer());
     Ok(peers)
 }
 
@@ -234,7 +277,7 @@ impl ProfileEngine {
         };
         Ok(peers(self, &contact)?
             .into_iter()
-            .map(|peer| peer.id.peer)
+            .map(|peer| peer.id.peer())
             .collect())
     }
 }

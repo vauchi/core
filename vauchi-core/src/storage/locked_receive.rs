@@ -93,6 +93,12 @@ impl LockedReceiveStorage {
         super::NoticeStore::under_receive_key(&self.conn, &self.receive_key, &self.clock)
     }
 
+    #[cfg(feature = "notice-core")]
+    #[allow(dead_code)] // Wired for locked-receive own-device reading in slice 4b.
+    pub(crate) fn own_device_notices(&self) -> super::OwnDeviceNoticeStore<'_> {
+        super::OwnDeviceNoticeStore::under_receive_key(&self.conn, &self.receive_key, &self.clock)
+    }
+
     /// Runs `writes` in one transaction: all of them commit, or none.
     pub fn in_transaction<T>(
         &self,

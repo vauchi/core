@@ -25,12 +25,13 @@ const DAY_STEP_MINUTES: u64 = 1_800;
 const DAY_STEPS: usize = 8;
 /// Each side's sync results, Alice's first.
 type SyncResults = [Vec<Result<(), String>>; 2];
-/// A runtime checkpoint saved under the format after today's (9, since a
-/// refresh keeps whether it asks to send again, vauchi/private#1489).
-const NEXT_FORMAT: u8 = 10;
-/// A runtime checkpoint saved under the format before today's, by the
-/// build whose refreshes did not yet ask to send again.
-const EARLIER_FORMAT: u8 = 8;
+/// A runtime checkpoint saved under the format after today's (10, since
+/// `PairId` became two-kind for contact and own-device directions,
+/// vauchi/private#1486 slice 4a).
+pub(super) const NEXT_FORMAT: u8 = 11;
+/// A runtime checkpoint saved under the format before today's (9, before the
+/// two-kind `PairId` change).
+pub(super) const EARLIER_FORMAT: u8 = 9;
 
 /// Alice and Bob after 24 minutes of turns: each holds the other's third
 /// edit, and each sender opened epoch 1 from the other's refresh.

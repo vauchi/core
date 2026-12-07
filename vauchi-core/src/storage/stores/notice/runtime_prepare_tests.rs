@@ -25,7 +25,7 @@ fn preparation_reads_current_context_under_the_full_write_lock() {
         let context = storage.contacts().load_own_card()?.unwrap();
         let competing = other.contacts().save_own_card(&crate::card::ContactCard::new("During"));
         assert!(matches!(competing, Err(StorageError::Database(rusqlite::Error::SqliteFailure(error, _))) if error.code == rusqlite::ErrorCode::DatabaseBusy));
-        Ok(NoticeRuntimeDraft { state: Zeroizing::new(context.display_name().as_bytes().to_vec()), writes: vec![], value: "committed" })
+        Ok(NoticeRuntimeDraft { state: Zeroizing::new(context.display_name().as_bytes().to_vec()), writes: vec![], own_writes: vec![], value: "committed" })
     });
     assert_eq!(result.unwrap(), "committed");
     other
@@ -63,6 +63,7 @@ fn a_failed_preparation_commit_releases_no_value_and_retries_old_state() {
             Ok(NoticeRuntimeDraft {
                 state: Zeroizing::new(b"prepared".to_vec()),
                 writes: vec![],
+                own_writes: vec![],
                 value: "ready for transport",
             })
         })
@@ -98,6 +99,7 @@ fn a_late_prepared_direction_conflict_rolls_back_the_entire_draft() {
                 (first, Zeroizing::new(b"one".to_vec())),
                 (conflicting, Zeroizing::new(b"two".to_vec())),
             ],
+            own_writes: vec![],
             value: "must not reach transport",
         })
     });
@@ -124,6 +126,7 @@ fn an_existing_outer_transaction_refuses_before_invoking_preparation() {
         Ok(NoticeRuntimeDraft {
             state: Zeroizing::new(vec![]),
             writes: vec![],
+            own_writes: vec![],
             value: (),
         })
     });
@@ -177,6 +180,7 @@ fn a_callback_error_rolls_back_successful_context_writes_and_allows_retry() {
             Ok(NoticeRuntimeDraft {
                 state: Zeroizing::new(b"retry".to_vec()),
                 writes: vec![],
+                own_writes: vec![],
                 value: "committed",
             })
         });

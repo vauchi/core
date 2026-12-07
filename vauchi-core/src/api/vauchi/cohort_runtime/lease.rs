@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 use super::{
     fetch::Cursors,
     prepare::Value,
-    state::{PairId, unavailable},
+    state::{PairId, PairTarget, unavailable},
 };
 use crate::api::VauchiResult;
 use crate::storage::ReceiveTokenStore;
@@ -34,7 +34,7 @@ mod tests;
 impl Lease {
     pub(super) fn new(value: &Value, now: u64) -> VauchiResult<Self> {
         Ok(Self {
-            format: 2,
+            format: 3,
             generation: crate::crypto::random_bytes(),
             device: value.device,
             cohort: value.cohort,
@@ -63,15 +63,19 @@ impl Lease {
         let lease: Self = serde_json::from_slice(bytes).map_err(|_| unavailable())?;
         lease.cursors.validate()?;
         let mut pairs = std::collections::BTreeSet::new();
-        if lease.format != 2
+        if lease.format != 3
             || lease.cohort != 1
             || lease.unlocked_at / 86_400 != day
             || lease.created_at > lease.unlocked_at
             || lease.pairs.len() > 16_384
             || lease.pairs.iter().any(|pair| {
-                pair.contact.len() != 64
-                    || !pair.contact.bytes().all(|c| c.is_ascii_hexdigit())
-                    || !pairs.insert((&pair.contact, pair.peer))
+                let valid_target = match &pair.target {
+                    PairTarget::Contact { contact, .. } => {
+                        contact.len() == 64 && contact.bytes().all(|c| c.is_ascii_hexdigit())
+                    }
+                    PairTarget::OwnDevice { .. } => true,
+                };
+                !valid_target || !pairs.insert(&pair.target)
             })
         {
             return Err(unavailable());

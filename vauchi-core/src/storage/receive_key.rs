@@ -167,6 +167,44 @@ impl Storage {
                 params![under_receive_key, contact_id, kind, peer_device_id],
             )?;
         }
+        let own_rows: Vec<(Vec<u8>, i64, Vec<u8>)> = self
+            .conn
+            .prepare(
+                "SELECT peer_device_id, kind, state_encrypted
+                 FROM own_device_notice_states
+                 WHERE sealed_with_receive_key = 0 AND kind IN (2, 4)",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<Result<_, _>>()?;
+        for (peer_bytes, kind, under_storage_key) in own_rows {
+            let peer_id: [u8; 32] = peer_bytes.as_slice().try_into().map_err(|_| {
+                StorageError::InvalidData("invalid own-device peer_device_id length".into())
+            })?;
+            let state = Zeroizing::new(
+                decrypt(
+                    &super::stores::own_device_notice::own_device_notice_key_under_storage_key(
+                        &self.encryption_key,
+                        &peer_id,
+                    ),
+                    &under_storage_key,
+                )
+                .map_err(|e| StorageError::Encryption(e.to_string()))?,
+            );
+            let under_receive_key = encrypt(
+                &super::stores::own_device_notice::own_device_notice_key_under_receive_key(
+                    receive_key,
+                    &peer_id,
+                ),
+                &state,
+            )
+            .map_err(|e| StorageError::Encryption(e.to_string()))?;
+            self.conn.execute(
+                "UPDATE own_device_notice_states
+                 SET state_encrypted = ?1, sealed_with_receive_key = 1
+                 WHERE peer_device_id = ?2 AND kind = ?3",
+                params![under_receive_key, peer_bytes.as_slice(), kind],
+            )?;
+        }
         self.conn.execute(
             "UPDATE notice_runtime SET row_version = row_version + 1 WHERE singleton = 1",
             [],

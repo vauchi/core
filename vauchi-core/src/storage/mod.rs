@@ -84,14 +84,15 @@ pub use stores::{
     GENESIS_GLOBAL_ATTEMPTS_PER_WINDOW, GENESIS_WINDOW_SECS, GenesisFactWrite, GenesisLimitStore,
     GuardianBackupStore, IdentityStore, KeptPiece, LabelStore, MAX_PARKED_ITEMS_PER_CONTACT,
     MAX_PARKED_ITEMS_PER_PROFILE, MaskPublicValues, MaskPublicValuesStore, MaskSeed, MaskSeedStore,
-    NoticeStateKind, NoticeStore, OhttpCacheStore, OwnCardStore, ParkedSyncItem, PendingStore,
-    PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope, RecoveryStore, ReplayStore,
-    RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore, TagStore, UxStore,
+    NoticeStateKind, NoticeStore, OhttpCacheStore, OwnCardStore, OwnDeviceNoticeKind,
+    OwnDeviceNoticeStore, ParkedSyncItem, PendingStore, PlaceStore, RatchetStore,
+    ReceiveCheckpoint, ReceiveScope, RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore,
+    StoredSafetyAlertFact, SyncStore, TagStore, UxStore,
 };
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
 #[cfg(feature = "notice-core")]
-pub use stores::{NoticeSnapshot, NoticeWrite};
+pub use stores::{NoticeSnapshot, NoticeWrite, OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite};
 
 #[cfg(any(test, feature = "testing"))]
 pub use secure::MemoryKeyStorage;

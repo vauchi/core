@@ -24,9 +24,11 @@ use crate::crypto::X25519KeyPair;
 /// 7: a publisher keeps its last publication once completed, for a re-send
 /// to a contact back from an absence; 8: a receiver keeps when it made its
 /// last early refresh (vauchi/private#1489); 9: a refresh made or read keeps
-/// whether it asks the sender to send again (vauchi/private#1489).
+/// whether it asks the sender to send again (vauchi/private#1489); 10: two-
+/// kind `PairId` (`Contact` and `OwnDevice`) in the runtime checkpoint
+/// (vauchi/private#1486, slice 4a).
 /// State saved under an earlier version is refused, not misread.
-const FORMAT_VERSION: u8 = 9;
+const FORMAT_VERSION: u8 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SavedError;

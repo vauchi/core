@@ -14,12 +14,7 @@ const DAY: u64 = 86_400;
 
 fn known() -> KnownPair {
     KnownPair {
-        id: PairId {
-            contact: "contact".into(),
-            peer: [1; 32],
-            outgoing: [2; 16],
-            incoming: [3; 16],
-        },
+        id: PairId::contact("contact".into(), [1; 32], [2; 16], [3; 16]),
         group: None,
         unreadable_since: None,
         blocked_seen: false,
@@ -69,10 +64,12 @@ fn a_block_on_any_sync_of_the_interval_makes_the_return_silent() {
 fn a_saved_checkpoint_keeps_the_interval_and_the_block_seen() {
     let mut blocked = known();
     blocked.passed_over(true, AT);
-    let mut unreadable = known();
-    unreadable.id.contact = "other".into();
-    unreadable.id.outgoing = [4; 16];
-    unreadable.id.incoming = [5; 16];
+    let mut unreadable = KnownPair {
+        id: PairId::contact("other".into(), [1; 32], [4; 16], [5; 16]),
+        group: None,
+        unreadable_since: None,
+        blocked_seen: false,
+    };
     unreadable.passed_over(false, AT + 60);
     let mut state = Checkpoint {
         scope: Some([6; 32]),
@@ -99,9 +96,12 @@ fn a_saved_checkpoint_keeps_the_interval_and_the_block_seen() {
 #[test]
 fn an_unblock_marks_every_passed_over_pair_of_the_contact() {
     let device = |contact: &str, peer: u8, passed_over: bool| {
-        let mut pair = known();
-        pair.id.contact = contact.into();
-        pair.id.peer = [peer; 32];
+        let mut pair = KnownPair {
+            id: PairId::contact(contact.into(), [peer; 32], [2; 16], [3; 16]),
+            group: None,
+            unreadable_since: None,
+            blocked_seen: false,
+        };
         if passed_over {
             pair.passed_over(false, AT);
         }
@@ -120,7 +120,7 @@ fn an_unblock_marks_every_passed_over_pair_of_the_contact() {
     let marked: Vec<_> = state
         .known
         .iter()
-        .map(|pair| (pair.id.peer[0], pair.blocked_seen, pair.returned()))
+        .map(|pair| (pair.id.peer()[0], pair.blocked_seen, pair.returned()))
         .collect();
     assert_eq!(
         marked,

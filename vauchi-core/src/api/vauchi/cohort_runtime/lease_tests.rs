@@ -10,7 +10,7 @@ use crate::api::VauchiError;
 #[test]
 fn old_or_missing_scope_grants_are_refused_instead_of_reinterpreted() {
     let lease = Lease {
-        format: 2,
+        format: 3,
         generation: [1; 32],
         device: [2; 32],
         cohort: 1,
@@ -21,7 +21,7 @@ fn old_or_missing_scope_grants_are_refused_instead_of_reinterpreted() {
         scope: [3; 32],
     };
     let original = lease.encode().unwrap();
-    for (format, omit_scope) in [(1, false), (1, true), (2, true)] {
+    for (format, omit_scope) in [(1, false), (2, false), (2, true), (3, true)] {
         let mut wire: serde_json::Value = serde_json::from_slice(&original).unwrap();
         wire["format"] = format.into();
         if omit_scope {

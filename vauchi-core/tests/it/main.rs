@@ -499,6 +499,8 @@ mod own_device_arrival_order_tests;
 mod own_device_carriage_tests;
 mod own_device_contact_routing_tests;
 mod own_device_item_size_tests;
+#[cfg(feature = "notice-core")]
+mod own_device_notice_state_tests;
 mod own_device_queue_tests;
 mod own_device_received_card_tests;
 mod own_device_removal_told_tests;

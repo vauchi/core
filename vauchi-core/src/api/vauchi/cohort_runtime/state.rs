@@ -19,12 +19,71 @@ use crate::storage::StorageError;
 // WHY: a pilot checkpoint has bounded disk-input and allocation headroom (private#1375).
 const MAX_CHECKPOINT_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// Identifies which side a notice direction pair addresses: a contact's
+/// device or one of this identity's own sibling devices (vauchi/private#1486
+/// slice 4a).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) enum PairTarget {
+    Contact { contact: String, peer: [u8; 32] },
+    OwnDevice { peer: [u8; 32] },
+}
+
+impl PairTarget {
+    pub(super) fn contact_id(&self) -> Option<&str> {
+        match self {
+            Self::Contact { contact, .. } => Some(contact.as_str()),
+            Self::OwnDevice { .. } => None,
+        }
+    }
+
+    pub(super) fn peer(&self) -> [u8; 32] {
+        match self {
+            Self::Contact { peer, .. } | Self::OwnDevice { peer } => *peer,
+        }
+    }
+
+    pub(super) fn is_own_device(&self) -> bool {
+        matches!(self, Self::OwnDevice { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) struct PairId {
-    pub(super) contact: String,
-    pub(super) peer: [u8; 32],
+    pub(super) target: PairTarget,
     pub(super) outgoing: [u8; 16],
     pub(super) incoming: [u8; 16],
+}
+
+impl PairId {
+    pub(super) fn contact(
+        contact: String,
+        peer: [u8; 32],
+        outgoing: [u8; 16],
+        incoming: [u8; 16],
+    ) -> Self {
+        Self {
+            target: PairTarget::Contact { contact, peer },
+            outgoing,
+            incoming,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn own_device(peer: [u8; 32], outgoing: [u8; 16], incoming: [u8; 16]) -> Self {
+        Self {
+            target: PairTarget::OwnDevice { peer },
+            outgoing,
+            incoming,
+        }
+    }
+
+    pub(super) fn contact_id(&self) -> Option<&str> {
+        self.target.contact_id()
+    }
+
+    pub(super) fn peer(&self) -> [u8; 32] {
+        self.target.peer()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +112,7 @@ pub(super) struct Checkpoint {
     pub(super) roster: Vec<(PairId, bool)>,
     pub(super) spent: BTreeSet<[u8; 16]>,
     pub(super) plan: Option<SessionPlan>,
-    pub(super) planned_updates: BTreeSet<String>,
+    pub(super) planned_updates: BTreeSet<PairTarget>,
     pub(super) tick: Option<u64>,
     pub(super) revision: u32,
     pub(super) projection: Option<[u8; 32]>,
@@ -74,7 +133,7 @@ struct Wire {
     roster: Vec<(PairId, bool)>,
     spent: BTreeSet<[u8; 16]>,
     plan: Option<Zeroizing<Vec<u8>>>,
-    planned_updates: BTreeSet<String>,
+    planned_updates: BTreeSet<PairTarget>,
     tick: Option<u64>,
     revision: u32,
     projection: Option<[u8; 32]>,
@@ -142,11 +201,21 @@ impl Checkpoint {
         {
             return Err(unavailable());
         }
-        let mut contacts = BTreeSet::new();
+        let mut targets = BTreeSet::new();
         for pair in &wire.known {
-            if pair.id.contact.is_empty()
-                || pair.id.contact.len() > 256
-                || !contacts.insert((&pair.id.contact, pair.id.peer))
+            match &pair.id.target {
+                PairTarget::Contact { contact, .. } => {
+                    if contact.is_empty() || contact.len() > 256 {
+                        return Err(unavailable());
+                    }
+                }
+                PairTarget::OwnDevice { .. } => {
+                    if pair.group.is_some() || pair.blocked_seen {
+                        return Err(unavailable());
+                    }
+                }
+            }
+            if !targets.insert(&pair.id.target)
                 || !wire.spent.contains(&pair.id.outgoing)
                 || !wire.spent.contains(&pair.id.incoming)
             {
@@ -157,11 +226,11 @@ impl Checkpoint {
         wire.cursors.validate()?;
         let mut inboxes = BTreeSet::new();
         for inbox in &wire.inboxes {
-            if !inboxes.insert((&inbox.contact, inbox.peer))
+            if !inboxes.insert(&inbox.target)
                 || !wire
                     .known
                     .iter()
-                    .any(|known| known.id.contact == inbox.contact && known.id.peer == inbox.peer)
+                    .any(|known| known.id.target == inbox.target)
             {
                 return Err(unavailable());
             }
@@ -191,11 +260,11 @@ impl Checkpoint {
             .is_some_and(|plan| Some(plan.tick()) != wire.tick || wire.context.is_none())
             || (wire.revision == 0 && !groups.publications().is_empty())
             || (plan.is_none() && !wire.planned_updates.is_empty())
-            || wire.planned_updates.iter().any(|contact| {
+            || wire.planned_updates.iter().any(|target| {
                 !wire
                     .roster
                     .iter()
-                    .any(|(id, sender)| *sender && &id.contact == contact)
+                    .any(|(id, sender)| *sender && &id.target == target)
             })
         {
             return Err(unavailable());

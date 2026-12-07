@@ -1320,6 +1320,7 @@ test:formal-models:
   variables:
     FORMAL_HOME: ${CI_PROJECT_DIR}/.formal
     CARGO_HOME: /usr/local/cargo
+    FORMAL_CHANGED_ONLY: "1"
   cache:
     key: core-formal-models
     paths: [.formal/]

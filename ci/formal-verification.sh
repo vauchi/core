@@ -4,24 +4,26 @@
 #
 # Runs Core's formal checks (#757): the Kani parser proofs, the Tamarin
 # protocol models and the Quint model of the device-link machines. Each
-# model also runs a control that must fail, or a weakened lemma or
-# invariant would pass unnoticed.
+# model's expectations and failing controls live beside it in `<model>.checks.sh`,
+# so a weakened lemma or invariant cannot pass unnoticed.
 #
-# Usage: [FORMAL_SET=code|models|gate|extended|all] ci/formal-verification.sh
+# Usage: [FORMAL_SET=code|models|gate|extended|all] \
+#        [FORMAL_CHANGED_ONLY=1] [FORMAL_CHANGED_FILES=...] \
+#        ci/formal-verification.sh
 #        (from the core repo root)
 # Tools are cached under $FORMAL_HOME (default: ./.formal).
 #
 # FORMAL_SET picks what runs. `code` checks Rust: the Kani harnesses and
 # the wipe tests, about 16 minutes. `models` checks the hand-written
 # models, which read no Rust: the Tamarin models and the device-link
-# Quint verifies, about 38 minutes with the multi-stage runs beside the
-# others (job 18204836658). CI runs each on the merge requests that
-# change what it checks (private#1032); `gate`
-# is both, the merge-request set before the split. `extended` is
-# the rest: the Bluetooth handshake lemmas, one capped prover run each,
-# and the Apalache verifies of the Bluetooth and multi-stage machines,
-# which together pushed one job past its hour (private#842). `all`, the
-# default for a local run, is both.
+# Quint verifies. CI runs each on the merge requests that change what it
+# checks (private#1032); on merge requests `FORMAL_CHANGED_ONLY=1` scopes
+# `models` to the `.spthy`/`.qnt`/`.checks.sh` files changed against the
+# MR baseline, falling back to the full set if this harness changes, any
+# unrecognized verification file changes, or the git baseline cannot be
+# resolved. Nightly schedules, release tags, and local runs execute the
+# full set. `gate` is both `code` and `models`; `extended` is the slow
+# Bluetooth and multi-stage Apalache models (private#842); `all` is both.
 set -eu
 
 FORMAL_SET=${FORMAL_SET:-all}
@@ -43,6 +45,9 @@ wants() {
 KANI_VERSION=0.68.0
 TAMARIN_VERSION=1.12.0
 MAUDE_VERSION=3.5.1
+NODE_VERSION=22.20.0
+JRE_VERSION=21.0.8_9
+QUINT_VERSION=0.33.0
 FORMAL_HOME=${FORMAL_HOME:-$PWD/.formal}
 mkdir -p "$FORMAL_HOME/bin"
 PATH="$FORMAL_HOME/bin:$PATH"
@@ -157,8 +162,204 @@ for wipe_test in wipe_on_drop_tests heap_wipe_on_drop_tests; do
 done
 fi # wants code
 
+# ── Model registry & changed-only selection ───────────────────────────
+# Every Tamarin and Quint model has a paired `<model>.checks.sh` file
+# verified by ci/tests/formal-changed-only.test.sh.
+models=vauchi-core/verification
+TAMARIN_MODELS="
+vauchi-core/verification/qr_exchange.spthy
+vauchi-core/verification/multistage_exchange.spthy
+vauchi-core/verification/device_link.spthy
+vauchi-core/verification/device_link_v2.spthy
+vauchi-core/verification/device_sync.spthy
+vauchi-core/verification/own_device_directions.spthy
+vauchi-core/verification/device_signing.spthy
+vauchi-core/verification/reciprocity.spthy
+vauchi-core/verification/recovery_acceptance.spthy
+vauchi-core/verification/social_recovery.spthy
+vauchi-core/verification/next_identity.spthy
+vauchi-core/verification/same_identity_restore.spthy
+vauchi-core/verification/card_update.spthy
+vauchi-core/verification/duress_cover.spthy
+vauchi-core/verification/ble_advertisement.spthy
+vauchi-core/verification/mailbox_token.spthy
+vauchi-core/verification/link_exchange.spthy
+"
+TAMARIN_EXTENDED="
+vauchi-core/verification/ble_handshake.spthy
+"
+QUINT_MODELS="
+vauchi-app/verification/guardian_succession.qnt
+vauchi-app/verification/guardian_history.qnt
+vauchi-app/verification/guardian_voting.qnt
+vauchi-app/verification/device_link_machines.qnt
+"
+QUINT_EXTENDED="
+vauchi-app/verification/ble_exchange_machine.qnt
+vauchi-app/verification/multi_stage_machine.qnt
+"
+ALL_REGISTERED_MODELS="$TAMARIN_MODELS
+$TAMARIN_EXTENDED
+$QUINT_MODELS
+$QUINT_EXTENDED"
+
+is_registered_model() {
+    printf '%s\n' "$ALL_REGISTERED_MODELS" | grep -qxF -- "$1"
+}
+
+resolve_mr_changed_files() {
+    case "${CI_MERGE_REQUEST_EVENT_TYPE:-}" in
+        merged_result | merge_train)
+            mr_base=${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}
+            ;;
+        detached)
+            mr_base=${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    case "$mr_base" in
+        '' | *[!0-9a-fA-F]* | 0000000000000000000000000000000000000000)
+            return 1
+            ;;
+    esac
+    [ "${#mr_base}" -eq 40 ] || return 1
+    if ! git cat-file -e "${mr_base}^{commit}" 2>/dev/null; then
+        git fetch -q --no-tags --depth=1 origin "$mr_base" 2>/dev/null || return 1
+    fi
+    changed_list=$(git diff --no-renames --name-only "$mr_base" HEAD 2>/dev/null) || return 1
+    [ -n "$changed_list" ] || return 1
+    return 0
+}
+
+run_all_models=1
+selected_models=""
+if wants models || wants extended; then
+    if [ "${FORMAL_CHANGED_FILES+set}" = "set" ]; then
+        changed_list=$FORMAL_CHANGED_FILES
+        run_all_models=0
+    elif [ "${FORMAL_CHANGED_ONLY:-0}" = "1" ] && [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
+        if resolve_mr_changed_files; then
+            run_all_models=0
+        else
+            echo "formal-verification: cannot resolve MR diff base; running full $FORMAL_SET set" >&2
+            run_all_models=1
+        fi
+    fi
+
+    if [ "$run_all_models" = "0" ]; then
+        changed_tmp=$(mktemp)
+        unregistered_model=""
+        printf '%s\n' "$changed_list" > "$changed_tmp"
+        while IFS= read -r c_path; do
+            [ -n "$c_path" ] || continue
+            case "$c_path" in
+                ci/formal-verification.sh)
+                    run_all_models=1
+                    break
+                    ;;
+                vauchi-core/verification/*.spthy)
+                    if [ -e "$c_path" ] && ! is_registered_model "$c_path"; then
+                        unregistered_model=$c_path
+                        break
+                    fi
+                    selected_models="$selected_models
+$c_path"
+                    ;;
+                vauchi-core/verification/*.checks.sh)
+                    c_model="${c_path%.checks.sh}.spthy"
+                    if [ -e "$c_model" ] && ! is_registered_model "$c_model"; then
+                        unregistered_model=$c_model
+                        break
+                    fi
+                    selected_models="$selected_models
+$c_model"
+                    ;;
+                vauchi-app/verification/*.qnt)
+                    if [ -e "$c_path" ] && ! is_registered_model "$c_path"; then
+                        unregistered_model=$c_path
+                        break
+                    fi
+                    selected_models="$selected_models
+$c_path"
+                    ;;
+                vauchi-app/verification/*.checks.sh)
+                    c_model="${c_path%.checks.sh}.qnt"
+                    if [ -e "$c_model" ] && ! is_registered_model "$c_model"; then
+                        unregistered_model=$c_model
+                        break
+                    fi
+                    selected_models="$selected_models
+$c_model"
+                    ;;
+                vauchi-core/verification/* | vauchi-app/verification/*)
+                    run_all_models=1
+                    break
+                    ;;
+            esac
+        done < "$changed_tmp"
+        rm -f "$changed_tmp"
+        if [ -n "$unregistered_model" ]; then
+            echo "FAIL: $unregistered_model is not registered in ci/formal-verification.sh" >&2
+            exit 1
+        fi
+    fi
+fi
+
+model_selected() {
+    [ "$run_all_models" = "1" ] && return 0
+    printf '%s\n' "$selected_models" | grep -qxF -- "$1"
+}
+
+active_tamarin_models=""
+active_tamarin_extended=""
+active_quint_models=""
+active_quint_extended=""
+if wants models; then
+    for m in $TAMARIN_MODELS; do
+        if model_selected "$m"; then
+            active_tamarin_models="$active_tamarin_models $m"
+        fi
+    done
+    for m in $QUINT_MODELS; do
+        if model_selected "$m"; then
+            active_quint_models="$active_quint_models $m"
+        fi
+    done
+fi
+if wants extended; then
+    for m in $TAMARIN_EXTENDED; do
+        if model_selected "$m"; then
+            active_tamarin_extended="$active_tamarin_extended $m"
+        fi
+    done
+    for m in $QUINT_EXTENDED; do
+        if model_selected "$m"; then
+            active_quint_extended="$active_quint_extended $m"
+        fi
+    done
+fi
+
+need_tamarin=0
+if [ -n "$active_tamarin_models" ] || [ -n "$active_tamarin_extended" ]; then
+    need_tamarin=1
+fi
+need_quint=0
+if [ -n "$active_quint_models" ] || [ -n "$active_quint_extended" ]; then
+    need_quint=1
+fi
+
+if { wants models || wants extended; } && [ "$run_all_models" = "0" ]; then
+    if [ "$need_tamarin" = "0" ] && [ "$need_quint" = "0" ]; then
+        echo "formal verification OK ($FORMAL_SET: no changed models in set)"
+        exit 0
+    fi
+    echo "formal-verification: changed-only mode ($FORMAL_SET):$active_tamarin_models$active_tamarin_extended$active_quint_models$active_quint_extended"
+fi
+
 # ── Tamarin ───────────────────────────────────────────────────────────
-if { wants models || wants extended; } && [ ! -x "$FORMAL_HOME/bin/tamarin-prover" ]; then
+if [ "$need_tamarin" = "1" ] && [ ! -x "$FORMAL_HOME/bin/tamarin-prover" ]; then
     scratch=$(mktemp -d)
     fetch "https://github.com/tamarin-prover/tamarin-prover/releases/download/$TAMARIN_VERSION/tamarin-prover-$TAMARIN_VERSION-linux64-ubuntu.tar.gz" "$scratch/tamarin.tar.gz"
     tar -xzf "$scratch/tamarin.tar.gz" -C "$FORMAL_HOME/bin" tamarin-prover
@@ -225,6 +426,7 @@ tamarin_lemma_expect() {
     l_lemma=$2
     l_verdict=$3
     l_flags=$4
+    # shellcheck disable=SC2086 # the flags are separate words
     l_out=$(tamarin-prover +RTS -M8G -RTS --prove="$l_lemma" $l_flags "$l_model" 2>&1) || {
         printf '%s\n' "$l_out"
         exit 1
@@ -265,253 +467,47 @@ tamarin_wellformed_lemma_expect() {
         exit 1
     }
 }
-models=vauchi-core/verification
-if wants models; then
-tamarin_expect "$models/qr_exchange.spthy" verified "" \
-    executable session_key_secrecy no_misbinding
-# Without identity binding an attacker re-signs the peer's ephemeral key.
-tamarin_expect "$models/qr_exchange.spthy" falsified "-DNO_IDENTITY_BINDING" \
-    no_misbinding
-# Multi-stage exchange v3 (#1217): a saved card is the one its identity's
-# holder committed, a phone saves only after its peer accepted it, and a
-# peer's DONE means it saved. Each control removes one mechanism; the
-# controls and the ADR-071 rebind run one lemma per prover run.
-# The multi-stage runs take as long as all the other models together and
-# the job has one hour (private#1296, job 18202419158), so they run beside
-# the others. Their output is printed, and their verdict taken, after the
-# last Quint model of this set.
-multistage_log=$(mktemp)
-(
-tamarin_expect "$models/multistage_exchange.spthy" verified "" \
-    executable card_authentic peer_accepted_before_save peer_saved_is_true \
-    a_reconnect_is_possible a_key_changes_only_after_a_yes \
-    a_rekey_is_with_the_contacts_own_session \
-    the_question_follows_the_peers_own_statement \
-    a_waiting_phone_saves_only_after_the_holders_yes
-tamarin_lemma_expect "$models/multistage_exchange.spthy" card_authentic \
-    falsified "-DNO_PAYLOAD_SIG"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" peer_accepted_before_save \
-    falsified "-DLEGACY_TAG"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" peer_accepted_before_save \
-    falsified "-DCONFIRM_BEFORE_VERIFY"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" peer_saved_is_true \
-    falsified "-DNO_LABEL"
-# Accepting IN3D again does not break the keyed confirm (defence in depth).
-tamarin_lemma_expect "$models/multistage_exchange.spthy" peer_accepted_before_save \
-    verified "-DACCEPT_IN3D"
-# A repeat exchange (#1285): a contact's key changes only after its person
-# said yes, the question follows the peer's own statement, and the phone
-# that lost the contact saves only after that yes. One control each.
-tamarin_lemma_expect "$models/multistage_exchange.spthy" a_key_changes_only_after_a_yes \
-    falsified "-DREKEY_WITHOUT_ASKING"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" the_question_follows_the_peers_own_statement \
-    falsified "-DSTATEMENT_IN_CLEAR"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" a_waiting_phone_saves_only_after_the_holders_yes \
-    falsified "-DDONE_LABELS_SHARED"
-tamarin_lemma_expect "$models/multistage_exchange.spthy" a_rekey_is_with_the_contacts_own_session \
-    falsified "-DNO_PAYLOAD_SIG"
-for l in card_authentic peer_accepted_before_save peer_saved_is_true \
-    a_key_changes_only_after_a_yes a_rekey_is_with_the_contacts_own_session \
-    the_question_follows_the_peers_own_statement \
-    a_waiting_phone_saves_only_after_the_holders_yes; do
-    tamarin_lemma_expect "$models/multistage_exchange.spthy" "$l" verified "-DREBIND"
-done
-) > "$multistage_log" 2>&1 &
-multistage_pid=$!
-tamarin_expect "$models/device_link.spthy" verified "" \
-    executable two_parts_executable seed_secrecy part_secrecy \
-    initiator_agreement joiner_agreement \
-    qr_leak_exposes_seed qr_leak_lets_attacker_choose_joiner_identity
-# Without the channel key, snapshot parts leak to the relay.
-tamarin_expect "$models/device_link.spthy" falsified "-DPARTS_IN_CLEAR" \
-    part_secrecy
-tamarin_expect "$models/device_link.spthy" verified "-DHONEST_RELAY" \
-    executable two_parts_executable seed_secrecy part_secrecy \
-    initiator_agreement joiner_agreement photographed_qr_alone_keeps_the_seed
-# Without the code comparison the attacker's own request gets the seed.
-tamarin_expect "$models/device_link.spthy" falsified "-DHONEST_RELAY -DNO_CODE_CHECK" \
-    photographed_qr_alone_keeps_the_seed
-# Candidate v2 (#788): every QR copied, the relay hostile, the code ground.
-tamarin_expect "$models/device_link_v2.spthy" verified "" \
-    executable seed_secrecy initiator_agreement joiner_agreement
-# Without the commitment the attacker grinds its nonce to match the code.
-tamarin_expect "$models/device_link_v2.spthy" falsified "-DNO_COMMITMENT" \
-    seed_secrecy initiator_agreement
-# Without DH the link key alone decrypts the seed.
-tamarin_expect "$models/device_link_v2.spthy" falsified "-DNO_DH" \
-    seed_secrecy joiner_agreement
-# Grinding is that attack: without it the no-commitment design holds.
-tamarin_expect "$models/device_link_v2.spthy" verified "-DNO_COMMITMENT -DNO_GRIND" \
-    seed_secrecy initiator_agreement joiner_agreement
-# Candidate forward-secret device sync (#1090, SC-75): an acknowledged batch
-# survives a later seed leak, a retained one does not, and static keys fail.
-tamarin_expect "$models/device_sync.spthy" verified "" \
-    seed_needs_a_reveal prekey_needs_a_reveal ephemeral_needs_a_reveal \
-    executable acked_batch_survives_a_later_seed_leak \
-    batch_stays_secret_with_no_reveal seed_holder_reads_what_is_still_retained
-tamarin_expect "$models/device_sync.spthy" falsified "-DSTATIC_ONLY" \
-    acked_batch_survives_a_later_seed_leak
-# Own-device directions with rule E and signed refreshes (private#1486,
-# SC-75), one lemma per run: an item of epoch 1 survives a later seed leak,
-# one of the seed epoch does not, and only the seed opens it. Rule E as a
-# latch writes in the seed epoch after a late refresh moves the sender
-# back (its seed-only run is left out: no verdict at 6.8 GB). Unsigned, a
-# seed holder on the network becomes both ends of epoch 1.
-own=$models/own_device_directions.spthy
-for f in "" "-DUNSIGNED_REFRESH"; do
-    for l in executable_confirmed_in_the_new_epoch \
-        executable_confirmed_in_the_seed_epoch \
-        a_late_refresh_moves_the_sender_back item_survives_a_later_seed_leak; do
-        tamarin_wellformed_lemma_expect "$own" "$l" verified "$f"
-    done
-    tamarin_wellformed_lemma_expect "$own" item_survives_a_later_seed_leak falsified \
-        "${f:+$f }-DEPOCH0_ITEMS"
-    tamarin_wellformed_lemma_expect "$own" an_item_of_the_seed_epoch_needs_the_seed verified \
-        "${f:+$f }-DEPOCH0_ITEMS"
-done
-tamarin_wellformed_lemma_expect "$own" no_real_item_in_the_seed_epoch_after_a_move_back verified ""
-tamarin_wellformed_lemma_expect "$own" item_survives_a_later_seed_leak falsified "-DRULE_E_LATCH"
-tamarin_wellformed_lemma_expect "$own" no_real_item_in_the_seed_epoch_after_a_move_back \
-    falsified "-DRULE_E_LATCH"
-for l in sender_agrees_with_its_receiver_before_a_real_item \
-    receiver_moves_only_into_an_epoch_its_sender_opened \
-    item_stays_secret_from_an_active_seed_holder \
-    sender_follows_only_its_receivers_refreshes; do
-    tamarin_wellformed_lemma_expect "$own" "$l" verified ""
-    tamarin_wellformed_lemma_expect "$own" "$l" falsified "-DUNSIGNED_REFRESH"
-done
-# Per-device signing (#970, SC-62): a seed holder cannot sign as a pinned device,
-# and can still mint a new one. Each flag reintroduces a hole found in review.
-tamarin_expect "$models/device_signing.spthy" verified "" \
-    seed_needs_a_reveal device_key_needs_a_reveal executable \
-    a_pinned_key_never_changes a_seed_holder_cannot_sign_as_a_pinned_device \
-    only_a_named_key_is_ever_pinned a_seed_holder_can_mint_a_new_device
-tamarin_expect "$models/device_signing.spthy" falsified "-DFORGET_PIN" \
-    a_pinned_key_never_changes a_seed_holder_cannot_sign_as_a_pinned_device
-tamarin_expect "$models/device_signing.spthy" falsified "-DNO_PRESENCE" \
-    only_a_named_key_is_ever_pinned
-# Reciprocity confirmation: signature and asymmetric tokens each stop a
-# reflected confirmation; only the signature covers a leaked shared key.
-tamarin_expect "$models/reciprocity.spthy" verified "" \
-    executable confirmed_means_the_peer_confirmed \
-    a_leaked_shared_key_also_needs_the_identity_key
-tamarin_expect "$models/reciprocity.spthy" falsified "-DNO_SIGNATURE" \
-    a_leaked_shared_key_also_needs_the_identity_key
-tamarin_expect "$models/reciprocity.spthy" falsified "-DNO_SIGNATURE -DSYMMETRIC_TOKENS" \
-    confirmed_means_the_peer_confirmed
-# Recovery acceptance (#796): both rekey designs; the remote one cannot
-# authenticate John to Alice, which the exists-trace lemma records.
-tamarin_expect "$models/recovery_acceptance.spthy" verified "" \
-    executable accept_needs_the_real_recovery john_key_secrecy \
-    a_stranger_can_rekey_with_the_recovering_user
-tamarin_expect "$models/recovery_acceptance.spthy" verified "-DIN_PERSON" \
-    executable accept_needs_the_real_recovery john_key_secrecy \
-    alice_rekeys_only_with_an_accepting_contact
-# Without #797's check the stolen device and one corrupted helper suffice.
-tamarin_expect "$models/recovery_acceptance.spthy" falsified "-DNO_LOST_KEY_CHECK" \
-    accept_needs_the_real_recovery
-# Social recovery, then rekeying online with every old contact (#796):
-# the guardian backup gives Alice each contact's identity key, so both
-# sides authenticate although the thief holds the shared keys.
-tamarin_expect "$models/social_recovery.spthy" verified "" \
-    executable backup_needs_both_guardians john_rekeys_only_with_the_real_alice \
-    alice_rekeys_only_with_the_real_john new_key_secrecy
-tamarin_expect "$models/social_recovery.spthy" falsified "-DONE_GUARDIAN" \
-    backup_needs_both_guardians
-tamarin_expect "$models/social_recovery.spthy" falsified "-DNO_PROOF_CHECK" \
-    john_rekeys_only_with_the_real_alice
-tamarin_expect "$models/social_recovery.spthy" falsified "-DNO_ANSWER_SIGNATURE" \
-    alice_rekeys_only_with_the_real_john
-tamarin_expect "$models/social_recovery.spthy" verified "-DGROUP_OF_TWO" \
-    backup_needs_both_guardians a_group_mate_can_stand_in
-tamarin_expect "$models/social_recovery.spthy" falsified "-DGROUP_OF_TWO -DONE_GUARDIAN" \
-    backup_needs_both_guardians
-tamarin_expect "$models/social_recovery.spthy" verified "-DTHREE_GROUPS" \
-    executable backup_needs_both_guardians a_group_mate_can_stand_in
-tamarin_expect "$models/social_recovery.spthy" falsified "-DTHREE_GROUPS -DONE_GUARDIAN" \
-    backup_needs_both_guardians
-tamarin_expect "$models/social_recovery.spthy" falsified "-DUNBOUND_ANSWER" \
-    alice_rekeys_only_with_the_real_john
-# The next identity registered in advance (#796, P25): its seed stays
-# secret with the old phone stolen unless a P19 quorum of policy guardians,
-# the sealed paper with the password, or the new phone leaks.
-tamarin_expect "$models/next_identity.spthy" verified "" \
-    executable next_seed_secrecy
-tamarin_expect "$models/next_identity.spthy" falsified "-DMAJORITY" next_seed_secrecy
-tamarin_expect "$models/next_identity.spthy" falsified "-DPAPER_UNSEALED" next_seed_secrecy
-tamarin_expect "$models/next_identity.spthy" falsified "-DPIECES_ON_PHONE" next_seed_secrecy
-# Social recovery restoring the same identity (#796, P32): the phone
-# adopts only the claimed identity although anyone can seal another
-# backup's shares to its recovery key; the backup needs every group.
-tamarin_expect "$models/same_identity_restore.spthy" verified "" \
-    executable restore_adopts_only_the_claimed_identity backup_needs_a_share_of_every_group
-tamarin_expect "$models/same_identity_restore.spthy" falsified "-DNO_TARGET_CHECK" \
-    restore_adopts_only_the_claimed_identity
-# Card updates (#757): the signature binds the recipient, and the version
-# floor stops a relay that only reorders from rolling a card back.
-tamarin_expect "$models/card_update.spthy" verified "" \
-    executable update_comes_from_the_sender_for_this_recipient \
-    each_update_is_applied_once changes_stay_secret
-tamarin_expect "$models/card_update.spthy" falsified "-DNO_RECIPIENT_BINDING" \
-    update_comes_from_the_sender_for_this_recipient
-tamarin_expect "$models/card_update.spthy" falsified "-DNO_VERSION_FLOOR" \
-    no_rollback
-# One lemma per run: the other lemmas are not what these flags are for.
-# The nonce check has no control that removes it (the model's header says
-# why); the second line is a witness that a double application is
-# reachable at all, an exists-trace lemma that must be verified.
-tamarin_lemma_expect "$models/card_update.spthy" changes_stay_secret \
-    falsified "-DPLAINTEXT_UPDATES"
-tamarin_lemma_expect "$models/card_update.spthy" \
-    a_leaked_sender_key_applies_one_update_twice verified "-DSENDER_KEY_LEAKS"
 
-# Duress cover (#811, ADR-032): a coercer watching the wire cannot tell a
-# duress unlock that sends cover from a normal unlock that sends their
-# edit — unless they also extract the ratchet keys, the design's limit.
-tamarin_diff_expect "$models/duress_cover.spthy" verified ""
-tamarin_diff_expect "$models/duress_cover.spthy" falsified "-DCOERCER_HOLDS_RATCHET"
-tamarin_expect "$models/ble_advertisement.spthy" verified "" \
-    executable scanner_connects_to_the_displayer_it_scanned
-tamarin_expect "$models/ble_advertisement.spthy" falsified "-DNO_SCAN_BINDING" \
-    scanner_connects_to_the_displayer_it_scanned
-tamarin_diff_expect "$models/ble_advertisement.spthy" verified "-DUNLINKABILITY"
-tamarin_diff_expect "$models/ble_advertisement.spthy" falsified "-DUNLINKABILITY -DKEY_DERIVED_TOKEN"
-tamarin_diff_expect "$models/mailbox_token.spthy" verified ""
-tamarin_diff_expect "$models/mailbox_token.spthy" falsified "-DSTABLE_TOKEN"
-tamarin_expect "$models/link_exchange.spthy" verified "" \
-    executable contact_only_after_approval
-tamarin_expect "$models/link_exchange.spthy" falsified "-DFIRST_OPENER" \
-    contact_only_after_approval
-tamarin_expect "$models/link_exchange.spthy" falsified "-DPIN_CONFIRMED" \
-    contact_only_after_approval
-tamarin_expect "$models/link_exchange.spthy" falsified "-DCODE_IN_LINK" \
-    contact_only_after_approval
-fi # wants models
-# The six capped runs took 18 minutes on CI (job 17540297472): extended.
-if wants extended; then
-tamarin_lemma_expect "$models/ble_handshake.spthy" executable verified ""
-tamarin_lemma_expect "$models/ble_handshake.spthy" session_key_secrecy verified ""
-tamarin_lemma_expect "$models/ble_handshake.spthy" scanner_binds_the_displayer verified ""
-tamarin_lemma_expect "$models/ble_handshake.spthy" scanner_binds_the_displayer falsified "-DRADIO_ONLY"
-tamarin_lemma_expect "$models/ble_handshake.spthy" displayer_binds_the_scanner falsified ""
-tamarin_lemma_expect "$models/ble_handshake.spthy" displayer_binds_the_scanner falsified "-DQR_PRIVATE"
-fi # wants extended
+multistage_pid=""
+multistage_log=""
+if [ -n "$active_tamarin_models" ]; then
+    for m in $active_tamarin_models; do
+        if [ "$m" = "$models/multistage_exchange.spthy" ]; then
+            # The multi-stage runs take as long as all the other models together
+            # and the job has one hour (private#1296, job 18202419158), so they
+            # run beside the others. Their output is printed, and their verdict
+            # taken, after the last Quint model of this set.
+            multistage_log=$(mktemp)
+            (
+                # shellcheck disable=SC1091 # per-model check file
+                . "vauchi-core/verification/multistage_exchange.checks.sh"
+            ) > "$multistage_log" 2>&1 &
+            multistage_pid=$!
+        else
+            # shellcheck disable=SC1090 # dynamic per-model check file
+            . "${m%.spthy}.checks.sh"
+        fi
+    done
+fi
+if [ -n "$active_tamarin_extended" ]; then
+    for m in $active_tamarin_extended; do
+        # shellcheck disable=SC1090 # dynamic per-model check file
+        . "${m%.spthy}.checks.sh"
+    done
+fi
 
 # ── Quint ─────────────────────────────────────────────────────────────
 # The device-link host and joiner machines (#757, #808). `quint verify`
 # runs Apalache, which needs Java 17+; Quint fetches Apalache and its
 # evaluator into $HOME/.quint, so HOME points into the cache.
-NODE_VERSION=22.20.0
-JRE_VERSION=21.0.8_9
-QUINT_VERSION=0.33.0
-if { wants models || wants extended; } && [ ! -x "$FORMAL_HOME/node/bin/node" ]; then
+if [ "$need_quint" = "1" ] && [ ! -x "$FORMAL_HOME/node/bin/node" ]; then
     scratch=$(mktemp -d)
     fetch "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-x64.tar.gz" "$scratch/node.tar.gz"
     mkdir -p "$FORMAL_HOME/node"
     tar -xzf "$scratch/node.tar.gz" -C "$FORMAL_HOME/node" --strip-components=1
     rm -rf "$scratch"
 fi
-if { wants models || wants extended; } && [ ! -x "$FORMAL_HOME/jre/bin/java" ]; then
+if [ "$need_quint" = "1" ] && [ ! -x "$FORMAL_HOME/jre/bin/java" ]; then
     scratch=$(mktemp -d)
     jre_tag=$(printf '%s' "$JRE_VERSION" | sed 's/_/%2B/')
     fetch "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-$jre_tag/OpenJDK21U-jre_x64_linux_hotspot_$JRE_VERSION.tar.gz" "$scratch/jre.tar.gz"
@@ -522,14 +518,14 @@ fi
 JAVA_HOME=$FORMAL_HOME/jre
 PATH="$FORMAL_HOME/node/bin:$JAVA_HOME/bin:$FORMAL_HOME/quint/node_modules/.bin:$PATH"
 export JAVA_HOME PATH
-if { wants models || wants extended; } && ! quint --version 2>/dev/null | grep -qx "$QUINT_VERSION"; then
+if [ "$need_quint" = "1" ] && ! quint --version 2>/dev/null | grep -qx "$QUINT_VERSION"; then
     npm install --prefix "$FORMAL_HOME/quint" --no-audit --no-fund \
         "@informalsystems/quint@$QUINT_VERSION"
 fi
 quint_home=$FORMAL_HOME/quint-home
 mkdir -p "$quint_home"
-# quint_expect <main> <ok|violation> <run|verify> <invariant>: exhaustive
-# `verify` for the claims, the simulator for controls that must break.
+# quint_expect <model> <main> <ok|violation> <run|verify|inductive> <invariant>:
+# exhaustive `verify` for the claims, the simulator for controls that must break.
 quint_expect() {
     q_model=$1
     q_main=$2
@@ -566,63 +562,32 @@ quint_trace() {
         "vauchi-app/verification/$1" 2>&1) || true
     echo "$1 $2 traces $3:"
     printf '%s\n' "$q_out" | grep -E '^ +ok ' || true
-    printf '%s\n' "$q_out" | grep -q 'passed' && ! printf '%s\n' "$q_out" | grep -q 'failed' || {
+    if ! printf '%s\n' "$q_out" | grep -q 'passed' || printf '%s\n' "$q_out" | grep -q 'failed'; then
         printf '%s\n' "$q_out" | tail -20
         echo "FAIL: Quint traces $3 of $2 do not all pass" >&2
         exit 1
+    fi
+}
+if [ -n "$active_quint_models" ]; then
+    for m in $active_quint_models; do
+        # shellcheck disable=SC1090 # dynamic per-model check file
+        . "${m%.qnt}.checks.sh"
+    done
+fi
+if [ -n "$multistage_pid" ]; then
+    multistage_status=0
+    wait "$multistage_pid" || multistage_status=$?
+    cat "$multistage_log"
+    rm -f "$multistage_log"
+    [ "$multistage_status" = 0 ] || {
+        echo "FAIL: the multi-stage exchange runs above" >&2
+        exit 1
     }
-}
-if wants models; then
-# The one successor of an identity or policy (private#796, P11, P19):
-# one-per-group sign-once forks, a split sign-once stalls, ballots carry a
-# certified value into a retry, a rolled-back device forks P1's majority
-# but not P19's quorum (that trace shows one promise set, not all).
-quint_trace guardian_succession.qnt naive naive_
-quint_trace guardian_succession.qnt sign_once sign_once_
-quint_trace guardian_succession.qnt ballots ballots_
-quint_trace guardian_succession.qnt ballots_rolled_back rolled_back_
-quint_trace guardian_succession.qnt tolerant_rolled_back tolerant_
-# Chained decisions: a recovery competes with a policy change, the next
-# decision goes to the new guardians, a lost phone is recovered again;
-# deleting retired keys closes the old decision, stolen undeleted ones
-# fork a contact offline since the handover (P23's accepted exposure).
-quint_trace guardian_history.qnt deleted_keys '(history|deleted)_'
-quint_trace guardian_history.qnt stolen_old_keys '(history|stolen)_'
-# Unbounded in run length for five guardians, three ballots, two values:
-# P19 with one forgetful device keeps one value chosen; P1's majority with
-# it does not.
-quint_expect guardian_voting.qnt crash_only ok inductive inv:one_value_chosen
-quint_expect guardian_voting.qnt tolerant ok inductive inv:one_value_chosen
-quint_expect guardian_voting.qnt majority_with_a_faulty_device violation inductive inv:one_value_chosen
-quint_expect device_link_machines.qnt reliable_relay ok verify no_device_registered_for_a_failed_joiner
-quint_expect device_link_machines.qnt reliable_relay ok verify joiner_seed_implies_registered
-# Without the host's expiry check the host registers a device whose
-# joiner gave up; a lost response still does, which #808 leaves open.
-quint_expect device_link_machines.qnt before_808 violation run no_device_registered_for_a_failed_joiner
-quint_expect device_link_machines.qnt lossy_relay violation run no_device_registered_for_a_failed_joiner
-multistage_status=0
-wait "$multistage_pid" || multistage_status=$?
-cat "$multistage_log"
-rm -f "$multistage_log"
-[ "$multistage_status" = 0 ] || {
-    echo "FAIL: the multi-stage exchange runs above" >&2
-    exit 1
-}
-fi # wants models
-# Each Apalache verify runs for about 80 s on CI; the eight below are the
-# extended set (private#842).
-if wants extended; then
-# The BLE chrome's stall deadline left the handshake machine holding the
-# link (private#842): three violations before #843, none now that a failure
-# and a Retry cancel the machine.
-for q_inv in no_live_machine_behind_a_failed_screen a_retry_starts_from_no_machine \
-    a_contact_is_persisted_only_on_a_live_screen; do
-    quint_expect ble_exchange_machine.qnt before_843 violation run "$q_inv"
-    quint_expect ble_exchange_machine.qnt failure_cancels_the_machine ok verify "$q_inv"
-done
-# A multi-stage phase never outlives its budget; random simulation cannot
-# draw the 13 silent ticks the sentinel needs, so both run under Apalache.
-quint_expect multi_stage_machine.qnt main_today ok verify no_phase_outlives_its_budget
-quint_expect multi_stage_machine.qnt no_step_timeout violation verify no_phase_outlives_its_budget
-fi # wants extended
+fi
+if [ -n "$active_quint_extended" ]; then
+    for m in $active_quint_extended; do
+        # shellcheck disable=SC1090 # dynamic per-model check file
+        . "${m%.qnt}.checks.sh"
+    done
+fi
 echo "formal verification OK ($FORMAL_SET)"

@@ -76,6 +76,7 @@ pub struct OwnDeviceNoticeSnapshot {
     state: Option<Zeroizing<Vec<u8>>>,
     encrypted: Vec<u8>,
     version: i64,
+    registry_version: i64,
 }
 
 #[cfg(feature = "notice-core")]
@@ -160,17 +161,35 @@ impl OwnDeviceNoticeStore<'_> {
 
     /// Saves `state` for `peer_device_id`'s `kind` using this connection's last
     /// observation. Returns [`StorageError::NoticeMoved`] if another connection
-    /// advanced the row in between.
+    /// advanced the row or changed the device registry in between.
     pub fn save(
         &self,
         peer_device_id: &[u8; 32],
         kind: OwnDeviceNoticeKind,
         state: &[u8],
     ) -> Result<(), StorageError> {
-        let (seen, previous) = self
-            .version_seen(peer_device_id, kind)?
-            .unwrap_or((-1, Vec::new()));
-        self.save_observed(peer_device_id, kind, state, seen, &previous)
+        self.ensure_seal_usable()?;
+        let _durable = crate::storage::full_sync::FullSync::full(self.conn)?;
+        super::run_in_savepoint(
+            self.conn,
+            "own_device_notice_save",
+            "own_device_notice",
+            || {
+                let (seen, previous, registry_version) =
+                    match self.version_seen(peer_device_id, kind)? {
+                        Some(entry) => entry,
+                        None => (-1, Vec::new(), self.current_registry_version()?),
+                    };
+                self.save_observed(
+                    peer_device_id,
+                    kind,
+                    state,
+                    seen,
+                    &previous,
+                    registry_version,
+                )
+            },
+        )
     }
 
     /// Loads the saved state for `peer_device_id`'s `kind`, if present.
@@ -179,9 +198,10 @@ impl OwnDeviceNoticeStore<'_> {
         peer_device_id: &[u8; 32],
         kind: OwnDeviceNoticeKind,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, StorageError> {
+        let registry_version = self.current_registry_version()?;
         let row = self.read_row(peer_device_id, kind)?;
         let Some((encrypted, sealed_with_receive_key, row_version)) = row else {
-            self.remember_version(peer_device_id, kind, -1, &[])?;
+            self.remember_version(peer_device_id, kind, -1, &[], registry_version)?;
             return Ok(None);
         };
         let key = self.opening_key(peer_device_id, kind, sealed_with_receive_key)?;
@@ -189,7 +209,13 @@ impl OwnDeviceNoticeStore<'_> {
             crate::crypto::decrypt(&key, &encrypted)
                 .map_err(|e| StorageError::Encryption(e.to_string()))?,
         );
-        self.remember_version(peer_device_id, kind, row_version, &encrypted)?;
+        self.remember_version(
+            peer_device_id,
+            kind,
+            row_version,
+            &encrypted,
+            registry_version,
+        )?;
         Ok(Some(state))
     }
 
@@ -211,6 +237,7 @@ impl OwnDeviceNoticeStore<'_> {
         peer_device_id: &[u8; 32],
         kind: OwnDeviceNoticeKind,
     ) -> Result<OwnDeviceNoticeSnapshot, StorageError> {
+        let registry_version = self.current_registry_version()?;
         let row = self.read_row(peer_device_id, kind)?;
         let mut observed = OwnDeviceNoticeSnapshot {
             peer_device_id: *peer_device_id,
@@ -218,6 +245,7 @@ impl OwnDeviceNoticeStore<'_> {
             state: None,
             encrypted: Vec::new(),
             version: -1,
+            registry_version,
         };
         if let Some((encrypted, sealed_with_receive_key, version)) = row {
             let key = self.opening_key(peer_device_id, kind, sealed_with_receive_key)?;
@@ -234,26 +262,9 @@ impl OwnDeviceNoticeStore<'_> {
     /// Commits every advanced own-device row durably or refuses the batch.
     #[cfg(feature = "notice-core")]
     pub fn save_many(&self, writes: &[OwnDeviceNoticeWrite<'_>]) -> Result<(), StorageError> {
-        self.ensure_seal_usable()?;
-        let _durable = crate::storage::full_sync::FullSync::full(self.conn)?;
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let outcome = self.save_many_inner(writes);
-        match outcome {
-            Ok(()) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(())
-            }
-            Err(err) => {
-                if let Err(rollback) = self.conn.execute_batch("ROLLBACK") {
-                    tracing::warn!(
-                        target: "vauchi.storage.own_device_notice",
-                        error = %rollback,
-                        "rollback failed; the connection's close undoes it"
-                    );
-                }
-                Err(err)
-            }
-        }
+        super::notice::transaction::with_notice_transaction(self.storage, self.conn, || {
+            self.save_many_inner(writes)
+        })
     }
 
     #[cfg(feature = "notice-core")]
@@ -274,6 +285,7 @@ impl OwnDeviceNoticeStore<'_> {
                 write.state,
                 observed.version,
                 &observed.encrypted,
+                observed.registry_version,
             )?;
         }
         Ok(())
@@ -286,9 +298,16 @@ impl OwnDeviceNoticeStore<'_> {
         state: &[u8],
         seen: i64,
         previous: &[u8],
+        registry_version: i64,
     ) -> Result<(), StorageError> {
         self.ensure_seal_usable()?;
         let (key, sealed_with_receive_key) = self.sealing_key(peer_device_id, kind)?;
+        if !sealed_with_receive_key
+            && !matches!(kind, OwnDeviceNoticeKind::Sender)
+            && self.receive_key_enrolled()?
+        {
+            return Err(StorageError::ReceiveKeyUnavailable);
+        }
         let state_encrypted = crate::crypto::encrypt(&key, state)
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
         let _durable = crate::storage::full_sync::FullSync::full(self.conn)?;
@@ -305,6 +324,9 @@ impl OwnDeviceNoticeStore<'_> {
                  -1) = ?6 AND (?6 = -1 OR
                  (SELECT state_encrypted FROM own_device_notice_states
                   WHERE peer_device_id = ?1 AND kind = ?2) = ?7)
+               AND COALESCE(
+                 (SELECT version FROM device_registry WHERE id = 1),
+                 -1) = ?8
              ON CONFLICT (peer_device_id, kind) DO UPDATE SET
                  state_encrypted = excluded.state_encrypted,
                  sealed_with_receive_key = excluded.sealed_with_receive_key,
@@ -319,12 +341,39 @@ impl OwnDeviceNoticeStore<'_> {
                     self.clock.unix_seconds() as i64,
                     seen,
                     previous,
+                    registry_version,
                 ],
                 |row| row.get(0),
             )
             .optional()?
             .ok_or(StorageError::NoticeMoved)?;
-        self.remember_version(peer_device_id, kind, row_version, &state_encrypted)
+        self.remember_version(
+            peer_device_id,
+            kind,
+            row_version,
+            &state_encrypted,
+            registry_version,
+        )
+    }
+
+    fn current_registry_version(&self) -> Result<i64, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT COALESCE((SELECT version FROM device_registry WHERE id = 1), -1)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
+    }
+
+    fn receive_key_enrolled(&self) -> Result<bool, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM receive_key_check WHERE id = 1)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(StorageError::from)
     }
 
     fn read_row(
@@ -383,6 +432,7 @@ impl OwnDeviceNoticeStore<'_> {
                 kind INTEGER NOT NULL,
                 row_version INTEGER NOT NULL,
                 state_encrypted BLOB NOT NULL,
+                registry_version INTEGER NOT NULL,
                 PRIMARY KEY (peer_device_id, kind)
             )",
         )?;
@@ -393,16 +443,16 @@ impl OwnDeviceNoticeStore<'_> {
         &self,
         peer_device_id: &[u8; 32],
         kind: OwnDeviceNoticeKind,
-    ) -> Result<Option<(i64, Vec<u8>)>, StorageError> {
+    ) -> Result<Option<(i64, Vec<u8>, i64)>, StorageError> {
         self.ensure_versions_seen()?;
         Ok(self
             .conn
             .query_row(
-                "SELECT row_version, state_encrypted
+                "SELECT row_version, state_encrypted, registry_version
                  FROM temp.own_device_notice_versions_seen
                  WHERE peer_device_id = ?1 AND kind = ?2",
                 params![peer_device_id.as_slice(), kind.code()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()?)
     }
@@ -413,18 +463,21 @@ impl OwnDeviceNoticeStore<'_> {
         kind: OwnDeviceNoticeKind,
         row_version: i64,
         state_encrypted: &[u8],
+        registry_version: i64,
     ) -> Result<(), StorageError> {
         self.ensure_versions_seen()?;
         self.conn.execute(
-            "INSERT INTO temp.own_device_notice_versions_seen VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO temp.own_device_notice_versions_seen VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (peer_device_id, kind)
              DO UPDATE SET row_version = excluded.row_version,
-                 state_encrypted = excluded.state_encrypted",
+                 state_encrypted = excluded.state_encrypted,
+                 registry_version = excluded.registry_version",
             params![
                 peer_device_id.as_slice(),
                 kind.code(),
                 row_version,
-                state_encrypted
+                state_encrypted,
+                registry_version,
             ],
         )?;
         Ok(())

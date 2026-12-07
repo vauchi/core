@@ -27,7 +27,7 @@ type NoticeRow = (Vec<u8>, bool, i64);
 
 mod runtime_keys;
 #[cfg(feature = "notice-core")]
-mod transaction;
+pub(super) mod transaction;
 pub(in crate::storage) use runtime_keys::runtime_for_rekey;
 
 #[cfg(feature = "notice-core")]

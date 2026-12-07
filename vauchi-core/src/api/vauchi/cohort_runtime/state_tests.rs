@@ -304,3 +304,141 @@ fn planned_update_count_deduplicates_multi_device_contacts_and_counts_own_device
         "an own-device sibling target adds one to the planned count"
     );
 }
+
+// @internal
+#[test]
+fn context_digest_changes_when_only_own_peers_changes_at_same_registry_version() {
+    use crate::api::Vauchi;
+    use crate::crypto::X25519KeyPair;
+    use crate::identity::{DeviceRegistry, RegisteredDevice};
+
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let identity = vauchi.identity().unwrap();
+    let signing = vauchi
+        .storage()
+        .device()
+        .load_or_create_device_signing_key(identity)
+        .unwrap();
+    let own = RegisteredDevice {
+        device_id: *identity.device_id(),
+        exchange_public_key: *identity.device_info().exchange_public_key(),
+        device_name: "Phone".into(),
+        created_at: 1_700_000_000,
+        revoked: false,
+        revoked_at: None,
+        last_sync_at: None,
+        signing_public_key: Some(*signing.public_key().as_bytes()),
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+    };
+
+    let make_sibling = |seed: u8| RegisteredDevice {
+        device_id: [seed; 32],
+        exchange_public_key: *X25519KeyPair::from_bytes([seed; 32]).public_key(),
+        device_name: format!("Sibling-{seed}"),
+        created_at: 1_700_000_000,
+        revoked: false,
+        revoked_at: None,
+        last_sync_at: None,
+        signing_public_key: Some([seed.wrapping_add(10); 32]),
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+    };
+
+    let mut reg_a = DeviceRegistry::new(own.clone(), identity.signing_keypair());
+    reg_a
+        .add_device(make_sibling(0x31), identity.signing_keypair())
+        .unwrap();
+    vauchi
+        .storage()
+        .device()
+        .save_device_registry(&reg_a)
+        .unwrap();
+    let ctx_a = super::super::context::Context::read(&vauchi)
+        .unwrap()
+        .unwrap();
+
+    // Same registry.version() and same own device; ONLY the active sibling differs.
+    let mut reg_b = DeviceRegistry::new(own, identity.signing_keypair());
+    reg_b
+        .add_device(make_sibling(0x42), identity.signing_keypair())
+        .unwrap();
+    assert_eq!(reg_a.version(), reg_b.version());
+    vauchi
+        .storage()
+        .device()
+        .save_device_registry(&reg_b)
+        .unwrap();
+    let ctx_b = super::super::context::Context::read(&vauchi)
+        .unwrap()
+        .unwrap();
+
+    assert_ne!(
+        ctx_a.digest, ctx_b.digest,
+        "context.digest must change when only own_peers changes at the same registry version"
+    );
+}
+
+// @internal
+#[test]
+fn merge_cohort_inbox_refuses_v9_checkpoint_before_dropping_items() {
+    use crate::api::{Vauchi, VauchiError};
+    use crate::crypto::{SymmetricKey, encrypt, hkdf::HKDF};
+    use crate::storage::StorageError;
+
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    vauchi.enter_auth_mode(crate::api::AuthMode::Normal);
+    let brk = SymmetricKey::generate();
+    vauchi.storage.set_receive_key(brk).unwrap();
+    vauchi
+        .storage()
+        .receive_inbox()
+        .put(b"queued-update")
+        .unwrap();
+
+    // Take a structurally valid v10 checkpoint and flip ONLY the version byte (10 -> 9).
+    let mut v9_bytes = mixed_checkpoint(1, 1).encode().unwrap().to_vec();
+    assert_eq!(v9_bytes[1], 10);
+    v9_bytes[1] = 9;
+
+    let identity = vauchi.identity().unwrap();
+    let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
+    info.extend_from_slice(identity.device_id());
+    let runtime_key = SymmetricKey::from_bytes(*HKDF::derive_key(
+        None,
+        vauchi.storage().key().as_bytes(),
+        &info,
+    ));
+    let ciphertext = encrypt(&runtime_key, &v9_bytes).unwrap();
+    vauchi
+        .storage()
+        .connection()
+        .execute(
+            "INSERT INTO notice_runtime (singleton, own_device_id, state_encrypted, sealed_with_receive_key, row_version)
+             VALUES (1, ?1, ?2, 0, 0)",
+            rusqlite::params![identity.device_id().as_slice(), ciphertext],
+        )
+        .unwrap();
+
+    let err = vauchi.merge_cohort_inbox().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            VauchiError::Storage(StorageError::NoticeStateUntrusted)
+        ),
+        "merge_cohort_inbox must refuse v9 checkpoint with NoticeStateUntrusted, got {err:?}"
+    );
+    assert_eq!(
+        vauchi
+            .storage()
+            .receive_inbox()
+            .items()
+            .unwrap()
+            .readable
+            .len(),
+        1,
+        "merge_cohort_inbox must not remove queued items when checkpoint decode fails"
+    );
+}

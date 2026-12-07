@@ -283,6 +283,12 @@ fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidat
         .unwrap();
     storage.device().save_device_registry(&registry).unwrap();
 
+    // Capture an absent Sender snapshot BEFORE creating the row (Review F1).
+    let absent_sender_pre_create = storage
+        .own_device_notices()
+        .snapshot(&sibling_id, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+
     // Atomically commit runtime checkpoint + own-device direction row.
     storage
         .notices()
@@ -305,6 +311,11 @@ fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidat
         .own_device_notices()
         .snapshot(&sibling_id, OwnDeviceNoticeKind::Sender)
         .unwrap();
+    // Capture an absent Pending snapshot while Sender exists (Redteam F2).
+    let stale_absent_pending = storage
+        .own_device_notices()
+        .snapshot(&sibling_id, OwnDeviceNoticeKind::Pending)
+        .unwrap();
 
     // Revoke sibling: erases own_device_notice_states row AND bumps notice_runtime.row_version.
     registry
@@ -321,14 +332,210 @@ fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidat
     );
     assert!(!storage.notices().holds_direction_state().unwrap());
 
-    // Stale pre-revocation runtime observation cannot commit or recreate rows.
+    // Stale pre-revocation runtime and own-device observations (present OR absent)
+    // cannot commit or recreate rows.
     let refused = storage
         .notices()
         .save_runtime_many(&pre_revoke, b"stale", &[]);
     assert!(matches!(refused, Err(StorageError::NoticeMoved)));
-    let stale_write = crate::storage::OwnDeviceNoticeWrite::new(&stale_own, b"recreated");
-    assert!(matches!(
-        storage.own_device_notices().save_many(&[stale_write]),
-        Err(StorageError::NoticeMoved)
-    ));
+    for stale in [&stale_own, &absent_sender_pre_create, &stale_absent_pending] {
+        let stale_write = crate::storage::OwnDeviceNoticeWrite::new(stale, b"recreated");
+        assert!(matches!(
+            storage.own_device_notices().save_many(&[stale_write]),
+            Err(StorageError::NoticeMoved)
+        ));
+    }
+
+    // Re-saving the identical already-revoked registry must NOT invalidate a
+    // post-revocation runtime observation (Review F6 / Redteam F5).
+    let post_revoke = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
+    storage.device().save_device_registry(&registry).unwrap();
+    storage
+        .notices()
+        .save_runtime_many(&post_revoke, b"rt-v2", &[])
+        .unwrap();
+}
+
+// @internal
+#[test]
+fn runtime_lifecycle_deferred_fk_failure_restores_autocommit_for_own_device_and_registry() {
+    use crate::identity::{DeviceRegistry, Identity, RegisteredDevice};
+    use crate::storage::{OwnDeviceNoticeKind, OwnDeviceNoticeWrite};
+
+    let world = World::new();
+    let storage = world.open();
+    storage
+        .connection()
+        .execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE fk_parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE fk_child (
+                 parent_id INTEGER NOT NULL REFERENCES fk_parent(id) DEFERRABLE INITIALLY DEFERRED
+             );
+             CREATE TRIGGER own_notice_fk_fault AFTER INSERT ON own_device_notice_states BEGIN
+                 INSERT INTO fk_child VALUES (999);
+             END;",
+        )
+        .unwrap();
+
+    // Review F3 / Redteam F4: failed COMMIT on save_many rolls back cleanly.
+    let sibling = [0x61u8; 32];
+    let snap = storage
+        .own_device_notices()
+        .snapshot(&sibling, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+    let err = storage
+        .own_device_notices()
+        .save_many(&[OwnDeviceNoticeWrite::new(&snap, b"faulty")])
+        .unwrap_err();
+    assert!(matches!(err, StorageError::Database(_)));
+    assert!(
+        storage.connection().is_autocommit(),
+        "failed save_many commit must restore autocommit"
+    );
+    assert!(
+        storage
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+    storage
+        .connection()
+        .execute_batch("DROP TRIGGER own_notice_fk_fault;")
+        .unwrap();
+    // Subsequent batch on the same connection succeeds.
+    storage
+        .own_device_notices()
+        .save_many(&[OwnDeviceNoticeWrite::new(&snap, b"clean")])
+        .unwrap();
+
+    // Review F4: failed outermost RELEASE SAVEPOINT on save_device_registry restores autocommit
+    // and preserves original registry and sibling rows.
+    let identity = Identity::create("Alice", 1_700_000_000);
+    let own_dev = RegisteredDevice {
+        device_id: *identity.device_id(),
+        exchange_public_key: *identity.device_info().exchange_public_key(),
+        device_name: "Phone".into(),
+        created_at: 1_700_000_000,
+        revoked: false,
+        revoked_at: None,
+        last_sync_at: None,
+        signing_public_key: Some([1; 32]),
+        notice_cohort: Some(1),
+        notice_capability_version: 1,
+    };
+    let registry = DeviceRegistry::new(own_dev, identity.signing_keypair());
+    storage.device().save_device_registry(&registry).unwrap();
+    storage
+        .own_device_notices()
+        .save(&sibling, OwnDeviceNoticeKind::Receiver, b"keep-me")
+        .unwrap();
+    storage
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER registry_fk_fault AFTER INSERT ON device_registry BEGIN
+                 INSERT INTO fk_child VALUES (999);
+             END;",
+        )
+        .unwrap();
+    let reg_err = storage
+        .device()
+        .save_device_registry(&registry)
+        .unwrap_err();
+    assert!(matches!(reg_err, StorageError::Database(_)));
+    assert!(
+        storage.connection().is_autocommit(),
+        "failed save_device_registry release must restore autocommit"
+    );
+    assert!(
+        storage
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Receiver)
+            .unwrap()
+            .is_some(),
+        "rolled-back registry save must preserve sibling rows"
+    );
+}
+
+// @internal
+#[test]
+fn runtime_lifecycle_standalone_own_save_rolls_back_on_temp_cache_failure() {
+    use crate::storage::OwnDeviceNoticeKind;
+
+    // Review F5: standalone save must not commit durable state if remember_version fails.
+    let world = World::new();
+    let storage = world.open();
+    let sibling = [0x72u8; 32];
+    // Prime temp table so we can attach an aborting trigger to it.
+    assert!(
+        storage
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .is_none()
+    );
+    storage
+        .connection()
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_own_cache BEFORE INSERT ON own_device_notice_versions_seen BEGIN
+                 SELECT RAISE(ABORT, 'injected temp cache failure');
+             END;",
+        )
+        .unwrap();
+
+    let err = storage
+        .own_device_notices()
+        .save(&sibling, OwnDeviceNoticeKind::Sender, b"must-roll-back")
+        .unwrap_err();
+    assert!(matches!(err, StorageError::Database(_)));
+    let count: i64 = storage
+        .connection()
+        .query_row("SELECT COUNT(*) FROM own_device_notice_states", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(
+        count, 0,
+        "failed temp cache update must roll back row write"
+    );
+}
+
+// @internal
+#[test]
+fn runtime_lifecycle_foreground_conn_opened_before_brk_cannot_write_unsealed_own_receiver() {
+    use crate::storage::{OwnDeviceNoticeKind, OwnDeviceNoticeWrite};
+
+    // Redteam F3: connection B opened before connection A enrolls BRK must not write
+    // a sealed_with_receive_key = 0 Receiver or Pending row that locked receive cannot read.
+    let world = World::new();
+    let mut conn_a = world.open();
+    let conn_b = world.open();
+    let brk = SymmetricKey::generate();
+    conn_a.set_receive_key(brk).unwrap();
+
+    let sibling = [0x83u8; 32];
+    for kind in [OwnDeviceNoticeKind::Receiver, OwnDeviceNoticeKind::Pending] {
+        let save_err = conn_b
+            .own_device_notices()
+            .save(&sibling, kind, b"unsealed-receiver")
+            .unwrap_err();
+        assert!(matches!(save_err, StorageError::ReceiveKeyUnavailable));
+
+        let snap = conn_b
+            .own_device_notices()
+            .snapshot(&sibling, kind)
+            .unwrap();
+        let batch_err = conn_b
+            .own_device_notices()
+            .save_many(&[OwnDeviceNoticeWrite::new(&snap, b"unsealed-batch")])
+            .unwrap_err();
+        assert!(matches!(batch_err, StorageError::ReceiveKeyUnavailable));
+    }
+
+    // Sender rows remain storage-key protected and still succeed.
+    conn_b
+        .own_device_notices()
+        .save(&sibling, OwnDeviceNoticeKind::Sender, b"sender-ok")
+        .unwrap();
 }

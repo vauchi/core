@@ -374,7 +374,7 @@ impl DeviceStore<'_> {
     /// Forgets this install's device registry and any own-device notice rows
     /// bound to it (vauchi/private#1486 slice 4a).
     pub fn clear_device_registry(&self) -> Result<(), StorageError> {
-        self.run_in_savepoint("clear_device_registry", || {
+        super::run_in_savepoint(self.conn, "clear_device_registry", "device", || {
             self.conn.execute("DELETE FROM device_registry", [])?;
             let deleted = self
                 .conn
@@ -388,34 +388,6 @@ impl DeviceStore<'_> {
             }
             Ok(())
         })
-    }
-
-    fn run_in_savepoint<T>(
-        &self,
-        name: &str,
-        work: impl FnOnce() -> Result<T, StorageError>,
-    ) -> Result<T, StorageError> {
-        self.conn.execute_batch(&format!("SAVEPOINT {name}"))?;
-        match work() {
-            Ok(value) => {
-                self.conn
-                    .execute_batch(&format!("RELEASE SAVEPOINT {name}"))?;
-                Ok(value)
-            }
-            Err(err) => {
-                if let Err(rollback) = self.conn.execute_batch(&format!(
-                    "ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name};"
-                )) {
-                    tracing::warn!(
-                        target: "vauchi.storage.device",
-                        savepoint = name,
-                        error = %rollback,
-                        "savepoint rollback failed"
-                    );
-                }
-                Err(err)
-            }
-        }
     }
 
     /// Saves the device registry (encrypted) and atomically erases
@@ -436,7 +408,19 @@ impl DeviceStore<'_> {
             .collect();
         let has_revoked = registry.all_devices().iter().any(|d| d.revoked);
 
-        self.run_in_savepoint("save_device_registry", || {
+        super::run_in_savepoint(self.conn, "save_device_registry", "device", || {
+            let previous_active: Option<std::collections::BTreeSet<[u8; 32]>> =
+                self.load_device_registry()?.map(|prev| {
+                    prev.active_devices()
+                        .into_iter()
+                        .map(|d| d.device_id)
+                        .collect()
+                });
+            let newly_revoked_or_dropped = match previous_active {
+                Some(prev) => prev.iter().any(|id| !active_ids.contains(id)),
+                None => has_revoked,
+            };
+
             self.conn.execute(
                 "INSERT OR REPLACE INTO device_registry (id, registry_json, registry_json_encrypted, version, updated_at)
                  VALUES (1, '', ?1, ?2, ?3)",
@@ -470,7 +454,7 @@ impl DeviceStore<'_> {
                     }
                 }
             }
-            if erased || has_revoked {
+            if erased || newly_revoked_or_dropped {
                 // Invalidate any pre-revocation runtime checkpoint observation so
                 // an in-flight writer cannot recreate erased own-device rows.
                 self.conn.execute(

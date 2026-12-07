@@ -97,3 +97,30 @@ pub use sync_journal::{
 };
 pub use tag::TagStore;
 pub use ux::UxStore;
+
+fn run_in_savepoint<T>(
+    conn: &rusqlite::Connection,
+    name: &str,
+    log_target: &str,
+    work: impl FnOnce() -> Result<T, super::StorageError>,
+) -> Result<T, super::StorageError> {
+    conn.execute_batch(&format!("SAVEPOINT {name}"))?;
+    let outcome = work().and_then(|value| {
+        conn.execute_batch(&format!("RELEASE SAVEPOINT {name}"))?;
+        Ok(value)
+    });
+    if outcome.is_err()
+        && let Err(rollback) = conn.execute_batch(&format!(
+            "ROLLBACK TO SAVEPOINT {name}; RELEASE SAVEPOINT {name};"
+        ))
+    {
+        tracing::warn!(
+            target: "vauchi.storage",
+            store = log_target,
+            savepoint = name,
+            error = %rollback,
+            "savepoint rollback failed"
+        );
+    }
+    outcome
+}

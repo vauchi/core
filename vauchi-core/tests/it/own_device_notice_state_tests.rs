@@ -13,8 +13,8 @@ use crate::common::signed_gateway::NOW;
 use vauchi_core::ContactCard;
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::crypto::hkdf::HKDF;
-use vauchi_core::crypto::{SymmetricKey, X25519KeyPair, encrypt};
-use vauchi_core::identity::RegisteredDevice;
+use vauchi_core::crypto::{SymmetricKey, X25519KeyPair, decrypt, encrypt};
+use vauchi_core::identity::{DeviceRegistry, RegisteredDevice};
 use vauchi_core::storage::{OwnDeviceNoticeKind, OwnDeviceNoticeWrite, Storage, StorageError};
 use vauchi_core::sync::SyncItem;
 
@@ -388,23 +388,26 @@ fn lost_checkpoint_with_only_own_device_rows_stops_sync_with_and_without_keychai
 #[test]
 fn v9_checkpoint_is_refused_with_notice_state_untrusted_and_keeps_receive_inbox_items() {
     let relays = Relays::start();
-    let install = Install::new();
-    let mut vauchi = install.open(&relays);
-    vauchi.create_identity("Alice").unwrap();
-    vauchi
-        .cohort_exchange_session(&ContactCard::new("Alice"))
-        .unwrap();
-    let identity = vauchi.identity().unwrap();
+    let alice_install = Install::new();
+    let bob_install = Install::new();
+    let mut alice = alice_install.open(&relays);
+    let mut bob = bob_install.open(&relays);
+    alice.create_identity("Alice").unwrap();
+    bob.create_identity("Bob").unwrap();
+    let _met = cohort_meet(&alice, &bob, NOW);
+    assert!(matches!(
+        alice.sync().unwrap(),
+        VauchiSyncOutcome::Ok { .. }
+    ));
 
-    // Queue an item in receive_inbox before refusing the v9 checkpoint so we
-    // verify merge_cohort_inbox decodes the checkpoint before deleting items.
-    vauchi
+    // Queue an item in receive_inbox before downgrading the real checkpoint's version byte.
+    alice
         .storage()
         .receive_inbox()
         .put(b"queued-cohort-update")
         .unwrap();
     assert_eq!(
-        vauchi
+        alice
             .storage()
             .receive_inbox()
             .items()
@@ -414,44 +417,53 @@ fn v9_checkpoint_is_refused_with_notice_state_untrusted_and_keeps_receive_inbox_
         1
     );
 
-    // Encrypt a v9-header Kind::Runtime (8) checkpoint directly under the
-    // install's storage key and place it in notice_runtime.
+    // Decrypt the REAL v10 checkpoint and flip ONLY byte [1] from 10 to 9 so the
+    // body stays structurally valid and fails solely on FORMAT_VERSION.
+    let identity = alice.identity().unwrap();
     let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
     info.extend_from_slice(identity.device_id());
     let runtime_key = SymmetricKey::from_bytes(*HKDF::derive_key(
         None,
-        vauchi.storage().key().as_bytes(),
+        alice.storage().key().as_bytes(),
         &info,
     ));
-    let fake_v9 = [8u8, 9u8, 0x01, 0x02, 0x03];
-    let ciphertext = encrypt(&runtime_key, &fake_v9).unwrap();
-    vauchi
+    let encrypted: Vec<u8> = alice
+        .storage()
+        .connection()
+        .query_row(
+            "SELECT state_encrypted FROM notice_runtime WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let mut plain = decrypt(&runtime_key, &encrypted).unwrap();
+    assert_eq!(plain[1], 10, "saved checkpoint must be FORMAT_VERSION 10");
+    plain[1] = 9;
+    let reencrypted = encrypt(&runtime_key, &plain).unwrap();
+    alice
         .storage()
         .connection()
         .execute(
-            "INSERT INTO notice_runtime (singleton, own_device_id, state_encrypted, sealed_with_receive_key, row_version)
-             VALUES (1, ?1, ?2, 0, 0)",
-            rusqlite::params![identity.device_id().as_slice(), ciphertext],
+            "UPDATE notice_runtime SET state_encrypted = ?1 WHERE singleton = 1",
+            rusqlite::params![reencrypted],
         )
         .unwrap();
 
-    let err = vauchi.sync().unwrap_err();
+    drop(alice);
+    let reopened = alice_install.try_open(&relays);
     assert!(
         matches!(
-            err,
-            VauchiError::Storage(StorageError::NoticeStateUntrusted)
+            reopened,
+            Err(VauchiError::Storage(StorageError::NoticeStateUntrusted))
         ),
-        "v9 checkpoint must be refused with NoticeStateUntrusted, got {err:?}"
+        "v9 checkpoint must be refused on open with NoticeStateUntrusted"
     );
+    let db = rusqlite::Connection::open(alice_install.dir.path().join("vauchi.db")).unwrap();
+    let queued: i64 = db
+        .query_row("SELECT COUNT(*) FROM receive_inbox", [], |row| row.get(0))
+        .unwrap();
     assert_eq!(
-        vauchi
-            .storage()
-            .receive_inbox()
-            .items()
-            .unwrap()
-            .readable
-            .len(),
-        1,
+        queued, 1,
         "refusing a v9 checkpoint must not drop queued receive_inbox items"
     );
 }
@@ -468,35 +480,58 @@ fn context_digest_defers_resumed_plan_when_own_sibling_changes() {
     bob.create_identity("Bob").unwrap();
     let _met = cohort_meet(&alice, &bob, NOW);
 
-    // Complete one tick in minute NOW / 60.
-    let first = alice.sync().unwrap();
-    assert!(matches!(first, VauchiSyncOutcome::Ok { .. }));
-
-    // In the same minute, link a cohort-capable sibling into Alice's registry
-    // so context.digest changes while contact count is unchanged.
+    // Seed Alice's registry with sibling A at version V.
     let identity = alice.identity().unwrap();
-    let mut registry = alice
+    let own_reg = alice
         .storage()
         .device()
         .own_device_registry(identity)
         .unwrap();
-    registry
+    let own_dev = own_reg.find_device(identity.device_id()).unwrap().clone();
+    let mut reg_a = DeviceRegistry::new(own_dev.clone(), identity.signing_keypair());
+    reg_a
         .add_device(
-            sibling_device(0x77, "Tablet", NOW),
+            sibling_device(0x77, "Tablet A", NOW),
             identity.signing_keypair(),
         )
         .unwrap();
     alice
         .storage()
         .device()
-        .save_device_registry(&registry)
+        .save_device_registry(&reg_a)
         .unwrap();
 
-    // Syncing again in the same minute must defer (TooSoon) rather than
-    // reusing the stale context/plan.
+    // Force the first tick's cohort write to fail so the plan is committed and
+    // left incomplete (`state.plan.is_some()`), bypassing the completed-tick timing gate.
+    relays.outer.queue_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "error", "error": "rejected"}),
+    );
+    assert!(alice.sync().is_err());
+
+    // Replace sibling A with sibling B at the EXACT SAME registry.version(), so
+    // ONLY `&own_peers` changes in `context.digest`.
+    let signing_key = alice.identity().unwrap().signing_keypair();
+    let mut reg_b = DeviceRegistry::new(own_dev, signing_key);
+    reg_b
+        .add_device(sibling_device(0x88, "Tablet B", NOW), signing_key)
+        .unwrap();
+    assert_eq!(reg_a.version(), reg_b.version());
+    alice
+        .storage()
+        .device()
+        .save_device_registry(&reg_b)
+        .unwrap();
+
+    // Reopen Alice so no in-memory Instant rate-limit window can mask the check:
+    // without `&own_peers` in `context.digest`, the incomplete plan would resume
+    // and succeed (`Ok`); with `&own_peers`, `prepare::draft` sees the digest
+    // mismatch and defers (`TooSoon`).
+    drop(alice);
+    let mut alice = alice_install.open(&relays);
     let second = alice.sync().unwrap();
     assert!(
         matches!(second, VauchiSyncOutcome::TooSoon { .. }),
-        "expected TooSoon after sibling registry change in same minute, got {second:?}"
+        "expected TooSoon when resuming incomplete plan after sibling change at same registry version, got {second:?}"
     );
 }

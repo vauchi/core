@@ -275,7 +275,8 @@ fn a_refused_runtime_seal_cannot_expose_or_later_publish_advanced_state() {
     reject_runtime_seals(target);
     let error = write_runtime(&notices, b"after").unwrap_err();
     assert!(
-        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "injected runtime seal failure")
+        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(ref message))) if message == "injected runtime seal failure"),
+        "expected injected runtime seal failure, got {error:?}"
     );
     assert_refused_seal(notices.runtime_snapshot(&[0xA7; 32]));
     assert_refused_seal(notices.snapshot("contact", NoticeStateKind::Sender, &[1; 32]));
@@ -316,7 +317,8 @@ fn a_refused_runtime_seal_cannot_publish_through_mask_take_back() {
     reject_runtime_seals(target);
     let error = write_runtime(&mask.notices(), b"after").unwrap_err();
     assert!(
-        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(message))) if message == "injected runtime seal failure")
+        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(ref message))) if message == "injected runtime seal failure"),
+        "expected injected runtime seal failure, got {error:?}"
     );
     allow_runtime_seals(target);
     assert_refused_seal(owner.take_back_mask_profile(mask));
@@ -325,5 +327,70 @@ fn a_refused_runtime_seal_cannot_publish_through_mask_take_back() {
     assert_runtime_state(
         &Storage::open_mask_profile(&path, mask_key).unwrap(),
         b"before",
+    );
+}
+
+// @internal
+#[test]
+fn own_device_save_many_reaches_backing_file_before_drop_and_fails_on_rejected_seal() {
+    use crate::storage::{OwnDeviceNoticeKind, OwnDeviceNoticeWrite};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("vauchi.db");
+    let storage = sealed_profile(&path);
+    let key = storage.encryption_key.clone();
+    let sibling = [0x44u8; 32];
+
+    // Keep the store handle alive across save_many and verify the backing file
+    // already holds the durable row before drop (Redteam F1).
+    let store = storage.own_device_notices();
+    let initial = store
+        .snapshot(&sibling, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+    store
+        .save_many(&[OwnDeviceNoticeWrite::new(&initial, b"own-durable")])
+        .unwrap();
+    let reopened = Storage::open_mask_profile(&path, key.clone()).unwrap();
+    assert_eq!(
+        reopened
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"own-durable".as_slice())
+    );
+    drop(reopened);
+    drop(store);
+    drop(storage);
+
+    // A backing-file seal failure must make save_many itself fail before drop (Review F2).
+    let reopened = Storage::open_mask_profile(&path, key.clone()).unwrap();
+    let store = reopened.own_device_notices();
+    let next = store
+        .snapshot(&sibling, OwnDeviceNoticeKind::Sender)
+        .unwrap();
+    let target = reopened.seal_target.as_ref().unwrap();
+    reject_runtime_seals(target);
+    let error = store
+        .save_many(&[OwnDeviceNoticeWrite::new(&next, b"must-fail")])
+        .unwrap_err();
+    assert!(
+        matches!(error, StorageError::Database(rusqlite::Error::SqliteFailure(_, Some(ref message))) if message == "injected runtime seal failure"),
+        "expected injected runtime seal failure, got {error:?}"
+    );
+    allow_runtime_seals(target);
+    drop(store);
+    drop(reopened);
+
+    let after = Storage::open_mask_profile(&path, key).unwrap();
+    assert_eq!(
+        after
+            .own_device_notices()
+            .load(&sibling, OwnDeviceNoticeKind::Sender)
+            .unwrap()
+            .as_deref()
+            .map(Vec::as_slice),
+        Some(b"own-durable".as_slice())
     );
 }

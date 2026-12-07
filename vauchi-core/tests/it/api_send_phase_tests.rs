@@ -377,49 +377,10 @@ fn test_send_phase_sync_contact_with_ratchet() {
 // Phase 7: Device Sync Integration Tests (TDD)
 // ============================================================
 
-use vauchi_core::DeviceSyncOrchestrator;
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::identity::device::{DeviceInfo, DeviceRegistry};
-use vauchi_core::sync::SyncItem;
 
-fn create_test_device(master_seed: &[u8; 32], number: DeviceNumber, name: &str) -> DeviceInfo {
-    DeviceInfo::derive(master_seed, number, name.to_string(), 0)
-}
-
-fn create_test_registry(master_seed: &[u8; 32], device: &DeviceInfo) -> DeviceRegistry {
-    let signing_key = SigningKeyPair::from_seed(master_seed);
-    DeviceRegistry::new(device.to_registered(master_seed), &signing_key)
-}
-
-// test_sync_controller_send_device_sync removed (SP-33): send_device_sync
-// reimplemented via EncryptedUpdate + self-token (Task 4.3 done).
-
-// @internal
-#[test]
-fn test_send_phase_process_device_sync() {
-    let storage = create_test_storage();
-    let relay = create_test_relay();
-    let events = Arc::new(EventDispatcher::new());
-    let config = SyncConfig::default();
-
-    let controller = SendPhase::new(relay, &storage, config, events);
-
-    let master_seed = [0x42u8; 32];
-    let device = create_test_device(&master_seed, DeviceNumber::first_device(), "Test Device");
-    let registry = create_test_registry(&master_seed, &device);
-
-    let mut orchestrator = DeviceSyncOrchestrator::new(&storage, device, registry);
-
-    let incoming = vec![SyncItem::CardUpdated {
-        field_label: "phone".to_string(),
-        new_value: "+1234567890".to_string(),
-        timestamp: 1000,
-    }];
-
-    let applied = controller.process_device_sync(&mut orchestrator, incoming, &[0x42u8; 32]);
-    assert!(applied.is_ok(), "expected success");
-    assert_eq!(applied.unwrap().len(), 1);
-}
+// Legacy static-key device sync send/process removed in vauchi/private#1486 slice 5b.
 
 // ============================================================
 // ADR-029 stable-token-fallback regression
@@ -1049,19 +1010,4 @@ fn sync_contact_counts_every_update_the_relay_accepts() {
     let result = controller.sync_contact(&contact_id).unwrap();
 
     assert_eq!(result.sent, 2);
-}
-
-// @internal
-#[test]
-fn an_orchestrator_with_nothing_pending_builds_no_envelopes() {
-    let storage = create_test_storage();
-    let master_seed = [0x42u8; 32];
-    let device = create_test_device(&master_seed, DeviceNumber::first_device(), "Test Device");
-    let registry = create_test_registry(&master_seed, &device);
-    let orchestrator = DeviceSyncOrchestrator::new(&storage, device, registry);
-    let identity = vauchi_core::Identity::create("Alice", 0);
-
-    let envelopes = orchestrator.build_outbound_envelopes(&identity).unwrap();
-
-    assert!(envelopes.is_empty(), "{} envelopes", envelopes.len());
 }

@@ -336,9 +336,6 @@ fn test_process_result_default() {
     assert!(result.errors.is_empty());
 }
 
-// Device sync send test removed (SP-33): DeviceSyncMessage wire type removed.
-// send_device_sync_message reimplemented via EncryptedUpdate + self-token (Task 4.3 done).
-
 // @scenario: relay_network :: Automatic cleanup of stale blobs
 #[test]
 fn test_send_purge_request() {

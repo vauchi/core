@@ -13,7 +13,6 @@ use common::device_sync::{
     create_test_contact, create_test_device, create_test_registry, create_test_storage, two_devices,
 };
 use vauchi_core::contact_card::{ContactField, FieldType};
-use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::identity::DeviceNumber;
 use vauchi_core::sync::*;
 use vauchi_core::*;
@@ -473,32 +472,6 @@ fn test_orchestrator_load_checkpoint_none() {
     let unknown_id = [0xFFu8; 32];
     let checkpoint = orchestrator.load_checkpoint(&unknown_id).unwrap();
     assert!(checkpoint.is_none());
-}
-
-/// Test create_sync_message with no pending items
-// @scenario: device_management :: Changes sync between devices
-#[test]
-fn test_orchestrator_create_sync_message_empty() {
-    let storage = create_test_storage();
-    let master_seed = [0x42u8; 32];
-    let signing_key = SigningKeyPair::from_seed(&master_seed);
-
-    let device_a = create_test_device(&master_seed, DeviceNumber::first_device(), "Device A");
-    let device_a_id = *device_a.device_id();
-    let device_b = create_test_device(&master_seed, DeviceNumber::from_u32(1), "Device B");
-    let device_b_id = *device_b.device_id();
-
-    let mut registry = create_test_registry(&master_seed, &device_a);
-    registry
-        .add_device(device_b.to_registered(&master_seed), &signing_key)
-        .unwrap();
-
-    let orchestrator = DeviceSyncOrchestrator::new(&storage, device_a, registry);
-
-    let msg = orchestrator.create_sync_message(&device_b_id).unwrap();
-    assert!(msg.items.is_empty());
-    assert_eq!(msg.version, 0);
-    assert_eq!(msg.sender_device_id, device_a_id);
 }
 
 /// Test conflict resolution with VisibilityChanged items

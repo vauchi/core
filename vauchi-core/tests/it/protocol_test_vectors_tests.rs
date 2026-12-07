@@ -36,9 +36,7 @@ use vauchi_core::crypto::{
 use vauchi_core::exchange::TwoDhKeyAgreement;
 use vauchi_core::identifiers::IdentityKey;
 use vauchi_core::identity::device::DeviceInfo;
-use vauchi_core::network::mailbox_token::{
-    compute_device_mailbox_token, compute_device_sync_token, compute_mailbox_token,
-};
+use vauchi_core::network::mailbox_token::{compute_device_mailbox_token, compute_mailbox_token};
 use vauchi_core::recovery::{
     RecoveryProof, RecoveryVoucher, SEALED_RECOVERY_PROOF_INFO, SEALED_RECOVERY_PROOF_VERSION,
 };
@@ -578,9 +576,15 @@ fn compute_mailbox() -> MailboxVector {
             )
             .as_bytes(),
         ),
-        device_sync_token: hex::encode(
-            compute_device_sync_token(&master_seed, &recipient_device_id, day_epoch).as_bytes(),
-        ),
+        // Frozen v1 vector field: live own-device sync moved to the cohort
+        // stream (vauchi/private#1486 slice 5b), so compute the recorded HKDF
+        // value inline rather than keeping a production derivation.
+        device_sync_token: {
+            let mut info = DEVICE_SYNC_INFO.as_bytes().to_vec();
+            info.extend_from_slice(&recipient_device_id);
+            info.extend_from_slice(&day_epoch.to_be_bytes());
+            hex::encode(*HKDF::derive_key(None, &master_seed, &info))
+        },
     }
 }
 
@@ -651,8 +655,14 @@ fn mailbox_token_vectors_match_the_three_derivations() {
         ),
         v.device_contact_token
     );
+    // Frozen v1 device_sync_token vector: verified via raw HKDF since the
+    // legacy static-key device-sync mailbox token was decommissioned in
+    // vauchi/private#1486 slice 5b.
+    let mut legacy_info = v.device_sync_info.as_bytes().to_vec();
+    legacy_info.extend_from_slice(&device_id);
+    legacy_info.extend_from_slice(&v.day_epoch.to_be_bytes());
     assert_eq!(
-        hex::encode(compute_device_sync_token(&master_seed, &device_id, v.day_epoch).as_bytes()),
+        hex::encode(*HKDF::derive_key(None, &master_seed, &legacy_info)),
         v.device_sync_token
     );
 

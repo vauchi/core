@@ -92,12 +92,12 @@ fn push(
     target_id: &[u8; 32],
     recv_resolved: &mut HashMap<String, (FieldStamp, String)>,
 ) {
-    let msg = sender.create_sync_message(target_id).unwrap();
-    if msg.items.is_empty() {
+    let items = sender.pending_for_device(target_id).to_vec();
+    if items.is_empty() {
         return;
     }
     let version = sender.version_vector().get(sender_id);
-    let applied = receiver.process_incoming(msg.items, sender_id).unwrap();
+    let applied = receiver.process_incoming(items, sender_id).unwrap();
     for item in &applied {
         if let SyncItem::CardUpdated {
             field_label,

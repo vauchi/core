@@ -2,11 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! What a send phase reports about its work: retry ticks on reconnect,
-//! failed sends per contact, and envelopes sealed for their device
-//! (vauchi/private#522).
+//! What a send phase reports about its work: retry ticks on reconnect and
+//! failed sends per contact (vauchi/private#522).
 
-use super::common::device_sync::{create_test_device, create_test_registry};
 use std::sync::Arc;
 use vauchi_core::api::*;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey};
@@ -14,7 +12,6 @@ use vauchi_core::exchange::X25519KeyPair;
 use vauchi_core::identity::DeviceNumber;
 use vauchi_core::network::{MockTransport, RelayClientConfig, TransportConfig};
 use vauchi_core::storage::{PendingUpdate, UpdateStatus};
-use vauchi_core::sync::SyncItem;
 use vauchi_core::*;
 use vauchi_core::{Contact, ContactCard, ImportSource};
 
@@ -184,52 +181,6 @@ fn sync_contact_counts_a_refused_send_as_failed() {
 
 // @internal
 #[test]
-fn a_pending_change_is_sealed_for_the_device_it_is_addressed_to() {
-    let seed = [0x42u8; 32];
-    let phone = create_test_device(&seed, DeviceNumber::first_device(), "Phone");
-    let laptop = create_test_device(&seed, DeviceNumber::from_u32(1), "Laptop");
-    let mut registry = create_test_registry(&seed, &phone);
-    registry
-        .add_device_unsigned(laptop.to_registered(&seed))
-        .unwrap();
-    let phone_storage = create_test_storage();
-    let mut phone_side = DeviceSyncOrchestrator::new(
-        &phone_storage,
-        create_test_device(&seed, DeviceNumber::first_device(), "Phone"),
-        registry.clone(),
-    );
-    phone_side
-        .record_local_change(SyncItem::CardUpdated {
-            field_label: "phone".to_string(),
-            new_value: "+41 79".to_string(),
-            timestamp: 1000,
-        })
-        .unwrap();
-    let identity = vauchi_core::Identity::from_device_link(
-        seed,
-        "Alice".into(),
-        DeviceNumber::first_device(),
-        "Phone".into(),
-        0,
-    );
-
-    let envelopes = phone_side.build_outbound_envelopes(&identity).unwrap();
-
-    assert_eq!(envelopes.len(), 1);
-    let envelope: serde_json::Value = serde_json::from_slice(&envelopes[0]).unwrap();
-    let target: Vec<u8> = serde_json::from_value(envelope["target_device_id"].clone()).unwrap();
-    assert_eq!(target.as_slice(), laptop.device_id());
-    let ciphertext: Vec<u8> = serde_json::from_value(envelope["ciphertext"].clone()).unwrap();
-    let laptop_storage = create_test_storage();
-    let laptop_side = DeviceSyncOrchestrator::new(&laptop_storage, laptop, registry);
-    let plaintext = laptop_side
-        .decrypt_from_device(phone.exchange_public_key(), &ciphertext)
-        .expect("only the addressed device's key opens it");
-    assert!(String::from_utf8_lossy(&plaintext).contains("+41 79"));
-}
-
-// @internal
-#[test]
 fn sync_reports_progress_counting_up_to_the_total() {
     use std::sync::Mutex;
     let storage = create_test_storage();
@@ -253,51 +204,6 @@ fn sync_reports_progress_counting_up_to_the_total() {
         .unwrap();
 
     assert_eq!(*progress.lock().unwrap(), [(1, 2), (2, 2)]);
-}
-
-// @internal
-#[test]
-fn a_device_with_a_sibling_builds_envelopes_for_its_pending_changes() {
-    let seed = [0x42u8; 32];
-    let phone = create_test_device(&seed, DeviceNumber::first_device(), "Phone");
-    let mut registry = create_test_registry(&seed, &phone);
-    let storage = create_test_storage();
-    let identity = vauchi_core::Identity::from_device_link(
-        seed,
-        "Alice".into(),
-        DeviceNumber::first_device(),
-        "Phone".into(),
-        0,
-    );
-    let lone = registry.clone();
-    storage.device().save_device_registry(&lone).unwrap();
-    assert!(
-        build_device_sync_envelopes(&identity, &storage)
-            .unwrap()
-            .is_empty()
-    );
-
-    registry
-        .add_device(
-            create_test_device(&seed, DeviceNumber::from_u32(1), "Laptop").to_registered(&seed),
-            identity.signing_keypair(),
-        )
-        .unwrap();
-    storage.device().save_device_registry(&registry).unwrap();
-    DeviceSyncOrchestrator::new(&storage, phone, registry)
-        .record_local_change(SyncItem::CardUpdated {
-            field_label: "phone".to_string(),
-            new_value: "+41 79".to_string(),
-            timestamp: 1000,
-        })
-        .unwrap();
-
-    assert_eq!(
-        build_device_sync_envelopes(&identity, &storage)
-            .unwrap()
-            .len(),
-        1
-    );
 }
 
 fn sync_once(controller: &mut SendPhase<'_, MockTransport>) -> SyncResult {

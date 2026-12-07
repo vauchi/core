@@ -765,7 +765,7 @@ fn re_exchanging_removed_contact_clears_old_notes_on_sibling_even_when_coalesced
 }
 
 // Review F2: a lingering pending row for a revoked device must not prevent
-// build_outbound_envelopes from building envelopes for active siblings.
+// active siblings from retaining their pending journal entries.
 // @internal
 #[test]
 fn revoked_device_pending_row_does_not_block_outbound_envelopes_for_active_siblings() {
@@ -782,16 +782,14 @@ fn revoked_device_pending_row_does_not_block_outbound_envelopes_for_active_sibli
         .unwrap();
     phone.revoke_device(1).expect("revoke tablet");
 
-    let envelopes = orchestrator(phone)
-        .build_outbound_envelopes(phone.identity().unwrap())
-        .expect("revoked tablet's pending row must not abort active siblings' envelopes");
+    let orch = orchestrator(phone);
     assert!(
-        envelopes.iter().any(|raw| {
-            let env: vauchi_core::api::sync::device_orchestrator::SyncEnvelope =
-                serde_json::from_slice(raw).expect("envelope");
-            env.target_device_id == device_id(laptop)
-        }),
-        "active laptop must still receive its outbound envelope"
+        !orch.pending_for_device(&device_id(laptop)).is_empty(),
+        "active laptop must still have its pending journal item"
+    );
+    assert!(
+        orch.devices_with_pending().contains(&device_id(laptop)),
+        "active laptop must remain in devices_with_pending"
     );
 }
 

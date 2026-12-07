@@ -12,10 +12,7 @@ use std::time::Instant;
 
 use super::connection::ConnectionManager;
 use super::error::NetworkError;
-use super::mailbox_token::{
-    batch_register_tokens, batch_register_tokens_with_device_sync, compute_device_sync_token,
-    current_day_epoch, token_hex,
-};
+use super::mailbox_token::{batch_register_tokens, current_day_epoch};
 use super::message::{
     AckStatus, EncryptedUpdate, MessageEnvelope, MessageId, MessagePayload, PurgeRequest,
     RatchetHeader,
@@ -24,7 +21,6 @@ use super::protocol::create_envelope;
 use super::transport::{Transport, TransportConfig};
 use crate::crypto::ratchet::{DoubleRatchetState, RatchetMessage};
 use crate::identifiers::ContactId;
-use crate::identity::Identity;
 use crate::monotonic::{MonotonicClock, SystemMonotonicClock};
 use crate::rng::SecureRngExt;
 
@@ -353,31 +349,6 @@ impl<T: Transport> RelayClient<T> {
         self.send_mailbox_registration_batches(batches, now)
     }
 
-    /// Registers contact mailboxes plus this device's recipient-specific sync
-    /// mailbox. Use this for a linked-device sync cycle: relays may replace a
-    /// prior registration set, so the send-phase registration must not drop
-    /// the receive mailbox registered before fetch.
-    pub fn register_mailbox_tokens_with_device_sync(
-        &mut self,
-        contact_keys: &[[u8; 32]],
-        identity: &Identity,
-        days_offline: u64,
-        now: u64,
-        rng: &dyn crate::rng::SecureRng,
-    ) -> Result<MessageId, NetworkError> {
-        let day = current_day_epoch(now);
-        let batches = batch_register_tokens_with_device_sync(
-            rng,
-            contact_keys,
-            identity.signing_public_key(),
-            identity.master_seed(),
-            identity.device_id(),
-            day,
-            days_offline,
-        );
-        self.send_mailbox_registration_batches(batches, now)
-    }
-
     fn send_mailbox_registration_batches(
         &mut self,
         batches: Vec<Vec<String>>,
@@ -396,57 +367,6 @@ impl<T: Transport> RelayClient<T> {
         }
 
         Ok(last_message_id)
-    }
-
-    /// Sends a device sync message via self-token EncryptedUpdate.
-    ///
-    /// Wraps the encrypted sync payload in an `EncryptedUpdate` where
-    /// `recipient_id` is the daily self-token, so all devices sharing the
-    /// same master seed receive it.
-    ///
-    /// SP-33 Task 4.3.
-    pub fn send_device_sync_message(
-        &mut self,
-        master_seed: &[u8; 32],
-        target_device_id: &[u8; 32],
-        ciphertext: Vec<u8>,
-        now: u64,
-    ) -> Result<MessageId, NetworkError> {
-        let device_token =
-            compute_device_sync_token(master_seed, target_device_id, current_day_epoch(now));
-
-        // Device sync carries no Double Ratchet: `ciphertext` is already
-        // sealed by `DeviceSyncOrchestrator::encrypt_for_device` (ECDH from
-        // the shared master seed + HKDF + XChaCha20-Poly1305). The wire
-        // `EncryptedUpdate` requires a `RatchetHeader`, so device-sync blobs
-        // carry a synthetic zero header that the device-sync receive path
-        // ignores — it decrypts via `decrypt_from_device`, not the ratchet.
-        let encrypted_update = EncryptedUpdate {
-            recipient_id: ContactId::from(token_hex(&device_token)),
-            sender_id: ContactId::from(self.our_identity_id.clone()),
-            ratchet_header: RatchetHeader {
-                dh_public: crate::identifiers::DhPublicKey::from([0u8; 32]),
-                dh_generation: 0,
-                message_index: 0,
-                previous_chain_length: 0,
-            },
-            ciphertext,
-            // Device-sync and revocation traffic is not a device-pair card
-            // delta, so it carries no origin hint.
-            origin_hint: None,
-        };
-
-        let message_id: MessageId = self.rng.uuid_v4().into();
-        let envelope = create_envelope(
-            MessagePayload::EncryptedUpdate(encrypted_update),
-            now,
-            message_id.clone(),
-        );
-        let message_id = envelope.message_id.clone();
-
-        self.connection.send(&envelope)?;
-
-        Ok(message_id)
     }
 
     /// Sends a purge request to the relay server.

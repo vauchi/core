@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::api::sync::{DeviceSyncOrchestrator, SyncManager};
+use crate::api::sync::SyncManager;
 use crate::network::delivery::{
     DeliveryAckStatus, DeliveryService, OfflineManager, RetryScheduler,
 };
@@ -24,7 +24,6 @@ use crate::network::mailbox_token::{compute_mailbox_token, current_day_epoch, to
 use crate::network::{ConnectionState, RelayClient, Transport};
 use crate::storage::Storage;
 use crate::sync::SyncState;
-use crate::sync::device_sync::SyncItem;
 
 use super::config::SyncConfig;
 use super::error::{VauchiError, VauchiResult};
@@ -616,52 +615,5 @@ impl<'a, T: Transport> SendPhase<'a, T> {
             .ok()?
             .into_iter()
             .find(|u| u.id == update_id)
-    }
-
-    /// Sends pending device sync items to another device via self-token routing.
-    ///
-    /// Encrypts the sync payload and wraps it in an `EncryptedUpdate` where
-    /// the `recipient_id` is the daily self-token derived from the master seed.
-    /// All devices sharing the same master seed will receive this message.
-    ///
-    /// SP-33 Task 4.3.
-    pub fn send_device_sync(
-        &mut self,
-        orchestrator: &DeviceSyncOrchestrator<'_>,
-        target_device_id: &[u8; 32],
-        target_public_key: &[u8; 32],
-        master_seed: &[u8; 32],
-    ) -> VauchiResult<()> {
-        for payload_bytes in orchestrator
-            .pending_batches(target_device_id)
-            .map_err(VauchiError::DeviceSync)?
-        {
-            let ciphertext = orchestrator
-                .encrypt_for_device(target_public_key, &payload_bytes)
-                .map_err(VauchiError::DeviceSync)?;
-            self.relay.send_device_sync_message(
-                master_seed,
-                target_device_id,
-                ciphertext,
-                self.storage.clock().unix_seconds(),
-            )?;
-        }
-        Ok(())
-    }
-
-    /// Processes incoming device sync items.
-    ///
-    /// Applies last-write-wins conflict resolution via the orchestrator.
-    pub fn process_device_sync(
-        &self,
-        orchestrator: &mut DeviceSyncOrchestrator<'_>,
-        incoming: Vec<SyncItem>,
-        sender_device_id: &[u8; 32],
-    ) -> VauchiResult<Vec<SyncItem>> {
-        let applied = orchestrator
-            .process_incoming(incoming, sender_device_id)
-            .map_err(VauchiError::DeviceSync)?;
-
-        Ok(applied)
     }
 }

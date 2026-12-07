@@ -276,8 +276,9 @@ pub(super) fn maintain_own_outbox(
 
     // Group unadmitted `device_sync_pending` rows across active siblings by
     // `(conflict_key, pending_seq)` so siblings receive ONE seal-once V2 body.
+    type PendingBatchMap = BTreeMap<(u64, String), (SyncItem, Vec<[u8; 32]>)>;
     let pending_by_dev = engine.storage.sync().load_all_pending_items()?;
-    let mut grouped: BTreeMap<(u64, String), (SyncItem, Vec<[u8; 32]>)> = BTreeMap::new();
+    let mut grouped: PendingBatchMap = BTreeMap::new();
     for (&dev_id, rows) in &pending_by_dev {
         if !active_peers.contains(&dev_id) {
             continue;
@@ -487,19 +488,16 @@ fn admit_transfer_window(
     now: u64,
 ) -> bool {
     let mut admitted_any = false;
-    loop {
-        let Some(min_part) = transfer
-            .recipients
-            .values()
-            .filter(|p| {
-                p.next_part < transfer.part_count
-                    && p.in_flight.len() < MAX_IN_FLIGHT_PARTS_PER_TRANSFER
-            })
-            .map(|p| p.next_part)
-            .min()
-        else {
-            break;
-        };
+    while let Some(min_part) = transfer
+        .recipients
+        .values()
+        .filter(|p| {
+            p.next_part < transfer.part_count
+                && p.in_flight.len() < MAX_IN_FLIGHT_PARTS_PER_TRANSFER
+        })
+        .map(|p| p.next_part)
+        .min()
+    {
         let batch: Vec<[u8; 32]> = transfer
             .recipients
             .iter()

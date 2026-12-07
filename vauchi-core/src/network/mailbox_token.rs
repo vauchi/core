@@ -4,14 +4,9 @@
 
 //! Mailbox Token Derivation
 //!
-//! Derives daily-rotating tokens used by the relay to route messages
-//! without learning anything about participant identities.
-//!
-//! Two token families:
-//! - **Contact tokens**: derived from a shared key negotiated during exchange.
-//!   Both parties can independently derive the same token for a given day.
-//! - **Self tokens**: derived from the identity master seed. All of a user's
-//!   devices derive the same self-token, enabling device-sync message routing.
+//! Derives daily-rotating contact mailbox tokens used by the legacy relay to
+//! route messages without learning participant identities. Own-device sync
+//! travels over the forward-secret cohort stream (vauchi/private#1486 slice 5b).
 //!
 //! Tokens rotate daily (day_epoch = unix_timestamp / 86400). Clock-skew
 //! tolerance is handled by the caller registering both today's and
@@ -30,7 +25,6 @@ const CONTACT_DEVICE_DOMAIN: &[u8] = b"Vauchi_MailboxDevice_v1";
 /// padding made the intersection of two fetches exactly the real tokens
 /// (private#946).
 const PADDING_DOMAIN: &[u8] = b"Vauchi_MailboxPadding_v1";
-const DEVICE_SYNC_RECIPIENT_DOMAIN: &[u8] = b"Vauchi_DeviceSyncRecipient_v1";
 
 /// Compute a 32-byte mailbox token for one **direction** of a contact channel.
 ///
@@ -70,8 +64,7 @@ pub fn compute_mailbox_token(
 /// envelope encrypted for another (the F4 lost-primary root cause). The
 /// device id is HKDF input only — never sent to the relay — so the token
 /// stays a daily-rotating 32-byte value and introduces no wire-visible
-/// per-device correlator (ADR-029/037 preserved), mirroring
-/// [`compute_device_sync_token`].
+/// per-device correlator (ADR-029/037 preserved).
 ///
 /// - `recipient_pubkey`: the recipient's identity signing key (contact's key
 ///   for a send token; own key for a receive token).
@@ -88,24 +81,6 @@ pub fn compute_device_mailbox_token(
     info.extend_from_slice(recipient_device_id);
     info.extend_from_slice(&day_epoch.to_be_bytes());
     MailboxToken::from_bytes(*HKDF::derive_key(None, shared_key, &info))
-}
-
-/// Compute a daily device-sync receive token for one linked device.
-///
-/// It includes the target device id. Relay fetch is destructive, so every device needs an independent opaque
-/// mailbox; otherwise one sibling can consume an envelope encrypted for
-/// another. The device id is inside HKDF input only and is never sent to the
-/// relay.
-pub fn compute_device_sync_token(
-    master_seed: &[u8; 32],
-    recipient_device_id: &[u8; 32],
-    day_epoch: u64,
-) -> MailboxToken {
-    let mut info = Vec::with_capacity(DEVICE_SYNC_RECIPIENT_DOMAIN.len() + 32 + 8);
-    info.extend_from_slice(DEVICE_SYNC_RECIPIENT_DOMAIN);
-    info.extend_from_slice(recipient_device_id);
-    info.extend_from_slice(&day_epoch.to_be_bytes());
-    MailboxToken::from_bytes(*HKDF::derive_key(None, master_seed, &info))
 }
 
 /// Returns the current day epoch (UTC seconds / 86400).
@@ -197,10 +172,7 @@ pub fn batch_register_tokens(
     current_day: u64,
     days_offline: u64,
 ) -> Vec<Vec<String>> {
-    // Legacy path with no device context — identity-scoped receive tokens
-    // only. The device-scoped variant is registered via
-    // `batch_register_tokens_with_device_sync`, which carries the device id.
-    registration_tokens_by_day(contact_keys, own_pubkey, None, current_day, days_offline)
+    registration_tokens_by_day(contact_keys, own_pubkey, current_day, days_offline)
         .into_iter()
         .flat_map(|(day, tokens)| padded_registration_batches(rng, master_seed, day, tokens))
         .collect()
@@ -222,7 +194,6 @@ fn registration_days(current_day: u64, days_offline: u64) -> std::ops::RangeIncl
 fn registration_tokens_by_day(
     contact_keys: &[[u8; 32]],
     own_pubkey: &[u8; 32],
-    own_device_id: Option<&[u8; 32]>,
     current_day: u64,
     days_offline: u64,
 ) -> Vec<(u64, Vec<String>)> {
@@ -236,17 +207,6 @@ fn registration_tokens_by_day(
                 tokens.push(token_hex(&compute_mailbox_token(
                     shared_key, own_pubkey, day,
                 )));
-                // F4: also register our DEVICE-scoped receive token per contact
-                // so a per-device fan-out copy reaches THIS device without a
-                // sibling draining it from a shared identity mailbox (ADR-064
-                // Amendment 2026-07-25). Kept alongside the identity token,
-                // which still receives shared [0;32] and genesis-cold-start
-                // sends.
-                if let Some(device_id) = own_device_id {
-                    tokens.push(token_hex(&compute_device_mailbox_token(
-                        shared_key, own_pubkey, device_id, day,
-                    )));
-                }
             }
             (day, tokens)
         })
@@ -316,39 +276,4 @@ pub(crate) fn padded_registration_set(
     }
 
     batches
-}
-
-/// Build padded registration batches for contact mailboxes plus one linked
-/// device's recipient-specific sync mailbox.
-///
-/// Device-sync envelopes are encrypted to a single target device and relay
-/// fetch consumes blobs, so this mailbox must be unique to that target. All
-/// tokens stay in the same padded, shuffled registration batches as contact
-/// mailboxes.
-pub fn batch_register_tokens_with_device_sync(
-    rng: &dyn crate::rng::SecureRng,
-    contact_keys: &[[u8; 32]],
-    own_pubkey: &[u8; 32],
-    master_seed: &[u8; 32],
-    device_id: &[u8; 32],
-    current_day: u64,
-    days_offline: u64,
-) -> Vec<Vec<String>> {
-    registration_tokens_by_day(
-        contact_keys,
-        own_pubkey,
-        Some(device_id),
-        current_day,
-        days_offline,
-    )
-    .into_iter()
-    .flat_map(|(day, mut tokens)| {
-        tokens.push(token_hex(&compute_device_sync_token(
-            master_seed,
-            device_id,
-            day,
-        )));
-        padded_registration_batches(rng, master_seed, day, tokens)
-    })
-    .collect()
 }

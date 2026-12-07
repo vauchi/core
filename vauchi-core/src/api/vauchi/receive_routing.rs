@@ -12,10 +12,9 @@
 //!
 //! ## Scope: contact updates only
 //!
-//! Device-sync inbound (blobs sent to `compute_device_sync_token`, see
-//! `network/relay_client.rs::send_device_sync_message`) is **not** handled
-//! here. The receive loop partitions verified self-token blobs first.
-//! This module intentionally omits self-tokens.
+//! Own-device sync travels over the forward-secret cohort stream
+//! (`cohort_runtime/own_sync.rs`, vauchi/private#1486 slice 5b) and is not
+//! handled by legacy contact receive routing.
 //!
 //! Pure with respect to network I/O — the caller drives ACKs from the
 //! returned outcomes. Storage is only mutated on successful decryption

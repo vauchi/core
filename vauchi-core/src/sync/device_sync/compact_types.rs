@@ -220,6 +220,8 @@ pub(super) struct CompactImportedContact {
     pub(super) extras: CompactContactExtras,
 }
 
+pub(super) type CompactCardRevision = (CompactHex, [u8; 32], u32, [u8; 32], bool);
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct CompactSnapshot {
     pub(super) contacts: Vec<CompactContact>,
@@ -241,6 +243,6 @@ pub(super) struct CompactSnapshot {
     pub(super) stamp_devices: Vec<[u8; 32]>,
     pub(super) other_stamps: Vec<(CompactHex, StampEntries)>,
     pub(super) other_received_sequences: Vec<(CompactHex, SequenceEntries)>,
-    pub(super) contact_card_revisions: Vec<(CompactHex, [u8; 32], u32, [u8; 32], bool)>,
+    pub(super) contact_card_revisions: Vec<CompactCardRevision>,
     pub(super) version: u64,
 }

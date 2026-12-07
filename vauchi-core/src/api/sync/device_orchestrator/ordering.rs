@@ -5,7 +5,6 @@
 //! Durable per-origin journal positions and per-conflict-key receive floors.
 
 use super::*;
-use crate::sync::device_sync::ordering;
 
 impl From<crate::storage::StorageError> for DeviceSyncError {
     fn from(error: crate::storage::StorageError) -> Self {
@@ -14,21 +13,6 @@ impl From<crate::storage::StorageError> for DeviceSyncError {
 }
 
 impl DeviceSyncOrchestrator<'_> {
-    pub(crate) fn pending_batches(
-        &self,
-        target: &[u8; 32],
-    ) -> Result<Vec<Vec<u8>>, DeviceSyncError> {
-        let Some(pending) = self.pending.get(target) else {
-            return Ok(Vec::new());
-        };
-        ordering::batches(
-            pending.items(),
-            pending.sequences(),
-            self.current_device.device_id(),
-            target,
-        )
-    }
-
     pub(crate) fn process_ordered_items(
         &mut self,
         items: Vec<(SyncItem, Option<u64>)>,

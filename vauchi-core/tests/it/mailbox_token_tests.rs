@@ -4,10 +4,8 @@
 
 use proptest::prelude::*;
 use vauchi_core::network::mailbox_token::{
-    CATCH_UP_DAYS_PER_CYCLE, RETAINED_DAYS, batch_register_tokens,
-    batch_register_tokens_with_device_sync, compute_device_mailbox_token,
-    compute_device_sync_token, compute_mailbox_token, current_day_epoch, plan_receive,
-    receive_days, token_hex,
+    CATCH_UP_DAYS_PER_CYCLE, RETAINED_DAYS, batch_register_tokens, compute_device_mailbox_token,
+    compute_mailbox_token, current_day_epoch, plan_receive, receive_days, token_hex,
 };
 
 // Directional tokens are keyed to the recipient. These tests assert only
@@ -79,131 +77,6 @@ fn test_different_contacts_produce_different_tokens() {
     let t_a = compute_mailbox_token(&key_a, &TEST_PUBKEY, day);
     let t_b = compute_mailbox_token(&key_b, &TEST_PUBKEY, day);
     assert_ne!(t_a, t_b);
-}
-
-/// Device-sync delivery is one-recipient-per-fetch: two linked devices must
-/// never poll the same opaque mailbox token or one can consume the other's
-/// encrypted envelope from the relay.
-// @scenario: sync_updates :: Linked-device updates reach every device
-// @scenario: sealed_mailbox :: Device sync routed by self-token
-#[test]
-fn test_device_sync_tokens_are_deterministic_and_recipient_specific() {
-    let master_seed = [0xAAu8; 32];
-    let day = 19804u64;
-    let first_device = [0x01u8; 32];
-    let second_device = [0x02u8; 32];
-
-    assert_eq!(
-        compute_device_sync_token(&master_seed, &first_device, day),
-        compute_device_sync_token(&master_seed, &first_device, day),
-        "a device must rederive its receive mailbox token"
-    );
-    assert_ne!(
-        compute_device_sync_token(&master_seed, &first_device, day),
-        compute_device_sync_token(&master_seed, &second_device, day),
-        "different linked devices must not compete for one destructive mailbox"
-    );
-}
-
-// @scenario: sealed_mailbox :: Device sync routed by self-token
-#[test]
-fn test_device_sync_registration_preserves_legacy_and_own_receive_tokens() {
-    let master_seed = [0xBBu8; 32];
-    let device_id = [0x11u8; 32];
-    let day = 19804u64;
-    let batches = batch_register_tokens_with_device_sync(
-        &vauchi_core::rng::OsSecureRng::new(),
-        &[],
-        &TEST_PUBKEY,
-        &master_seed,
-        &device_id,
-        day,
-        0,
-    );
-
-    // One padded batch per day epoch: yesterday's and today's device-sync
-    // tokens travel in separate batches (private#890).
-    assert_eq!(batches.len(), 2);
-    assert!(batches.iter().all(|b| b.len() == 256));
-    let yesterday = token_hex(&compute_device_sync_token(
-        &master_seed,
-        &device_id,
-        day - 1,
-    ));
-    let today = token_hex(&compute_device_sync_token(&master_seed, &device_id, day));
-    assert!(batches[0].contains(&yesterday) && !batches[0].contains(&today));
-    assert!(batches[1].contains(&today) && !batches[1].contains(&yesterday));
-}
-
-// @scenario: multi_device_sync :: A per-device copy reaches only its own sibling
-// @internal
-#[test]
-fn test_device_scoped_registration_isolates_siblings_from_each_others_copies() {
-    // The F4 delivery-layer guarantee (ADR-064 Amendment 2026-07-25): with
-    // the exchanging device gone, siblings A2/A3 must not drain each other's
-    // per-device copies from a shared destructive mailbox. Each registers a
-    // DISTINCT device-scoped receive token, so a copy Bob addresses to A2's
-    // device is delivered only to A2.
-    let shared_key = [0x77u8; 32];
-    let alice_pubkey = TEST_PUBKEY;
-    let a2_device = [0x22u8; 32];
-    let a3_device = [0x33u8; 32];
-    let alice_master = [0x99u8; 32];
-    let day = 19804u64;
-
-    let flatten =
-        |batches: Vec<Vec<String>>| -> Vec<String> { batches.into_iter().flatten().collect() };
-    let a2_tokens = flatten(batch_register_tokens_with_device_sync(
-        &vauchi_core::rng::OsSecureRng::new(),
-        &[shared_key],
-        &alice_pubkey,
-        &alice_master,
-        &a2_device,
-        day,
-        0,
-    ));
-    let a3_tokens = flatten(batch_register_tokens_with_device_sync(
-        &vauchi_core::rng::OsSecureRng::new(),
-        &[shared_key],
-        &alice_pubkey,
-        &alice_master,
-        &a3_device,
-        day,
-        0,
-    ));
-
-    // Bob's deposit token for the copy addressed to A2's device.
-    let bob_copy_for_a2 = token_hex(&compute_device_mailbox_token(
-        &shared_key,
-        &alice_pubkey,
-        &a2_device,
-        day,
-    ));
-
-    assert!(
-        a2_tokens.contains(&bob_copy_for_a2),
-        "A2 must register the mailbox its own per-device copy lands in"
-    );
-    assert!(
-        !a3_tokens.contains(&bob_copy_for_a2),
-        "A3 must NOT poll A2's device mailbox — no sibling cross-consumption"
-    );
-
-    // The legacy identity mailbox is still shared (legacy [0;32]/genesis
-    // sends), which is fine — only the per-device path needs isolation.
-    let identity_token = token_hex(&compute_mailbox_token(&shared_key, &alice_pubkey, day));
-    assert!(a2_tokens.contains(&identity_token));
-    assert!(a3_tokens.contains(&identity_token));
-}
-
-// @internal
-#[test]
-fn test_self_token_differs_from_contact_token() {
-    let key = [0x42u8; 32];
-    let day = 19804u64;
-    let contact = compute_mailbox_token(&key, &TEST_PUBKEY, day);
-    let self_tok = compute_device_sync_token(&key, &[0x01u8; 32], day);
-    assert_ne!(contact, self_tok);
 }
 
 // @internal
@@ -375,16 +248,14 @@ proptest! {
 #[test]
 fn registration_covers_yesterday_and_pads_every_batch_to_256() {
     let master_seed = [0xBBu8; 32];
-    let device_id = [0x11u8; 32];
     let contact = [0x22u8; 32];
     let day = 19804u64;
     let register = |contacts: &[[u8; 32]]| {
-        batch_register_tokens_with_device_sync(
+        batch_register_tokens(
             &vauchi_core::rng::OsSecureRng::new(),
             contacts,
             &TEST_PUBKEY,
             &master_seed,
-            &device_id,
             day,
             0,
         )
@@ -396,12 +267,6 @@ fn registration_covers_yesterday_and_pads_every_batch_to_256() {
             &contact,
             &TEST_PUBKEY,
             d
-        ))));
-        assert!(tokens.contains(&token_hex(&compute_device_mailbox_token(
-            &contact,
-            &TEST_PUBKEY,
-            &device_id,
-            d,
         ))));
     }
     assert!(!tokens.contains(&token_hex(&compute_mailbox_token(
@@ -430,23 +295,14 @@ fn registration_covers_yesterday_and_pads_every_batch_to_256() {
 #[test]
 fn padded_registration_batches_are_not_linkable_across_calls() {
     let master_seed = [0xCCu8; 32];
-    let device_id = [0x22u8; 32];
     let contacts: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
     let today = 19804u64;
     let rng = vauchi_core::rng::OsSecureRng::new();
     let register = |day: u64| -> std::collections::BTreeSet<String> {
-        batch_register_tokens_with_device_sync(
-            &rng,
-            &contacts,
-            &TEST_PUBKEY,
-            &master_seed,
-            &device_id,
-            day,
-            0,
-        )
-        .into_iter()
-        .flatten()
-        .collect()
+        batch_register_tokens(&rng, &contacts, &TEST_PUBKEY, &master_seed, day, 0)
+            .into_iter()
+            .flatten()
+            .collect()
     };
 
     let first = register(today);
@@ -473,16 +329,14 @@ fn padded_registration_batches_are_not_linkable_across_calls() {
 #[test]
 fn registration_batches_hold_the_tokens_of_one_day_each() {
     let master_seed = [0xBBu8; 32];
-    let device_id = [0x11u8; 32];
     let contacts: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
     let today = 19804u64;
     let days_offline = 2;
-    let batches = batch_register_tokens_with_device_sync(
+    let batches = batch_register_tokens(
         &vauchi_core::rng::OsSecureRng::new(),
         &contacts,
         &TEST_PUBKEY,
         &master_seed,
-        &device_id,
         today,
         days_offline,
     );
@@ -494,20 +348,7 @@ fn registration_batches_hold_the_tokens_of_one_day_each() {
                 token_hex(&compute_mailbox_token(contact, &TEST_PUBKEY, day)),
                 day,
             );
-            day_of_token.insert(
-                token_hex(&compute_device_mailbox_token(
-                    contact,
-                    &TEST_PUBKEY,
-                    &device_id,
-                    day,
-                )),
-                day,
-            );
         }
-        day_of_token.insert(
-            token_hex(&compute_device_sync_token(&master_seed, &device_id, day)),
-            day,
-        );
     }
 
     let mut days_seen = std::collections::BTreeSet::new();
@@ -694,12 +535,11 @@ fn fifty_contacts_register_in_full_batches_of_tokens_that_look_alike() {
     let contacts: Vec<[u8; 32]> = (0..50u8).map(|i| [i; 32]).collect();
     let day = 19804u64;
 
-    let batches = batch_register_tokens_with_device_sync(
+    let batches = batch_register_tokens(
         &vauchi_core::rng::OsSecureRng::new(),
         &contacts,
         &TEST_PUBKEY,
         &[0xBBu8; 32],
-        &[0x11u8; 32],
         day,
         0,
     );

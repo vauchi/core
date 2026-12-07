@@ -72,10 +72,6 @@ impl DevicePending {
         &self.items
     }
 
-    pub(super) fn sequences(&self) -> &[Option<u64>] {
-        &self.sequences
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

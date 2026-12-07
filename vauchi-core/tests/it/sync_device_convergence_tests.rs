@@ -521,11 +521,6 @@ fn test_offline_changes_sync_on_reconnect() {
 
     let pending = orchestrator.pending_for_device(&device_b_id);
     assert_eq!(pending.len(), 1);
-
-    let sync_message = orchestrator.create_sync_message(&device_b_id).unwrap();
-
-    assert!(!sync_message.items.is_empty());
-    assert_eq!(sync_message.items.len(), 1);
 }
 
 // G3: the LWW gate must survive an orchestrator reload. A local edit's

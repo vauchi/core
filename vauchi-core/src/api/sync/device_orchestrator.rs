@@ -10,7 +10,6 @@
 use std::collections::HashMap;
 
 use crate::card::ContactCard;
-use crate::crypto::{HKDF, SymmetricKey, encryption};
 use crate::identity::device::{DeviceInfo, DeviceRegistry};
 use crate::storage::Storage;
 use crate::sync::device_sync::{
@@ -18,13 +17,10 @@ use crate::sync::device_sync::{
     GroupSyncData, InterDeviceSyncState, PlaceSyncData, SyncItem, TagSyncData, VersionVector,
 };
 
-/// Domain separation for device-to-device encryption key derivation.
 mod ordering;
 mod pending;
 
 use pending::DevicePending;
-
-const DEVICE_SYNC_INFO: &[u8] = b"Vauchi_DeviceSync";
 
 /// Orchestrates synchronization between devices of the same identity.
 ///
@@ -700,52 +696,6 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         Ok(())
     }
 
-    /// Encrypts data for another device using ECDH + XChaCha20-Poly1305.
-    ///
-    /// Uses the current device's exchange key to perform ECDH with the target
-    /// device's public key, derives an encryption key via HKDF, and encrypts
-    /// the data with XChaCha20-Poly1305.
-    pub fn encrypt_for_device(
-        &self,
-        target_public_key: &[u8; 32],
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>, DeviceSyncError> {
-        let encryption_key = self.derive_shared_key(target_public_key)?;
-        encryption::encrypt(&encryption_key, plaintext)
-            .map_err(|e| DeviceSyncError::Encryption(e.to_string()))
-    }
-
-    /// Decrypts data from another device using ECDH + XChaCha20-Poly1305.
-    ///
-    /// Uses the current device's exchange key to perform ECDH with the sender
-    /// device's public key, derives a decryption key via HKDF, and decrypts
-    /// the data.
-    pub fn decrypt_from_device(
-        &self,
-        sender_public_key: &[u8; 32],
-        ciphertext: &[u8],
-    ) -> Result<Vec<u8>, DeviceSyncError> {
-        let decryption_key = self.derive_shared_key(sender_public_key)?;
-        encryption::decrypt(&decryption_key, ciphertext)
-            .map_err(|e| DeviceSyncError::Decryption(e.to_string()))
-    }
-
-    /// Derives a shared symmetric key from ECDH with another device.
-    fn derive_shared_key(
-        &self,
-        their_public_key: &[u8; 32],
-    ) -> Result<SymmetricKey, DeviceSyncError> {
-        // ECDH: our_secret * their_public -> shared_secret
-        let shared_secret = self
-            .current_device
-            .exchange_keypair()
-            .diffie_hellman(their_public_key)?;
-
-        // HKDF to derive encryption key
-        let key_bytes = HKDF::derive_key(None, &*shared_secret, DEVICE_SYNC_INFO);
-        Ok(SymmetricKey::from_bytes(*key_bytes))
-    }
-
     /// Processes legacy unsequenced sync items from another device.
     ///
     /// ## Conflict Resolution Strategy: Last-Write-Wins (LWW) (#193)
@@ -779,23 +729,6 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     /// Generates a conflict key for a SyncItem.
     pub(crate) fn conflict_key(item: &SyncItem) -> String {
         pending::conflict_key(item)
-    }
-
-    /// Creates a sync message containing all pending items for a target device.
-    ///
-    /// This is used when reconnecting to send all queued changes to another device.
-    pub fn create_sync_message(
-        &self,
-        device_id: &[u8; 32],
-    ) -> Result<PendingSyncMessage, DeviceSyncError> {
-        let items = self.pending_for_device(device_id).to_vec();
-        let version = self.version_vector.get(self.current_device.device_id());
-
-        Ok(PendingSyncMessage {
-            items,
-            version,
-            sender_device_id: *self.current_device.device_id(),
-        })
     }
 
     /// Saves a sync checkpoint before sending items to a target device.
@@ -839,121 +772,4 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .clear_sync_checkpoint(target_device_id)
             .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
     }
-
-    /// Builds device sync envelopes for all devices with pending items.
-    ///
-    /// Wraps each pending sync message in a serialized `EncryptedUpdate` where
-    /// `recipient_id` is a daily token unique to the target linked device.
-    ///
-    /// Returns a list of serialized envelopes ready to send over the wire.
-    ///
-    /// SP-33 Task 4.3.
-    pub fn build_outbound_envelopes(
-        &self,
-        identity: &crate::Identity,
-    ) -> Result<Vec<Vec<u8>>, DeviceSyncError> {
-        use crate::network::mailbox_token::{
-            compute_device_sync_token, current_day_epoch, token_hex,
-        };
-
-        let devices = self.devices_with_pending();
-        if devices.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let day = current_day_epoch(self.storage.clock().unix_seconds());
-        let mut envelopes = Vec::with_capacity(devices.len());
-
-        for device_id in &devices {
-            let sync_msg = self.create_sync_message(device_id)?;
-            if sync_msg.items.is_empty() {
-                continue;
-            }
-
-            // Find the device's public key from the registry. A revoked device
-            // that still has a lingering pending row must not abort envelopes
-            // for the active siblings (review F2).
-            let active = self.registry.active_devices();
-            let Some(device) = active.iter().find(|d| &d.device_id == device_id) else {
-                continue;
-            };
-
-            for payload_bytes in self.pending_batches(device_id)? {
-                let ciphertext =
-                    self.encrypt_for_device(&device.exchange_public_key, &payload_bytes)?;
-                let envelope = SyncEnvelope {
-                    recipient_id: token_hex(&compute_device_sync_token(
-                        identity.master_seed(),
-                        device_id,
-                        day,
-                    )),
-                    ciphertext,
-                    target_device_id: *device_id,
-                    version: sync_msg.version,
-                };
-                let encoded = serde_json::to_vec(&envelope)
-                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
-                envelopes.push(encoded);
-            }
-        }
-
-        Ok(envelopes)
-    }
-}
-
-/// Builds device sync envelopes from storage state.
-///
-/// Loads the device registry and orchestrator state from storage, then
-/// builds all pending sync envelopes. Returns an empty vec if there are
-/// no linked devices or nothing to sync.
-///
-/// All clients should call this instead of implementing their own sync
-/// orchestration logic.
-pub fn build_device_sync_envelopes(
-    identity: &crate::Identity,
-    storage: &Storage,
-) -> Result<Vec<Vec<u8>>, DeviceSyncError> {
-    let registry = match storage
-        .device()
-        .load_device_registry_if_own(identity)
-        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
-    {
-        Some(r) if r.device_count() > 1 => r,
-        _ => return Ok(Vec::new()),
-    };
-
-    let orchestrator = DeviceSyncOrchestrator::load(
-        storage,
-        identity.create_device_info(storage.clock().unix_seconds()),
-        registry,
-    )?;
-
-    orchestrator.build_outbound_envelopes(identity)
-}
-
-/// Serialized device sync envelope for wire transmission.
-///
-/// Contains a self-token `recipient_id` for relay routing, the encrypted
-/// payload, and metadata for the target device.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SyncEnvelope {
-    /// Self-token hex (64 chars) — relay routes on this.
-    pub recipient_id: String,
-    /// Encrypted sync payload (XChaCha20-Poly1305).
-    pub ciphertext: Vec<u8>,
-    /// Target device ID (for the recipient to identify which device state to update).
-    pub target_device_id: [u8; 32],
-    /// Version number for deduplication.
-    pub version: u64,
-}
-
-/// A message containing pending sync items to send to another device.
-#[derive(Debug, Clone)]
-pub struct PendingSyncMessage {
-    /// The pending sync items.
-    pub items: Vec<SyncItem>,
-    /// Version number for deduplication.
-    pub version: u64,
-    /// The sender device ID.
-    pub sender_device_id: [u8; 32],
 }

@@ -11,7 +11,9 @@
 //! message-key pending store decoupled from the card `Pending` path.
 
 pub mod envelope;
+pub mod envelope_v2;
 pub mod outbox;
+pub mod outbox_v2;
 pub mod pending;
 pub mod window;
 
@@ -19,10 +21,16 @@ pub use envelope::{
     ENVELOPE_V1_OVERHEAD, MAX_V1_PAYLOAD_BYTES, MAX_V1_SMALL_PAYLOAD_BYTES, StreamEnvelopeError,
     StreamEnvelopeV1, direction_label_digest,
 };
+pub use envelope_v2::{
+    ENVELOPE_V2_FIXED_OVERHEAD, ENVELOPE_V2_PER_RECIPIENT, MAX_STREAM_RECIPIENTS, OpenedEnvelopeV2,
+    RecipientSlot, StreamEnvelopeV2, envelope_v2_overhead, max_v2_payload_bytes,
+    max_v2_small_payload_bytes, recipient_tag,
+};
 pub use outbox::{
     CoupledWrite, EnqueueRequest, ExpiredStreamEntry, FollowUpWrite, OutboxError, StreamOutbox,
     StreamSessionReceipt,
 };
+pub use outbox_v2::EnqueueV2Outcome;
 pub use pending::StreamPending;
 pub use window::{StreamDelivery, StreamWindow};
 

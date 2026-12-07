@@ -38,6 +38,10 @@ pub enum StreamEnvelopeError {
     LowExceedsSequence,
     LengthMismatch,
     NonEmptyLowAdvance,
+    InvalidRecipientCount,
+    UnsortedOrDuplicateRecipients,
+    SenderInRecipients,
+    RecipientNotFound,
     InvalidSignature,
 }
 

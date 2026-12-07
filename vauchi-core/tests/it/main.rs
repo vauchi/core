@@ -484,6 +484,8 @@ mod notice_seal_tests;
 mod notice_session_tests;
 mod notice_store_tests;
 #[cfg(feature = "notice-core")]
+mod notice_stream_seal_once_tests;
+#[cfg(feature = "notice-core")]
 mod notice_stream_tests;
 mod offline_catch_up_sync_tests;
 mod offline_catch_up_tests;

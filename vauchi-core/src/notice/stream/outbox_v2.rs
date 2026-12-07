@@ -1,0 +1,627 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Seal-once multi-recipient (`format = 2`) extensions for [`StreamOutbox`]
+//! (vauchi/private#1486 slice 5s; own-device carriage design section 3.3).
+
+use std::collections::{BTreeSet, HashSet};
+
+use zeroize::Zeroizing;
+
+use super::envelope::StreamEnvelopeError;
+use super::envelope_v2::{
+    MAX_STREAM_RECIPIENTS, RecipientSlot, StreamEnvelopeV2, envelope_v2_overhead,
+    max_v2_small_payload_bytes, recipient_tag,
+};
+use super::outbox::{
+    CoupledNotice, CoupledWrite, EnqueueRequest, ExpiredStreamEntry, FollowUpWrite, OutboxEntry,
+    OutboxError, SharedStreamBody, StreamOutbox, ZERO_KEY, age, expire_direction_entries,
+    seal_follow_up_chunks,
+};
+use super::{
+    BULK_BUDGET_BYTES_PER_DIRECTION, KIND_LOW_ADVANCE, PROFILE_OUTBOX_CAP,
+    SMALL_BUDGET_PER_DIRECTION, STREAM_RETENTION_SECONDS, StreamDirectionId,
+};
+use crate::crypto::{SigningKeyPair, random_bytes};
+use crate::notice::content::{
+    COMMITMENT_BYTES, MAX_BODY_BYTES, TRANSMISSIONS, commitment, record_count, seal_record,
+};
+
+/// Result of enqueuing one seal-once `format = 2` body across sibling devices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnqueueV2Outcome {
+    /// Accepted `(sibling_device_id, assigned_sequence)` pairs included in the body.
+    pub accepted: Vec<([u8; 32], u32)>,
+    /// Sibling device IDs whose own per-direction budget was full and that were
+    /// excluded so active siblings are never stalled (consult F3).
+    pub deferred: Vec<[u8; 32]>,
+    /// Stale `>= 21 day` entries cleared on target directions prior to admission.
+    pub expired: Vec<ExpiredStreamEntry>,
+    /// Commitment of the single sealed `format = 2` body.
+    pub body_commitment: [u8; COMMITMENT_BYTES],
+}
+
+struct RecipientPlan {
+    device_id: [u8; 32],
+    dir_id: StreamDirectionId,
+    tag: [u8; 16],
+    coalesce_idx: Option<usize>,
+    reuse_tail_seq: Option<u32>,
+    preview_seq: u32,
+    preview_low: u32,
+}
+
+struct SelectedRecipients {
+    plans: Vec<RecipientPlan>,
+    deferred: Vec<[u8; 32]>,
+    is_small: bool,
+}
+
+impl StreamOutbox {
+    /// Number of live shared `format = 2` bodies currently retained.
+    pub fn shared_body_count(&self) -> usize {
+        self.shared_bodies.len()
+    }
+
+    /// Whether a live shared body with `comm` is still retained.
+    pub fn has_shared_body(&self, comm: &[u8; COMMITMENT_BYTES]) -> bool {
+        self.shared_bodies.values().any(|b| &b.commitment == comm)
+    }
+
+    /// Enqueues ONE seal-once `format = 2` body for `recipients`, evaluating
+    /// per-direction budgets independently after expiring stale `>= 21 day`
+    /// entries so an offline sibling never stalls active siblings (consult F3).
+    pub fn enqueue_v2(
+        &mut self,
+        recipients: &[[u8; 32]],
+        identity_pk: &[u8; 32],
+        sender_device_id: &[u8; 32],
+        signer: &SigningKeyPair,
+        req: EnqueueRequest,
+        now: u64,
+    ) -> Result<EnqueueV2Outcome, OutboxError> {
+        validate_v2_targets(recipients, sender_device_id, &req)?;
+
+        // Expire stale >= 21 day entries on target directions before evaluating budgets.
+        let mut expired = Vec::new();
+        for &dev_id in recipients {
+            let dir_id = StreamDirectionId::OwnDevice(dev_id);
+            if let Some(dir) = self.directions.get_mut(&dir_id) {
+                let _ = expire_direction_entries(dir_id, dir, now, &mut expired);
+            }
+        }
+        self.gc_shared_bodies(Some(now));
+
+        let SelectedRecipients {
+            plans,
+            deferred,
+            is_small,
+        } = self.select_v2_recipients(
+            recipients,
+            identity_pk,
+            req.payload.len(),
+            req.coalesce,
+            req.subject_key,
+        )?;
+        if plans.is_empty() {
+            return Err(OutboxError::OutboxFull);
+        }
+
+        let mut slots: Vec<RecipientSlot> = plans
+            .iter()
+            .map(|p| RecipientSlot {
+                recipient_tag: p.tag,
+                sequence: p.preview_seq,
+                low: p.preview_low,
+            })
+            .collect();
+        slots.sort_by_key(|s| s.recipient_tag);
+
+        let payload_bytes = req.payload.len();
+        let env = StreamEnvelopeV2 {
+            kind: req.kind,
+            barrier_key: req.barrier_key,
+            subject_key: req.subject_key,
+            recipients: slots,
+            payload: req.payload,
+        };
+        let wire = env
+            .encode_signed(identity_pk, sender_device_id, signer)
+            .map_err(OutboxError::Envelope)?;
+        let records_total = record_count(wire.len())
+            .map_err(|_| OutboxError::Envelope(StreamEnvelopeError::TooLong))?;
+
+        if !req.bypass_admission {
+            let freed_records = self.freed_records_for_plans(&plans);
+            let projected = self
+                .total_unwritten_records()
+                .saturating_sub(freed_records)
+                .saturating_add(u64::from(records_total));
+            if projected > self.schedulable_records(now) {
+                return Err(OutboxError::OutboxFull);
+            }
+        }
+
+        let body_id = self.next_body_id;
+        self.next_body_id = self.next_body_id.wrapping_add(1);
+        let msg_key = Zeroizing::new(random_bytes::<32>());
+        let comm = commitment(&msg_key, &wire);
+        self.shared_bodies.insert(
+            body_id,
+            SharedStreamBody {
+                message_key: msg_key,
+                commitment: comm,
+                encoded_body: Zeroizing::new(wire),
+                records_total,
+                enqueued_at: now,
+                pub_week: None,
+                notice_batch_pub_order: None,
+                record0_batch_pub_order: None,
+                next_transmission: vec![0; usize::from(records_total)],
+                acked_records: vec![false; usize::from(records_total)],
+            },
+        );
+
+        let mut accepted = Vec::with_capacity(plans.len());
+        for plan in plans {
+            let dir = self.directions.entry(plan.dir_id).or_default();
+            if let Some(idx) = plan.coalesce_idx {
+                dir.entries.remove(idx);
+                if plan.reuse_tail_seq.is_none() {
+                    dir.recompute_low();
+                }
+            }
+            let seq = match plan.reuse_tail_seq {
+                Some(reused) => reused,
+                None => {
+                    let s = dir.next_sequence;
+                    dir.next_sequence = dir.next_sequence.saturating_add(1);
+                    s
+                }
+            };
+            dir.entries.push(OutboxEntry {
+                sequence: seq,
+                envelope_low: plan.preview_low,
+                kind: req.kind,
+                subject_key: req.subject_key,
+                is_small,
+                payload_bytes,
+                message_key: Zeroizing::new([0u8; 32]),
+                commitment: comm,
+                encoded_body: Zeroizing::new(Vec::new()),
+                shared_body_id: Some(body_id),
+                records_total,
+                enqueued_at: now,
+                notice_written: false,
+                notice_acked: false,
+                notice_batch_pub_order: None,
+                pub_week: None,
+                next_transmission: Vec::new(),
+                acked_records: Vec::new(),
+            });
+            accepted.push((plan.device_id, seq));
+        }
+
+        // Drop any old shared body whose last referencing entry was just coalesced away.
+        self.gc_shared_bodies(Some(now));
+
+        Ok(EnqueueV2Outcome {
+            accepted,
+            deferred,
+            expired,
+            body_commitment: comm,
+        })
+    }
+
+    /// Expires `>= 21 day` entries on all own-device directions, erases
+    /// unreferenced shared bodies/keys, and enqueues at most ONE single-recipient
+    /// `format = 2` kind `0x00` low-advance per emptied own-device direction.
+    pub fn expire_v2(
+        &mut self,
+        now: u64,
+        identity_pk: &[u8; 32],
+        sender_device_id: &[u8; 32],
+        signer: &SigningKeyPair,
+    ) -> Vec<ExpiredStreamEntry> {
+        let mut expired = Vec::new();
+        let mut need_low_advance = Vec::new();
+        for (&dir_id, dir) in &mut self.directions {
+            let StreamDirectionId::OwnDevice(peer_id) = dir_id else {
+                continue;
+            };
+            if expire_direction_entries(dir_id, dir, now, &mut expired) {
+                need_low_advance.push(peer_id);
+            }
+        }
+        self.gc_shared_bodies(Some(now));
+
+        for peer_id in need_low_advance {
+            self.enqueue_v2_low_advance(peer_id, identity_pk, sender_device_id, signer, now);
+        }
+        expired
+    }
+
+    /// Enqueues at most one `format = 2` kind `0x00` low-advance on any
+    /// own-device direction whose highest retained entry would sit at or above
+    /// `effective_floor + 64` (Redteam F4 for own-device directions).
+    pub fn ensure_low_advance_v2(
+        &mut self,
+        now: u64,
+        identity_pk: &[u8; 32],
+        sender_device_id: &[u8; 32],
+        signer: &SigningKeyPair,
+    ) {
+        let stranded = self.stranded_directions(|d| matches!(d, StreamDirectionId::OwnDevice(_)));
+        for dir_id in stranded {
+            if let StreamDirectionId::OwnDevice(peer_id) = dir_id {
+                self.enqueue_v2_low_advance(peer_id, identity_pk, sender_device_id, signer, now);
+            }
+        }
+    }
+
+    fn enqueue_v2_low_advance(
+        &mut self,
+        peer_id: [u8; 32],
+        identity_pk: &[u8; 32],
+        sender_device_id: &[u8; 32],
+        signer: &SigningKeyPair,
+        now: u64,
+    ) {
+        let _enqueued = self
+            .enqueue_v2(
+                &[peer_id],
+                identity_pk,
+                sender_device_id,
+                signer,
+                EnqueueRequest {
+                    kind: KIND_LOW_ADVANCE,
+                    barrier_key: ZERO_KEY,
+                    subject_key: ZERO_KEY,
+                    payload: Vec::new(),
+                    coalesce: false,
+                    bypass_admission: true,
+                },
+                now,
+            )
+            .is_ok();
+    }
+
+    /// Removes every shared body not referenced by any live outbox entry (or
+    /// aged `>= 21 days` when `now` is provided), zeroizing its key & body.
+    pub(super) fn gc_shared_bodies(&mut self, now: Option<u64>) {
+        let referenced: BTreeSet<u64> = self
+            .directions
+            .values()
+            .flat_map(|d| d.entries.iter())
+            .filter_map(|e| e.shared_body_id)
+            .collect();
+        self.shared_bodies.retain(|id, body| {
+            let still_ref = referenced.contains(id);
+            let still_fresh =
+                now.is_none_or(|t| age(t, &mut body.enqueued_at) < STREAM_RETENTION_SECONDS);
+            still_ref && still_fresh
+        });
+    }
+
+    fn select_v2_recipients(
+        &self,
+        recipients: &[[u8; 32]],
+        identity_pk: &[u8; 32],
+        payload_bytes: usize,
+        coalesce: bool,
+        subject_key: [u8; 16],
+    ) -> Result<SelectedRecipients, OutboxError> {
+        let mut candidate_count = recipients.len();
+        loop {
+            let Some(overhead) = envelope_v2_overhead(candidate_count) else {
+                return Err(OutboxError::Envelope(
+                    StreamEnvelopeError::InvalidRecipientCount,
+                ));
+            };
+            if overhead.saturating_add(payload_bytes) > MAX_BODY_BYTES {
+                return Err(OutboxError::Envelope(StreamEnvelopeError::TooLong));
+            }
+            let is_small =
+                max_v2_small_payload_bytes(candidate_count).is_some_and(|cap| payload_bytes <= cap);
+
+            let mut plans = Vec::new();
+            let mut deferred = Vec::new();
+            let mut projected_total = self.total_entries();
+
+            for &dev_id in recipients {
+                let dir_id = StreamDirectionId::OwnDevice(dev_id);
+                let coalesce_idx = if coalesce && subject_key != ZERO_KEY {
+                    self.directions.get(&dir_id).and_then(|d| {
+                        d.entries
+                            .iter()
+                            .position(|e| e.subject_key == subject_key && e.is_unwritten())
+                    })
+                } else {
+                    None
+                };
+                if !self.recipient_fits_budget(
+                    &dir_id,
+                    coalesce_idx,
+                    is_small,
+                    payload_bytes,
+                    projected_total,
+                ) {
+                    deferred.push(dev_id);
+                    continue;
+                }
+                if coalesce_idx.is_none() {
+                    projected_total += 1;
+                }
+                let reuse_tail_seq = coalesce_idx.and_then(|idx| {
+                    let d = self.directions.get(&dir_id)?;
+                    let seq = d.entries.get(idx)?.sequence;
+                    (seq.saturating_add(1) == d.next_sequence).then_some(seq)
+                });
+                let preview_seq = reuse_tail_seq
+                    .unwrap_or_else(|| self.directions.get(&dir_id).map_or(1, |d| d.next_sequence));
+                let preview_low =
+                    self.compute_low_after_replace(&dir_id, coalesce_idx, preview_seq);
+                plans.push(RecipientPlan {
+                    device_id: dev_id,
+                    dir_id,
+                    tag: recipient_tag(identity_pk, &dev_id),
+                    coalesce_idx,
+                    reuse_tail_seq,
+                    preview_seq,
+                    preview_low,
+                });
+            }
+
+            if plans.is_empty() {
+                return Ok(SelectedRecipients {
+                    plans,
+                    deferred,
+                    is_small,
+                });
+            }
+            let actual_is_small =
+                max_v2_small_payload_bytes(plans.len()).is_some_and(|cap| payload_bytes <= cap);
+            if actual_is_small == is_small {
+                return Ok(SelectedRecipients {
+                    plans,
+                    deferred,
+                    is_small,
+                });
+            }
+            // Shrinking the recipient list moved the envelope from bulk to small;
+            // re-evaluate once against the small-message budget so entry.is_small matches.
+            candidate_count = plans.len();
+        }
+    }
+
+    fn recipient_fits_budget(
+        &self,
+        dir_id: &StreamDirectionId,
+        coalesce_idx: Option<usize>,
+        is_small: bool,
+        payload_bytes: usize,
+        projected_total: usize,
+    ) -> bool {
+        let added = usize::from(coalesce_idx.is_none());
+        if projected_total + added > PROFILE_OUTBOX_CAP {
+            return false;
+        }
+        let replaced = coalesce_idx.and_then(|idx| {
+            let e = self.directions.get(dir_id)?.entries.get(idx)?;
+            Some((e.is_small, e.payload_bytes))
+        });
+        let (cur_small, cur_bulk) = self
+            .directions
+            .get(dir_id)
+            .map_or((0, 0), |d| (d.small_count(), d.bulk_bytes()));
+        if is_small {
+            let freed_small = usize::from(replaced.is_some_and(|(s, _)| s));
+            cur_small.saturating_sub(freed_small) < SMALL_BUDGET_PER_DIRECTION
+        } else {
+            let freed_bulk = replaced.map_or(0, |(s, bytes)| if s { 0 } else { bytes });
+            cur_bulk.saturating_sub(freed_bulk) + payload_bytes <= BULK_BUDGET_BYTES_PER_DIRECTION
+        }
+    }
+
+    fn freed_records_for_plans(&self, plans: &[RecipientPlan]) -> u64 {
+        let mut freed = 0u64;
+        let mut replaced_shared_counts: std::collections::BTreeMap<u64, usize> =
+            std::collections::BTreeMap::new();
+        for plan in plans {
+            let Some(idx) = plan.coalesce_idx else {
+                continue;
+            };
+            let Some(entry) = self
+                .directions
+                .get(&plan.dir_id)
+                .and_then(|d| d.entries.get(idx))
+            else {
+                continue;
+            };
+            if let Some(body_id) = entry.shared_body_id {
+                *replaced_shared_counts.entry(body_id).or_insert(0) += 1;
+            } else {
+                freed = freed.saturating_add(entry.unwritten_records());
+            }
+        }
+        for (body_id, replaced_refs) in replaced_shared_counts {
+            let total_refs = self
+                .directions
+                .values()
+                .flat_map(|d| d.entries.iter())
+                .filter(|e| e.shared_body_id == Some(body_id))
+                .count();
+            if replaced_refs >= total_refs
+                && let Some(body) = self.shared_bodies.get(&body_id)
+            {
+                freed = freed.saturating_add(body.unwritten_records());
+            }
+        }
+        freed
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn write_coupled_shared_entry(
+        &mut self,
+        direction: StreamDirectionId,
+        entry_idx: usize,
+        body_id: u64,
+        this_week: u32,
+        notice_slots: &mut usize,
+        content_slots: &mut usize,
+        can_take_position: &mut impl FnMut(bool) -> bool,
+        batch_pub_order: u64,
+        out: &mut CoupledWrite,
+    ) {
+        let Some(body) = self.shared_bodies.get_mut(&body_id) else {
+            return;
+        };
+        // Roll pub_week forward if > 1 week has elapsed since the shared body was published,
+        // so late siblings (e.g. exiting Rule E epoch 0) can fetch fresh relay records.
+        let pub_week = match body.pub_week {
+            Some(w) if this_week <= w.saturating_add(1) => w,
+            _ => {
+                body.pub_week = Some(this_week);
+                body.acked_records.fill(false);
+                body.next_transmission.fill(0);
+                body.notice_batch_pub_order = None;
+                body.record0_batch_pub_order = None;
+                this_week
+            }
+        };
+
+        let Some(entry) = self
+            .directions
+            .get(&direction)
+            .and_then(|d| d.entries.get(entry_idx))
+        else {
+            return;
+        };
+        let need_notice = !entry.notice_acked;
+        let need_record0 =
+            !body.acked_records[0] && body.record0_batch_pub_order != Some(batch_pub_order);
+        if !need_notice && !need_record0 {
+            return;
+        }
+        if need_record0 && (*content_slots == 0 || body.next_transmission[0] >= TRANSMISSIONS) {
+            return;
+        }
+        if need_notice && (*notice_slots == 0 || !can_take_position(entry.is_small)) {
+            return;
+        }
+
+        if need_record0 {
+            let tx = body.next_transmission[0];
+            let record = seal_record(
+                &body.message_key,
+                &body.encoded_body,
+                pub_week,
+                0,
+                tx,
+                &random_bytes(),
+            )
+            .expect("enqueued format=2 body already sized within MAX_BODY_BYTES");
+            body.next_transmission[0] = tx + 1;
+            body.record0_batch_pub_order = Some(batch_pub_order);
+            out.contents.push(record);
+            out.receipt.shared_records.push((body_id, 0));
+            *content_slots -= 1;
+        }
+
+        let msg_key = body.message_key.clone();
+        let comm = body.commitment;
+        if need_notice {
+            body.notice_batch_pub_order = Some(
+                body.notice_batch_pub_order
+                    .map_or(batch_pub_order, |prev| prev.min(batch_pub_order)),
+            );
+            if let Some(entry_mut) = self
+                .directions
+                .get_mut(&direction)
+                .and_then(|d| d.entries.get_mut(entry_idx))
+            {
+                entry_mut.notice_written = true;
+                out.notices.push(CoupledNotice {
+                    sequence: entry_mut.sequence,
+                    message_key: msg_key,
+                    commitment: comm,
+                    is_small: entry_mut.is_small,
+                });
+                out.receipt.notices.push((direction, entry_mut.sequence));
+                *notice_slots -= 1;
+            }
+        }
+    }
+
+    pub(super) fn write_shared_follow_up_records(
+        &mut self,
+        this_week: u32,
+        slots: usize,
+        current_batch_pub_order: u64,
+        out: &mut FollowUpWrite,
+    ) {
+        for (&body_id, body) in &mut self.shared_bodies {
+            if out.contents.len() >= slots {
+                return;
+            }
+            let Some(notice_order) = body.notice_batch_pub_order else {
+                continue;
+            };
+            if current_batch_pub_order < notice_order {
+                continue;
+            }
+            let pub_week = match body.pub_week {
+                Some(w) if this_week <= w.saturating_add(1) => w,
+                _ => {
+                    body.pub_week = Some(this_week);
+                    body.acked_records.fill(false);
+                    body.next_transmission.fill(0);
+                    this_week
+                }
+            };
+            seal_follow_up_chunks(
+                &body.message_key,
+                &body.encoded_body,
+                pub_week,
+                body.records_total,
+                &body.acked_records,
+                &mut body.next_transmission,
+                slots,
+                &mut out.contents,
+                |idx| out.receipt.shared_records.push((body_id, idx)),
+            );
+        }
+    }
+}
+
+fn validate_v2_targets(
+    recipients: &[[u8; 32]],
+    sender_device_id: &[u8; 32],
+    req: &EnqueueRequest,
+) -> Result<(), OutboxError> {
+    if recipients.is_empty() || recipients.len() > MAX_STREAM_RECIPIENTS {
+        return Err(OutboxError::Envelope(
+            StreamEnvelopeError::InvalidRecipientCount,
+        ));
+    }
+    if req.kind == KIND_LOW_ADVANCE && !req.payload.is_empty() {
+        return Err(OutboxError::Envelope(
+            StreamEnvelopeError::NonEmptyLowAdvance,
+        ));
+    }
+    let mut seen = HashSet::with_capacity(recipients.len());
+    for dev in recipients {
+        if dev == sender_device_id {
+            return Err(OutboxError::Envelope(
+                StreamEnvelopeError::SenderInRecipients,
+            ));
+        }
+        if !seen.insert(*dev) {
+            return Err(OutboxError::Envelope(
+                StreamEnvelopeError::UnsortedOrDuplicateRecipients,
+            ));
+        }
+    }
+    Ok(())
+}

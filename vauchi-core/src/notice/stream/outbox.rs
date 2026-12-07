@@ -23,11 +23,11 @@ use crate::notice::content::{
 use crate::notice::direction::week;
 use crate::notice::publish::ContentRecord;
 
-const ZERO_KEY: [u8; 16] = [0u8; 16];
+pub(super) const ZERO_KEY: [u8; 16] = [0u8; 16];
 /// D6 admission floor: 0.8 * 85 = 68 content records over 21 days.
 const ADMISSION_HISTORY_FLOOR: u64 = 85;
 
-fn age(now: u64, stamp: &mut u64) -> u64 {
+pub(super) fn age(now: u64, stamp: &mut u64) -> u64 {
     if *stamp > now {
         *stamp = now;
     }
@@ -85,6 +85,7 @@ pub struct CoupledNotice {
 pub struct StreamSessionReceipt {
     pub(super) notices: Vec<(StreamDirectionId, u32)>,
     pub(super) records: Vec<(StreamDirectionId, u32, usize)>,
+    pub(super) shared_records: Vec<(u64, usize)>,
 }
 
 /// Output of scheduling record 0 + kind-3 notices together in one session.
@@ -103,32 +104,21 @@ pub struct FollowUpWrite {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct OutboxEntry {
-    sequence: u32,
-    envelope_low: u32,
-    kind: u8,
-    subject_key: [u8; 16],
-    is_small: bool,
-    payload_bytes: usize,
-    message_key: Zeroizing<[u8; 32]>,
-    commitment: [u8; COMMITMENT_BYTES],
-    encoded_body: Zeroizing<Vec<u8>>,
-    records_total: u16,
-    enqueued_at: u64,
-    notice_written: bool,
-    notice_acked: bool,
-    notice_batch_pub_order: Option<u64>,
-    pub_week: Option<u32>,
-    next_transmission: Vec<u8>,
-    acked_records: Vec<bool>,
+pub(super) struct SharedStreamBody {
+    pub(super) message_key: Zeroizing<[u8; 32]>,
+    pub(super) commitment: [u8; COMMITMENT_BYTES],
+    pub(super) encoded_body: Zeroizing<Vec<u8>>,
+    pub(super) records_total: u16,
+    pub(super) enqueued_at: u64,
+    pub(super) pub_week: Option<u32>,
+    pub(super) notice_batch_pub_order: Option<u64>,
+    pub(super) record0_batch_pub_order: Option<u64>,
+    pub(super) next_transmission: Vec<u8>,
+    pub(super) acked_records: Vec<bool>,
 }
 
-impl OutboxEntry {
-    fn is_unwritten(&self) -> bool {
-        !self.notice_written && self.next_transmission.iter().all(|&t| t == 0)
-    }
-
-    fn unwritten_records(&self) -> u64 {
+impl SharedStreamBody {
+    pub(super) fn unwritten_records(&self) -> u64 {
         self.acked_records
             .iter()
             .zip(&self.next_transmission)
@@ -138,11 +128,48 @@ impl OutboxEntry {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct DirectionOutbox {
-    next_sequence: u32,
-    low: u32,
-    last_acked_floor: u32,
-    entries: Vec<OutboxEntry>,
+pub(super) struct OutboxEntry {
+    pub(super) sequence: u32,
+    pub(super) envelope_low: u32,
+    pub(super) kind: u8,
+    pub(super) subject_key: [u8; 16],
+    pub(super) is_small: bool,
+    pub(super) payload_bytes: usize,
+    pub(super) message_key: Zeroizing<[u8; 32]>,
+    pub(super) commitment: [u8; COMMITMENT_BYTES],
+    pub(super) encoded_body: Zeroizing<Vec<u8>>,
+    #[serde(default)]
+    pub(super) shared_body_id: Option<u64>,
+    pub(super) records_total: u16,
+    pub(super) enqueued_at: u64,
+    pub(super) notice_written: bool,
+    pub(super) notice_acked: bool,
+    pub(super) notice_batch_pub_order: Option<u64>,
+    pub(super) pub_week: Option<u32>,
+    pub(super) next_transmission: Vec<u8>,
+    pub(super) acked_records: Vec<bool>,
+}
+
+impl OutboxEntry {
+    pub(super) fn is_unwritten(&self) -> bool {
+        !self.notice_written && self.next_transmission.iter().all(|&t| t == 0)
+    }
+
+    pub(super) fn unwritten_records(&self) -> u64 {
+        self.acked_records
+            .iter()
+            .zip(&self.next_transmission)
+            .filter(|&(&acked, &tx)| !acked && tx == 0)
+            .count() as u64
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct DirectionOutbox {
+    pub(super) next_sequence: u32,
+    pub(super) low: u32,
+    pub(super) last_acked_floor: u32,
+    pub(super) entries: Vec<OutboxEntry>,
 }
 
 impl Default for DirectionOutbox {
@@ -157,7 +184,7 @@ impl Default for DirectionOutbox {
 }
 
 impl DirectionOutbox {
-    fn recompute_low(&mut self) {
+    pub(super) fn recompute_low(&mut self) {
         let floor_candidate = self
             .entries
             .iter()
@@ -167,11 +194,11 @@ impl DirectionOutbox {
         self.low = self.low.max(floor_candidate);
     }
 
-    fn small_count(&self) -> usize {
+    pub(super) fn small_count(&self) -> usize {
         self.entries.iter().filter(|e| e.is_small).count()
     }
 
-    fn bulk_bytes(&self) -> usize {
+    pub(super) fn bulk_bytes(&self) -> usize {
         self.entries
             .iter()
             .filter(|e| !e.is_small)
@@ -179,7 +206,7 @@ impl DirectionOutbox {
             .sum()
     }
 
-    fn has_low_advance(&self) -> bool {
+    pub(super) fn has_low_advance(&self) -> bool {
         self.entries.iter().any(|e| e.kind == KIND_LOW_ADVANCE)
     }
 }
@@ -187,8 +214,12 @@ impl DirectionOutbox {
 /// Profile-wide durable outbox for ordered cohort stream messages.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct StreamOutbox {
-    directions: BTreeMap<StreamDirectionId, DirectionOutbox>,
-    written_history: VecDeque<(u64, u16)>,
+    pub(super) directions: BTreeMap<StreamDirectionId, DirectionOutbox>,
+    pub(super) written_history: VecDeque<(u64, u16)>,
+    #[serde(default)]
+    pub(super) shared_bodies: BTreeMap<u64, SharedStreamBody>,
+    #[serde(default)]
+    pub(super) next_body_id: u64,
 }
 
 impl StreamOutbox {
@@ -217,12 +248,19 @@ impl StreamOutbox {
     }
 
     pub fn encoded_body(&self, direction: &StreamDirectionId, sequence: u32) -> Option<&[u8]> {
-        self.directions
+        let entry = self
+            .directions
             .get(direction)?
             .entries
             .iter()
-            .find(|e| e.sequence == sequence)
-            .map(|e| e.encoded_body.as_slice())
+            .find(|e| e.sequence == sequence)?;
+        if let Some(body_id) = entry.shared_body_id {
+            self.shared_bodies
+                .get(&body_id)
+                .map(|b| b.encoded_body.as_slice())
+        } else {
+            Some(entry.encoded_body.as_slice())
+        }
     }
 
     /// Returns the age in seconds of the oldest retained entry (0 if empty).
@@ -240,6 +278,7 @@ impl StreamOutbox {
     /// contact removal or sibling revocation).
     pub fn remove_direction(&mut self, direction: &StreamDirectionId) {
         self.directions.remove(direction);
+        self.gc_shared_bodies(None);
     }
 
     /// Lists peer device IDs for all own-device directions currently holding
@@ -287,12 +326,19 @@ impl StreamOutbox {
         }
     }
 
-    fn total_unwritten_records(&self) -> u64 {
-        self.directions
+    pub(super) fn total_unwritten_records(&self) -> u64 {
+        let standalone: u64 = self
+            .directions
             .values()
             .flat_map(|d| d.entries.iter())
             .map(OutboxEntry::unwritten_records)
-            .sum()
+            .sum();
+        let shared: u64 = self
+            .shared_bodies
+            .values()
+            .map(SharedStreamBody::unwritten_records)
+            .sum();
+        standalone.saturating_add(shared)
     }
 
     /// Enqueues a single-direction `format = 1` message onto `direction`.
@@ -392,6 +438,7 @@ impl StreamOutbox {
             message_key: msg_key,
             commitment: comm,
             encoded_body: Zeroizing::new(wire),
+            shared_body_id: None,
             records_total,
             enqueued_at: now,
             notice_written: false,
@@ -404,7 +451,7 @@ impl StreamOutbox {
         Ok(seq)
     }
 
-    fn compute_low_after_replace(
+    pub(super) fn compute_low_after_replace(
         &self,
         direction: &StreamDirectionId,
         coalesce_idx: Option<usize>,
@@ -485,7 +532,11 @@ impl StreamOutbox {
         });
         dir.last_acked_floor = dir.last_acked_floor.max(floor);
         dir.recompute_low();
-        before - dir.entries.len()
+        let removed = before - dir.entries.len();
+        if removed > 0 {
+            self.gc_shared_bodies(None);
+        }
+        removed
     }
 
     /// Expires entries >= 21 days old, advances `low`, and enqueues at most
@@ -500,32 +551,11 @@ impl StreamOutbox {
         let mut need_low_advance = Vec::new();
 
         for (&dir_id, dir) in &mut self.directions {
-            let mut non_zero_expired = false;
-            let mut kept = Vec::with_capacity(dir.entries.len());
-            for mut entry in dir.entries.drain(..) {
-                if age(now, &mut entry.enqueued_at) >= STREAM_RETENTION_SECONDS {
-                    if entry.kind != KIND_LOW_ADVANCE {
-                        non_zero_expired = true;
-                    }
-                    expired.push(ExpiredStreamEntry {
-                        direction: dir_id,
-                        sequence: entry.sequence,
-                        kind: entry.kind,
-                        subject_key: entry.subject_key,
-                    });
-                } else {
-                    kept.push(entry);
-                }
-            }
-            dir.entries = kept;
-            dir.recompute_low();
-
-            // A kind 0x00 never begets another; at most one per emptied direction
-            // when expiry pushed `low` past what R last acknowledged.
-            if non_zero_expired && dir.entries.is_empty() && dir.low > dir.last_acked_floor {
+            if expire_direction_entries(dir_id, dir, now, &mut expired) {
                 need_low_advance.push(dir_id);
             }
         }
+        self.gc_shared_bodies(Some(now));
 
         for dir_id in need_low_advance {
             if let Some((digest, signer)) = sign_context(dir_id) {
@@ -551,20 +581,14 @@ impl StreamOutbox {
         expired
     }
 
-    /// Enqueues at most one kind `0x00` low-advance entry on any direction
-    /// whose highest retained entry would otherwise sit at or above
-    /// `effective_floor + 64` because no retained entry carries a fresh
-    /// `envelope_low` past a coalesced/expired gap (Redteam F4).
-    pub fn ensure_low_advance_v1<'a>(
-        &mut self,
-        now: u64,
-        sign_context: &impl Fn(StreamDirectionId) -> Option<([u8; 16], &'a SigningKeyPair)>,
-    ) {
-        let stranded: Vec<StreamDirectionId> = self
-            .directions
+    pub(super) fn stranded_directions(
+        &self,
+        filter: impl Fn(StreamDirectionId) -> bool,
+    ) -> Vec<StreamDirectionId> {
+        self.directions
             .iter()
             .filter_map(|(&dir_id, dir)| {
-                if dir.has_low_advance() {
+                if !filter(dir_id) || dir.has_low_advance() {
                     return None;
                 }
                 let max_seq = dir.entries.iter().map(|e| e.sequence).max()?;
@@ -581,7 +605,19 @@ impl StreamOutbox {
                 let ceiling = effective_floor.saturating_add(STREAM_WINDOW_WIDTH);
                 (max_seq >= ceiling).then_some(dir_id)
             })
-            .collect();
+            .collect()
+    }
+
+    /// Enqueues at most one kind `0x00` low-advance entry on any direction
+    /// whose highest retained entry would otherwise sit at or above
+    /// `effective_floor + 64` because no retained entry carries a fresh
+    /// `envelope_low` past a coalesced/expired gap (Redteam F4).
+    pub fn ensure_low_advance_v1<'a>(
+        &mut self,
+        now: u64,
+        sign_context: &impl Fn(StreamDirectionId) -> Option<([u8; 16], &'a SigningKeyPair)>,
+    ) {
+        let stranded = self.stranded_directions(|_| true);
         for dir_id in stranded {
             if let Some((digest, signer)) = sign_context(dir_id) {
                 let _enqueued = self
@@ -617,14 +653,47 @@ impl StreamOutbox {
         batch_pub_order: u64,
     ) -> CoupledWrite {
         let mut out = CoupledWrite::default();
-        let Some(dir) = self.directions.get_mut(direction) else {
+        if !self.directions.contains_key(direction) {
             return out;
-        };
+        }
         let this_week = week(now);
-        for entry in &mut dir.entries {
-            if notice_slots == 0 || content_slots == 0 {
+        let entry_count = self
+            .directions
+            .get(direction)
+            .map_or(0, |d| d.entries.len());
+        for idx in 0..entry_count {
+            if notice_slots == 0 && content_slots == 0 {
                 break;
             }
+            let shared_id = self
+                .directions
+                .get(direction)
+                .and_then(|d| d.entries.get(idx))
+                .and_then(|e| e.shared_body_id);
+            if let Some(body_id) = shared_id {
+                self.write_coupled_shared_entry(
+                    *direction,
+                    idx,
+                    body_id,
+                    this_week,
+                    &mut notice_slots,
+                    &mut content_slots,
+                    &mut can_take_position,
+                    batch_pub_order,
+                    &mut out,
+                );
+                continue;
+            }
+            if notice_slots == 0 || content_slots == 0 {
+                continue;
+            }
+            let Some(entry) = self
+                .directions
+                .get_mut(direction)
+                .and_then(|d| d.entries.get_mut(idx))
+            else {
+                break;
+            };
             if entry.notice_acked && entry.acked_records[0] {
                 continue;
             }
@@ -692,6 +761,9 @@ impl StreamOutbox {
 
         for (&dir_id, dir) in &mut self.directions {
             for entry in &mut dir.entries {
+                if entry.shared_body_id.is_some() {
+                    continue;
+                }
                 if out.contents.len() >= slots {
                     return out;
                 }
@@ -709,32 +781,20 @@ impl StreamOutbox {
                         this_week
                     }
                 };
-                let mut indices: Vec<usize> = (1..usize::from(entry.records_total))
-                    .filter(|&i| {
-                        !entry.acked_records[i] && entry.next_transmission[i] < TRANSMISSIONS
-                    })
-                    .collect();
-                indices.sort_by_key(|&i| (entry.next_transmission[i], i));
-                for idx in indices {
-                    if out.contents.len() >= slots {
-                        return out;
-                    }
-                    let tx = entry.next_transmission[idx];
-                    let rec = seal_record(
-                        &entry.message_key,
-                        &entry.encoded_body,
-                        pub_week,
-                        u16::try_from(idx).unwrap_or(u16::MAX),
-                        tx,
-                        &random_bytes(),
-                    )
-                    .expect("enqueued stream body already sized within MAX_BODY_BYTES");
-                    entry.next_transmission[idx] = tx + 1;
-                    out.receipt.records.push((dir_id, entry.sequence, idx));
-                    out.contents.push(rec);
-                }
+                seal_follow_up_chunks(
+                    &entry.message_key,
+                    &entry.encoded_body,
+                    pub_week,
+                    entry.records_total,
+                    &entry.acked_records,
+                    &mut entry.next_transmission,
+                    slots,
+                    &mut out.contents,
+                    |idx| out.receipt.records.push((dir_id, entry.sequence, idx)),
+                );
             }
         }
+        self.write_shared_follow_up_records(this_week, slots, current_batch_pub_order, &mut out);
         out
     }
 
@@ -763,6 +823,81 @@ impl StreamOutbox {
                 newly_written = newly_written.saturating_add(1);
             }
         }
+        for &(body_id, idx) in &receipt.shared_records {
+            if let Some(body) = self.shared_bodies.get_mut(&body_id)
+                && let Some(slot) = body.acked_records.get_mut(idx)
+            {
+                *slot = true;
+                newly_written = newly_written.saturating_add(1);
+            }
+        }
         self.record_written_history(now, newly_written);
+    }
+}
+
+/// Expires `>= 21 day` entries from `dir`, appending them to `expired` and
+/// returning `true` iff a non-`0x00` entry expired, emptied `dir`, and pushed
+/// `dir.low` past `dir.last_acked_floor` (needs one kind-`0x00` low-advance).
+pub(super) fn expire_direction_entries(
+    dir_id: StreamDirectionId,
+    dir: &mut DirectionOutbox,
+    now: u64,
+    expired: &mut Vec<ExpiredStreamEntry>,
+) -> bool {
+    let mut non_zero_expired = false;
+    let mut kept = Vec::with_capacity(dir.entries.len());
+    for mut entry in dir.entries.drain(..) {
+        if age(now, &mut entry.enqueued_at) >= STREAM_RETENTION_SECONDS {
+            if entry.kind != KIND_LOW_ADVANCE {
+                non_zero_expired = true;
+            }
+            expired.push(ExpiredStreamEntry {
+                direction: dir_id,
+                sequence: entry.sequence,
+                kind: entry.kind,
+                subject_key: entry.subject_key,
+            });
+        } else {
+            kept.push(entry);
+        }
+    }
+    dir.entries = kept;
+    dir.recompute_low();
+    non_zero_expired && dir.entries.is_empty() && dir.low > dir.last_acked_floor
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn seal_follow_up_chunks(
+    message_key: &[u8; 32],
+    encoded_body: &[u8],
+    pub_week: u32,
+    records_total: u16,
+    acked_records: &[bool],
+    next_transmission: &mut [u8],
+    slots: usize,
+    contents: &mut Vec<ContentRecord>,
+    mut on_record: impl FnMut(usize),
+) {
+    let mut indices: Vec<usize> = (1..usize::from(records_total))
+        .filter(|&i| !acked_records[i] && next_transmission[i] < TRANSMISSIONS)
+        .collect();
+    indices.sort_by_key(|&i| (next_transmission[i], i));
+    for idx in indices {
+        if contents.len() >= slots {
+            return;
+        }
+        let tx = next_transmission[idx];
+        let rec = seal_record(
+            message_key,
+            encoded_body,
+            pub_week,
+            u16::try_from(idx).unwrap_or(u16::MAX),
+            tx,
+            &random_bytes(),
+        )
+        .expect("enqueued stream body already sized within MAX_BODY_BYTES");
+        next_transmission[idx] = tx + 1;
+        on_record(idx);
+        contents.push(rec);
     }
 }

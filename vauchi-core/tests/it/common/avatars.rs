@@ -15,3 +15,24 @@ pub fn max_size_avatar() -> Vec<u8> {
     bytes[4..8].copy_from_slice(&8_184_u32.to_le_bytes());
     bytes
 }
+
+/// Fills `card` with 1,000-byte custom fields up to `MAX_CARD_SIZE_BYTES`,
+/// trimming the final field so the card lands exactly at the size limit.
+pub fn fill_card_to_size_limit(card: &mut vauchi_core::card::ContactCard) {
+    use vauchi_core::card::{ContactField, FieldType, MAX_CARD_SIZE_BYTES};
+    for n in 0.. {
+        let field =
+            |value: &str| ContactField::new(FieldType::Custom, &format!("{n:064}"), value, 0);
+        card.add_field(field(&"v".repeat(1_000))).expect("field");
+        if card.validate_size().is_ok() {
+            continue;
+        }
+        let over = serde_json::to_vec(card).expect("json").len() - MAX_CARD_SIZE_BYTES;
+        let last = card.fields().last().expect("field").id().to_string();
+        card.remove_field(&last).expect("removed");
+        if let Some(left) = 1_000usize.checked_sub(over) {
+            card.add_field(field(&"v".repeat(left))).expect("field");
+        }
+        break;
+    }
+}

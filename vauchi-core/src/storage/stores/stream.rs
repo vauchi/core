@@ -385,6 +385,15 @@ impl<'a> StreamStore<'a> {
         Ok(())
     }
 
+    /// Deletes all stream state rows for this profile (outbox, windows,
+    /// pending, own-sync sender including `pending_remote_wipe`). Called on
+    /// in-memory emergency wipe so a recreated identity never inherits a
+    /// prior wipe flag (Review F6).
+    pub fn clear_all(&self) -> Result<(), StorageError> {
+        self.conn.execute("DELETE FROM stream_states", [])?;
+        Ok(())
+    }
+
     fn load_blob(
         &self,
         direction_kind: u8,

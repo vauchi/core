@@ -268,23 +268,17 @@ impl SyncStore<'_> {
             return Ok(false);
         }
         let rows = self.load_contact_card_revisions_for(contact_id)?;
-        if rows
-            .iter()
-            .any(|r| r.source_device == *source_device && r.highest_revision >= revision)
-        {
+        if rows.iter().any(|r| {
+            r.source_device == *source_device
+                && (r.highest_revision, r.card_hash) >= (revision, *card_hash)
+        }) {
             return Ok(false);
         }
         let current_winner = rows.iter().find(|r| r.is_winner);
         let incoming_key = (revision, *source_device, *card_hash);
         let wins = match current_winner {
             None => true,
-            Some(w) => {
-                if w.source_device == *source_device {
-                    revision > w.highest_revision
-                } else {
-                    incoming_key > (w.highest_revision, w.source_device, w.card_hash)
-                }
-            }
+            Some(w) => incoming_key > (w.highest_revision, w.source_device, w.card_hash),
         };
         if wins {
             self.conn.execute(
@@ -389,11 +383,17 @@ impl SyncStore<'_> {
         if let Some(existing_enc) = existing {
             if let Ok(plain) = crate::crypto::decrypt(self.key, &existing_enc)
                 && let Ok(current) = serde_json::from_slice::<ParkedSyncItem>(&plain)
-                && let (Some(incoming), Some(held)) = (stamp, current.stamp)
-                && incoming < held
-                && incoming.device_id != held.device_id
             {
-                return Ok(());
+                if let Some(keep_existing) = parked_card_supersedes(&current.item, item) {
+                    if keep_existing {
+                        return Ok(());
+                    }
+                } else if let (Some(incoming), Some(held)) = (stamp, current.stamp)
+                    && incoming < held
+                    && incoming.device_id != held.device_id
+                {
+                    return Ok(());
+                }
             }
         } else {
             let per_contact: i64 = self.conn.query_row(
@@ -488,5 +488,51 @@ impl SyncStore<'_> {
             params![contact_id],
         )?;
         Ok(deleted)
+    }
+}
+
+/// Deterministic signed-revision tie-breaking when parking a `ContactCardUpdated`
+/// while an earlier `ContactCardUpdated` is already parked for the absent contact
+/// (Review F8): returns `Some(true)` to keep `held`, `Some(false)` to replace it
+/// with `incoming`, or `None` for non-card items (fall back to `FieldStamp`).
+fn parked_card_supersedes(held: &SyncItem, incoming: &SyncItem) -> Option<bool> {
+    let (
+        SyncItem::ContactCardUpdated {
+            card_json: held_json,
+            source_device: held_src,
+            revision: held_rev,
+            ..
+        },
+        SyncItem::ContactCardUpdated {
+            card_json: inc_json,
+            source_device: inc_src,
+            revision: inc_rev,
+            ..
+        },
+    ) = (held, incoming)
+    else {
+        return None;
+    };
+    let card_hash = |json: &str| -> [u8; 32] {
+        let mut h = Sha256::new();
+        h.update(b"vauchi-contact-card-rev-v1:");
+        if let Ok(card) = serde_json::from_str::<crate::card::ContactCard>(json)
+            && let Ok(canon) = serde_json::to_vec(&card)
+        {
+            h.update(&canon);
+        } else {
+            h.update(json.as_bytes());
+        }
+        h.finalize().into()
+    };
+    match ((held_src, held_rev), (inc_src, inc_rev)) {
+        ((Some(h_src), Some(h_rev)), (Some(i_src), Some(i_rev))) => {
+            let held_key = (*h_rev, *h_src, card_hash(held_json));
+            let inc_key = (*i_rev, *i_src, card_hash(inc_json));
+            Some(held_key >= inc_key)
+        }
+        ((Some(_), Some(_)), _) => Some(true),
+        (_, (Some(_), Some(_))) => Some(false),
+        _ => None,
     }
 }

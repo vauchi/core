@@ -16,7 +16,7 @@
 //!    sessions needed and share of weekly content slots.
 
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::card::{ContactCard, ContactField, FieldType, MAX_CARD_SIZE_BYTES};
+use vauchi_core::card::{ContactCard, ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::contact::Contact;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
@@ -32,7 +32,7 @@ use vauchi_core::notice::stream::{
 use vauchi_core::sync::{ContactSyncData, DeviceLinkIntent, GroupSyncData, SyncItem};
 use vauchi_core::{Identity, Vauchi};
 
-use crate::common::avatars::max_size_avatar;
+use crate::common::avatars::{fill_card_to_size_limit, max_size_avatar};
 use crate::common::cohort_relay::cohort_meet;
 use crate::common::own_devices::{device_id, device_of, orchestrator, publish};
 use crate::common::relay_installs::{Install, Relays};
@@ -127,21 +127,7 @@ fn largest_valid_card_with_full_webp() -> ContactCard {
     let mut val = serde_json::to_value(&base).expect("val");
     val["avatar"] = serde_json::to_value(max_size_avatar()).expect("avatar");
     let mut card: ContactCard = serde_json::from_value(val).expect("card");
-    for n in 0.. {
-        let field =
-            |value: &str| ContactField::new(FieldType::Custom, &format!("{n:064}"), value, 0);
-        card.add_field(field(&"v".repeat(1_000))).expect("field");
-        if card.validate_size().is_ok() {
-            continue;
-        }
-        let over = serde_json::to_vec(&card).expect("json").len() - MAX_CARD_SIZE_BYTES;
-        let last = card.fields().last().expect("field").id().to_string();
-        card.remove_field(&last).expect("removed");
-        if let Some(left) = 1_000usize.checked_sub(over) {
-            card.add_field(field(&"v".repeat(left))).expect("field");
-        }
-        break;
-    }
+    fill_card_to_size_limit(&mut card);
     card
 }
 

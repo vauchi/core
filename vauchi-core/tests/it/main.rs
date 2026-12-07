@@ -520,6 +520,7 @@ mod own_device_received_card_tests;
 mod own_device_removal_told_tests;
 mod own_device_revocation_tests;
 mod own_device_safe_journal_tests;
+mod own_device_stream_regressions_tests;
 mod own_device_stream_sync_tests;
 mod own_field_label_resolution_tests;
 mod own_registry_broadcast_tests;

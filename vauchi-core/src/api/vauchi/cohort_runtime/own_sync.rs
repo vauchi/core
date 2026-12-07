@@ -86,43 +86,15 @@ pub(super) fn apply_own_stream_receive(
         }
     }
 
-    // 2. Feed kind-3 message keys into StreamPending and assemble completed bodies.
-    let mut pending = stream_store.load_pending(&stream_dir)?;
-    let mut pending_dirty = false;
-    for mk in message_keys {
-        if pending.note(&mk.message_key, &mk.commitment, now) {
-            pending_dirty = true;
-        }
-    }
-    let completed = if pending.is_empty() {
-        Vec::new()
-    } else {
-        let (bodies, progressed) = pending.read_with_progress(&window.contents, now);
-        if progressed {
-            pending_dirty = true;
-        }
-        bodies
-    };
+    // 2. Feed kind-3 message keys into StreamPending and load the receive window.
+    let mut loaded =
+        super::stream::load_stream_work(&stream_store, &stream_dir, message_keys, window, now)?;
 
     let peer_verify_key = PublicKey::from_bytes(peer_signing);
-    let mut win = stream_store.load_window(&stream_dir)?;
-    let before_floor = win.floor_u64();
-    let before_bitmap = win.bitmap();
-    let before_barriers = win.open_barriers_len();
-
     let mut dir_state = stream_store.load_own_sync_direction(&stream_dir)?;
     let mut dir_dirty = dir_state.assembler.expire(now);
 
-    let mut work: Vec<Zeroizing<Vec<u8>>> = completed;
-    let mut ready_from_held = pending.take_ready(win.floor(), now);
-    if !ready_from_held.is_empty() {
-        pending_dirty = true;
-        for (_, body) in ready_from_held.drain(..) {
-            work.push(body);
-        }
-    }
-
-    while let Some(body) = work.pop() {
+    while let Some(body) = loaded.work.pop() {
         let Ok(opened) = StreamEnvelopeV2::decode_and_verify(
             &body,
             &context.identity_public,
@@ -132,8 +104,8 @@ pub(super) fn apply_own_stream_receive(
         ) else {
             continue;
         };
-        let prev_floor = win.floor();
-        let decision = win.check_and_settle(
+        let prev_floor = loaded.win.floor();
+        let decision = loaded.win.check_and_settle(
             opened.my_sequence,
             opened.my_low,
             opened.envelope.kind,
@@ -142,8 +114,10 @@ pub(super) fn apply_own_stream_receive(
         );
         match decision {
             StreamDelivery::HeldAboveWindow => {
-                pending.hold_above_window(opened.my_sequence, body, now);
-                pending_dirty = true;
+                loaded
+                    .pending
+                    .hold_above_window(opened.my_sequence, body, now);
+                loaded.pending_dirty = true;
             }
             StreamDelivery::Deliver => {
                 let decoded = match opened.envelope.kind {
@@ -166,28 +140,12 @@ pub(super) fn apply_own_stream_receive(
             | StreamDelivery::DroppedByBarrier
             | StreamDelivery::Replay => {}
         }
-        if win.floor() > prev_floor {
-            let unblocked = pending.take_ready(win.floor(), now);
-            if !unblocked.is_empty() {
-                pending_dirty = true;
-                for (_, held_body) in unblocked.into_iter().rev() {
-                    work.push(held_body);
-                }
-            }
-        }
+        loaded.unblock_held(prev_floor, now);
     }
 
-    let win_changed = win.floor_u64() != before_floor
-        || win.bitmap() != before_bitmap
-        || win.open_barriers_len() != before_barriers;
-    if win_changed {
-        stream_store.save_window(&stream_dir, &win)?;
-        pair.pair.sender.queue_stream_ack(win.floor(), win.bitmap());
-        dir_state.set_pending_transport_ack(win.floor(), win.bitmap());
+    if let Some((floor, bitmap)) = loaded.persist(&stream_store, &stream_dir, pair)? {
+        dir_state.set_pending_transport_ack(floor, bitmap);
         dir_dirty = true;
-    }
-    if pending_dirty {
-        stream_store.save_pending(&stream_dir, &pending)?;
     }
     if dir_dirty {
         stream_store.save_own_sync_direction(&stream_dir, &dir_state)?;
@@ -324,8 +282,9 @@ pub(super) fn maintain_own_outbox(
         }
     }
 
-    // 0. Emergency remote wipe first so `tell_other_devices_to_wipe` never sits
-    //    behind stale duress covers or queued edits.
+    // 0. Emergency remote wipe first, bypassing the 32-item small-outbox
+    //    admission cap so a full unacked sibling queue never drops a remote
+    //    wipe (Review F2).
     for (pending_seq, conflict_key, json, recips) in urgent_singles {
         changed |= admit_single_item(
             context,
@@ -335,6 +294,7 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            true,
             now,
         );
     }
@@ -349,6 +309,7 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            false,
             now,
         );
     }
@@ -369,6 +330,7 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            false,
             now,
         );
     }
@@ -441,6 +403,7 @@ fn admit_single_item(
     conflict_key: &str,
     json: &[u8],
     recipients: &[[u8; 32]],
+    bypass_admission: bool,
     now: u64,
 ) -> bool {
     let Ok(payload) = encode_sync_item(pending_seq, json) else {
@@ -457,7 +420,7 @@ fn admit_single_item(
             subject_key: conflict_subject_key(conflict_key),
             payload,
             coalesce: true,
-            bypass_admission: false,
+            bypass_admission,
         },
         now,
     ) else {
@@ -488,21 +451,28 @@ fn admit_transfer_window(
     now: u64,
 ) -> bool {
     let mut admitted_any = false;
+    // Track siblings whose bulk budget rejected admission on this pass so one
+    // offline/full-budget sibling never stalls healthy siblings at higher part
+    // indices (Redteam F4).
+    let mut blocked: BTreeSet<[u8; 32]> = BTreeSet::new();
     while let Some(min_part) = transfer
         .recipients
-        .values()
-        .filter(|p| {
-            p.next_part < transfer.part_count
+        .iter()
+        .filter(|(dev_id, p)| {
+            !blocked.contains(*dev_id)
+                && p.next_part < transfer.part_count
                 && p.in_flight.len() < MAX_IN_FLIGHT_PARTS_PER_TRANSFER
         })
-        .map(|p| p.next_part)
+        .map(|(_, p)| p.next_part)
         .min()
     {
         let batch: Vec<[u8; 32]> = transfer
             .recipients
             .iter()
-            .filter(|(_, p)| {
-                p.next_part == min_part && p.in_flight.len() < MAX_IN_FLIGHT_PARTS_PER_TRANSFER
+            .filter(|(dev_id, p)| {
+                !blocked.contains(*dev_id)
+                    && p.next_part == min_part
+                    && p.in_flight.len() < MAX_IN_FLIGHT_PARTS_PER_TRANSFER
             })
             .map(|(&dev_id, _)| dev_id)
             .collect();
@@ -520,7 +490,7 @@ fn admit_transfer_window(
         let Ok(payload) = part.encode() else {
             break;
         };
-        let Ok(outcome) = outbox.enqueue_v2(
+        match outbox.enqueue_v2(
             &batch,
             &context.identity_public,
             &context.device,
@@ -534,17 +504,25 @@ fn admit_transfer_window(
                 bypass_admission: false,
             },
             now,
-        ) else {
-            break;
-        };
-        if outcome.accepted.is_empty() {
-            break;
-        }
-        for (dev_id, stream_seq) in outcome.accepted {
-            if let Some(progress) = transfer.recipients.get_mut(&dev_id) {
-                progress.in_flight.insert(stream_seq, min_part);
-                progress.next_part = progress.next_part.saturating_add(1);
-                admitted_any = true;
+        ) {
+            Ok(outcome) => {
+                let mut accepted_ids: BTreeSet<[u8; 32]> = BTreeSet::new();
+                for (dev_id, stream_seq) in outcome.accepted {
+                    accepted_ids.insert(dev_id);
+                    if let Some(progress) = transfer.recipients.get_mut(&dev_id) {
+                        progress.in_flight.insert(stream_seq, min_part);
+                        progress.next_part = progress.next_part.saturating_add(1);
+                        admitted_any = true;
+                    }
+                }
+                for dev_id in batch {
+                    if !accepted_ids.contains(&dev_id) {
+                        blocked.insert(dev_id);
+                    }
+                }
+            }
+            Err(_) => {
+                blocked.extend(batch);
             }
         }
     }

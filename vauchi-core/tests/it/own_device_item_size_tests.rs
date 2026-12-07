@@ -17,9 +17,8 @@
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use vauchi_core::api::sync::DeviceSyncOrchestrator;
-use vauchi_core::card::MAX_CARD_SIZE_BYTES;
 use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
+use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::identity::MAX_DEVICES;
 use vauchi_core::notice::stream::{SyncPartAssembler, build_sync_item_part, sync_item_part_count};
@@ -27,7 +26,7 @@ use vauchi_core::sync::SyncItem;
 use vauchi_core::{Identity, Vauchi};
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
-use crate::common::avatars::max_size_avatar;
+use crate::common::avatars::{fill_card_to_size_limit, max_size_avatar};
 use crate::common::own_devices::{
     Linked, device_of, met_then_linked, publish, rounds_to_carry, sync_both_until,
 };
@@ -37,21 +36,7 @@ use crate::common::own_devices::{
 fn the_largest_card() -> ContactCard {
     let mut card = ContactCard::new("Carol");
     card.set_avatar(max_size_avatar()).expect("picture");
-    for n in 0.. {
-        let field =
-            |value: &str| ContactField::new(FieldType::Custom, &format!("{n:064}"), value, 0);
-        card.add_field(field(&"v".repeat(1_000))).expect("field");
-        if card.validate_size().is_ok() {
-            continue;
-        }
-        let over = serde_json::to_vec(&card).expect("json").len() - MAX_CARD_SIZE_BYTES;
-        let last = card.fields().last().expect("field").id().to_string();
-        card.remove_field(&last).expect("removed");
-        if let Some(left) = 1_000usize.checked_sub(over) {
-            card.add_field(field(&"v".repeat(left))).expect("field");
-        }
-        break;
-    }
+    fill_card_to_size_limit(&mut card);
     card
 }
 

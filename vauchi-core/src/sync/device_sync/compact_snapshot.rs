@@ -28,8 +28,8 @@ use super::compact_types::{
     Bytes64, CompactActivation, CompactBroadcast, CompactBroadcastDevice, CompactBroadcastOrRaw,
     CompactCard, CompactCardOrRaw, CompactContact, CompactContactExtras, CompactContactRegistry,
     CompactDeviceSig, CompactField, CompactHex, CompactImportedContact, CompactOrphanRegistry,
-    CompactSigner, CompactSnapshot, CompactVisibility, CompactVisibilityRulesOrRaw, SequenceMap,
-    StampMap,
+    CompactSigner, CompactSnapshot, CompactSnapshotV2, CompactVisibility,
+    CompactVisibilityRulesOrRaw, SequenceMap, StampMap,
 };
 use super::{
     ContactActivationSyncData, ContactDeviceRegistrySyncData, ContactExchangeLocation,
@@ -38,7 +38,10 @@ use super::{
 };
 
 /// Leading format-version byte for compact postcard-encoded link snapshots.
-pub const COMPACT_SNAPSHOT_VERSION: u8 = 1;
+/// Version 1 predates `contact_card_revisions`; version 2 appends them after
+/// the v1 struct so both decode cleanly (Review F7 / Redteam F3).
+pub const COMPACT_SNAPSHOT_VERSION: u8 = 2;
+pub(crate) const COMPACT_SNAPSHOT_VERSION_V1: u8 = 1;
 
 const FLAG_FINGERPRINT_VERIFIED: u8 = 1 << 0;
 const FLAG_RECOVERY_TRUSTED: u8 = 1 << 1;
@@ -415,7 +418,7 @@ fn pack_imported_flags(c: &ImportedContactSyncData) -> u8 {
     flags
 }
 
-fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
+fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshotV2 {
     let mut buckets = PerContactBuckets::from_payload(payload);
     let mut seen_ids: BTreeSet<String> = BTreeSet::new();
 
@@ -514,7 +517,7 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
         .map(|(group, map)| (CompactHex::encode(&group), map.into_iter().collect()))
         .collect();
 
-    CompactSnapshot {
+    let base = CompactSnapshot {
         contacts,
         imported_contacts,
         own_card: encode_card_json(&payload.own_card_json),
@@ -541,20 +544,24 @@ fn build_compact_snapshot(payload: &DeviceSyncPayload) -> CompactSnapshot {
         stamp_devices,
         other_stamps,
         other_received_sequences,
-        contact_card_revisions: payload
-            .contact_card_revisions
-            .iter()
-            .map(|r| {
-                (
-                    CompactHex::encode(&r.contact_id),
-                    r.source_device,
-                    r.highest_revision,
-                    r.card_hash,
-                    r.is_winner,
-                )
-            })
-            .collect(),
         version: payload.version,
+    };
+    let contact_card_revisions = payload
+        .contact_card_revisions
+        .iter()
+        .map(|r| {
+            (
+                CompactHex::encode(&r.contact_id),
+                r.source_device,
+                r.highest_revision,
+                r.card_hash,
+                r.is_winner,
+            )
+        })
+        .collect();
+    CompactSnapshotV2 {
+        base,
+        contact_card_revisions,
     }
 }
 
@@ -637,7 +644,10 @@ impl RestoredMaps {
     }
 }
 
-fn expand_compact_snapshot(snap: CompactSnapshot) -> Result<DeviceSyncPayload, DeviceSyncError> {
+fn expand_compact_snapshot(
+    snap: CompactSnapshot,
+    revisions: Vec<super::compact_types::CompactCardRevision>,
+) -> Result<DeviceSyncPayload, DeviceSyncError> {
     let mut contacts = Vec::with_capacity(snap.contacts.len());
     let mut imported_contacts = Vec::with_capacity(snap.imported_contacts.len());
     let mut registries = Vec::new();
@@ -754,8 +764,7 @@ fn expand_compact_snapshot(snap: CompactSnapshot) -> Result<DeviceSyncPayload, D
         personal_notes: snap.has_personal_notes.then_some(maps.personal_notes),
         field_notes: snap.has_field_notes.then_some(maps.field_notes),
         conflict_stamps,
-        contact_card_revisions: snap
-            .contact_card_revisions
+        contact_card_revisions: revisions
             .into_iter()
             .map(
                 |(cid, source_device, highest_revision, card_hash, is_winner)| {
@@ -786,24 +795,37 @@ pub(crate) fn encode_compact_snapshot(
     Ok(out)
 }
 
-/// Decodes a compact boundary snapshot produced by [`encode_compact_snapshot`].
+/// Decodes a compact boundary snapshot produced by [`encode_compact_snapshot`]
+/// (v2) or by the preceding build (v1, without `contact_card_revisions`).
 pub(crate) fn decode_compact_snapshot(bytes: &[u8]) -> Result<DeviceSyncPayload, DeviceSyncError> {
     let Some((&version, body)) = bytes.split_first() else {
         return Err(DeviceSyncError::Deserialization(
             "empty compact snapshot".into(),
         ));
     };
-    if version != COMPACT_SNAPSHOT_VERSION {
-        return Err(DeviceSyncError::Deserialization(format!(
-            "unsupported compact snapshot version {version}"
-        )));
+    match version {
+        COMPACT_SNAPSHOT_VERSION_V1 => {
+            let (snap, trailing): (CompactSnapshot, &[u8]) = postcard::take_from_bytes(body)
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            if !trailing.is_empty() {
+                return Err(DeviceSyncError::Deserialization(
+                    "trailing bytes after compact snapshot".into(),
+                ));
+            }
+            expand_compact_snapshot(snap, Vec::new())
+        }
+        COMPACT_SNAPSHOT_VERSION => {
+            let (snap, trailing): (CompactSnapshotV2, &[u8]) = postcard::take_from_bytes(body)
+                .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            if !trailing.is_empty() {
+                return Err(DeviceSyncError::Deserialization(
+                    "trailing bytes after compact snapshot".into(),
+                ));
+            }
+            expand_compact_snapshot(snap.base, snap.contact_card_revisions)
+        }
+        other => Err(DeviceSyncError::Deserialization(format!(
+            "unsupported compact snapshot version {other}"
+        ))),
     }
-    let (snap, trailing): (CompactSnapshot, &[u8]) = postcard::take_from_bytes(body)
-        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
-    if !trailing.is_empty() {
-        return Err(DeviceSyncError::Deserialization(
-            "trailing bytes after compact snapshot".into(),
-        ));
-    }
-    expand_compact_snapshot(snap)
 }

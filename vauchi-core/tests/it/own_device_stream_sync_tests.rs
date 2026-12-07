@@ -112,7 +112,7 @@ fn a_recorded_device_sync_batch_does_not_open_from_the_identity_seed_alone() {
     let tablet_ex = tablet_rederived.device_info().exchange_keypair();
     let dh = phone_ex.diffie_hellman(tablet_ex.public_key()).expect("dh");
     let label = Label::new(phone_ex.public_key(), tablet_ex.public_key());
-    let seed = own_device_seed_epoch(&*dh, &identity_pk, &phone_id, &tablet_id, &label);
+    let seed = own_device_seed_epoch(&dh, &identity_pk, &phone_id, &tablet_id, &label);
     let mut attacker_rx = Receiver::new(
         seed,
         label,
@@ -216,7 +216,7 @@ fn a_recorded_first_chain_message_does_not_open_from_a_later_compromised_exchang
         .diffie_hellman(&tablet_ex)
         .expect("dh");
     let label = Label::new(&phone_ex, &tablet_ex);
-    let seed = own_device_seed_epoch(&*dh, &identity_pk, &phone_id, &tablet_id, &label);
+    let seed = own_device_seed_epoch(&dh, &identity_pk, &phone_id, &tablet_id, &label);
     let mut seed_rx = Receiver::new(
         seed,
         label,
@@ -649,7 +649,7 @@ fn consult_f5_only_own_device_receiver_issues_epoch_one_confirmation_refresh() {
         peer_signing: sign_a.public_key(),
     };
     let dh = k_a.diffie_hellman(k_b.public_key()).expect("dh");
-    let o_seed = own_device_seed_epoch(&*dh, &id_pk, &dev_a, &dev_b, &label);
+    let o_seed = own_device_seed_epoch(&dh, &id_pk, &dev_a, &dev_b, &label);
     let k_b_pub = *k_b.public_key();
     let mut o_tx = Sender::new(o_seed.clone(), label.clone(), k_a, k_b_pub, NOW);
     let mut o_rx = Receiver::new(o_seed, label, k_b, k_a_pub, NOW);

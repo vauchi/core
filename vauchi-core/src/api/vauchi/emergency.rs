@@ -365,6 +365,8 @@ impl ProfileEngine {
 
         self.storage.device().clear_device_signing_key()?;
         self.storage.device().clear_device_registry()?;
+        #[cfg(feature = "notice-core")]
+        self.storage.stream().clear_all()?;
         self.storage.identity().delete_identity()?;
         self.storage.mask_public_values().clear()?;
         Ok(())

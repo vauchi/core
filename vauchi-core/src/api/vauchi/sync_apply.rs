@@ -108,9 +108,24 @@ impl ProfileEngine {
         &self,
         item: SyncItem,
     ) -> VauchiResult<CohortSyncApplyResult> {
-        let is_registry = matches!(
+        let mutates_cohort_context = matches!(
             item,
-            SyncItem::DeviceRegistryChanged { .. } | SyncItem::ContactRegistryReceived { .. }
+            SyncItem::DeviceRegistryChanged { .. }
+                | SyncItem::ContactRegistryReceived { .. }
+                | SyncItem::ContactActivationChanged { .. }
+                | SyncItem::ContactAdded { .. }
+                | SyncItem::ContactRemoved { .. }
+                | SyncItem::ContactRekeyed { .. }
+                | SyncItem::RekeySettled { .. }
+                | SyncItem::ContactBlocked { .. }
+                | SyncItem::ContactUnblocked { .. }
+                | SyncItem::CardUpdated { .. }
+                | SyncItem::CardFieldSynced { .. }
+                | SyncItem::CardFieldRemoved { .. }
+                | SyncItem::VisibilityChanged { .. }
+                | SyncItem::VisibilityOverrideRemoved { .. }
+                | SyncItem::GroupChanged { .. }
+                | SyncItem::GroupDeleted { .. }
         );
         let outcome = self.apply_single_sync_item(item, 0)?;
         match outcome {
@@ -125,7 +140,7 @@ impl ProfileEngine {
                     applied: true,
                     events,
                     wipe_requested,
-                    registry_changed: is_registry,
+                    registry_changed: mutates_cohort_context,
                 })
             }
             ApplyOutcome::SkippedDomainRejection => Ok(CohortSyncApplyResult {

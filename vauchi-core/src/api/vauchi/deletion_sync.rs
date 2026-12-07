@@ -73,7 +73,66 @@ impl ProfileEngine {
         self.record_sync_item(crate::sync::SyncItem::WipeThisDevice {
             timestamp: self.now_timestamp(),
         })?;
-        Ok(self.sync_once_outside_the_gate())
+        if !self.sync_once_outside_the_gate() {
+            return Ok(false);
+        }
+        #[cfg(feature = "notice-core")]
+        if !self.wipe_published_to_all_active_siblings()? {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Verifies that every active sibling in our own registry has had
+    /// `WipeThisDevice` published to the relay (or already acked and cleared),
+    /// so Leave Vauchi never erases the sending identity while the wipe is
+    /// still sitting unpublished locally (Review F2).
+    #[cfg(feature = "notice-core")]
+    fn wipe_published_to_all_active_siblings(&self) -> VauchiResult<bool> {
+        let Some(identity) = self.identity.as_ref() else {
+            return Ok(true);
+        };
+        let Some(registry) = self.storage.device().load_own_device_registry(identity)? else {
+            return Ok(true);
+        };
+        let own_id = *identity.device_id();
+        let active_siblings: Vec<[u8; 32]> = registry
+            .active_devices()
+            .into_iter()
+            .map(|d| d.device_id)
+            .filter(|id| *id != own_id)
+            .collect();
+        if active_siblings.is_empty() {
+            return Ok(true);
+        }
+        let wipe_key = crate::api::sync::DeviceSyncOrchestrator::conflict_key(
+            &crate::sync::SyncItem::WipeThisDevice { timestamp: 0 },
+        );
+        let pending = self.storage.sync().load_all_pending_items()?;
+        let sender = self.storage.stream().load_own_sync_sender()?;
+        let outbox = self.storage.stream().load_outbox_snapshot()?.outbox;
+        for sibling in active_siblings {
+            let Some(rows) = pending.get(&sibling) else {
+                // Already acked and deleted from pending.
+                continue;
+            };
+            let Some((_, _, wipe_seq)) = rows.iter().find(|(k, _, _)| k == &wipe_key) else {
+                continue;
+            };
+            let Some(stream_seq) = sender.singles.get(&sibling).and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|s| s.conflict_key == wipe_key && s.pending_seq == *wipe_seq)
+                    .map(|s| s.stream_seq)
+            }) else {
+                return Ok(false);
+            };
+            let dir = crate::notice::stream::StreamDirectionId::OwnDevice(sibling);
+            if !outbox.is_entry_published(&dir, stream_seq) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Runs the emergency wipe when another of the identity's devices told

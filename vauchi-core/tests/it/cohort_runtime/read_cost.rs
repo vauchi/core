@@ -734,10 +734,15 @@ fn steady_on(mut cohort: Cohort, label: &str) -> (String, Vec<String>) {
     for chunk in read_twice(&chunks) {
         wrong.push(format!("{chunk:?} read twice"));
     }
+    let row = format_steady_row(label, &read, &times);
+    (row, wrong)
+}
+
+fn format_steady_row(label: &str, read: &ReadMeter, times: &[Duration]) -> String {
     let ticks = TICKS as f64;
     let per_day = |value: usize| value as f64 / ticks * 1_440.0;
     let mean = times.iter().sum::<Duration>() / u32::try_from(times.len()).unwrap();
-    let row = format!(
+    format!(
         "{label} | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}\n",
         kib(read.body_bytes / TICKS as usize),
         kib(read.json_bytes / TICKS as usize),
@@ -748,8 +753,7 @@ fn steady_on(mut cohort: Cohort, label: &str) -> (String, Vec<String>) {
         mib(per_day(read.json_bytes)),
         mib(per_day(read.chunk_bytes)),
         times.iter().max().unwrap(),
-    );
-    (row, wrong)
+    )
 }
 
 /// R and W read at `NOW`; W edits and syncs a minute later and stops; R
@@ -959,20 +963,9 @@ fn steady_reading_is_measured_with_one_linked_sibling_passing_on_cards() {
         sibling_holds,
         "linked sibling must receive W's passed-on card during steady ticks"
     );
-    let ticks = TICKS as f64;
-    let per_day = |value: usize| value as f64 / ticks * 1_440.0;
-    let mean = times.iter().sum::<Duration>() / u32::try_from(times.len()).unwrap();
-    eprintln!(
-        "4 open + 1 active sibling (pass-on) | 10 | {} | {} | {} | {:.0} | {:.0} | {} | {} | {} | {mean:.1?} | {:.1?}",
-        kib(read.body_bytes / TICKS as usize),
-        kib(read.json_bytes / TICKS as usize),
-        kib(read.chunk_bytes / TICKS as usize),
-        (read.batch_requests + read.chunk_requests) as f64 / ticks,
-        per_day(read.batch_requests + read.chunk_requests),
-        mib(per_day(read.body_bytes)),
-        mib(per_day(read.json_bytes)),
-        mib(per_day(read.chunk_bytes)),
-        times.iter().max().unwrap(),
+    eprint!(
+        "{}",
+        format_steady_row("4 open + 1 active sibling (pass-on) | 10", &read, &times)
     );
 }
 

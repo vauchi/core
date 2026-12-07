@@ -31,14 +31,14 @@ pub const SYNC_ITEM_HEADER_BYTES: usize = 8;
 /// `transfer_id(16) || origin_seq(8 BE) || part_index(2 BE) || part_count(2 BE) || total_len(4 BE)`.
 pub const SYNC_PART_HEADER_BYTES: usize = 16 + 8 + 2 + 2 + 4;
 
-/// Maximum serialized `SyncItem` JSON size accepted over the own-device stream
-/// (128 KiB, DC-01 bounded allocation; covers 67,055 B largest contact card
-/// plus framing headroom).
-pub const MAX_SYNC_ITEM_BYTES: usize = 131_072;
+/// Maximum serialized `SyncItem` wire size accepted over the own-device stream
+/// (256 KiB, DC-01 bounded allocation; covers 67 KiB largest contact card and
+/// 2,000-member visibility groups ~135 KiB, Redteam F5).
+pub const MAX_SYNC_ITEM_BYTES: usize = 262_144;
 
 /// Maximum number of parts in one multi-part own-device `SyncItem` transfer
-/// (`ceil(131_072 / 3_600) = 37`, rounded up to 40, DC-01).
-pub const MAX_SYNC_ITEM_PARTS: u16 = 40;
+/// (`ceil(262_144 / 3_600) = 73`, rounded up to 80, DC-01).
+pub const MAX_SYNC_ITEM_PARTS: u16 = 80;
 
 /// Fixed chunk size for `KIND_SYNC_ITEM_PART` (`3,600 B`).
 ///
@@ -48,8 +48,9 @@ pub const MAX_SYNC_ITEM_PARTS: u16 = 40;
 pub const SYNC_PART_CHUNK_BYTES: usize = 3_600;
 
 /// Maximum concurrent inbound multi-part transfers retained per sender device
-/// (DC-01 bounded memory/storage).
-pub const MAX_CONCURRENT_INBOUND_TRANSFERS: usize = 4;
+/// (DC-01 bounded memory/storage; strictly >= `MAX_OUTBOUND_TRANSFERS` so an
+/// honest sender never triggers receiver-side eviction, Review F5 / Redteam F2).
+pub const MAX_CONCURRENT_INBOUND_TRANSFERS: usize = 8;
 
 /// Maximum parts of one multi-part transfer kept in flight in `StreamOutbox`
 /// per sibling at once (`4 * 3,632 B = 14.5 KiB << 64 KiB` bulk budget,
@@ -57,8 +58,10 @@ pub const MAX_CONCURRENT_INBOUND_TRANSFERS: usize = 4;
 pub const MAX_IN_FLIGHT_PARTS_PER_TRANSFER: usize = 4;
 
 /// Maximum concurrent outbound multi-part transfers retained in
-/// `OwnSyncSenderState` (DC-01 bounded encrypted storage).
-pub const MAX_OUTBOUND_TRANSFERS: usize = 8;
+/// `OwnSyncSenderState` (DC-01 bounded encrypted storage; capped strictly below
+/// `MAX_CONCURRENT_INBOUND_TRANSFERS` so receiver eviction cannot drop an
+/// acknowledged transfer, Review F5 / Redteam F2).
+pub const MAX_OUTBOUND_TRANSFERS: usize = 4;
 
 /// Errors returned by own-device sync stream codecs (DC-01).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

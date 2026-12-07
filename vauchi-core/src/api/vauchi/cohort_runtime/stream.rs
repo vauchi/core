@@ -61,23 +61,8 @@ pub(super) fn apply_contact_stream_receive(
         }
     }
 
-    // 2. Feed kind-3 message keys into StreamPending and assemble completed bodies.
-    let mut pending = stream_store.load_pending(&stream_dir)?;
-    let mut pending_dirty = false;
-    for mk in message_keys {
-        if pending.note(&mk.message_key, &mk.commitment, now) {
-            pending_dirty = true;
-        }
-    }
-    let completed = if pending.is_empty() {
-        Vec::new()
-    } else {
-        let (bodies, progressed) = pending.read_with_progress(&window.contents, now);
-        if progressed {
-            pending_dirty = true;
-        }
-        bodies
-    };
+    // 2. Feed kind-3 message keys into StreamPending and load the receive window.
+    let mut loaded = load_stream_work(&stream_store, &stream_dir, message_keys, window, now)?;
 
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
     let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
@@ -85,30 +70,16 @@ pub(super) fn apply_contact_stream_receive(
     let out_digest = direction_label_digest(&own_exchange_pk, &peer.public);
     let peer_verify_key = PublicKey::from_bytes(peer.signing);
 
-    let mut win = stream_store.load_window(&stream_dir)?;
-    let before_floor = win.floor_u64();
-    let before_bitmap = win.bitmap();
-    let before_barriers = win.open_barriers_len();
-
     let mut assembler = stream_store.load_registry_parts(&stream_dir)?;
     let mut assembler_dirty = false;
 
-    let mut work: Vec<Zeroizing<Vec<u8>>> = completed;
-    let mut ready_from_held = pending.take_ready(win.floor(), now);
-    if !ready_from_held.is_empty() {
-        pending_dirty = true;
-        for (_, body) in ready_from_held.drain(..) {
-            work.push(body);
-        }
-    }
-
-    while let Some(body) = work.pop() {
+    while let Some(body) = loaded.work.pop() {
         let Ok(env) = StreamEnvelopeV1::decode_and_verify(&body, &in_digest, &peer_verify_key)
         else {
             continue;
         };
-        let prev_floor = win.floor();
-        let decision = win.check_and_settle(
+        let prev_floor = loaded.win.floor();
+        let decision = loaded.win.check_and_settle(
             env.sequence,
             env.low,
             env.kind,
@@ -117,8 +88,8 @@ pub(super) fn apply_contact_stream_receive(
         );
         match decision {
             StreamDelivery::HeldAboveWindow => {
-                pending.hold_above_window(env.sequence, body, now);
-                pending_dirty = true;
+                loaded.pending.hold_above_window(env.sequence, body, now);
+                loaded.pending_dirty = true;
             }
             StreamDelivery::Deliver => {
                 handle_contact_stream_message(
@@ -138,33 +109,112 @@ pub(super) fn apply_contact_stream_receive(
             | StreamDelivery::DroppedByBarrier
             | StreamDelivery::Replay => {}
         }
-        if win.floor() > prev_floor {
-            let unblocked = pending.take_ready(win.floor(), now);
-            if !unblocked.is_empty() {
-                pending_dirty = true;
-                for (_, held_body) in unblocked.into_iter().rev() {
-                    work.push(held_body);
-                }
-            }
-        }
+        loaded.unblock_held(prev_floor, now);
     }
 
-    let win_changed = win.floor_u64() != before_floor
-        || win.bitmap() != before_bitmap
-        || win.open_barriers_len() != before_barriers;
-    if win_changed {
-        stream_store.save_window(&stream_dir, &win)?;
-        pair.pair.sender.queue_stream_ack(win.floor(), win.bitmap());
-        assembler.set_pending_transport_ack(win.floor(), win.bitmap());
+    if let Some((floor, bitmap)) = loaded.persist(&stream_store, &stream_dir, pair)? {
+        assembler.set_pending_transport_ack(floor, bitmap);
         assembler_dirty = true;
-    }
-    if pending_dirty {
-        stream_store.save_pending(&stream_dir, &pending)?;
     }
     if assembler_dirty {
         stream_store.save_registry_parts(&stream_dir, &assembler)?;
     }
     Ok(())
+}
+
+/// Shared loaded stream state for contact and own-device receive passes.
+pub(super) struct LoadedStreamWork {
+    pub(super) pending: crate::notice::stream::StreamPending,
+    pub(super) pending_dirty: bool,
+    pub(super) win: crate::notice::stream::StreamWindow,
+    before_win: (u64, u64, usize),
+    pub(super) work: Vec<Zeroizing<Vec<u8>>>,
+}
+
+impl LoadedStreamWork {
+    /// Unblocks any bodies held above `prev_floor` after `win.floor()` advances.
+    pub(super) fn unblock_held(&mut self, prev_floor: u32, now: u64) {
+        if self.win.floor() > prev_floor {
+            let unblocked = self.pending.take_ready(self.win.floor(), now);
+            if !unblocked.is_empty() {
+                self.pending_dirty = true;
+                for (_, held_body) in unblocked.into_iter().rev() {
+                    self.work.push(held_body);
+                }
+            }
+        }
+    }
+
+    /// Persists updated `StreamWindow` and `StreamPending` and queues a kind-4
+    /// transport ACK when the window moved, returning `Some((floor, bitmap))`.
+    pub(super) fn persist(
+        &self,
+        stream_store: &crate::storage::StreamStore<'_>,
+        stream_dir: &StreamDirectionId,
+        pair: &mut ObservedPair,
+    ) -> VauchiResult<Option<(u32, u64)>> {
+        let win_changed = self.win.floor_u64() != self.before_win.0
+            || self.win.bitmap() != self.before_win.1
+            || self.win.open_barriers_len() != self.before_win.2;
+        let ack = if win_changed {
+            stream_store.save_window(stream_dir, &self.win)?;
+            pair.pair
+                .sender
+                .queue_stream_ack(self.win.floor(), self.win.bitmap());
+            Some((self.win.floor(), self.win.bitmap()))
+        } else {
+            None
+        };
+        if self.pending_dirty {
+            stream_store.save_pending(stream_dir, &self.pending)?;
+        }
+        Ok(ack)
+    }
+}
+
+/// Shared stream receive setup for contact and own-device directions:
+/// loads `StreamPending`, notes incoming kind-3 keys, reads completed content
+/// records, loads `StreamWindow`, and drains ready held bodies.
+pub(super) fn load_stream_work(
+    stream_store: &crate::storage::StreamStore<'_>,
+    stream_dir: &StreamDirectionId,
+    message_keys: &[MessageKeyRead],
+    window: &BatchWindow,
+    now: u64,
+) -> VauchiResult<LoadedStreamWork> {
+    let mut pending = stream_store.load_pending(stream_dir)?;
+    let mut pending_dirty = false;
+    for mk in message_keys {
+        if pending.note(&mk.message_key, &mk.commitment, now) {
+            pending_dirty = true;
+        }
+    }
+    let completed = if pending.is_empty() {
+        Vec::new()
+    } else {
+        let (bodies, progressed) = pending.read_with_progress(&window.contents, now);
+        if progressed {
+            pending_dirty = true;
+        }
+        bodies
+    };
+    let win = stream_store.load_window(stream_dir)?;
+    let before_win = (win.floor_u64(), win.bitmap(), win.open_barriers_len());
+    let mut work = completed;
+    let mut ready_from_held = pending.take_ready(win.floor(), now);
+    if !ready_from_held.is_empty() {
+        pending_dirty = true;
+        for (_, body) in ready_from_held.drain(..) {
+            work.push(body);
+        }
+    }
+    Ok(LoadedStreamWork {
+        pending,
+        pending_dirty,
+        win,
+        before_win,
+        work,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

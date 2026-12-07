@@ -243,6 +243,13 @@ pub(super) struct CompactSnapshot {
     pub(super) stamp_devices: Vec<[u8; 32]>,
     pub(super) other_stamps: Vec<(CompactHex, StampEntries)>,
     pub(super) other_received_sequences: Vec<(CompactHex, SequenceEntries)>,
-    pub(super) contact_card_revisions: Vec<CompactCardRevision>,
     pub(super) version: u64,
+}
+
+/// Version-2 compact snapshot: v1 layout followed by `contact_card_revisions`,
+/// preserving full backward decode of version-1 snapshots (Review F7 / Redteam F3).
+#[derive(Serialize, Deserialize)]
+pub(super) struct CompactSnapshotV2 {
+    pub(super) base: CompactSnapshot,
+    pub(super) contact_card_revisions: Vec<CompactCardRevision>,
 }

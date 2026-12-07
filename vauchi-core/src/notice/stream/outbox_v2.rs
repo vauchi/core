@@ -190,6 +190,7 @@ impl StreamOutbox {
             req.payload.len(),
             req.coalesce,
             req.subject_key,
+            req.bypass_admission,
             now,
         )?;
         if plans.is_empty() {
@@ -404,6 +405,7 @@ impl StreamOutbox {
         });
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn select_v2_recipients(
         &self,
         recipients: &[[u8; 32]],
@@ -411,6 +413,7 @@ impl StreamOutbox {
         payload_bytes: usize,
         coalesce: bool,
         subject_key: [u8; 16],
+        bypass_admission: bool,
         now: u64,
     ) -> Result<SelectedRecipients, OutboxError> {
         let mut eligible: Vec<[u8; 32]> = recipients.to_vec();
@@ -459,6 +462,7 @@ impl StreamOutbox {
                     is_small,
                     payload_bytes,
                     projected_total.saturating_sub(dir_expired),
+                    bypass_admission,
                     now,
                 ) {
                     newly_deferred.push(dev_id);
@@ -531,6 +535,7 @@ impl StreamOutbox {
         dir.low.max(min_remaining)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn recipient_fits_budget(
         &self,
         dir_id: &StreamDirectionId,
@@ -538,11 +543,15 @@ impl StreamOutbox {
         is_small: bool,
         payload_bytes: usize,
         projected_total: usize,
+        bypass_admission: bool,
         now: u64,
     ) -> bool {
         let added = usize::from(coalesce_seq.is_none());
         if projected_total + added > PROFILE_OUTBOX_CAP {
             return false;
+        }
+        if bypass_admission {
+            return true;
         }
         let mut cur_small = 0usize;
         let mut cur_bulk = 0usize;
@@ -922,6 +931,28 @@ impl StreamOutbox {
             Ok(outbox)
         } else {
             Err(postcard::Error::SerdeDeCustom)
+        }
+    }
+
+    /// Returns `true` iff `(direction, sequence)` is present in the outbox and
+    /// both its kind-3 notice and every content record of its body have been
+    /// accepted by the relay (Review F2: Leave Vauchi wipe delivery check).
+    pub fn is_entry_published(&self, direction: &StreamDirectionId, sequence: u32) -> bool {
+        let Some(dir) = self.directions.get(direction) else {
+            return false;
+        };
+        let Some(entry) = dir.entries.iter().find(|e| e.sequence == sequence) else {
+            return false;
+        };
+        if !entry.notice_acked {
+            return false;
+        }
+        if let Some(body_id) = entry.shared_body_id {
+            self.shared_bodies
+                .get(&body_id)
+                .is_some_and(|b| b.acked_records.iter().all(|&a| a))
+        } else {
+            entry.acked_records.iter().all(|&a| a)
         }
     }
 }

@@ -55,7 +55,21 @@ impl NoticeStore<'_> {
         self.with_notice_transaction(|| {
             let observed = self.runtime_snapshot(own_device_id).map_err(E::from)?;
             let draft = prepare(&observed)?;
-            self.save_runtime_observed(&observed, &draft.state)
+            // If an in-transaction `DeviceRegistryChanged` revocation bumped
+            // `notice_runtime.row_version` while `state_encrypted` stayed
+            // identical (exclusive IMMEDIATE tx), re-read the bumped version
+            // so the revocation and cursor advance commit together (Review F1).
+            let save_target = match self.runtime_snapshot(own_device_id).map_err(E::from)? {
+                fresh
+                    if fresh.own_device_id == observed.own_device_id
+                        && fresh.encrypted == observed.encrypted
+                        && fresh.version > observed.version =>
+                {
+                    fresh
+                }
+                _ => observed,
+            };
+            self.save_runtime_observed(&save_target, &draft.state)
                 .map_err(E::from)?;
             let writes: Vec<_> = draft
                 .writes

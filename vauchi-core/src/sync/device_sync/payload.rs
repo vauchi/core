@@ -276,10 +276,16 @@ impl DeviceSyncPayload {
         super::compact_snapshot::decode_compact_snapshot(bytes)
     }
 
-    /// Decodes either the compact binary boundary format (`0x01 || postcard`)
+    /// Decodes either the compact binary boundary format (`0x01`/`0x02 || postcard`)
     /// or a legacy UTF-8 JSON snapshot (`{...}`).
     pub fn from_wire_bytes(bytes: &[u8]) -> Result<Self, DeviceSyncError> {
-        if bytes.first() == Some(&super::COMPACT_SNAPSHOT_VERSION) {
+        if matches!(
+            bytes.first(),
+            Some(
+                &super::compact_snapshot::COMPACT_SNAPSHOT_VERSION_V1
+                    | &super::COMPACT_SNAPSHOT_VERSION
+            )
+        ) {
             return Self::from_compact_bytes(bytes);
         }
         let json = std::str::from_utf8(bytes)

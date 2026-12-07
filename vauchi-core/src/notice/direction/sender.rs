@@ -722,9 +722,14 @@ impl Sender {
     pub fn wants_for(&self, now: u64, eligible: impl Fn(GroupId, &[u8; 32]) -> bool) -> Wants {
         let chosen = self.admitted_inner(now, &eligible, false, false);
         let update = chosen.iter().filter(|(_, is_update)| *is_update).count();
+        let stream = self.stream_wants(now, false, false);
         Wants {
-            update,
-            control: self.openings.len().saturating_add(chosen.len() - update),
+            update: update.saturating_add(stream.update),
+            control: self
+                .openings
+                .len()
+                .saturating_add(chosen.len() - update)
+                .saturating_add(stream.control),
         }
     }
 
@@ -857,7 +862,7 @@ impl Sender {
         self.openings.retain(|opening| !opening.spent);
         let mut acks_written = 0usize;
         if let Some(ack_notice) =
-            self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch)
+            self.write_stream_ack_if_due(now, &mut control_left, hold_seed_epoch, reserve_small)
         {
             written.push(ack_notice);
             acks_written = 1;

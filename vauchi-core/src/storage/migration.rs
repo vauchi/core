@@ -922,6 +922,7 @@ CREATE TABLE IF NOT EXISTS stream_states (
     peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
     state_kind INTEGER NOT NULL CHECK (state_kind IN (1, 2, 3)),
     state_encrypted BLOB NOT NULL,
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (direction_kind, peer_id, state_kind)
 );

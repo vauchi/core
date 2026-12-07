@@ -19,7 +19,10 @@ pub use envelope::{
     ENVELOPE_V1_OVERHEAD, MAX_V1_PAYLOAD_BYTES, MAX_V1_SMALL_PAYLOAD_BYTES, StreamEnvelopeError,
     StreamEnvelopeV1, direction_label_digest,
 };
-pub use outbox::{CoupledWrite, EnqueueRequest, ExpiredStreamEntry, OutboxError, StreamOutbox};
+pub use outbox::{
+    CoupledWrite, EnqueueRequest, ExpiredStreamEntry, FollowUpWrite, OutboxError, StreamOutbox,
+    StreamSessionReceipt,
+};
 pub use pending::StreamPending;
 pub use window::{StreamDelivery, StreamWindow};
 

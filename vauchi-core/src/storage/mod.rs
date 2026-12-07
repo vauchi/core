@@ -93,7 +93,8 @@ pub use stores::{
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
 #[cfg(feature = "notice-core")]
 pub use stores::{
-    NoticeSnapshot, NoticeWrite, OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite, StreamStore,
+    NoticeSnapshot, NoticeWrite, OwnDeviceNoticeSnapshot, OwnDeviceNoticeWrite,
+    StreamOutboxSnapshot, StreamStore,
 };
 
 #[cfg(any(test, feature = "testing"))]

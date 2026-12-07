@@ -24,6 +24,22 @@ impl Storage {
             "DELETE FROM contact_ratchets WHERE contact_id = ?1",
             params![id],
         )?;
+        #[cfg(feature = "notice-core")]
+        {
+            let contact_peers: Vec<[u8; 32]> = self
+                .conn
+                .prepare("SELECT DISTINCT peer_device_id FROM notice_states WHERE contact_id = ?1")?
+                .query_map(params![id], |row| row.get::<_, Vec<u8>>(0))?
+                .filter_map(|r| r.ok())
+                .filter_map(|v| v.as_slice().try_into().ok())
+                .collect();
+            super::stores::stream::purge_contact_outbox(
+                &self.conn,
+                &self.encryption_key,
+                self.clock.unix_seconds(),
+                &contact_peers,
+            )?;
+        }
         self.conn.execute(
             "DELETE FROM stream_states WHERE direction_kind = 1 AND peer_id IN (
                  SELECT peer_device_id FROM notice_states WHERE contact_id = ?1

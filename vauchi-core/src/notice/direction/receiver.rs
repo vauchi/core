@@ -98,6 +98,13 @@ pub struct Receiver {
     /// signatures across consecutive read windows.
     #[serde(skip)]
     pub(super) pending_own_openings: Vec<super::own_device::PendingOwnOpening>,
+    /// Kind-3 stream message keys read during ordinary `read`/`read_own`
+    /// calls so no consumed chain position is ever lost (Review F4).
+    #[serde(skip)]
+    pub(super) pending_message_keys: Vec<super::MessageKeyRead>,
+    /// Kind-4 stream acknowledgements read during ordinary `read`/`read_own`.
+    #[serde(skip)]
+    pub(super) pending_stream_acks: Vec<super::StreamAckRead>,
 }
 
 #[cfg(feature = "testing")]
@@ -136,6 +143,8 @@ impl Clone for Receiver {
             first_records: self.first_records.clone(),
             alarms: self.alarms.clone(),
             pending_own_openings: self.pending_own_openings.clone(),
+            pending_message_keys: Vec::new(),
+            pending_stream_acks: self.pending_stream_acks.clone(),
         }
     }
 }
@@ -165,6 +174,8 @@ impl Receiver {
             first_records: FirstRecords::default(),
             alarms: Vec::new(),
             pending_own_openings: Vec::new(),
+            pending_message_keys: Vec::new(),
+            pending_stream_acks: Vec::new(),
         }
     }
 
@@ -247,7 +258,10 @@ impl Receiver {
         now: u64,
         own_auth: Option<&OwnDeviceAuth<'_>>,
     ) -> Vec<UpdateKeyRead> {
-        self.read_stream_inner(notices, now, own_auth).update_keys
+        let mut read = self.read_stream_inner(notices, now, own_auth);
+        self.pending_message_keys.append(&mut read.message_keys);
+        self.pending_stream_acks.append(&mut read.stream_acks);
+        read.update_keys
     }
 
     pub(super) fn read_stream_inner(
@@ -258,7 +272,11 @@ impl Receiver {
     ) -> super::ReceiverStreamRead {
         self.expire(now);
         let ignore_seed_epoch = own_auth.is_some();
-        let mut out = super::ReceiverStreamRead::default();
+        let mut out = super::ReceiverStreamRead {
+            update_keys: Vec::new(),
+            message_keys: std::mem::take(&mut self.pending_message_keys),
+            stream_acks: std::mem::take(&mut self.pending_stream_acks),
+        };
         self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch);
         let mut openings = match own_auth {
             Some(auth) => self.find_signed_openings(notices, now, auth),

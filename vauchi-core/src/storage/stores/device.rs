@@ -394,6 +394,13 @@ impl DeviceStore<'_> {
                 .execute("DELETE FROM own_device_notice_states", [])?;
             self.conn
                 .execute("DELETE FROM stream_states WHERE direction_kind = 2", [])?;
+            #[cfg(feature = "notice-core")]
+            super::stream::purge_revoked_own_device_outbox(
+                self.conn,
+                self.key,
+                self.now_secs(),
+                &std::collections::BTreeSet::new(),
+            )?;
             super::own_device_notice::clear_all_temp_versions(self.conn)?;
             if deleted > 0 {
                 self.conn.execute(
@@ -482,6 +489,8 @@ impl DeviceStore<'_> {
                     )?;
                 }
             }
+            #[cfg(feature = "notice-core")]
+            super::stream::purge_revoked_own_device_outbox(self.conn, self.key, now, &active_ids)?;
             if erased || newly_revoked_or_dropped {
                 // Invalidate any pre-revocation runtime checkpoint observation so
                 // an in-flight writer cannot recreate erased own-device rows, and

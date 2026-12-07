@@ -51,6 +51,14 @@ pub(in crate::storage) fn stream_state_key_under_storage_key(
     SymmetricKey::from_bytes(*derived)
 }
 
+/// Optimistic-concurrency snapshot of the profile-wide [`StreamOutbox`]
+/// (Review F3 / Redteam F3).
+#[cfg(feature = "notice-core")]
+pub struct StreamOutboxSnapshot {
+    pub outbox: StreamOutbox,
+    row_version: Option<i64>,
+}
+
 /// Encrypted store for ordered cohort stream windows, pending message keys,
 /// and the durable stream outbox.
 #[cfg(feature = "notice-core")]
@@ -71,6 +79,9 @@ impl Storage {
         })
     }
 }
+
+#[cfg(feature = "notice-core")]
+type StreamStateRow = (Zeroizing<Vec<u8>>, i64);
 
 #[cfg(feature = "notice-core")]
 impl<'a> StreamStore<'a> {
@@ -120,11 +131,44 @@ impl<'a> StreamStore<'a> {
 
     /// Loads the profile-wide durable stream outbox.
     pub fn load_outbox(&self) -> Result<StreamOutbox, StorageError> {
-        match self.load_blob(DIR_KIND_PROFILE, &PROFILE_PEER_ID, STATE_KIND_OUTBOX)? {
-            Some(bytes) => postcard::from_bytes(&bytes)
-                .map_err(|e| StorageError::Serialization(format!("decode stream outbox: {e}"))),
-            None => Ok(StreamOutbox::new()),
+        Ok(self.load_outbox_snapshot()?.outbox)
+    }
+
+    /// Loads the profile-wide durable stream outbox with its CAS row version
+    /// so concurrent saves cannot silently clobber each other (Review F3 / Redteam F3).
+    pub fn load_outbox_snapshot(&self) -> Result<StreamOutboxSnapshot, StorageError> {
+        match self.load_blob_with_version(DIR_KIND_PROFILE, &PROFILE_PEER_ID, STATE_KIND_OUTBOX)? {
+            Some((bytes, version)) => {
+                let outbox = postcard::from_bytes(&bytes).map_err(|e| {
+                    StorageError::Serialization(format!("decode stream outbox: {e}"))
+                })?;
+                Ok(StreamOutboxSnapshot {
+                    outbox,
+                    row_version: Some(version),
+                })
+            }
+            None => Ok(StreamOutboxSnapshot {
+                outbox: StreamOutbox::new(),
+                row_version: None,
+            }),
         }
+    }
+
+    /// Saves the profile-wide durable stream outbox using optimistic CAS
+    /// against `snapshot`'s loaded row version, returning
+    /// [`StorageError::NoticeMoved`] if another writer modified it first.
+    pub fn save_outbox_cas(&self, snapshot: &StreamOutboxSnapshot) -> Result<(), StorageError> {
+        let bytes = Zeroizing::new(
+            postcard::to_allocvec(&snapshot.outbox)
+                .map_err(|e| StorageError::Serialization(format!("encode stream outbox: {e}")))?,
+        );
+        self.save_blob_cas(
+            DIR_KIND_PROFILE,
+            &PROFILE_PEER_ID,
+            STATE_KIND_OUTBOX,
+            &bytes,
+            snapshot.row_version,
+        )
     }
 
     /// Saves the profile-wide durable stream outbox encrypted at rest.
@@ -158,16 +202,18 @@ impl<'a> StreamStore<'a> {
     ) -> Result<StreamDelivery, StorageError> {
         super::run_in_savepoint(self.conn, "stream_apply_message", "stream", || {
             let mut window = self.load_window(dir)?;
+            let before_floor = window.floor_u64();
+            let before_bitmap = window.bitmap();
+            let before_barriers = window.open_barriers_len();
             let decision = window.check_and_settle(sequence, low, kind, barrier_key, subject_key);
             if decision == StreamDelivery::Deliver {
                 apply_handler()?;
             }
-            if matches!(
-                decision,
-                StreamDelivery::Deliver
-                    | StreamDelivery::SettledNoOp
-                    | StreamDelivery::DroppedByBarrier
-            ) || low > window.floor()
+            // Persist whenever the window changed, including floor advances from
+            // HeldAboveWindow messages (Review F6 / Redteam F5).
+            if window.floor_u64() != before_floor
+                || window.bitmap() != before_bitmap
+                || window.open_barriers_len() != before_barriers
             {
                 self.save_window(dir, &window)?;
             }
@@ -190,27 +236,38 @@ impl<'a> StreamStore<'a> {
         peer_id: &[u8; 32],
         state_kind: u8,
     ) -> Result<Option<Zeroizing<Vec<u8>>>, StorageError> {
-        let encrypted: Option<Vec<u8>> = self
+        Ok(self
+            .load_blob_with_version(direction_kind, peer_id, state_kind)?
+            .map(|(plain, _)| plain))
+    }
+
+    fn load_blob_with_version(
+        &self,
+        direction_kind: u8,
+        peer_id: &[u8; 32],
+        state_kind: u8,
+    ) -> Result<Option<StreamStateRow>, StorageError> {
+        let row: Option<(Vec<u8>, i64)> = self
             .conn
             .query_row(
-                "SELECT state_encrypted FROM stream_states
+                "SELECT state_encrypted, row_version FROM stream_states
                  WHERE direction_kind = ?1 AND peer_id = ?2 AND state_kind = ?3",
                 params![
                     i64::from(direction_kind),
                     peer_id.as_slice(),
                     i64::from(state_kind),
                 ],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let Some(blob) = encrypted else {
+        let Some((blob, version)) = row else {
             return Ok(None);
         };
         let row_key =
             stream_state_key_under_storage_key(self.key, direction_kind, peer_id, state_kind);
         let plain = decrypt(&row_key, &blob)
             .map_err(|e| StorageError::Encryption(format!("decrypt stream state: {e}")))?;
-        Ok(Some(Zeroizing::new(plain)))
+        Ok(Some((Zeroizing::new(plain), version)))
     }
 
     fn save_blob(
@@ -225,10 +282,11 @@ impl<'a> StreamStore<'a> {
         let encrypted = encrypt(&row_key, plaintext)
             .map_err(|e| StorageError::Encryption(format!("encrypt stream state: {e}")))?;
         self.conn.execute(
-            "INSERT INTO stream_states (direction_kind, peer_id, state_kind, state_encrypted, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO stream_states (direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 1, ?5)
              ON CONFLICT(direction_kind, peer_id, state_kind) DO UPDATE SET
                state_encrypted = excluded.state_encrypted,
+               row_version = stream_states.row_version + 1,
                updated_at = excluded.updated_at",
             params![
                 i64::from(direction_kind),
@@ -240,4 +298,119 @@ impl<'a> StreamStore<'a> {
         )?;
         Ok(())
     }
+
+    fn save_blob_cas(
+        &self,
+        direction_kind: u8,
+        peer_id: &[u8; 32],
+        state_kind: u8,
+        plaintext: &[u8],
+        expected_version: Option<i64>,
+    ) -> Result<(), StorageError> {
+        let row_key =
+            stream_state_key_under_storage_key(self.key, direction_kind, peer_id, state_kind);
+        let encrypted = encrypt(&row_key, plaintext)
+            .map_err(|e| StorageError::Encryption(format!("encrypt stream state: {e}")))?;
+        match expected_version {
+            None => {
+                let inserted = self.conn.execute(
+                    "INSERT OR IGNORE INTO stream_states
+                     (direction_kind, peer_id, state_kind, state_encrypted, row_version, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, 1, ?5)",
+                    params![
+                        i64::from(direction_kind),
+                        peer_id.as_slice(),
+                        i64::from(state_kind),
+                        encrypted,
+                        self.now_secs as i64,
+                    ],
+                )?;
+                if inserted == 0 {
+                    return Err(StorageError::NoticeMoved);
+                }
+            }
+            Some(ver) => {
+                let updated = self.conn.execute(
+                    "UPDATE stream_states
+                     SET state_encrypted = ?1, row_version = row_version + 1, updated_at = ?2
+                     WHERE direction_kind = ?3 AND peer_id = ?4 AND state_kind = ?5
+                       AND row_version = ?6",
+                    params![
+                        encrypted,
+                        self.now_secs as i64,
+                        i64::from(direction_kind),
+                        peer_id.as_slice(),
+                        i64::from(state_kind),
+                        ver,
+                    ],
+                )?;
+                if updated == 0 {
+                    return Err(StorageError::NoticeMoved);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Removes outbox entries for any own-device direction NOT in `active_ids`
+/// inside the caller's device-registry savepoint (Review F1).
+#[cfg(feature = "notice-core")]
+pub(in crate::storage) fn purge_revoked_own_device_outbox(
+    conn: &Connection,
+    key: &SymmetricKey,
+    now_secs: u64,
+    active_ids: &std::collections::BTreeSet<[u8; 32]>,
+) -> Result<(), StorageError> {
+    let store = StreamStore {
+        conn,
+        key,
+        now_secs,
+    };
+    let mut snap = store.load_outbox_snapshot()?;
+    let to_remove: Vec<StreamDirectionId> = snap
+        .outbox
+        .own_device_directions()
+        .into_iter()
+        .filter(|id| !active_ids.contains(id))
+        .map(StreamDirectionId::OwnDevice)
+        .collect();
+    if to_remove.is_empty() {
+        return Ok(());
+    }
+    for dir in to_remove {
+        snap.outbox.remove_direction(&dir);
+    }
+    store.save_outbox_cas(&snap)
+}
+
+/// Removes outbox entries for all peer devices of a deleted contact (Review F1).
+#[cfg(feature = "notice-core")]
+pub(in crate::storage) fn purge_contact_outbox(
+    conn: &Connection,
+    key: &SymmetricKey,
+    now_secs: u64,
+    peer_ids: &[[u8; 32]],
+) -> Result<(), StorageError> {
+    if peer_ids.is_empty() {
+        return Ok(());
+    }
+    let store = StreamStore {
+        conn,
+        key,
+        now_secs,
+    };
+    let mut snap = store.load_outbox_snapshot()?;
+    let mut changed = false;
+    for peer_id in peer_ids {
+        let dir = StreamDirectionId::Contact(*peer_id);
+        if snap.outbox.len_for(&dir) > 0 {
+            snap.outbox.remove_direction(&dir);
+            changed = true;
+        }
+    }
+    if changed {
+        store.save_outbox_cas(&snap)?;
+    }
+    Ok(())
 }

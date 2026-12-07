@@ -93,7 +93,7 @@ pub use replay::ReplayStore;
 pub use retry::RetryStore;
 pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlertFact};
 #[cfg(feature = "notice-core")]
-pub use stream::StreamStore;
+pub use stream::{StreamOutboxSnapshot, StreamStore};
 pub use sync::{ReceiveCheckpoint, ReceiveScope, SyncStore};
 pub use sync_journal::{
     MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE, ParkedSyncItem,

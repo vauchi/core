@@ -5,8 +5,6 @@
 //! Stream slice 1a acceptance and property tests (vauchi/private#1375,
 //! ordered-messages design sections 3.1-3.7 and 8.1).
 
-#![cfg(feature = "notice-core")]
-
 use proptest::prelude::*;
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey, X25519KeyPair};
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
@@ -273,7 +271,7 @@ fn outbox_enforces_budgets_admission_coalescing_expiry_kind_0_and_record_0_coupl
             T0 + 1,
         )
         .expect("coalesce");
-    assert_eq!(seq2, 2);
+    assert_eq!(seq2, 1, "tail coalescing reuses unwritten sequence 1");
     assert_eq!(outbox.len_for(&dir), 1);
 
     // Record 0 is ONLY written when BOTH a content slot and notice slot + position exist.
@@ -302,23 +300,28 @@ fn outbox_enforces_budgets_admission_coalescing_expiry_kind_0_and_record_0_coupl
             T0 + 3,
         )
         .expect("bulk");
-    assert_eq!(bulk_seq, 3);
+    assert_eq!(bulk_seq, 2);
     let written = outbox.write_coupled(&dir, T0 + 4, 2, 2, |_| true, 100);
     assert_eq!(written.notices.len(), 2);
     assert_eq!(written.contents.len(), 2);
-    outbox.acknowledge_session(T0 + 4);
+    outbox.acknowledge_receipt(&written.receipt, T0 + 4);
 
     // Follow-up record 1 of bulk_seq is blocked for batch_pub_order 99, allowed for 100.
-    assert!(outbox.write_follow_up_records(T0 + 5, 2, 99).is_empty());
+    assert!(
+        outbox
+            .write_follow_up_records(T0 + 5, 2, 99)
+            .contents
+            .is_empty()
+    );
     let follow = outbox.write_follow_up_records(T0 + 5, 2, 100);
-    assert_eq!(follow.len(), 1);
-    outbox.acknowledge_session(T0 + 5);
+    assert_eq!(follow.contents.len(), 1);
+    outbox.acknowledge_receipt(&follow.receipt, T0 + 5);
 
     // 21-day expiry erases keys, raises low, and enqueues AT MOST ONE kind 0x00.
     let t_exp = T0 + STREAM_RETENTION_SECONDS + 10;
     let expired = outbox.expire_v1(t_exp, &|d| (d == dir).then_some((digest, &signer)));
     assert_eq!(expired.len(), 2);
-    assert_eq!(outbox.low_for(&dir), 4);
+    assert_eq!(outbox.low_for(&dir), 3);
     assert!(outbox.has_low_advance(&dir));
     assert_eq!(outbox.len_for(&dir), 1);
 
@@ -641,6 +644,340 @@ fn storage_stream_apply_is_atomic_across_crash_duplicate_rekey_and_revocation() 
     assert_eq!(storage.stream().load_window(&dir).unwrap().floor(), 2);
 }
 
+// @internal
+#[test]
+fn review_and_redteam_stream_1a_regressions() {
+    let key = SymmetricKey::generate();
+    let storage = Storage::in_memory(key).expect("storage");
+    let signer = SigningKeyPair::generate();
+    let s_ex = X25519KeyPair::generate();
+    let r_ex = X25519KeyPair::generate();
+    let digest = direction_label_digest(s_ex.public_key(), r_ex.public_key());
+
+    // Review F1: revoking a sibling also removes its entries from the durable outbox.
+    let identity = Identity::create("Alice", T0);
+    let phone = identity.device_info().to_registered(identity.master_seed());
+    let tablet_dev = DeviceInfo::derive(
+        identity.master_seed(),
+        DeviceNumber::from_u32(1),
+        "Tablet".into(),
+        T0,
+    );
+    let tablet = tablet_dev.to_registered(identity.master_seed());
+    let tablet_id = tablet.device_id;
+    let mut registry = DeviceRegistry::new(phone, identity.signing_keypair());
+    registry
+        .add_device(tablet, identity.signing_keypair())
+        .expect("add tablet");
+    storage
+        .device()
+        .save_device_registry(&registry)
+        .expect("save reg");
+
+    let own_dir = StreamDirectionId::OwnDevice(tablet_id);
+    let contact_d = contact_dir(0xCD);
+    let mut outbox_snap = storage.stream().load_outbox_snapshot().expect("load snap");
+    outbox_snap
+        .outbox
+        .enqueue_v1(
+            own_dir,
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x05,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![1; 16],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .expect("enqueue own");
+    outbox_snap
+        .outbox
+        .enqueue_v1(
+            contact_d,
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x05,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![2; 16],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .expect("enqueue contact");
+    storage
+        .stream()
+        .save_outbox_cas(&outbox_snap)
+        .expect("save cas");
+
+    registry
+        .revoke_device(&tablet_id, identity.signing_keypair(), T0 + 1)
+        .expect("revoke");
+    storage
+        .device()
+        .save_device_registry(&registry)
+        .expect("save revoked");
+    let reloaded = storage.stream().load_outbox().expect("reload");
+    assert_eq!(
+        reloaded.len_for(&own_dir),
+        0,
+        "F1: revoked sibling's outbox entries must be erased atomically"
+    );
+    assert_eq!(reloaded.len_for(&contact_d), 1);
+
+    // Review F3 / Redteam F3: stale outbox save fails with NoticeMoved instead of clobbering.
+    let mut snap_a = storage.stream().load_outbox_snapshot().expect("snap a");
+    let mut snap_b = storage.stream().load_outbox_snapshot().expect("snap b");
+    snap_a
+        .outbox
+        .enqueue_v1(
+            contact_dir(0xA1),
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x03,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![0xAA; 10],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .expect("a");
+    snap_b
+        .outbox
+        .enqueue_v1(
+            contact_dir(0xB2),
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x03,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![0xBB; 10],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .expect("b");
+    storage.stream().save_outbox_cas(&snap_a).expect("save a");
+    assert!(
+        matches!(
+            storage.stream().save_outbox_cas(&snap_b),
+            Err(StorageError::NoticeMoved)
+        ),
+        "F3: stale outbox snapshot must fail with NoticeMoved"
+    );
+
+    // Review F2 / Redteam F2: acknowledging session B must NOT ack failed session A.
+    let mut ob2 = StreamOutbox::new();
+    let da = contact_dir(10);
+    let db = contact_dir(11);
+    let req_small = EnqueueRequest {
+        kind: 0x03,
+        barrier_key: [0; 16],
+        subject_key: [0; 16],
+        payload: vec![7; 12],
+        coalesce: false,
+        bypass_admission: false,
+    };
+    ob2.enqueue_v1(da, digest, &signer, req_small.clone(), T0)
+        .unwrap();
+    ob2.enqueue_v1(db, digest, &signer, req_small, T0).unwrap();
+    let failed_a = ob2.write_coupled(&da, T0 + 1, 1, 1, |_| true, 1);
+    assert_eq!(failed_a.contents.len(), 1);
+    // Session A failed -> do NOT acknowledge `failed_a.receipt`.
+    let ok_b = ob2.write_coupled(&db, T0 + 2, 1, 1, |_| true, 2);
+    assert_eq!(ok_b.contents.len(), 1);
+    ob2.acknowledge_receipt(&ok_b.receipt, T0 + 2);
+    let retry_a = ob2.write_coupled(&da, T0 + 3, 1, 1, |_| true, 3);
+    assert_eq!(
+        retry_a.contents.len(),
+        1,
+        "F2: failed session A must still retry record 0 after session B succeeds"
+    );
+
+    // Review F4 + F5 / Redteam F1: sender.wants counts stream work, and receiver.read
+    // preserves kind-3 and kind-4 notices for stream consumers.
+    let shared = [0x44; 32];
+    let (mut sender, _) = open_directions(&shared, &s_ex, r_ex.public_key(), T0);
+    let (_, mut receiver) = open_directions(&shared, &r_ex, s_ex.public_key(), T0);
+    sender.queue_stream_message([0x11; 32], [0x22; 31], true);
+    sender.queue_stream_ack(5, 0b110);
+    let wants = sender.wants(T0);
+    assert_eq!(
+        wants.update, 1,
+        "F5: queued stream message requests update slot"
+    );
+    assert_eq!(
+        wants.control, 1,
+        "F5: queued stream ack requests control slot"
+    );
+    let notices = sender.write_within(T0, wants.control, wants.update);
+    assert_eq!(notices.len(), 2);
+    let _updates = receiver.read(&notices, T0 + 1);
+    assert_eq!(
+        receiver.take_message_keys().len(),
+        1,
+        "F4: receiver.read must retain kind-3 message keys"
+    );
+    assert_eq!(
+        receiver.take_stream_acks(),
+        vec![vauchi_core::notice::direction::StreamAckRead {
+            floor: 5,
+            bitmap: 0b110,
+        }],
+        "F4: receiver.read must retain kind-4 stream acks"
+    );
+
+    // Review F6 / Redteam F5: HeldAboveWindow persists low advancement in StreamStore.
+    let held_dir = contact_dir(0xF6);
+    let held_outcome = storage
+        .stream()
+        .apply_message_atomically(&held_dir, 66, 2, 0x05, [0; 16], [0; 16], || Ok(()))
+        .expect("held apply");
+    assert_eq!(held_outcome, StreamDelivery::HeldAboveWindow);
+    assert_eq!(
+        storage.stream().load_window(&held_dir).unwrap().floor(),
+        2,
+        "F6: floor advance from held-above-window message must persist"
+    );
+
+    // Review F7 / Redteam F6: StreamAck must NOT consume the 32 positions reserved for small messages.
+    let (mut res_sender, _) = open_directions(&shared, &s_ex, r_ex.public_key(), T0);
+    for i in 0..96u32 {
+        let mut k = [0u8; 32];
+        k[..4].copy_from_slice(&i.to_be_bytes());
+        res_sender.queue_stream_message(k, [i as u8; 31], false);
+    }
+    assert_eq!(res_sender.write_within_stream(T0, 0, 96, None).len(), 96);
+    res_sender.queue_stream_ack(9, 0);
+    for i in 0..32u32 {
+        let mut k = [0xAAu8; 32];
+        k[..4].copy_from_slice(&i.to_be_bytes());
+        res_sender.queue_stream_message(k, [i as u8; 31], true);
+    }
+    let burst = res_sender.write_within_stream(T0 + 1, 1, 32, None);
+    assert_eq!(
+        res_sender.last_written().update,
+        32,
+        "F7: all 32 small-message reserve slots must survive a queued ACK"
+    );
+    assert_eq!(burst.len(), 32);
+
+    // Review F8: u32::MAX settles once and replays thereafter.
+    let mut max_win = StreamWindow::new();
+    assert_eq!(
+        max_win.check_and_settle(u32::MAX, u32::MAX, 0x05, [0; 16], [0; 16]),
+        StreamDelivery::Deliver
+    );
+    assert_eq!(
+        max_win.check_and_settle(u32::MAX, u32::MAX, 0x05, [0; 16], [0; 16]),
+        StreamDelivery::Replay,
+        "F8: u32::MAX must never deliver twice"
+    );
+
+    // Redteam F4: coalescing does not strand a retained message above R's 64-wide window.
+    let mut ob4 = StreamOutbox::new();
+    ob4.record_written_history(T0, 1_000);
+    let dc = contact_dir(0xF4);
+    let s1 = ob4
+        .enqueue_v1(
+            dc,
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x03,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![1; 8],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(s1, 1);
+    let subj = [0x55; 16];
+    let mut last_seq = 0;
+    for i in 0..66u8 {
+        last_seq = ob4
+            .enqueue_v1(
+                dc,
+                digest,
+                &signer,
+                EnqueueRequest {
+                    kind: 0x05,
+                    barrier_key: subj,
+                    subject_key: subj,
+                    payload: vec![i; 8],
+                    coalesce: true,
+                    bypass_admission: false,
+                },
+                T0 + u64::from(i),
+            )
+            .unwrap();
+    }
+    // Tail unwritten coalescing reuses sequence 2 (zero phantom gaps)!
+    assert_eq!(
+        last_seq, 2,
+        "RT-F4: tail coalescing reuses unwritten sequence"
+    );
+    // Even with interleaved subjects creating a >64 gap, ensure_low_advance_v1 unblocks it.
+    let mut ob_gap = StreamOutbox::new();
+    ob_gap.record_written_history(T0, 1_000);
+    ob_gap
+        .enqueue_v1(
+            dc,
+            digest,
+            &signer,
+            EnqueueRequest {
+                kind: 0x03,
+                barrier_key: [0; 16],
+                subject_key: [0; 16],
+                payload: vec![1; 8],
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .unwrap();
+    for i in 0..65u8 {
+        // Alternate two subjects so neither is the tail when the other coalesces.
+        let sk = if i % 2 == 0 { [0xA1; 16] } else { [0xA2; 16] };
+        ob_gap
+            .enqueue_v1(
+                dc,
+                digest,
+                &signer,
+                EnqueueRequest {
+                    kind: 0x05,
+                    barrier_key: sk,
+                    subject_key: sk,
+                    payload: vec![i; 8],
+                    coalesce: true,
+                    bypass_admission: false,
+                },
+                T0 + u64::from(i),
+            )
+            .unwrap();
+    }
+    ob_gap.apply_ack(&dc, 2, 0);
+    ob_gap.ensure_low_advance_v1(T0 + 100, &|d| (d == dc).then_some((digest, &signer)));
+    assert!(
+        ob_gap.has_low_advance(&dc),
+        "RT-F4: stranded above-window entry triggers a kind-0x00 low-advance"
+    );
+}
+
 #[derive(Debug, Clone)]
 enum StreamOp {
     Enqueue { barrier: bool, subject: u8 },
@@ -726,10 +1063,10 @@ proptest! {
                         // Invariant 1: every sequence applies at most once.
                         prop_assert!(applied_seqs.insert(env.sequence));
                         // Invariant 3: no message of a subject applies after a higher barrier.
-                        if env.subject_key != [0; 16] {
-                            if let Some(&b_seq) = highest_barrier.get(&env.subject_key) {
-                                prop_assert!(env.sequence >= b_seq);
-                            }
+                        if env.subject_key != [0; 16]
+                            && let Some(&b_seq) = highest_barrier.get(&env.subject_key)
+                        {
+                            prop_assert!(env.sequence >= b_seq);
                         }
                         if env.barrier_key != [0; 16] {
                             let entry = highest_barrier.entry(env.barrier_key).or_insert(0);

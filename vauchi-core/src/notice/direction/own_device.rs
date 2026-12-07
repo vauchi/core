@@ -96,9 +96,12 @@ impl Sender {
             .filter(|opening| self.has_refresh_public(opening))
             .count();
         let opening_slots = signable_openings.saturating_mul(2);
+        let stream = self.stream_wants(now, true, true);
         Wants {
-            update,
-            control: opening_slots.saturating_add(chosen.len() - update),
+            update: update.saturating_add(stream.update),
+            control: opening_slots
+                .saturating_add(chosen.len() - update)
+                .saturating_add(stream.control),
         }
     }
 

@@ -31,13 +31,14 @@ pub enum StreamDelivery {
 /// Per-direction receive window (`floor`, 64-bit `bitmap`, open `barriers`).
 ///
 /// Invariants:
-/// - `floor >= 1` is the lowest sequence not yet settled.
+/// - `floor >= 1` is the lowest sequence not yet settled (stored as `u64` so
+///   settling `u32::MAX` advances `floor` to `u32::MAX + 1` and prevents replay).
 /// - Bit `k` (`0..64`) of `bitmap` represents sequence `floor + k`.
 /// - Bit `0` of `bitmap` is always `0` (`floor` is unsettled).
 /// - Every open barrier has `barrier_seq > floor` (pruned as `floor` moves).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StreamWindow {
-    floor: u32,
+    floor: u64,
     bitmap: u64,
     barriers: BTreeMap<[u8; 16], u32>,
 }
@@ -58,6 +59,10 @@ impl StreamWindow {
     }
 
     pub fn floor(&self) -> u32 {
+        u32::try_from(self.floor).unwrap_or(u32::MAX)
+    }
+
+    pub fn floor_u64(&self) -> u64 {
         self.floor
     }
 
@@ -71,27 +76,29 @@ impl StreamWindow {
 
     /// Whether `sequence` is already settled in this window.
     pub fn is_settled(&self, sequence: u32) -> bool {
-        if sequence == 0 || sequence < self.floor {
+        let seq = u64::from(sequence);
+        if seq == 0 || seq < self.floor {
             return true;
         }
-        let offset = sequence - self.floor;
-        offset < STREAM_WINDOW_WIDTH && ((self.bitmap >> offset) & 1) != 0
+        let offset = seq - self.floor;
+        offset < u64::from(STREAM_WINDOW_WIDTH) && ((self.bitmap >> offset) & 1) != 0
     }
 
     /// Advances `floor` to at least `low` (after signature verification),
     /// shifting `bitmap`, collapsing contiguous settled bits, and pruning
     /// barriers that `floor` has passed.
     pub fn apply_low(&mut self, low: u32) {
-        if low <= self.floor {
+        let low_u64 = u64::from(low);
+        if low_u64 <= self.floor {
             return;
         }
-        let shift = low - self.floor;
-        self.bitmap = if shift >= STREAM_WINDOW_WIDTH {
+        let shift = low_u64 - self.floor;
+        self.bitmap = if shift >= u64::from(STREAM_WINDOW_WIDTH) {
             0
         } else {
             self.bitmap >> shift
         };
-        self.floor = low;
+        self.floor = low_u64;
         self.collapse_floor();
         self.prune_barriers();
     }
@@ -107,18 +114,19 @@ impl StreamWindow {
         barrier_key: [u8; 16],
         subject_key: [u8; 16],
     ) -> StreamDelivery {
-        if sequence == 0 {
+        let seq = u64::from(sequence);
+        if seq == 0 {
             return StreamDelivery::Replay;
         }
         // Header is read before the window check: `low` advances `floor` even
         // when `sequence` is held above the window (ordered design 3.3, Q1).
         self.apply_low(low);
 
-        if sequence < self.floor {
+        if seq < self.floor {
             return StreamDelivery::Replay;
         }
-        let offset = sequence - self.floor;
-        if offset >= STREAM_WINDOW_WIDTH {
+        let offset = seq - self.floor;
+        if offset >= u64::from(STREAM_WINDOW_WIDTH) {
             return StreamDelivery::HeldAboveWindow;
         }
         if ((self.bitmap >> offset) & 1) != 0 {
@@ -163,6 +171,7 @@ impl StreamWindow {
 
     fn prune_barriers(&mut self) {
         let floor = self.floor;
-        self.barriers.retain(|_, barrier_seq| *barrier_seq > floor);
+        self.barriers
+            .retain(|_, barrier_seq| u64::from(*barrier_seq) > floor);
     }
 }

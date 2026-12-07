@@ -27,11 +27,12 @@ const MAX_PENDING_OWN_HALVES: usize = 16;
 
 /// An AEAD-decrypted own-device refresh waiting for its companion signature
 /// notice to arrive in a subsequent read window (e.g. across a minute boundary).
+/// Holds no key material; the companion signature address is recomputed from
+/// the base epoch's control key when the next window is scanned.
 #[derive(Clone)]
 pub(crate) struct PendingOwnRefresh {
     seen_at: u64,
     rec_hash: [u8; 32],
-    sig_at: Keyed,
     read_in: EpochId,
     address_week: u32,
     attempt: u8,
@@ -45,11 +46,12 @@ pub(crate) struct PendingOwnRefresh {
 
 /// An AEAD-decrypted own-device opening waiting for its companion signature
 /// notice to arrive in a subsequent read window.
+/// Holds no key material; the companion signature address is recomputed from
+/// the base epoch's opening key when the next window is scanned.
 #[derive(Clone)]
 pub(crate) struct PendingOwnOpening {
     seen_at: u64,
     rec_hash: [u8; 32],
-    sig_at: Keyed,
     base: EpochId,
     number: u32,
     attempt: u8,
@@ -189,6 +191,20 @@ impl Sender {
             if age(now, &mut pending.seen_at) >= PERIOD_SECONDS {
                 continue;
             }
+            let Some(control_key) = self
+                .epochs
+                .iter()
+                .find(|epoch| epoch.keys.id() == pending.read_in)
+                .map(|epoch| *epoch.keys.control_key())
+            else {
+                continue;
+            };
+            let sig_at = own_refresh_signature_address(
+                &control_key,
+                pending.address_week,
+                pending.attempt,
+                &pending.rec_hash,
+            );
             let payload = OwnRefreshTranscript {
                 identity_public: &auth.identity_public,
                 sender_device_id: &auth.sender_device_id,
@@ -202,7 +218,7 @@ impl Sender {
                 send_again: pending.send_again,
             }
             .payload();
-            if has_valid_signature(&by_tag, &pending.sig_at, &auth.peer_signing, &payload) {
+            if has_valid_signature(&by_tag, &sig_at, &auth.peer_signing, &payload) {
                 checked_records.insert(pending.rec_hash);
                 if self.record_verified_refresh(
                     &mut in_batch,
@@ -277,7 +293,6 @@ impl Sender {
                     self.pending_own_refreshes.push(PendingOwnRefresh {
                         seen_at: now,
                         rec_hash,
-                        sig_at,
                         read_in,
                         address_week,
                         attempt,
@@ -514,6 +529,20 @@ impl Receiver {
             if age(now, &mut pending.seen_at) >= PERIOD_SECONDS {
                 continue;
             }
+            let Some(opening_key) = self
+                .epochs
+                .iter()
+                .find(|epoch| epoch.keys.id() == pending.base)
+                .map(|epoch| *epoch.keys.opening_key())
+            else {
+                continue;
+            };
+            let sig_at = own_opening_signature_address(
+                &opening_key,
+                pending.number,
+                pending.attempt,
+                &pending.rec_hash,
+            );
             let payload = OwnOpeningTranscript {
                 identity_public: &auth.identity_public,
                 sender_device_id: &auth.sender_device_id,
@@ -527,7 +556,7 @@ impl Receiver {
                 confirmation: &pending.confirmation,
             }
             .payload();
-            if has_valid_signature(&by_tag, &pending.sig_at, &auth.peer_signing, &payload) {
+            if has_valid_signature(&by_tag, &sig_at, &auth.peer_signing, &payload) {
                 checked_records.insert(pending.rec_hash);
                 if self.record_verified_opening(pending.tag, &pending.notice, pending.base, now) {
                     found.push(OpeningRead {
@@ -605,7 +634,6 @@ impl Receiver {
                     self.pending_own_openings.push(PendingOwnOpening {
                         seen_at: now,
                         rec_hash,
-                        sig_at,
                         base,
                         number,
                         attempt,

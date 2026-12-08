@@ -51,6 +51,12 @@ fn removing_this_device_says_told_only_when_the_relay_accepted_its_writes() {
     for relay_accepts in [true, false] {
         let mut alice = met_then_linked(link_tablet);
         let phone = device_id(&alice.phone);
+        // Let the newly linked tablet complete its first signed own-device
+        // sync so the phone activates it before removing itself (Slice 7
+        // refuses removing the last active non-pending device).
+        let warmup = alice.relays.mark();
+        sync(&mut alice.tablet);
+        alice.relays.deliver_since(warmup);
         let mark = alice.relays.mark();
         sync(&mut alice.phone);
         let control = records_written_since(&alice.relays, mark);

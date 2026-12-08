@@ -7,6 +7,10 @@
 //! Replaces the TUI-local revoke overlay with a core-driven `InlineConfirm`
 //! component per ADR-022 (irrevocable actions require InlineConfirm).
 
+use std::sync::Arc;
+
+use vauchi_core::clock::Clock;
+
 use crate::i18n::{Locale, get_string, get_string_with_args, try_get_string};
 use crate::ui::*;
 
@@ -38,6 +42,8 @@ pub struct DeviceManagementEngine {
     pending_revoke_index: Option<u32>,
     /// Set after the user confirms revocation. Read by app engine in `handle_completion`.
     confirmed_revoke_index: Option<u32>,
+    /// Public-key prefix of the device confirmed for revocation (Redteam F3).
+    confirmed_revoke_prefix: Option<String>,
     /// The step of removing the identity from this device, if started (#915).
     removal: Option<removal::RemovalStep>,
     typed_confirmation: String,
@@ -45,8 +51,11 @@ pub struct DeviceManagementEngine {
     /// Set when the removal is handed over: `Some(wipe_if_not_told)`.
     remove_this_device: Option<bool>,
     locale: Locale,
-    /// Current Unix timestamp (seconds) for evaluating stale pending devices.
+    /// Fixed Unix timestamp (seconds) for unit tests when no live clock is set.
     now_secs: Option<u64>,
+    /// Live application clock so open screens pick up the 24h threshold on
+    /// redraw without navigating away (Review F7 / Redteam F6).
+    clock: Option<Arc<dyn Clock>>,
 }
 
 impl DeviceManagementEngine {
@@ -55,20 +64,35 @@ impl DeviceManagementEngine {
             devices,
             pending_revoke_index: None,
             confirmed_revoke_index: None,
+            confirmed_revoke_prefix: None,
             removal: None,
             typed_confirmation: String::new(),
             confirmation_error: None,
             remove_this_device: None,
             locale: Locale::ENGLISH,
             now_secs: None,
+            clock: None,
         }
     }
 
-    /// Sets the current clock time (Unix seconds) used to decide when a
-    /// pending linked device has waited long enough for the Q6 prompt.
+    /// Sets a fixed clock time (Unix seconds) for deterministic evaluation.
     pub fn with_now(mut self, now_secs: u64) -> Self {
         self.now_secs = Some(now_secs);
         self
+    }
+
+    /// Attaches a live [`Clock`] so redraws re-evaluate the 24h Q6 threshold
+    /// as time advances on an open Devices screen (Review F7 / Redteam F6).
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    fn current_now_secs(&self) -> Option<u64> {
+        self.clock
+            .as_ref()
+            .map(|c| c.unix_seconds())
+            .or(self.now_secs)
     }
 
     /// Set the render locale (defaults to English) — threaded from the
@@ -143,7 +167,7 @@ impl DeviceManagementEngine {
             items,
         });
 
-        if let Some(now) = self.now_secs {
+        if let Some(now) = self.current_now_secs() {
             for d in self.devices.iter().filter(|d| {
                 !d.is_current
                     && d.is_active
@@ -236,6 +260,7 @@ impl WorkflowEngine for DeviceManagementEngine {
     fn engine_output(&self) -> Option<crate::ui::EngineOutput> {
         Some(crate::ui::EngineOutput::DeviceManagement {
             confirmed_revoke_index: self.confirmed_revoke_index(),
+            confirmed_revoke_prefix: self.confirmed_revoke_prefix.clone(),
             remove_this_device: self.remove_this_device,
         })
     }
@@ -323,6 +348,11 @@ impl WorkflowEngine for DeviceManagementEngine {
                 {
                     self.pending_revoke_index = None;
                     self.confirmed_revoke_index = Some(idx);
+                    self.confirmed_revoke_prefix = self
+                        .devices
+                        .iter()
+                        .find(|d| d.device_index == idx)
+                        .map(|d| d.public_key_prefix.clone());
                     return ActionResult::Complete;
                 }
                 ActionResult::UpdateScreen(self.build_screen())
@@ -343,35 +373,29 @@ impl WorkflowEngine for DeviceManagementEngine {
 mod tests {
     use super::*;
 
+    fn dev(
+        device_index: u32,
+        device_name: &str,
+        public_key_prefix: &str,
+        is_current: bool,
+        is_active: bool,
+    ) -> DeviceListItem {
+        DeviceListItem {
+            device_index,
+            device_name: device_name.into(),
+            public_key_prefix: public_key_prefix.into(),
+            is_current,
+            is_active,
+            is_pending: false,
+            created_at: 0,
+        }
+    }
+
     fn sample_devices() -> Vec<DeviceListItem> {
         vec![
-            DeviceListItem {
-                device_index: 0,
-                device_name: "iPhone".into(),
-                public_key_prefix: "a1b2c3d4".into(),
-                is_current: true,
-                is_active: true,
-                is_pending: false,
-                created_at: 0,
-            },
-            DeviceListItem {
-                device_index: 1,
-                device_name: "Desktop".into(),
-                public_key_prefix: "e5f6a7b8".into(),
-                is_current: false,
-                is_active: true,
-                is_pending: false,
-                created_at: 0,
-            },
-            DeviceListItem {
-                device_index: 2,
-                device_name: "Old Phone".into(),
-                public_key_prefix: "c9d0e1f2".into(),
-                is_current: false,
-                is_active: false,
-                is_pending: false,
-                created_at: 0,
-            },
+            dev(0, "iPhone", "a1b2c3d4", true, true),
+            dev(1, "Desktop", "e5f6a7b8", false, true),
+            dev(2, "Old Phone", "c9d0e1f2", false, false),
         ]
     }
 
@@ -630,6 +654,58 @@ mod tests {
             at_threshold.confirmed_revoke_index, None,
             "Q6 banner action must open InlineConfirm, never revoke immediately"
         );
+    }
+
+    // @internal
+    #[test]
+    fn review_f7_open_devices_screen_shows_q6_banner_when_live_clock_crosses_24h() {
+        use std::time::{Duration, UNIX_EPOCH};
+        use vauchi_core::clock::FakeClock;
+
+        let created = 1_700_000_000;
+        let clock = Arc::new(FakeClock::new(
+            UNIX_EPOCH + Duration::from_secs(created + PENDING_DEVICE_PROMPT_SECS - 1),
+        ));
+        let mut devices = sample_devices();
+        devices[1].is_pending = true;
+        devices[1].created_at = created;
+        let engine = DeviceManagementEngine::new(devices).with_clock(clock.clone());
+
+        assert!(
+            !engine
+                .current_screen()
+                .components
+                .iter()
+                .any(|c| matches!(c, Component::Banner { .. })),
+            "Banner must stay hidden 1s before the 24h threshold"
+        );
+
+        clock.advance(Duration::from_secs(2));
+        let redrawn = engine.current_screen();
+        assert!(
+            redrawn.components.iter().any(|c| matches!(
+                c,
+                Component::Banner { action_id, .. } if action_id == "revoke_pending_device:1"
+            )),
+            "Redrawing the same open engine after advancing clock must display the Q6 banner"
+        );
+    }
+
+    // @internal
+    #[test]
+    fn redteam_f3_confirmed_revoke_carries_public_key_prefix() {
+        let mut engine = DeviceManagementEngine::new(sample_devices());
+        let _ = engine.handle_action(UserAction::ActionPressed {
+            action_id: "confirm_revoke_device:1".into(),
+        });
+        assert!(matches!(
+            engine.engine_output(),
+            Some(EngineOutput::DeviceManagement {
+                confirmed_revoke_index: Some(1),
+                confirmed_revoke_prefix: Some(ref prefix),
+                ..
+            }) if prefix == "e5f6a7b8"
+        ));
     }
 
     fn find_device_item(screen: &ScreenModel, index: u32) -> Option<&ActionListItem> {

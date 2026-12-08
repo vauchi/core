@@ -87,6 +87,9 @@ pub enum EngineOutput {
     /// (`Some(wipe_if_not_told)`, #915).
     DeviceManagement {
         confirmed_revoke_index: Option<u32>,
+        /// Public-key prefix of the confirmed device so completion rejects
+        /// stale indices after a concurrent sibling registry merge (Redteam F3).
+        confirmed_revoke_prefix: Option<String>,
         remove_this_device: Option<bool>,
     },
     /// Avatar-editor result (`Debug` prints the byte length only).
@@ -794,10 +797,12 @@ impl std::fmt::Debug for EngineOutput {
             Self::DuressPin(s) => f.debug_tuple("DuressPin").field(s).finish(),
             Self::DeviceManagement {
                 confirmed_revoke_index,
+                confirmed_revoke_prefix,
                 remove_this_device,
             } => f
                 .debug_struct("DeviceManagement")
                 .field("confirmed_revoke_index", confirmed_revoke_index)
+                .field("confirmed_revoke_prefix", confirmed_revoke_prefix)
                 .field("remove_this_device", remove_this_device)
                 .finish(),
             Self::AvatarEditor { removed, avatar } => f

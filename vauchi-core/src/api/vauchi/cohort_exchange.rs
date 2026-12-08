@@ -37,6 +37,14 @@ impl ProfileEngine {
         self.storage.with_transaction(|| {
             let store = self.storage.device();
             let registry = self.enroll_own_notice_cohort(identity)?;
+            if registry
+                .find_device(identity.device_id())
+                .is_some_and(|device| device.pending)
+            {
+                return Err(VauchiError::InvalidState(
+                    "this device must complete its first sync before exchanging contacts".into(),
+                ));
+            }
             let device_key = store.load_or_create_device_signing_key(identity)?;
             let broadcast = RegistryBroadcast::signed_by_device(
                 &registry,

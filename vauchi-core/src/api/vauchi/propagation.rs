@@ -320,6 +320,14 @@ impl ProfileEngine {
                 });
             Ok((registry, item))
         })?;
+        if registry
+            .find_device(identity.device_id())
+            .is_some_and(|device| device.pending)
+        {
+            return Err(VauchiError::InvalidState(
+                "this device must complete its first sync before broadcasting its registry".into(),
+            ));
+        }
         let device_key = self
             .storage
             .device()

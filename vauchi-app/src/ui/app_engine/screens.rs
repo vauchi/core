@@ -366,7 +366,7 @@ impl AppEngine {
                     .collect();
                 Box::new(
                     DeviceManagementEngine::new(devices)
-                        .with_now(vauchi.clock().unix_seconds())
+                        .with_clock(vauchi.clock().clone())
                         .with_locale(render_context.resolved_locale()),
                 )
             }

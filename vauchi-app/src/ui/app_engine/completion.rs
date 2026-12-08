@@ -728,26 +728,43 @@ impl AppEngine {
 
     /// Device-management complete: revoke the confirmed device if any.
     pub(super) fn complete_device_management(&mut self) -> ActionResult {
-        // Read the confirmed index from the engine before navigating away
-        let revoke_index = match self.engine.engine_output() {
+        // Read the confirmed index and prefix from the engine before navigating away.
+        let (revoke_index, revoke_prefix) = match self.engine.engine_output() {
             Some(crate::ui::EngineOutput::DeviceManagement {
                 remove_this_device: Some(wipe_if_not_told),
                 ..
             }) => return self.remove_from_this_device(wipe_if_not_told),
             Some(crate::ui::EngineOutput::DeviceManagement {
                 confirmed_revoke_index,
+                confirmed_revoke_prefix,
                 ..
-            }) => confirmed_revoke_index,
+            }) => (confirmed_revoke_index, confirmed_revoke_prefix),
             other => {
                 tracing::warn!(
                     ?other,
                     "device-management completion without DeviceManagement output"
                 );
-                None
+                (None, None)
             }
         };
 
         if let Some(idx) = revoke_index {
+            // Verify the confirmed device's immutable key prefix still occupies
+            // `idx`: if a concurrent sibling registry merge shifted device
+            // positions while confirmation was open, refuse the stale index and
+            // refresh the list instead of revoking a different device (Redteam F3).
+            if let Some(expected_prefix) = revoke_prefix.as_deref() {
+                let current_matches = self
+                    .vauchi
+                    .list_devices()
+                    .ok()
+                    .and_then(|list| list.into_iter().nth(idx as usize))
+                    .is_some_and(|d| d.public_key_prefix == expected_prefix);
+                if !current_matches {
+                    let screen = self.navigate_to_internal(AppScreen::DeviceManagement);
+                    return ActionResult::NavigateTo(screen);
+                }
+            }
             match self.vauchi.revoke_device(idx as usize) {
                 Ok(_name) => {
                     // Refresh the device list after revocation

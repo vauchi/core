@@ -32,38 +32,26 @@ use vauchi_app::ui::{DeviceListItem, DeviceManagementEngine, WorkflowEngine};
 /// the inline tests in `device_management_removal.rs` cover.
 const HANDLED: &[&str] = &["link_device", "revoke_device", "remove_this_device"];
 
+fn item(index: u32, name: &str, prefix: &str, current: bool, active: bool) -> DeviceListItem {
+    DeviceListItem {
+        device_index: index,
+        device_name: name.into(),
+        public_key_prefix: prefix.into(),
+        is_current: current,
+        is_active: active,
+        is_pending: false,
+        created_at: 0,
+    }
+}
+
 fn engine() -> DeviceManagementEngine {
     // Current device + one revocable + one already-revoked: the
     // realistic post-link state, and the `can_revoke` predicate is
     // satisfied so `revoke_device` renders enabled.
     DeviceManagementEngine::new(vec![
-        DeviceListItem {
-            device_index: 0,
-            device_name: "iPhone".into(),
-            public_key_prefix: "a1b2c3d4".into(),
-            is_current: true,
-            is_active: true,
-            is_pending: false,
-            created_at: 0,
-        },
-        DeviceListItem {
-            device_index: 1,
-            device_name: "Desktop".into(),
-            public_key_prefix: "e5f6a7b8".into(),
-            is_current: false,
-            is_active: true,
-            is_pending: false,
-            created_at: 0,
-        },
-        DeviceListItem {
-            device_index: 2,
-            device_name: "Old Phone".into(),
-            public_key_prefix: "c9d0e1f2".into(),
-            is_current: false,
-            is_active: false,
-            is_pending: false,
-            created_at: 0,
-        },
+        item(0, "iPhone", "a1b2c3d4", true, true),
+        item(1, "Desktop", "e5f6a7b8", false, true),
+        item(2, "Old Phone", "c9d0e1f2", false, false),
     ])
 }
 

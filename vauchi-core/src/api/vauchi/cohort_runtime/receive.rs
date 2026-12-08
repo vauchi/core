@@ -133,8 +133,15 @@ pub(super) fn apply(
                     .note(&update.update_key, &update.commitment, now);
             }
             pair.sender.read_own(&window.notices, now, &send_auth);
-            let peer_sent_opening = pair.receiver.take_own_peer_authenticated();
-            let peer_sent_refresh = pair.sender.take_own_peer_authenticated();
+            // Also inspect persisted epoch progress (`current_number() > 0` /
+            // `writes_in_number() > 0`): under Rule E an own-device direction
+            // can only leave epoch 0 after verifying a peer-signed Opening or
+            // Refresh, so activation evidence accepted during `locked::receive`
+            // survives unlock (Review F4).
+            let peer_sent_opening =
+                pair.receiver.take_own_peer_authenticated() || pair.receiver.current_number() > 0;
+            let peer_sent_refresh =
+                pair.sender.take_own_peer_authenticated() || pair.sender.writes_in_number() > 0;
             if peer_sent_opening || peer_sent_refresh {
                 activate_pending_own_devices(
                     engine,

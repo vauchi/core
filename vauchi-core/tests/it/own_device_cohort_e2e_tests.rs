@@ -612,9 +612,11 @@ fn revoking_local_device_invalidates_locked_receive_lease() {
         pair.phone.biometric_unlock_check().unwrap(),
         BiometricUnlockOutcome::Unlocked
     );
-    // Phone syncs and stores a valid Lease v4.
+    // Phone syncs and stores a valid Lease v4, tablet starts, and phone
+    // activates tablet so phone is no longer the last non-pending active device.
     pair.sync_side(true).expect("phone initial sync");
     pair.sync_side(false).expect("tablet emits signed opening");
+    pair.sync_side(true).expect("phone activates tablet");
 
     // Apply a signed registry that revokes the LOCAL device (phone) itself.
     let identity = pair.phone.identity().unwrap();

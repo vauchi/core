@@ -426,11 +426,21 @@ impl DeviceRegistry {
         signing_key: &SigningKeyPair,
         now: u64,
     ) -> Result<(), DeviceError> {
-        if self.active_count() <= 1
-            && let Some(device) = self.find_device(device_id)
+        if let Some(device) = self.find_device(device_id)
             && device.is_active()
         {
-            return Err(DeviceError::CannotRemoveLastDevice);
+            let non_pending_active = self
+                .devices
+                .iter()
+                .filter(|d| d.is_active() && !d.pending)
+                .count();
+            // Refuse removing the last active device, and refuse removing the
+            // last non-pending active device while only pending devices remain
+            // (a pending tablet cannot revoke the only sibling able to activate
+            // it; Review F1 / Redteam F1).
+            if self.active_count() <= 1 || (!device.pending && non_pending_active <= 1) {
+                return Err(DeviceError::CannotRemoveLastDevice);
+            }
         }
 
         let device = self

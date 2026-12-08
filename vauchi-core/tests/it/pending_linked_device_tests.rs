@@ -7,16 +7,27 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use vauchi_core::api::Vauchi;
-use vauchi_core::crypto::SigningKeyPair;
+use vauchi_core::api::{
+    BiometricUnlockOutcome, Vauchi, VauchiConfig, VauchiSyncOutcome,
+    locked_receive::{LockedRunOutcome, receive_while_locked_with_ohttp_and_pacer},
+};
+use vauchi_core::contact_card::{ContactField, FieldType};
+use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
 use vauchi_core::identity::{
     DeviceError, DeviceInfo, DeviceNumber, DeviceRegistry, Identity, PinnedDeviceKeys, Reconciled,
     RegisteredDevice, RegistryBroadcast,
 };
+use vauchi_core::monotonic::FakeMonotonicClock;
+use vauchi_core::network::OhttpClient;
+use vauchi_core::network::request_pacer::RequestPacer;
 use vauchi_core::notice::own_pairing::{OwnDeviceAuth, open_own_directions};
 use vauchi_core::notice::stream::StreamDirectionId;
+use vauchi_core::sleeper::FakeSleeper;
+use vauchi_core::storage::{LockedReceiveStorage, SecureStorage as _};
+use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 use vauchi_core_testkit::scenarios::duress_mode::worker::{
     APP_PIN, DURESS_PIN, link_tablet, link_tablet_with_the_phone_s_state,
 };
@@ -565,5 +576,244 @@ fn duress_mode_never_exposes_is_pending_on_linked_device() {
     assert!(
         !duress_list[0].is_pending,
         "duress mode must never reveal pending linked-device state (Consult F6)"
+    );
+}
+
+// @internal
+#[test]
+fn review_f1_pending_tablet_cannot_revoke_only_active_sibling() {
+    let alice = met_then_linked(link_tablet);
+    let phone_idx = alice
+        .tablet
+        .list_devices()
+        .expect("devices")
+        .iter()
+        .position(|d| !d.is_current)
+        .expect("phone entry on tablet");
+
+    let err = alice
+        .tablet
+        .revoke_device(phone_idx)
+        .expect_err("pending tablet must not revoke the only active device able to activate it");
+    assert!(
+        err.to_string().contains("CannotRemoveLastDevice"),
+        "expected CannotRemoveLastDevice, got {err}"
+    );
+    assert!(
+        !own_registry(&alice.tablet)
+            .find_device(&device_id(&alice.phone))
+            .unwrap()
+            .revoked
+    );
+}
+
+// @internal
+#[test]
+fn review_f2_contact_device_learned_during_read_on_still_receives_card_edits() {
+    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let tablet_id = device_id(&alice.tablet);
+
+    // Bob establishes initial cursors, then goes offline > 65 minutes (STEP_CHUNKS).
+    publish(&alice.relays, &mut alice.bob);
+    alice.relays.clock.advance(Duration::from_secs(70 * 60));
+
+    // Tablet starts, phone activates tablet and finishes pushing its v+1 registry.
+    publish(&alice.relays, &mut alice.tablet);
+    publish_registry(&alice.relays, &mut alice.phone);
+
+    // Bob syncs once (reads 65 empty periods, spends this minute's tick), then
+    // 2s later runs same-minute `read_on` which receives Alice's registry adding tablet.
+    sync(&mut alice.bob);
+    alice.relays.clock.advance(Duration::from_secs(2));
+    sync(&mut alice.bob);
+    assert!(
+        alice
+            .bob
+            .notice_peer_devices(&alice.met.a_at_b)
+            .expect("peers")
+            .contains(&tablet_id),
+        "Bob must pin tablet during read_on"
+    );
+
+    // Next minute: Bob edits his card; his writer MUST open and schedule tablet
+    // (must not permanently skip tablet due to orphan rows saved during read_on).
+    alice.relays.clock.advance(Duration::from_secs(60));
+    let mut card = alice.bob.own_card().expect("card").expect("bob card");
+    let field = ContactField::new(FieldType::Email, "Email", "bob-read-on@example.invalid", 0);
+    let fid = field.id().to_string();
+    card.add_field(field).expect("add field");
+    alice.bob.update_own_card(&card).expect("update card");
+    alice
+        .bob
+        .set_contact_visibility_override(&alice.met.a_at_b, &fid, true)
+        .expect("visibility");
+
+    publish(&alice.relays, &mut alice.bob);
+    // Tablet reads Bob's card edit directly (phone stays offline).
+    sync(&mut alice.tablet);
+    let tablet_bob_values: Vec<String> = alice
+        .tablet
+        .get_contact(&alice.met.b_at_a)
+        .expect("lookup")
+        .expect("bob on tablet")
+        .card()
+        .fields()
+        .iter()
+        .map(|f| f.value().to_string())
+        .collect();
+    assert_eq!(
+        tablet_bob_values,
+        vec!["bob-read-on@example.invalid".to_string()]
+    );
+}
+
+// @internal
+#[test]
+fn review_f4_locked_receive_opening_activates_pending_tablet_after_unlock() {
+    let relays = Relays::start();
+    let phone_install = Install::new();
+    let tablet_install = Install::new();
+    let mut phone = phone_install.open(&relays);
+    phone.create_identity("Alice").expect("alice");
+    let mut tablet = tablet_install.open(&relays);
+    link_tablet(&phone, &mut tablet);
+    let tablet_id = device_id(&tablet);
+    // Reopen tablet so `attach_background_receive_key` enrolls BRK on the linked identity.
+    drop(tablet);
+    let mut tablet = tablet_install.open(&relays);
+
+    assert_eq!(
+        tablet.biometric_unlock_check().unwrap(),
+        BiometricUnlockOutcome::Unlocked
+    );
+    // Tablet publishes its first signed Rule E refresh and stores a locked-receive lease.
+    publish(&relays, &mut tablet);
+    // Phone reads tablet's refresh, activates tablet, and publishes its Rule E opening.
+    publish(&relays, &mut phone);
+
+    // Lock the tablet and let locked receive consume phone's Rule E opening.
+    drop(tablet);
+    let brk: [u8; 32] = tablet_install
+        .keychain()
+        .unwrap()
+        .load_key("brk")
+        .unwrap()
+        .expect("BRK enrolled")
+        .try_into()
+        .unwrap();
+    let locked_store = LockedReceiveStorage::open(
+        tablet_install.dir.path().join("vauchi.db"),
+        SymmetricKey::from_bytes(brk),
+    )
+    .unwrap()
+    .with_clock(relays.clock.clone());
+    let cfg = VauchiConfig::with_profile_directory(tablet_install.dir.path())
+        .with_relay_url(relays.application.url())
+        .with_ohttp_relay_url(relays.outer.url())
+        .with_test_request_limit()
+        .relay;
+    let locked_outcome = receive_while_locked_with_ohttp_and_pacer(
+        &locked_store,
+        &cfg,
+        relays.clock.clone(),
+        OhttpClient::new(relays.outer.ohttp_key_config()).unwrap(),
+        Arc::new(RequestPacer::ohttp_with(
+            Arc::new(FakeMonotonicClock::new()),
+            Arc::new(FakeSleeper::new()),
+        )),
+    )
+    .expect("locked receive");
+    assert!(matches!(locked_outcome, LockedRunOutcome::Received { .. }));
+    drop(locked_store);
+
+    // Unlock tablet and sync once with no new sibling traffic: persisted epoch >= 1
+    // must still clear tablet's own pending flag.
+    let mut tablet = tablet_install.open(&relays);
+    publish(&relays, &mut tablet);
+    assert!(
+        !own_registry(&tablet)
+            .find_device(&tablet_id)
+            .unwrap()
+            .pending,
+        "persisted Rule E opening accepted during locked receive must activate tablet on unlock"
+    );
+}
+
+// @internal
+#[test]
+fn review_f5_pending_tablet_refuses_in_person_exchange_and_broadcast_until_activated() {
+    let mut alice = met_then_linked(link_tablet);
+    let card = alice.tablet.own_card().expect("card").expect("own card");
+    let identity = alice.tablet.identity().expect("identity");
+
+    assert!(
+        alice.tablet.cohort_exchange_session(&card).is_err(),
+        "pending tablet must refuse starting an in-person cohort exchange"
+    );
+    assert!(
+        alice.tablet.own_registry_broadcast(identity).is_err(),
+        "pending tablet must refuse signing a contact broadcast that omits itself"
+    );
+
+    // Once activated (tablet refresh -> phone opening -> tablet reads opening), both succeed.
+    publish(&alice.relays, &mut alice.tablet);
+    publish(&alice.relays, &mut alice.phone);
+    publish(&alice.relays, &mut alice.tablet);
+
+    let identity = alice.tablet.identity().expect("identity");
+    alice
+        .tablet
+        .own_registry_broadcast(identity)
+        .expect("activated tablet broadcast succeeds")
+        .verify_device_signed(&identity.signing_keypair().public_key())
+        .expect("activated tablet broadcast verifies");
+    alice
+        .tablet
+        .cohort_exchange_session(&card)
+        .expect("activated tablet can start an in-person cohort exchange");
+}
+
+// @internal
+#[test]
+fn review_f6_read_on_activation_allows_third_same_minute_catchup_batch() {
+    let mut alice = met_then_linked(link_tablet);
+    let tablet_id = device_id(&alice.tablet);
+
+    // Phone sets initial cursors while tablet is pending.
+    publish(&alice.relays, &mut alice.phone);
+
+    // Advance 70 minutes (into batch 2), tablet publishes refresh, then advance
+    // another 70 minutes so total backlog exceeds 2 * 65 = 130 periods (3 batches).
+    alice.relays.clock.advance(Duration::from_secs(70 * 60));
+    publish(&alice.relays, &mut alice.tablet);
+    alice.relays.clock.advance(Duration::from_secs(70 * 60));
+
+    // Sync 1 (minute M): spends tick on batch 1 (65 empty periods); tablet still pending.
+    sync(&mut alice.phone);
+    assert!(
+        own_registry(&alice.phone)
+            .find_device(&tablet_id)
+            .unwrap()
+            .pending
+    );
+
+    // Sync 2 (same minute M, +2s): `read_on` processes batch 2 and activates tablet.
+    alice.relays.clock.advance(Duration::from_secs(2));
+    sync(&mut alice.phone);
+    assert!(
+        !own_registry(&alice.phone)
+            .find_device(&tablet_id)
+            .unwrap()
+            .pending,
+        "batch 2 read_on must activate tablet"
+    );
+
+    // Sync 3 (still SAME minute M, +2s): must continue draining batch 3 via
+    // `read_on` instead of returning TooSoon/Deferred (Review F6).
+    alice.relays.clock.advance(Duration::from_secs(2));
+    let third = sync(&mut alice.phone);
+    assert!(
+        matches!(third, VauchiSyncOutcome::Ok { .. }),
+        "third same-minute catch-up batch must not defer after read_on activation: {third:?}"
     );
 }

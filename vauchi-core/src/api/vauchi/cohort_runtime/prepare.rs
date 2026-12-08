@@ -5,7 +5,7 @@ use super::super::ProfileEngine;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
 use super::heal;
-use super::pairs::{ObservedPair, Pair, load_pairs};
+use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
@@ -212,7 +212,28 @@ fn read_on(
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
     if read.registry_changed {
         let refreshed = Context::read(engine)?.ok_or_else(unavailable)?;
-        pairs = refresh_pairs_preserving_read(engine, &state, &refreshed, pairs, now)?;
+        let mut fresh_snapshots: std::collections::BTreeMap<PairId, ObservedSnapshots> =
+            load_pairs(engine, &state, &refreshed, now)?
+                .into_iter()
+                .map(|p| (p.pair.id, p.snapshots))
+                .collect();
+        // Refresh snapshots ONLY for surviving pairs already tracked by `read_on`
+        // (never persist newly learned pairs during `read_on` before `draft`'s
+        // `reconcile_groups` adds them to `state.known`; Review F2 / Redteam F2).
+        pairs.retain_mut(|existing| {
+            if let Some(snapshots) = fresh_snapshots.remove(&existing.pair.id) {
+                existing.snapshots = snapshots;
+                true
+            } else {
+                false
+            }
+        });
+        // When the roster itself did not change (e.g. own-device pending
+        // activation bumped registry.version), keep `state.context` aligned so
+        // further same-minute `read_on` catch-up steps keep draining (Review F6).
+        if fresh_snapshots.is_empty() && roster_matches_pairs(&state.roster, &pairs) {
+            state.context = Some(refreshed.digest);
+        }
     }
     let mut writes = Vec::new();
     let mut own_writes = Vec::new();

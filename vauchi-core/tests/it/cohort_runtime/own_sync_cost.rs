@@ -175,7 +175,7 @@ fn link_named_with_state(phone: &Vauchi, sibling: &mut Vauchi, name: &str, now: 
 /// End-to-end measurement with `n_devices` linked own devices (all pinned by
 /// Bob): Bob edits once, all `n_devices` receive directly and pass on
 /// `ContactCardUpdated` to every other own device until idle.
-fn measure_n_devices_pass_on(n_devices: usize) {
+fn measure_n_devices_pass_on(n_devices: usize) -> (usize, usize) {
     assert!(n_devices >= 2);
     let relays = Relays::start();
     let installs: Vec<Install> = (0..=n_devices).map(|_| Install::new()).collect();
@@ -345,7 +345,7 @@ fn measure_n_devices_pass_on(n_devices: usize) {
         source_device: Some(device_id(&bob)),
         revision: Some(2),
     };
-    let (typ_wire, typ_parts, typ_body, typ_rec, typ_notices) =
+    let (typical_wire, typical_parts, typical_body, typical_records, typical_notices) =
         seal_once_cost(&typical_item, n_devices - 1);
 
     let max_card = max_card_path_card();
@@ -356,7 +356,7 @@ fn measure_n_devices_pass_on(n_devices: usize) {
         source_device: Some(device_id(&bob)),
         revision: Some(2),
     };
-    let (max_wire, max_parts, max_body, max_rec, max_notices) =
+    let (max_wire, max_parts, max_body, max_records, max_notices) =
         seal_once_cost(&max_item, n_devices - 1);
 
     eprintln!(
@@ -368,15 +368,16 @@ fn measure_n_devices_pass_on(n_devices: usize) {
         n_devices - 1,
     );
     eprintln!(
-        "  typical ContactCardUpdated (N={n_devices}): wire={typ_wire}B parts={typ_parts} body={typ_body}B records={typ_rec}/dev ({} all) notices={typ_notices}/dev ({} all)",
-        typ_rec * n_devices,
-        typ_notices * n_devices,
+        "  typical ContactCardUpdated (N={n_devices}): wire={typical_wire}B parts={typical_parts} body={typical_body}B records={typical_records}/dev ({} all) notices={typical_notices}/dev ({} all)",
+        typical_records * n_devices,
+        typical_notices * n_devices,
     );
     eprintln!(
-        "  max-card-path ContactCardUpdated (N={n_devices}): wire={max_wire}B parts={max_parts} body={max_body}B records={max_rec}/dev ({} all) notices={max_notices}/dev ({} all)",
-        max_rec * n_devices,
+        "  max-card-path ContactCardUpdated (N={n_devices}): wire={max_wire}B parts={max_parts} body={max_body}B records={max_records}/dev ({} all) notices={max_notices}/dev ({} all)",
+        max_records * n_devices,
         max_notices * n_devices,
     );
+    (total_bodies, total_records)
 }
 
 // @internal
@@ -385,7 +386,9 @@ fn measure_n_devices_pass_on(n_devices: usize) {
 fn measure_received_card_pass_on_across_device_counts() {
     eprintln!("=== Slice 5b: Per received card pass-on (N = 2, 3, 10 devices) ===");
     for n in [2usize, 3, 10] {
-        measure_n_devices_pass_on(n);
+        let (bodies, records) = measure_n_devices_pass_on(n);
+        assert_eq!(bodies, n, "each of the {n} devices emits one sealed body");
+        assert!(records >= n, "each sealed body writes at least one record");
     }
 }
 

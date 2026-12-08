@@ -38,6 +38,8 @@ pub(crate) enum CompletionPollResult {
     RefusedAndRevoked,
     /// Signed `Refuse` arrived after device was already active/acknowledged (T60).
     IgnoredRefusalAlreadyActive,
+    /// Valid signed `Refuse` arrived, but persisting the revocation failed (Review F6).
+    RefusalPersistFailed,
     /// Transport error while polling `completion_code`.
     TransportError,
 }
@@ -63,13 +65,10 @@ impl HostCeremonyContext {
         .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn mark_releasing(&self, now: u64) {
-        if let Ok(storage) = self.open_storage()
-            && let Err(e) =
-                DeviceSyncOrchestrator::mark_link_ceremony_releasing(&storage, &self.device_id, now)
-        {
-            tracing::warn!("device-link: failed to mark ceremony releasing: {e}");
-        }
+    pub(crate) fn mark_releasing(&self, now: u64) -> Result<(), String> {
+        let storage = self.open_storage()?;
+        DeviceSyncOrchestrator::mark_link_ceremony_releasing(&storage, &self.device_id, now)
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn revert_to_prepared(&self, now: u64) {
@@ -98,11 +97,10 @@ impl HostCeremonyContext {
         }
     }
 
-    pub(crate) fn revoke(&self, now: u64) -> bool {
-        self.open_storage().is_ok_and(|storage| {
-            DeviceSyncOrchestrator::revoke_link_ceremony(&storage, &self.device_id, now)
-                .unwrap_or(false)
-        })
+    pub(crate) fn revoke(&self, now: u64) -> Result<bool, String> {
+        let storage = self.open_storage()?;
+        DeviceSyncOrchestrator::revoke_link_ceremony(&storage, &self.device_id, now)
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn acknowledge(&self, now: u64) {
@@ -142,13 +140,16 @@ impl HostCeremonyContext {
                         self.acknowledge(now);
                         CompletionPollResult::Acknowledged
                     }
-                    Ok(LinkCompletionMessage::Refuse { .. }) => {
-                        if self.revoke(now) {
-                            CompletionPollResult::RefusedAndRevoked
-                        } else {
-                            CompletionPollResult::IgnoredRefusalAlreadyActive
+                    Ok(LinkCompletionMessage::Refuse { .. }) => match self.revoke(now) {
+                        Ok(true) => CompletionPollResult::RefusedAndRevoked,
+                        Ok(false) => CompletionPollResult::IgnoredRefusalAlreadyActive,
+                        Err(e) => {
+                            tracing::warn!(
+                                "device-link: failed to persist refusal revocation: {e}"
+                            );
+                            CompletionPollResult::RefusalPersistFailed
                         }
-                    }
+                    },
                     Err(e) => {
                         tracing::warn!("device-link: ignored invalid completion message: {e}");
                         CompletionPollResult::Pending

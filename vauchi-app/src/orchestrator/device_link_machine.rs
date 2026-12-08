@@ -555,8 +555,8 @@ impl DeviceLinkInitiatorMachine {
         request: DeviceLinkRequest,
         proof: ProximityProof,
         sender_token: String,
-        mut initial_pull_code: Option<String>,
-        mut completion_code: Option<String>,
+        initial_pull_code: Option<String>,
+        completion_code: Option<String>,
         now: u64,
     ) -> InitiatorEvent {
         // Contacts, notes, stamps, and own-card entries made before this link
@@ -566,22 +566,17 @@ impl DeviceLinkInitiatorMachine {
         // one SQLite write transaction so no concurrent edit can land between
         // snapshot and registry (T38) and an oversized phone lists nothing (T41).
         if let Some(ctx) = self.persistence.clone() {
-            for slot in [&mut initial_pull_code, &mut completion_code] {
+            let mut codes = [initial_pull_code, completion_code];
+            let mut rate_limit_wait = None;
+            for slot in &mut codes {
                 if slot.is_some() {
                     continue;
                 }
                 match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
                     Ok(code) => *slot = Some(code),
                     Err(NetworkError::RateLimited { retry_after_secs }) => {
-                        self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
-                        self.state = State::Finalizing {
-                            request,
-                            proof,
-                            sender_token,
-                            initial_pull_code,
-                            completion_code,
-                        };
-                        return InitiatorEvent::None;
+                        rate_limit_wait = Some(retry_after_secs.max(1));
+                        break;
                     }
                     Err(e) => {
                         self.state = State::Failed;
@@ -590,6 +585,18 @@ impl DeviceLinkInitiatorMachine {
                         };
                     }
                 }
+            }
+            let [initial_pull_code, completion_code] = codes;
+            if let Some(wait) = rate_limit_wait {
+                self.retry_not_before = Some(now.saturating_add(wait));
+                self.state = State::Finalizing {
+                    request,
+                    proof,
+                    sender_token,
+                    initial_pull_code,
+                    completion_code,
+                };
+                return InitiatorEvent::None;
             }
             let pull_code = initial_pull_code.unwrap_or_default();
             let comp_code = completion_code.unwrap_or_default();

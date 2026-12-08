@@ -159,16 +159,16 @@ pub(crate) fn drive_pair(
         }
         if matches!(joiner_event, ResponderEvent::None) {
             joiner_event = joiner.advance(joiner_broker, at);
-            if joiner_event == ResponderEvent::ResponseReady {
-                if let Some(r) = joiner.take_response() {
-                    let res = adopt(&r);
-                    if res.is_ok() {
-                        joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
-                    } else {
-                        joiner.report_adopt_failed(false, "adopt_failed".into());
-                    }
-                    adopted = Some(res);
+            if joiner_event == ResponderEvent::ResponseReady
+                && let Some(r) = joiner.take_response()
+            {
+                let res = adopt(&r);
+                if res.is_ok() {
+                    joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+                } else {
+                    joiner.report_adopt_failed(false, "adopt_failed".into());
                 }
+                adopted = Some(res);
             }
         } else if joiner_event == ResponderEvent::ResponseReady
             && !matches!(

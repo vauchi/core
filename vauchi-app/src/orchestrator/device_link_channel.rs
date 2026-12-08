@@ -214,7 +214,9 @@ impl HostChannelState {
             HostChannelPhase::SendingControl(claim) if claim.retried
         );
         if !self.ceremony.released && !retried {
-            let _ = self.ceremony.revoke(now);
+            if let Err(e) = self.ceremony.revoke(now) {
+                tracing::warn!("device-link: failed to revoke ceremony: {e}");
+            }
             return Some(self.ceremony.sender_token.clone());
         }
         None
@@ -283,11 +285,17 @@ impl HostChannelState {
         // Pre-send QR expiry check (T47): if nothing has left the host yet and
         // the QR expired, revoke the Prepared device and fail qr_expired.
         if !claim.retried && !self.ceremony.released && now >= self.ceremony.qr_expires_at {
-            let _ = self.ceremony.revoke(now);
+            if let Err(e) = self.ceremony.revoke(now) {
+                tracing::warn!("device-link: failed to revoke ceremony: {e}");
+            }
             return HostChannelStep::Failed("qr_expired".to_string());
         }
-        if !claim.retried {
-            self.ceremony.mark_releasing(now);
+        // Fail closed if `Releasing` cannot be persisted before any byte leaves
+        // the host so startup recovery can never revoke a released seed (Review F3).
+        if !claim.retried
+            && let Err(reason) = self.ceremony.mark_releasing(now)
+        {
+            return HostChannelStep::Failed(format!("ceremony_persist_failed: {reason}"));
         }
         match classify_claim_result(
             broker.exchange_claim(&claim.code, &claim.payload_b64),
@@ -338,7 +346,9 @@ impl HostChannelState {
             self.ceremony.mark_released(true, now);
             self.enter_released_phase()
         } else {
-            let _ = self.ceremony.revoke(now);
+            if let Err(e) = self.ceremony.revoke(now) {
+                tracing::warn!("device-link: failed to revoke ceremony: {e}");
+            }
             HostChannelStep::Failed("control_refused".to_string())
         }
     }
@@ -367,7 +377,8 @@ impl HostChannelState {
         {
             CompletionPollResult::Acknowledged
             | CompletionPollResult::IgnoredRefusalAlreadyActive => self.completed(),
-            CompletionPollResult::RefusedAndRevoked => {
+            CompletionPollResult::RefusedAndRevoked
+            | CompletionPollResult::RefusalPersistFailed => {
                 HostChannelStep::Failed("joiner_refused".to_string())
             }
             CompletionPollResult::RateLimited(wait) => {
@@ -408,7 +419,8 @@ impl HostChannelState {
                 {
                     CompletionPollResult::Acknowledged
                     | CompletionPollResult::IgnoredRefusalAlreadyActive => return self.completed(),
-                    CompletionPollResult::RefusedAndRevoked => {
+                    CompletionPollResult::RefusedAndRevoked
+                    | CompletionPollResult::RefusalPersistFailed => {
                         return HostChannelStep::Failed("joiner_refused".to_string());
                     }
                     CompletionPollResult::RateLimited(wait) => {

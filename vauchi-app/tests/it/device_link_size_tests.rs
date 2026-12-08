@@ -494,16 +494,16 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
         }
         if matches!(joiner_event, ResponderEvent::None) {
             joiner_event = joiner.advance(&joiner_broker, at);
-            if joiner_event == ResponderEvent::ResponseReady {
-                if let Some(response) = joiner.take_response() {
-                    let res = adopt(&response);
-                    if res.is_ok() {
-                        joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
-                    } else {
-                        joiner.report_adopt_failed(false, "adopt_failed".into());
-                    }
-                    adopted = Some(res);
+            if joiner_event == ResponderEvent::ResponseReady
+                && let Some(response) = joiner.take_response()
+            {
+                let res = adopt(&response);
+                if res.is_ok() {
+                    joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+                } else {
+                    joiner.report_adopt_failed(false, "adopt_failed".into());
                 }
+                adopted = Some(res);
             }
         } else if joiner_event == ResponderEvent::ResponseReady
             && joiner.phase()

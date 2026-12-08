@@ -979,11 +979,12 @@ impl HttpTransport {
             *stored = Some(p);
         }
 
-        // Read raw response bytes
+        // Read raw response bytes (headers already arrived, so a body read
+        // failure is post-send ReceiveFailed, never ConnectionFailed; Review F2).
         let enc_response = resp
             .into_body()
             .read_to_vec()
-            .map_err(|e| NetworkError::ConnectionFailed(e.to_string()))?;
+            .map_err(|e| NetworkError::ReceiveFailed(e.to_string()))?;
 
         // Decrypt
         let plain_response = response_decryptor.decapsulate(&enc_response)?;
@@ -1001,7 +1002,10 @@ impl HttpTransport {
 
     /// Map a ureq transport error to [`NetworkError`].
     fn map_ureq_error(e: ureq::Error) -> NetworkError {
-        NetworkError::ConnectionFailed(e.to_string())
+        match e {
+            ureq::Error::Timeout(_) => NetworkError::Timeout,
+            other => NetworkError::ConnectionFailed(other.to_string()),
+        }
     }
 
     /// Check the HTTP status code and extract version policy from headers.

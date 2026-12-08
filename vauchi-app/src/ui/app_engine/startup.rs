@@ -61,7 +61,7 @@ pub(super) fn run_start_up_work(vauchi: &Vauchi) {
         tracing::warn!("[AppEngine] Failed to surface pending safety alerts: {error:?}");
     }
     if vauchi.has_identity()
-        && !vauchi.is_duress_mode()
+        && vauchi.auth_mode() != vauchi_core::api::AuthMode::Duress
         && let Err(error) = vauchi_core::api::DeviceSyncOrchestrator::reconcile_host_link_ceremonies(
             vauchi.storage(),
             vauchi.clock().unix_seconds(),

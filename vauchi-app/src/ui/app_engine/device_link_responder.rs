@@ -133,6 +133,7 @@ impl AppEngine {
                 }
                 self.finish_join_navigation()
             }
+            ResponderEvent::AckUnconfirmed => self.finish_join_navigation(),
             ResponderEvent::Failed { reason } => self.device_link_join_failed(reason).is_some(),
         }
     }

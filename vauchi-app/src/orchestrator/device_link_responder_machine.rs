@@ -73,6 +73,10 @@ pub enum ResponderEvent {
     ResponseReady,
     /// Signed `Ack` was accepted by the broker on `completion_code` (Slice 9b).
     AckSent,
+    /// Adoption already committed locally, but `Ack` could not be delivered on
+    /// `completion_code` (expired slot or retries exhausted); `ack_owed` stays
+    /// set in storage and the UI should finish navigating home (Review F8).
+    AckUnconfirmed,
     /// Terminal failure (stable reason ids: `qr_expired`, `host_no_response`,
     /// `host_stopped`, `decrypt_error`, the host's `user_denied`,
     /// `user_confirm_timeout`, `device_name_taken`, `cancelled`,
@@ -200,9 +204,7 @@ impl DeviceLinkResponderMachine {
                 // read even if it is first polled after the deadline
                 // (vauchi/private#808).
                 match broker.exchange_complete(&response_code) {
-                    Ok(Some(response_b64)) => {
-                        self.on_response(responder, &response_b64, deadline_unix)
-                    }
+                    Ok(Some(response_b64)) => self.on_response(responder, &response_b64, now),
                     Ok(None) if now >= deadline_unix => {
                         self.state = State::Failed;
                         ResponderEvent::Failed {
@@ -437,7 +439,7 @@ impl DeviceLinkResponderMachine {
         &mut self,
         responder: DeviceLinkResponder,
         response_b64: &str,
-        deadline_unix: u64,
+        now: u64,
     ) -> ResponderEvent {
         let bytes = match BASE64.decode(response_b64) {
             Ok(b) => b,
@@ -459,8 +461,15 @@ impl DeviceLinkResponderMachine {
                     };
                     return ResponderEvent::ResponseReady;
                 }
-                self.state =
-                    State::PullingParts(Box::new(JoinerChannelState::new(control, deadline_unix)));
+                // Once a valid control response arrived, the host already
+                // verified the QR and opened fresh channel slots with
+                // `relay_timeout_secs`; match its channel transfer budget so a
+                // healthy transfer near QR expiry never aborts (Review F7).
+                let channel_deadline = now.saturating_add(self.relay_timeout_secs);
+                self.state = State::PullingParts(Box::new(JoinerChannelState::new(
+                    control,
+                    channel_deadline,
+                )));
                 return ResponderEvent::None;
             }
             Err(e) if !matches!(e, ExchangeError::CryptoError) => {
@@ -641,9 +650,10 @@ impl DeviceLinkResponderMachine {
     ) -> ResponderEvent {
         if ack_mode {
             // Tablet already committed adoption; leave `ack_owed = true` in DB
-            // so own-device sync activates it on the host (T59, Consult F3).
+            // so own-device sync activates it on the host (T59, Consult F3) and
+            // emit `AckUnconfirmed` so AppEngine finishes navigating home (Review F8).
             self.state = State::Completed;
-            ResponderEvent::None
+            ResponderEvent::AckUnconfirmed
         } else {
             self.state = State::Failed;
             ResponderEvent::Failed {

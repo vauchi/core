@@ -151,6 +151,22 @@ impl ProfileEngine {
     /// - The device is the current device
     /// - The device is already revoked
     pub fn revoke_device(&self, device_index: usize) -> VauchiResult<String> {
+        self.revoke_device_matching_prefix(device_index, None)?
+            .ok_or_else(|| {
+                VauchiError::InvalidState(format!("Invalid device index: {}", device_index))
+            })
+    }
+
+    /// Revokes the device at `device_index` atomically inside one write
+    /// transaction, verifying its immutable key prefix when `expected_prefix`
+    /// is provided so a concurrent registry merge that shifts indices can never
+    /// revoke a different device (Review F5 / Redteam F3). Returns `Ok(None)`
+    /// if the prefix no longer matches `device_index`.
+    pub fn revoke_device_matching_prefix(
+        &self,
+        device_index: usize,
+        expected_prefix: Option<&str>,
+    ) -> VauchiResult<Option<String>> {
         let identity = self
             .identity
             .as_ref()
@@ -166,51 +182,61 @@ impl ProfileEngine {
             }));
         }
 
-        let mut registry = self
-            .storage
-            .device()
-            .load_own_device_registry(identity)?
-            .ok_or_else(|| VauchiError::InvalidState("No device registry found".into()))?;
+        self.storage.with_transaction(|| {
+            let mut registry = self
+                .storage
+                .device()
+                .load_own_device_registry(identity)?
+                .ok_or_else(|| VauchiError::InvalidState("No device registry found".into()))?;
 
-        let devices = registry.all_devices().to_vec();
-        if device_index >= devices.len() {
-            return Err(VauchiError::InvalidState(format!(
-                "Invalid device index: {}",
-                device_index
-            )));
-        }
+            let devices = registry.all_devices().to_vec();
+            let Some(device) = devices.get(device_index) else {
+                if expected_prefix.is_some() {
+                    return Ok(None);
+                }
+                return Err(VauchiError::InvalidState(format!(
+                    "Invalid device index: {}",
+                    device_index
+                )));
+            };
 
-        let device = &devices[device_index];
+            if let Some(prefix) = expected_prefix {
+                let actual_prefix = hex::encode(&device.device_id[..4]);
+                if actual_prefix != prefix {
+                    return Ok(None);
+                }
+            }
 
-        if device.device_id == *identity.device_id() {
-            return Err(VauchiError::InvalidState(
-                "Cannot revoke the current device".into(),
-            ));
-        }
+            if device.device_id == *identity.device_id() {
+                return Err(VauchiError::InvalidState(
+                    "Cannot revoke the current device".into(),
+                ));
+            }
 
-        if device.revoked {
-            return Err(VauchiError::InvalidState(format!(
-                "Device '{}' is already revoked",
-                device.device_name
-            )));
-        }
+            if device.revoked {
+                return Err(VauchiError::InvalidState(format!(
+                    "Device '{}' is already revoked",
+                    device.device_name
+                )));
+            }
 
-        let device_name = device.device_name.clone();
-        let now = self.storage.now_secs();
-        registry
-            .revoke_device(&device.device_id, identity.signing_keypair(), now)
-            .map_err(|e| VauchiError::InvalidState(format!("Revoke failed: {:?}", e)))?;
-        // Saved and queued for the other devices in one step, so they stop
-        // syncing to the revoked one (vauchi/private#917).
-        crate::api::sync::DeviceSyncOrchestrator::persist_device_registry_change(
-            &self.storage,
-            identity,
-            &registry,
-            now,
-        )
-        .map_err(|e| VauchiError::InvalidState(format!("Revoke failed: {e}")))?;
+            let device_name = device.device_name.clone();
+            let now = self.storage.now_secs();
+            registry
+                .revoke_device(&device.device_id, identity.signing_keypair(), now)
+                .map_err(|e| VauchiError::InvalidState(format!("Revoke failed: {:?}", e)))?;
+            // Saved and queued for the other devices in one step, so they stop
+            // syncing to the revoked one (vauchi/private#917).
+            crate::api::sync::DeviceSyncOrchestrator::persist_device_registry_change(
+                &self.storage,
+                identity,
+                &registry,
+                now,
+            )
+            .map_err(|e| VauchiError::InvalidState(format!("Revoke failed: {e}")))?;
 
-        Ok(device_name)
+            Ok(Some(device_name))
+        })
     }
 
     /// Revokes this device from the identity's device registry and queues

@@ -749,25 +749,16 @@ impl AppEngine {
         };
 
         if let Some(idx) = revoke_index {
-            // Verify the confirmed device's immutable key prefix still occupies
-            // `idx`: if a concurrent sibling registry merge shifted device
-            // positions while confirmation was open, refuse the stale index and
-            // refresh the list instead of revoking a different device (Redteam F3).
-            if let Some(expected_prefix) = revoke_prefix.as_deref() {
-                let current_matches = self
-                    .vauchi
-                    .list_devices()
-                    .ok()
-                    .and_then(|list| list.into_iter().nth(idx as usize))
-                    .is_some_and(|d| d.public_key_prefix == expected_prefix);
-                if !current_matches {
-                    let screen = self.navigate_to_internal(AppScreen::DeviceManagement);
-                    return ActionResult::NavigateTo(screen);
-                }
-            }
-            match self.vauchi.revoke_device(idx as usize) {
-                Ok(_name) => {
-                    // Refresh the device list after revocation
+            // Verify the confirmed device's immutable key prefix and revoke
+            // inside one SQLite write transaction so a concurrent registry
+            // merge shifting indices can never revoke a different device
+            // (Review F5 / Redteam F3).
+            match self
+                .vauchi
+                .revoke_device_matching_prefix(idx as usize, revoke_prefix.as_deref())
+            {
+                Ok(_) => {
+                    // Refresh the device list after revocation (or stale prefix).
                     let screen = self.navigate_to_internal(AppScreen::DeviceManagement);
                     return ActionResult::NavigateTo(screen);
                 }

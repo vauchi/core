@@ -32,11 +32,13 @@ use zeroize::Zeroizing;
 use crate::common::relay_like_broker::RelayLikeBroker;
 use crate::device_link_size_tests::{ORDINARY, Phone, TIMEOUT_SECS, now, phone_with};
 
+type ClaimOverrideQueue = Arc<Mutex<VecDeque<Option<Result<String, NetworkError>>>>>;
+
 /// Broker wrapper that intercepts scripted `exchange_claim` or `exchange_complete`
 /// calls while delegating everything else to an inner [`RelayLikeBroker`].
 struct ScriptedBroker {
     inner: RelayLikeBroker,
-    claim_overrides: Arc<Mutex<VecDeque<Option<Result<String, NetworkError>>>>>,
+    claim_overrides: ClaimOverrideQueue,
     corrupt_part_slot: Arc<Mutex<bool>>,
     drop_ack_claim: Arc<Mutex<Option<NetworkError>>>,
     claim_count: Arc<Mutex<usize>>,
@@ -247,13 +249,13 @@ fn a_tablet_that_never_acknowledges_stays_pending_and_unroutable() {
 
 /// T46: a joiner that already posted its request and hears nothing by the
 /// deadline fails with `host_no_response`, never `qr_expired`.
-// @internal
-#[test]
-fn a_joiner_that_posted_its_request_and_hears_nothing_is_not_told_the_qr_expired() {
-    let phone = phone_with(ORDINARY, 0);
-    let at = now();
-    let broker = RelayLikeBroker::new();
+fn start_host_and_joiner(
+    phone: &Phone,
+    broker: &dyn DeviceLinkBroker,
+    at: u64,
+) -> (DeviceLinkInitiatorMachine, DeviceLinkResponderMachine, u64) {
     let initiator = phone.vauchi.device_link_initiator().expect("initiator");
+    let qr_expiry = initiator.qr().expires_at();
     let mut host = DeviceLinkInitiatorMachine::new(
         initiator,
         "alice".into(),
@@ -261,11 +263,20 @@ fn a_joiner_that_posted_its_request_and_hears_nothing_is_not_told_the_qr_expired
         Some(phone.persistence.clone()),
         phone.vauchi.auth_session(),
     );
-    let _ = host.advance(&broker, at, phone.vauchi.auth_session());
+    let _ = host.advance(broker, at, phone.vauchi.auth_session());
     let invitation = host.join_invitation().expect("invitation");
-
-    let mut joiner =
+    let joiner =
         DeviceLinkResponderMachine::new(invitation, "Tablet".into(), TIMEOUT_SECS).unwrap();
+    (host, joiner, qr_expiry)
+}
+
+// @internal
+#[test]
+fn a_joiner_that_posted_its_request_and_hears_nothing_is_not_told_the_qr_expired() {
+    let phone = phone_with(ORDINARY, 0);
+    let at = now();
+    let broker = RelayLikeBroker::new();
+    let (_host, mut joiner, _) = start_host_and_joiner(&phone, &broker, at);
     let posted = joiner.advance(&broker, at);
     assert!(matches!(posted, ResponderEvent::RequestPosted { .. }));
 
@@ -681,5 +692,68 @@ fn both_devices_restarted_mid_link_end_with_the_same_device_list() {
         reg.active_devices().len(),
         1,
         "restarted host revokes Prepared device whose seed never left"
+    );
+}
+
+/// Review F7 & F8:
+/// - F7: a valid multipart control response received 1 s before QR expiry gets
+///   a fresh channel budget so part pulls past QR expiry succeed instead of
+///   refusing with `host_stopped`.
+/// - F8: when an Ack hits RateLimited then an expired-code failure on a later
+///   poll, `DeviceLinkResponderMachine` emits `AckUnconfirmed` so the UI
+///   navigates to `MyInfo` instead of staying stuck on Completing.
+// @internal
+#[test]
+fn review_f7_and_f8_channel_deadline_after_qr_expiry_and_ack_unconfirmed_event() {
+    let phone = phone_with(ORDINARY, 0);
+    let at = now();
+    let broker = ScriptedBroker::new();
+    let (mut host, mut joiner, qr_expiry) = start_host_and_joiner(&phone, &broker, at);
+    let near_expiry = qr_expiry - 1;
+    let ResponderEvent::RequestPosted { confirmation_code } = joiner.advance(&broker, near_expiry)
+    else {
+        panic!("joiner posts request");
+    };
+    let _ = host.advance(&broker, near_expiry, phone.vauchi.auth_session());
+    let _ = host.confirm_manual(
+        &broker,
+        confirmation_code,
+        near_expiry,
+        phone.vauchi.auth_session(),
+    );
+
+    // Finalize and deliver control response 1 second before QR expiry (F7).
+    let _ = host.advance(&broker, near_expiry, phone.vauchi.auth_session());
+    let _ = joiner.advance(&broker, near_expiry); // decrypts control, starts PullingParts
+
+    // Now advance past QR expiry: joiner must still pull parts & complete!
+    let past_expiry = qr_expiry + 2;
+    let mut joiner_ready = false;
+    for _ in 0..100 {
+        let _ = host.advance(&broker, past_expiry, phone.vauchi.auth_session());
+        if joiner.advance(&broker, past_expiry) == ResponderEvent::ResponseReady {
+            joiner_ready = true;
+            break;
+        }
+    }
+    assert!(
+        joiner_ready,
+        "F7: healthy multipart link must complete past QR expiry once control arrived in time"
+    );
+
+    // F8: rate-limit immediate Ack, then fail with expired code on next poll.
+    let _resp = joiner.take_response().expect("response");
+    joiner.confirm_adopted(LinkAdoptOutcome::Adopted);
+    broker.push_claim_override(Some(Err(NetworkError::RateLimited {
+        retry_after_secs: 1,
+    })));
+    broker.push_claim_override(Some(Err(NetworkError::RelayRejected(
+        "invalid or expired code".into(),
+    ))));
+    assert_eq!(joiner.advance(&broker, past_expiry), ResponderEvent::None);
+    assert_eq!(
+        joiner.advance(&broker, past_expiry + 2),
+        ResponderEvent::AckUnconfirmed,
+        "F8: terminally unconfirmed Ack retry must emit AckUnconfirmed so UI navigates home"
     );
 }

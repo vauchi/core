@@ -488,3 +488,69 @@ fn joiner_adoption_persists_ack_owed_and_handles_idempotent_retry_per_snapshot()
         .expect_err("different identity must fail");
     assert!(matches!(err, VauchiError::AlreadyInitialized));
 }
+
+/// Review F1 / F4: two Vauchi handles on one empty profile cannot both succeed
+/// adopting different identities, and `revoke_prepared_link_ceremony` never
+/// revokes a ceremony that already moved to `Released`.
+// @internal
+#[test]
+fn review_f1_and_f4_concurrent_adopt_and_prepared_only_revoke() {
+    // F1: two handles opened on the same fresh DB before either adopts.
+    let dir = tempfile::tempdir().expect("dir");
+    let key = SymmetricKey::generate();
+    let open = || {
+        Vauchi::new(
+            vauchi_core::api::VauchiConfig::with_profile_directory(dir.path())
+                .with_storage_key(key.clone()),
+        )
+        .expect("vauchi")
+    };
+    let mut handle_a = open();
+    let mut handle_b = open();
+
+    let host_a = setup_host_vauchi(NOW);
+    let init_a = host_a.device_link_initiator().expect("init_a");
+    let (resp_a, req_a, proof_a) = prepare_request_and_proof(&init_a, "Tablet", NOW);
+    let (enc_a, _, _) = init_a.confirm_link(&req_a, &proof_a, NOW).expect("a");
+    let dlr_a = resp_a.process_response(&enc_a).expect("dlr_a");
+
+    let host_b = setup_host_vauchi(NOW + 1);
+    let init_b = host_b.device_link_initiator().expect("init_b");
+    let (resp_b, req_b, proof_b) = prepare_request_and_proof(&init_b, "Tablet", NOW + 1);
+    let (enc_b, _, _) = init_b.confirm_link(&req_b, &proof_b, NOW + 1).expect("b");
+    let dlr_b = resp_b.process_response(&enc_b).expect("dlr_b");
+
+    assert_eq!(
+        handle_a
+            .adopt_device_link_response_with_digest(&dlr_a, "Tablet".into(), [0x11; 32])
+            .expect("first wins"),
+        LinkAdoptOutcome::Adopted
+    );
+    let second_err = handle_b
+        .adopt_device_link_response_with_digest(&dlr_b, "Tablet".into(), [0x22; 32])
+        .expect_err("second different identity must fail under write lock");
+    assert!(matches!(second_err, VauchiError::AlreadyInitialized));
+
+    // F4: revoke_prepared_link_ceremony refuses to revoke a Released ceremony.
+    let host = setup_host_vauchi(NOW + 2);
+    let init = host.device_link_initiator().expect("init");
+    let (_r, req, proof) = prepare_request_and_proof(&init, "Tablet", NOW + 2);
+    let out = DeviceSyncOrchestrator::finalize_device_link_channel(
+        host.storage(),
+        &init,
+        &req,
+        &proof,
+        NOW + 2,
+        "M0".into(),
+        "C0".into(),
+    )
+    .expect("finalize");
+    let tid = *out.device_info.device_id();
+    DeviceSyncOrchestrator::mark_link_ceremony_releasing(host.storage(), &tid, NOW + 3).unwrap();
+    DeviceSyncOrchestrator::mark_link_ceremony_released(host.storage(), &tid, false, NOW + 4)
+        .unwrap();
+    let revoked =
+        DeviceSyncOrchestrator::revoke_prepared_link_ceremony(host.storage(), &tid, NOW + 5)
+            .unwrap();
+    assert!(!revoked, "prepared-only revoke must not touch Released");
+}

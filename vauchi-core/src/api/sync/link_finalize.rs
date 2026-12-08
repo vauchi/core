@@ -297,11 +297,39 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         device_id: &[u8; 32],
         now: u64,
     ) -> Result<bool, DeviceLinkFinalizeError> {
+        Self::revoke_link_ceremony_inner(storage, device_id, now, false)
+    }
+
+    /// Revokes `device_id` ONLY if its ceremony record is still `Prepared`
+    /// under the SQLite write lock (Review F4): prevents startup reconciliation
+    /// from revoking a concurrent live ceremony that moved to `Released`.
+    pub fn revoke_prepared_link_ceremony(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<bool, DeviceLinkFinalizeError> {
+        Self::revoke_link_ceremony_inner(storage, device_id, now, true)
+    }
+
+    fn revoke_link_ceremony_inner(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+        only_if_prepared: bool,
+    ) -> Result<bool, DeviceLinkFinalizeError> {
         storage.with_transaction(|| {
             let ceremony = storage
                 .device_link_ceremony()
                 .load_host_ceremony(device_id)
                 .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if only_if_prepared
+                && !matches!(
+                    ceremony.as_ref().map(|r| &r.state),
+                    Some(HostLinkCeremonyState::Prepared)
+                )
+            {
+                return Ok(false);
+            }
             if matches!(
                 ceremony.as_ref().map(|r| &r.state),
                 Some(HostLinkCeremonyState::Acknowledged | HostLinkCeremonyState::Revoked)
@@ -363,7 +391,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         for record in records {
             match record.state {
                 HostLinkCeremonyState::Prepared => {
-                    if Self::revoke_link_ceremony(storage, &record.device_id, now)? {
+                    if Self::revoke_prepared_link_ceremony(storage, &record.device_id, now)? {
                         transitioned += 1;
                     }
                 }

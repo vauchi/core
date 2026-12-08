@@ -91,50 +91,65 @@ impl Vauchi {
             updated_at: now,
         };
 
-        // One transaction: the snapshot, the identity, its device key, the
-        // device list, and the `ack_owed` ceremony record commit together or
-        // not at all (private#1528, consult F1, T58/T59/T60).
-        self.storage.with_transaction(|| -> VauchiResult<()> {
-            if !response.sync_payload_json().is_empty() {
-                let payload: crate::sync::DeviceSyncPayload =
-                    serde_json::from_str(response.sync_payload_json()).map_err(|e| {
-                        VauchiError::Configuration(format!(
-                            "Device-link sync payload parse failed: {e}"
-                        ))
-                    })?;
-                let current_device =
-                    DeviceInfo::derive(response.master_seed(), device_number, device_name, now);
-                let mut orchestrator = crate::api::sync::DeviceSyncOrchestrator::new(
-                    &self.storage,
-                    current_device,
-                    response.registry().clone(),
-                );
-                orchestrator.apply_full_sync(payload).map_err(|e| {
-                    VauchiError::Configuration(format!("Device-link sync apply failed: {e}"))
+        // One transaction (`BEGIN IMMEDIATE`): re-check stored identity under
+        // the write lock so two concurrent adoptions on a fresh profile can
+        // never both succeed or overwrite the winner (Review F1 / Redteam F1).
+        let (committed_identity, outcome) =
+            self.storage
+                .with_transaction(|| -> VauchiResult<(Identity, LinkAdoptOutcome)> {
+                    if let Some(existing_bytes) = self.storage.identity().load_identity()? {
+                        let existing = Identity::from_storage_bytes(&existing_bytes, now)
+                            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                        let outcome =
+                            self.classify_existing_adoption(&existing, response, snapshot_sha256)?;
+                        return Ok((existing, outcome));
+                    }
+                    if !response.sync_payload_json().is_empty() {
+                        let payload: crate::sync::DeviceSyncPayload =
+                            serde_json::from_str(response.sync_payload_json()).map_err(|e| {
+                                VauchiError::Configuration(format!(
+                                    "Device-link sync payload parse failed: {e}"
+                                ))
+                            })?;
+                        let current_device = DeviceInfo::derive(
+                            response.master_seed(),
+                            device_number,
+                            device_name,
+                            now,
+                        );
+                        let mut orchestrator = crate::api::sync::DeviceSyncOrchestrator::new(
+                            &self.storage,
+                            current_device,
+                            response.registry().clone(),
+                        );
+                        orchestrator.apply_full_sync(payload).map_err(|e| {
+                            VauchiError::Configuration(format!(
+                                "Device-link sync apply failed: {e}"
+                            ))
+                        })?;
+                    }
+
+                    self.storage.identity().save(&identity)?;
+                    self.storage.device().clear_device_signing_key()?;
+                    self.storage
+                        .device()
+                        .adopt_device_signing_key(&identity, device_signing_seed)?;
+                    self.storage
+                        .device()
+                        .save_device_registry(response.registry())?;
+                    self.storage
+                        .device_link_ceremony()
+                        .save_joiner_ceremony(&ceremony_record)?;
+
+                    if response.sync_payload_json().is_empty() {
+                        let card = ContactCard::new(identity.display_name());
+                        self.storage.contacts().save_own_card(&card)?;
+                    }
+                    Ok((identity, LinkAdoptOutcome::Adopted))
                 })?;
-            }
 
-            self.storage.identity().save(&identity)?;
-            self.storage.device().clear_device_signing_key()?;
-            self.storage
-                .device()
-                .adopt_device_signing_key(&identity, device_signing_seed)?;
-            self.storage
-                .device()
-                .save_device_registry(response.registry())?;
-            self.storage
-                .device_link_ceremony()
-                .save_joiner_ceremony(&ceremony_record)?;
-
-            if response.sync_payload_json().is_empty() {
-                let card = ContactCard::new(identity.display_name());
-                self.storage.contacts().save_own_card(&card)?;
-            }
-            Ok(())
-        })?;
-
-        self.identity = Some(identity);
-        Ok(LinkAdoptOutcome::Adopted)
+        self.identity = Some(committed_identity);
+        Ok(outcome)
     }
 
     fn classify_existing_adoption(

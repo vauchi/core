@@ -352,32 +352,27 @@ fn reconcile_groups(
             .collect()
     };
     if state.projection != Some(projection) {
+        let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         if !views.is_empty() {
-            let mut stamps = engine.storage.sync().load_field_timestamps()?;
-            let floor = stamps
-                .get("own:card_revision_floor")
-                .map_or(0u32, |s| u32::try_from(s.timestamp).unwrap_or(u32::MAX));
+            // A freshly linked joiner starts at `Checkpoint.revision == 0`
+            // while the host may already have published at `revision >= 1`.
+            // Floor linked joiners' initial revision at `1` so their first
+            // post-link publication (`>= 2`) strictly beats the host's initial
+            // revision without polluting `field_timestamps` (T52 / T69).
+            let is_linked_joiner = state.revision == 0
+                && (identity.device_info().device_number().to_u32() > 0
+                    || engine
+                        .storage
+                        .device_link_ceremony()
+                        .load_joiner_ceremony()?
+                        .is_some());
+            let floor = u32::from(is_linked_joiner);
             state.revision = state
                 .revision
                 .max(floor)
                 .checked_add(1)
                 .ok_or_else(unavailable)?;
-            let rev_u64 = u64::from(state.revision);
-            if stamps
-                .get("own:card_revision_floor")
-                .is_none_or(|prev| prev.timestamp < rev_u64)
-            {
-                stamps.insert(
-                    "own:card_revision_floor".to_string(),
-                    crate::sync::FieldStamp {
-                        timestamp: rev_u64,
-                        device_id: context.device,
-                    },
-                );
-                engine.storage.sync().save_field_timestamps(&stamps)?;
-            }
         }
-        let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         let signing = engine
             .storage
             .device()

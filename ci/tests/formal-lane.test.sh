@@ -65,7 +65,7 @@ chmod +x "$home/bin/tamarin-prover" "$home/quint/node_modules/.bin/quint" \
     "$home/node/bin/node" "$home/jre/bin/java"
 
 last_of_the_lane='multistage_exchange.spthy --prove=a_waiting_phone_saves_only_after_the_holders_yes -DREBIND:'
-last_of_the_set='device_link_machines.qnt lossy_relay run no_device_registered_for_a_failed_joiner:'
+last_of_the_set='device_link_machines.qnt before_808 run no_device_registered_for_a_failed_joiner:'
 line_of() {
     printf '%s\n' "$2" | grep -nF -- "$1" | head -1 | cut -d: -f1
 }

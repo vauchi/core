@@ -17,8 +17,8 @@
 // fire at `now >= deadline`, as in `advance`.
 //
 // Run:
-//   quint verify --max-steps=15 --main=reliable_relay --invariant=no_active_device_for_a_failed_joiner
-//   quint verify --max-steps=15 --main=lossy_relay --invariant=no_active_device_for_a_failed_joiner
+//   quint verify --max-steps=15 --main=reliable_relay --invariant=no_device_registered_for_a_failed_joiner
+//   quint verify --max-steps=15 --main=lossy_relay --invariant=no_device_registered_for_a_failed_joiner
 //   quint verify --max-steps=15 --main=lossy_relay --invariant=adopted_joiner_never_revoked_by_own_refusal
 //   quint verify --max-steps=15 --main=lossy_relay --invariant=crash_converges_to_same_list
 module device_link_machines {
@@ -283,7 +283,7 @@ module device_link_machines {
   // The host never marks ACTIVE (routable to contacts) a device whose joiner
   // failed or cancelled. Under lossy_relay, an unconfirmed device stays
   // DPendingReleased (unroutable), never DActive.
-  val no_active_device_for_a_failed_joiner: bool =
+  val no_device_registered_for_a_failed_joiner: bool =
     not(s.hostDevice == DActive and (s.joiner == JFailed or s.joiner == JCancelled))
 
   // @claim: S15
@@ -310,7 +310,7 @@ module reliable_relay {
 }
 
 // Failing control: without the host's expiry check (#808) and without the
-// signed Ack protocol, violates no_active_device_for_a_failed_joiner.
+// signed Ack protocol, violates no_device_registered_for_a_failed_joiner.
 module before_808 {
   import device_link_machines(
     RELAY_RELIABLE = true,

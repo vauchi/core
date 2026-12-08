@@ -86,16 +86,11 @@ pub(super) fn draft(
     let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
     if read.registry_changed {
         // Refresh context and peer directions before planning outbound writes
-        // so devices removed by a just-received registry push receive nothing
-        // on this tick, while surviving pairs keep their read state (Review F2).
+        // so devices added/activated/removed on this tick take effect right
+        // away, while surviving pairs keep their read state and refresh their
+        // DB snapshots (including the updated `device_registry.version`).
         context = Context::read(engine)?.ok_or_else(unavailable)?;
-        let fresh = load_pairs(engine, &state, &context, now)?;
-        let mut existing: std::collections::BTreeMap<PairId, ObservedPair> =
-            pairs.into_iter().map(|p| (p.pair.id.clone(), p)).collect();
-        pairs = fresh
-            .into_iter()
-            .map(|new_pair| existing.remove(&new_pair.pair.id).unwrap_or(new_pair))
-            .collect();
+        pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
     }
     heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
@@ -215,6 +210,10 @@ fn read_on(
         return deferred(state, now);
     }
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
+    if read.registry_changed {
+        let refreshed = Context::read(engine)?.ok_or_else(unavailable)?;
+        pairs = refresh_pairs_preserving_read(engine, &state, &refreshed, pairs, now)?;
+    }
     let mut writes = Vec::new();
     let mut own_writes = Vec::new();
     for pair in pairs {
@@ -226,6 +225,28 @@ fn read_on(
         own_writes,
         value: Preparation::Read(Box::new(read)),
     })
+}
+
+fn refresh_pairs_preserving_read(
+    engine: &ProfileEngine,
+    state: &Checkpoint,
+    context: &Context,
+    pairs: Vec<ObservedPair>,
+    now: u64,
+) -> VauchiResult<Vec<ObservedPair>> {
+    let fresh = load_pairs(engine, state, context, now)?;
+    let mut existing: std::collections::BTreeMap<PairId, ObservedPair> =
+        pairs.into_iter().map(|p| (p.pair.id.clone(), p)).collect();
+    Ok(fresh
+        .into_iter()
+        .map(|new_pair| match existing.remove(&new_pair.pair.id) {
+            Some(old) => ObservedPair {
+                pair: old.pair,
+                snapshots: new_pair.snapshots,
+            },
+            None => new_pair,
+        })
+        .collect())
 }
 
 fn validate_plan(state: &Checkpoint, context: &Context) -> VauchiResult<()> {

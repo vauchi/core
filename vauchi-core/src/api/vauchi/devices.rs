@@ -20,6 +20,11 @@ pub struct DeviceInfo {
     pub is_current: bool,
     /// Whether the device is active (not revoked).
     pub is_active: bool,
+    /// Whether this linked device is waiting for its first authenticated sync
+    /// (vauchi/private#1486 slice 7). Always `false` in duress mode.
+    pub is_pending: bool,
+    /// Unix timestamp (seconds) when this device entry was created.
+    pub created_at: u64,
 }
 
 /// Result from generating a device link.
@@ -70,14 +75,19 @@ impl ProfileEngine {
                     public_key_prefix: hex::encode(&device.device_id[..8]),
                     is_current: device.device_id == *current_device_id,
                     is_active: !device.revoked,
+                    is_pending: !device.revoked && device.pending,
+                    created_at: device.created_at,
                 });
             // Duress mode reads as a single-device app: listing the owner's
-            // other devices would name them to the coercer (#469).
+            // other devices would name them to the coercer (#469), and
+            // `is_pending` is cleared so a pending linked tablet under duress
+            // never reveals linked-device state (vauchi/private#1486 slice 7).
             if self.in_duress_mode() {
                 return Ok(devices
                     .filter(|d| d.is_current)
                     .map(|d| DeviceInfo {
                         device_index: 0,
+                        is_pending: false,
                         ..d
                     })
                     .collect());
@@ -90,6 +100,8 @@ impl ProfileEngine {
                 public_key_prefix: hex::encode(&current_device_id[..8]),
                 is_current: true,
                 is_active: true,
+                is_pending: false,
+                created_at: 0,
             }])
         }
     }

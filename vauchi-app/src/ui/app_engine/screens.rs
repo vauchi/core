@@ -360,10 +360,13 @@ impl AppEngine {
                         public_key_prefix: d.public_key_prefix,
                         is_current: d.is_current,
                         is_active: d.is_active,
+                        is_pending: d.is_pending,
+                        created_at: d.created_at,
                     })
                     .collect();
                 Box::new(
                     DeviceManagementEngine::new(devices)
+                        .with_now(vauchi.clock().unix_seconds())
                         .with_locale(render_context.resolved_locale()),
                 )
             }

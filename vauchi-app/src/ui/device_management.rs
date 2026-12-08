@@ -7,8 +7,13 @@
 //! Replaces the TUI-local revoke overlay with a core-driven `InlineConfirm`
 //! component per ADR-022 (irrevocable actions require InlineConfirm).
 
-use crate::i18n::{Locale, get_string, get_string_with_args};
+use crate::i18n::{Locale, get_string, get_string_with_args, try_get_string};
 use crate::ui::*;
+
+/// Seconds a newly linked device may stay pending without syncing before the
+/// Devices screen prompts the user to open Vauchi on it or remove it
+/// (vauchi/private#1486 slice 7, Q6).
+pub const PENDING_DEVICE_PROMPT_SECS: u64 = 24 * 60 * 60;
 
 /// Summary info for a linked device (mirrors `vauchi-core::api::DeviceInfo`).
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
@@ -19,6 +24,12 @@ pub struct DeviceListItem {
     pub public_key_prefix: String,
     pub is_current: bool,
     pub is_active: bool,
+    /// Whether this linked device is waiting for its first authenticated sync.
+    #[serde(default)]
+    pub is_pending: bool,
+    /// Unix timestamp (seconds) when this device entry was created.
+    #[serde(default)]
+    pub created_at: u64,
 }
 
 /// Engine that displays the device list and handles revocation.
@@ -34,6 +45,8 @@ pub struct DeviceManagementEngine {
     /// Set when the removal is handed over: `Some(wipe_if_not_told)`.
     remove_this_device: Option<bool>,
     locale: Locale,
+    /// Current Unix timestamp (seconds) for evaluating stale pending devices.
+    now_secs: Option<u64>,
 }
 
 impl DeviceManagementEngine {
@@ -47,7 +60,15 @@ impl DeviceManagementEngine {
             confirmation_error: None,
             remove_this_device: None,
             locale: Locale::ENGLISH,
+            now_secs: None,
         }
+    }
+
+    /// Sets the current clock time (Unix seconds) used to decide when a
+    /// pending linked device has waited long enough for the Q6 prompt.
+    pub fn with_now(mut self, now_secs: u64) -> Self {
+        self.now_secs = Some(now_secs);
+        self
     }
 
     /// Set the render locale (defaults to English) — threaded from the
@@ -80,6 +101,11 @@ impl DeviceManagementEngine {
                     Some(self.t("devices.this_device"))
                 } else if !d.is_active {
                     Some(self.t("devices.revoked_detail"))
+                } else if d.is_pending {
+                    Some(
+                        try_get_string(self.locale, "devices.pending_detail")
+                            .unwrap_or_else(|| "Waiting for first sync".into()),
+                    )
                 } else {
                     Some(get_string_with_args(
                         self.locale,
@@ -116,6 +142,28 @@ impl DeviceManagementEngine {
             id: "device_list".into(),
             items,
         });
+
+        if let Some(now) = self.now_secs {
+            for d in self.devices.iter().filter(|d| {
+                !d.is_current
+                    && d.is_active
+                    && d.is_pending
+                    && now.saturating_sub(d.created_at) >= PENDING_DEVICE_PROMPT_SECS
+            }) {
+                let prompt = try_get_string(self.locale, "devices.pending_stale_prompt")
+                    .unwrap_or_else(|| {
+                        "{name} hasn’t synced since it was linked. Open Vauchi on {name} to finish linking, or remove it."
+                            .into()
+                    })
+                    .replace("{name}", &d.device_name);
+                components.push(Component::Banner {
+                    text: prompt.clone(),
+                    action_label: self.t("action.revoke"),
+                    action_id: format!("revoke_pending_device:{}", d.device_index),
+                    a11y: Some(A11y::labeled(prompt)),
+                });
+            }
+        }
 
         if let Some(index) = self.pending_revoke_index {
             let name = self
@@ -254,6 +302,20 @@ impl WorkflowEngine for DeviceManagementEngine {
                 ActionResult::UpdateScreen(self.build_screen())
             }
             UserAction::ActionPressed { ref action_id }
+                if action_id.starts_with("revoke_pending_device:") =>
+            {
+                if let Some(idx_str) = action_id.strip_prefix("revoke_pending_device:")
+                    && let Ok(idx) = idx_str.parse::<u32>()
+                    && self
+                        .devices
+                        .iter()
+                        .any(|d| d.device_index == idx && !d.is_current && d.is_active)
+                {
+                    self.pending_revoke_index = Some(idx);
+                }
+                ActionResult::UpdateScreen(self.build_screen())
+            }
+            UserAction::ActionPressed { ref action_id }
                 if action_id.starts_with("confirm_revoke_device:") =>
             {
                 if let Some(idx_str) = action_id.strip_prefix("confirm_revoke_device:")
@@ -289,6 +351,8 @@ mod tests {
                 public_key_prefix: "a1b2c3d4".into(),
                 is_current: true,
                 is_active: true,
+                is_pending: false,
+                created_at: 0,
             },
             DeviceListItem {
                 device_index: 1,
@@ -296,6 +360,8 @@ mod tests {
                 public_key_prefix: "e5f6a7b8".into(),
                 is_current: false,
                 is_active: true,
+                is_pending: false,
+                created_at: 0,
             },
             DeviceListItem {
                 device_index: 2,
@@ -303,6 +369,8 @@ mod tests {
                 public_key_prefix: "c9d0e1f2".into(),
                 is_current: false,
                 is_active: false,
+                is_pending: false,
+                created_at: 0,
             },
         ]
     }
@@ -362,6 +430,8 @@ mod tests {
             public_key_prefix: "aabbccdd".into(),
             is_current: true,
             is_active: true,
+            is_pending: false,
+            created_at: 0,
         }];
         let engine = DeviceManagementEngine::new(devices);
         let screen = engine.build_screen();
@@ -489,6 +559,76 @@ mod tests {
         assert!(
             confirm.is_some_and(|w| w.contains("Desktop")),
             "Warning must mention the device name"
+        );
+    }
+
+    // @internal
+    #[test]
+    fn pending_device_shows_waiting_for_first_sync_detail() {
+        let mut devices = sample_devices();
+        devices[1].is_pending = true;
+        devices[1].created_at = 1_700_000_000;
+        let engine = DeviceManagementEngine::new(devices).with_now(1_700_000_100);
+        let screen = engine.build_screen();
+
+        let desktop = find_device_item(&screen, 1).expect("desktop item");
+        assert_eq!(
+            desktop.detail.as_deref(),
+            Some("Waiting for first sync"),
+            "Pending linked device must show pending detail copy"
+        );
+        assert!(
+            !screen
+                .components
+                .iter()
+                .any(|c| matches!(c, Component::Banner { .. })),
+            "No Q6 stale banner before 24 hours"
+        );
+    }
+
+    // @internal
+    #[test]
+    fn stale_pending_device_shows_q6_prompt_after_24h_and_opens_inline_confirm() {
+        let created = 1_700_000_000;
+        let mut devices = sample_devices();
+        devices[1].is_pending = true;
+        devices[1].created_at = created;
+
+        // One second before the 24h threshold: no prompt yet.
+        let before = DeviceManagementEngine::new(devices.clone())
+            .with_now(created + PENDING_DEVICE_PROMPT_SECS - 1);
+        assert!(
+            !before
+                .build_screen()
+                .components
+                .iter()
+                .any(|c| matches!(c, Component::Banner { .. })),
+            "Q6 prompt must not appear before 24h"
+        );
+
+        // At the 24h threshold: prompt banner appears and action opens InlineConfirm.
+        let mut at_threshold =
+            DeviceManagementEngine::new(devices).with_now(created + PENDING_DEVICE_PROMPT_SECS);
+        let screen = at_threshold.build_screen();
+        let banner_action = screen.components.iter().find_map(|c| match c {
+            Component::Banner {
+                text, action_id, ..
+            } if text.contains("Desktop") => Some(action_id.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            banner_action.as_deref(),
+            Some("revoke_pending_device:1"),
+            "Q6 stale banner must name the pending device and offer revoke"
+        );
+
+        let _ = at_threshold.handle_action(UserAction::ActionPressed {
+            action_id: "revoke_pending_device:1".into(),
+        });
+        assert_eq!(at_threshold.pending_revoke_index, Some(1));
+        assert_eq!(
+            at_threshold.confirmed_revoke_index, None,
+            "Q6 banner action must open InlineConfirm, never revoke immediately"
         );
     }
 

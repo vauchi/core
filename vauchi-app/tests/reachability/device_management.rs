@@ -43,6 +43,8 @@ fn engine() -> DeviceManagementEngine {
             public_key_prefix: "a1b2c3d4".into(),
             is_current: true,
             is_active: true,
+            is_pending: false,
+            created_at: 0,
         },
         DeviceListItem {
             device_index: 1,
@@ -50,6 +52,8 @@ fn engine() -> DeviceManagementEngine {
             public_key_prefix: "e5f6a7b8".into(),
             is_current: false,
             is_active: true,
+            is_pending: false,
+            created_at: 0,
         },
         DeviceListItem {
             device_index: 2,
@@ -57,6 +61,8 @@ fn engine() -> DeviceManagementEngine {
             public_key_prefix: "c9d0e1f2".into(),
             is_current: false,
             is_active: false,
+            is_pending: false,
+            created_at: 0,
         },
     ])
 }

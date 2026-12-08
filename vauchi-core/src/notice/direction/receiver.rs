@@ -105,6 +105,10 @@ pub struct Receiver {
     /// Kind-4 stream acknowledgements read during ordinary `read`/`read_own`.
     #[serde(skip)]
     pub(super) pending_stream_acks: Vec<super::StreamAckRead>,
+    /// Set when `read_own` accepted at least one peer-signed Rule E opening
+    /// (vauchi/private#1486 slice 7).
+    #[serde(skip)]
+    pub(super) own_peer_authenticated: bool,
 }
 
 #[cfg(feature = "testing")]
@@ -145,6 +149,7 @@ impl Clone for Receiver {
             pending_own_openings: self.pending_own_openings.clone(),
             pending_message_keys: Vec::new(),
             pending_stream_acks: self.pending_stream_acks.clone(),
+            own_peer_authenticated: self.own_peer_authenticated,
         }
     }
 }
@@ -176,6 +181,7 @@ impl Receiver {
             pending_own_openings: Vec::new(),
             pending_message_keys: Vec::new(),
             pending_stream_acks: Vec::new(),
+            own_peer_authenticated: false,
         }
     }
 
@@ -301,6 +307,9 @@ impl Receiver {
         openings.sort_by_key(|opening| (opening.number, opening.attempt));
         for opening in openings {
             if self.accept(&opening, now) {
+                if own_auth.is_some() {
+                    self.own_peer_authenticated = true;
+                }
                 self.read_chains_inner(notices, now, &mut out, ignore_seed_epoch, consume_stream);
             }
         }

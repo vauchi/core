@@ -209,6 +209,8 @@ mod tests {
             public_key_prefix: "a1b2c3d4".into(),
             is_current: current,
             is_active: active,
+            is_pending: false,
+            created_at: 0,
         }
     }
 

@@ -263,6 +263,7 @@ fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidat
         signing_public_key: Some([1; 32]),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
     let sibling_id = [0x99u8; 32];
     let sibling_dev = RegisteredDevice {
@@ -276,6 +277,7 @@ fn runtime_lifecycle_prepare_runtime_commits_own_writes_and_revocation_invalidat
         signing_public_key: Some([2; 32]),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
     let mut registry = DeviceRegistry::new(own_dev, identity.signing_keypair());
     registry
@@ -424,6 +426,7 @@ fn runtime_lifecycle_deferred_fk_failure_restores_autocommit_for_own_device_and_
         signing_public_key: Some([1; 32]),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
     let registry = DeviceRegistry::new(own_dev, identity.signing_keypair());
     storage.device().save_device_registry(&registry).unwrap();

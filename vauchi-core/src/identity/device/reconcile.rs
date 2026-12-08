@@ -105,6 +105,7 @@ fn merged_entry(
         (Some(a), Some(b)) if a != b => return Err(DeviceError::DeviceKeyChanged),
         (a, b) => a.or(b),
     };
+    let revoked = base.revoked || other.revoked;
     Ok(RegisteredDevice {
         exchange_public_key: base.exchange_public_key,
         signing_public_key,
@@ -119,13 +120,14 @@ fn merged_entry(
         notice_capability_version: base
             .notice_capability_version
             .max(other.notice_capability_version),
-        revoked: base.revoked || other.revoked,
+        revoked,
         revoked_at: match (base.revoked_at, other.revoked_at) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         },
         created_at: base.created_at.min(other.created_at),
         last_sync_at: base.last_sync_at.max(other.last_sync_at),
+        pending: !revoked && (base.pending && other.pending),
         ..base.clone()
     })
 }
@@ -141,5 +143,6 @@ fn same_signed_devices(a: &[RegisteredDevice], b: &[RegisteredDevice]) -> bool {
                 && x.notice_cohort == y.notice_cohort
                 && x.notice_capability_version == y.notice_capability_version
                 && x.revoked == y.revoked
+                && x.pending == y.pending
         })
 }

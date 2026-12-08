@@ -494,6 +494,7 @@ fn test_rekey_preserves_all_encrypted_tables() {
         revoked: false,
         revoked_at: None,
         last_sync_at: None,
+        pending: false,
     };
     let signing_key = SigningKeyPair::generate();
     let registry = vauchi_core::identity::DeviceRegistry::new(device, &signing_key);

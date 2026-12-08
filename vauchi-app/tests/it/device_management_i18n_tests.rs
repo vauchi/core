@@ -19,6 +19,8 @@ fn sample_devices() -> Vec<DeviceListItem> {
         public_key_prefix: "abcd1234".into(),
         is_current: true,
         is_active: true,
+        is_pending: false,
+        created_at: 0,
     }]
 }
 

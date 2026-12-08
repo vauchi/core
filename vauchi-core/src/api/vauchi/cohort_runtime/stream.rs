@@ -295,7 +295,7 @@ fn handle_registry_push_part(
         assembler.set_pending_ack(ack);
     }
 
-    if tracker.outstanding_push().is_none() {
+    if !context.own_pending && tracker.outstanding_push().is_none() {
         let own_broadcast = engine.own_registry_broadcast(identity)?;
         let own_version = own_broadcast.version();
         let own_json = own_broadcast.to_json().into_bytes();
@@ -434,6 +434,14 @@ pub(super) fn maintain_contact_outbox(
             assembler.clear_pending_ack();
             stream_store.save_registry_parts(&dir_id, &assembler)?;
         }
+    }
+
+    // Slice 7 (Consult F2): while this device is still pending, its own entry
+    // is omitted from `RegistryBroadcast`, so signing a broadcast would fail
+    // `SignerNotActive` on contacts. Suppress outbound `0x05` pushes until a
+    // sibling activates us (expiry, low-advance, and K5 `0x06` acks above still run).
+    if context.own_pending {
+        return Ok(());
     }
 
     // Reconcile any unconfirmed contact registries onto the cohort stream after

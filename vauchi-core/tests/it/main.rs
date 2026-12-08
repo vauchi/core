@@ -531,6 +531,7 @@ mod password_kdf_tests;
 mod password_length_tests;
 mod payload_bounds_tests;
 mod pending_activation_repropagation_tests;
+mod pending_linked_device_tests;
 mod per_contact_relay_routing_tests;
 mod per_device_signing_tests;
 mod performance_batch_sync_tests;

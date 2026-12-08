@@ -321,6 +321,7 @@ fn context_digest_changes_when_only_own_peers_changes_at_same_registry_version()
         signing_public_key: Some(*signing.public_key().as_bytes()),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
 
     let make_sibling = |seed: u8| RegisteredDevice {
@@ -334,6 +335,7 @@ fn context_digest_changes_when_only_own_peers_changes_at_same_registry_version()
         signing_public_key: Some([seed.wrapping_add(10); 32]),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
 
     let mut reg_a = DeviceRegistry::new(own.clone(), identity.signing_keypair());

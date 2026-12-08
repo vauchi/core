@@ -32,7 +32,7 @@ mod reconcile;
 mod restored_index;
 #[cfg(feature = "storage")]
 pub(crate) use broadcast_parts::RegistryBroadcastParts;
-use capability::append_device_capabilities;
+use capability::{append_device_capabilities, bool_is_false};
 pub use linked_index::LINKED_DEVICE_INDEXES;
 pub use number::{DeviceNumber, DeviceNumberField};
 pub use reconcile::Reconciled;
@@ -218,6 +218,7 @@ impl DeviceInfo {
             signing_public_key: None,
             notice_cohort: None,
             notice_capability_version: 0,
+            pending: false,
         }
     }
 }
@@ -251,6 +252,11 @@ pub struct RegisteredDevice {
     /// Timestamp of the last successful sync (if any).
     #[serde(default)]
     pub last_sync_at: Option<u64>,
+    /// Whether this linked device has not yet published its first authenticated
+    /// own-device notice; omitted from contact broadcasts while true
+    /// (vauchi/private#1486 slice 7).
+    #[serde(default, skip_serializing_if = "bool_is_false")]
+    pub pending: bool,
 }
 
 impl RegisteredDevice {
@@ -258,6 +264,13 @@ impl RegisteredDevice {
     #[must_use]
     pub fn with_signing_key(mut self, signing_public_key: [u8; 32]) -> Self {
         self.signing_public_key = Some(signing_public_key);
+        self
+    }
+
+    /// Sets whether this linked device is waiting for its first signed sync.
+    #[must_use]
+    pub fn with_pending(mut self, pending: bool) -> Self {
+        self.pending = pending;
         self
     }
 
@@ -431,6 +444,7 @@ impl DeviceRegistry {
         }
 
         device.revoked = true;
+        device.pending = false;
         device.revoked_at = Some(now);
 
         self.version = self.version.saturating_add(1);
@@ -450,40 +464,6 @@ impl DeviceRegistry {
         let data = self.signing_data();
         let signature = Signature::from_bytes(self.signature);
         public_key.verify(&data, &signature)
-    }
-
-    /// Returns the data to be signed.
-    fn signing_data(&self) -> Vec<u8> {
-        // Sign: version || device_count || [device_id || exchange_public_key || revoked]*
-        let mut data = Vec::new();
-        // Once any device names a key, every entry is fixed-width behind a
-        // versioned prefix, so an entry with a key cannot parse as one without.
-        let names_keys = self.devices.iter().any(|d| d.signing_public_key.is_some());
-        let names_cohorts = self
-            .devices
-            .iter()
-            .any(|d| d.notice_capability_version > 0 || d.notice_cohort.is_some());
-        if names_cohorts {
-            data.extend_from_slice(b"REGISTRY-V3:");
-        } else if names_keys {
-            data.extend_from_slice(b"REGISTRY-V2:");
-        }
-        data.extend_from_slice(&self.version.to_le_bytes());
-        data.extend_from_slice(&(self.devices.len() as u32).to_le_bytes());
-        for device in &self.devices {
-            data.extend_from_slice(&device.device_id);
-            data.extend_from_slice(&device.exchange_public_key);
-            data.push(if device.revoked { 1 } else { 0 });
-            append_device_capabilities(
-                &mut data,
-                device.signing_public_key,
-                device.notice_cohort,
-                device.notice_capability_version,
-                names_keys,
-                names_cohorts,
-            );
-        }
-        data
     }
 
     /// Adds the install a full backup was restored onto as a new device, and
@@ -732,7 +712,8 @@ impl RegistryBroadcast {
     pub fn new(registry: &DeviceRegistry, signing_key: &SigningKeyPair, now: u64) -> Self {
         let active_devices: Vec<BroadcastDevice> = registry
             .active_devices()
-            .iter()
+            .into_iter()
+            .filter(|d| !d.pending)
             .map(|d| BroadcastDevice {
                 device_id: d.device_id,
                 exchange_public_key: d.exchange_public_key,

@@ -31,6 +31,7 @@ fn sibling_device(seed: u8, name: &str, now: u64) -> RegisteredDevice {
         signing_public_key: Some([seed.wrapping_add(100); 32]),
         notice_cohort: Some(1),
         notice_capability_version: 1,
+        pending: false,
     };
     if seed == 0 {
         device.device_id[0] = 1;

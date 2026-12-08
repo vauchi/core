@@ -204,6 +204,7 @@ fn test_registered_device_serialization_snapshot() {
         revoked: false,
         revoked_at: None,
         last_sync_at: None,
+        pending: false,
     };
 
     let serialized = serde_json::to_string(&device).unwrap();
@@ -236,6 +237,7 @@ fn test_registered_device_revoked_serialization_snapshot() {
         revoked: true,
         revoked_at: Some(1700000000),
         last_sync_at: None,
+        pending: false,
     };
 
     let serialized = serde_json::to_string(&device).unwrap();

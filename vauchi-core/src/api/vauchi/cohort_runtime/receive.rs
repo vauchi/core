@@ -133,6 +133,17 @@ pub(super) fn apply(
                     .note(&update.update_key, &update.commitment, now);
             }
             pair.sender.read_own(&window.notices, now, &send_auth);
+            let peer_sent_opening = pair.receiver.take_own_peer_authenticated();
+            let peer_sent_refresh = pair.sender.take_own_peer_authenticated();
+            if peer_sent_opening || peer_sent_refresh {
+                activate_pending_own_devices(
+                    engine,
+                    &own_auth.peer_device_id,
+                    peer_sent_opening,
+                    now,
+                    &mut result,
+                )?;
+            }
             let moved_back = pair.sender.take_moved_back_count() as u64;
             let pending_refreshes = pair.sender.take_pending_own_refreshes();
             let pending_openings = pair.receiver.take_pending_own_openings();
@@ -209,4 +220,54 @@ pub(super) fn apply(
     }
     state.cursors = window.cursors.clone();
     Ok(result)
+}
+
+/// Clears the signed `pending` mark on a linked sibling once this device has
+/// verified an authenticated Rule E notice from it (refresh or opening), and
+/// clears our own `pending` mark once a non-revoked sibling answers our refresh
+/// with a verified Rule E opening (vauchi/private#1486 slice 7).
+fn activate_pending_own_devices(
+    engine: &ProfileEngine,
+    peer_device_id: &[u8; 32],
+    peer_sent_opening: bool,
+    now: u64,
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    let Some(identity) = engine.identity.as_ref() else {
+        return Ok(());
+    };
+    let Some(mut registry) = engine.storage.device().load_own_device_registry(identity)? else {
+        return Ok(());
+    };
+    let mut changed = false;
+    if registry
+        .find_device(peer_device_id)
+        .is_some_and(|d| d.pending && !d.revoked)
+        && registry
+            .activate_device(peer_device_id, identity.signing_keypair())
+            .map_err(|_| unavailable())?
+    {
+        changed = true;
+    }
+    if peer_sent_opening
+        && registry
+            .find_device(identity.device_id())
+            .is_some_and(|d| d.pending && !d.revoked)
+        && registry
+            .activate_device(identity.device_id(), identity.signing_keypair())
+            .map_err(|_| unavailable())?
+    {
+        changed = true;
+    }
+    if changed {
+        crate::api::sync::DeviceSyncOrchestrator::persist_device_registry_change(
+            &engine.storage,
+            identity,
+            &registry,
+            now,
+        )
+        .map_err(|_| unavailable())?;
+        result.registry_changed = true;
+    }
+    Ok(())
 }

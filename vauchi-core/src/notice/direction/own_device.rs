@@ -80,6 +80,12 @@ impl Sender {
         self.read_inner(notices, now, Some(auth));
     }
 
+    /// Returns and clears whether `read_own` verified at least one peer-signed
+    /// Rule E refresh since the last check (vauchi/private#1486 slice 7).
+    pub(crate) fn take_own_peer_authenticated(&mut self) -> bool {
+        std::mem::take(&mut self.own_peer_authenticated)
+    }
+
     /// What an own-device direction would write now under Rule E (no updates
     /// or views while writing in epoch 0; 2 control slots per signed opening).
     pub fn wants_own(&self, now: u64) -> Wants {
@@ -452,6 +458,12 @@ impl Receiver {
         auth: &OwnDeviceAuth<'_>,
     ) -> Vec<UpdateKeyRead> {
         self.read_inner(notices, now, Some(auth))
+    }
+
+    /// Returns and clears whether `read_own` accepted at least one peer-signed
+    /// Rule E opening since the last check (vauchi/private#1486 slice 7).
+    pub(crate) fn take_own_peer_authenticated(&mut self) -> bool {
+        std::mem::take(&mut self.own_peer_authenticated)
     }
 
     /// How many control slots an own-device receiver wants (2 per refresh copy).

@@ -33,7 +33,6 @@ fn card_values(owner: &Vauchi, contact_id: &str) -> Vec<String> {
 
 // @scenario: sync_updates :: Contact updates reach all my devices
 #[test]
-#[ignore = "private#1486: no contact carriage after a link yet, so a contact never addresses a device linked after the exchange; device-link bootstrap gate in the cohort retirement map"]
 fn a_contacts_edit_reaches_a_device_i_linked_after_we_met() {
     let relays = Relays::start();
     let phone_install = Install::new();
@@ -46,6 +45,20 @@ fn a_contacts_edit_reaches_a_device_i_linked_after_we_met() {
     let tablet_install = Install::new();
     let mut tablet = tablet_install.open(&relays);
     link_tablet_with_the_phone_s_state(&phone, &mut tablet);
+    // The tablet starts (publishes its first signed Rule E refresh), the phone
+    // activates it and finishes pushing the updated signed registry (3 FAST
+    // ticks for the 2-device broadcast alongside the initial card chunk), and
+    // Bob pins both devices before editing (Slice 7).
+    crate::common::own_devices::publish(&relays, &mut tablet);
+    for _ in 0..3 {
+        crate::common::own_devices::publish(&relays, &mut phone);
+    }
+    crate::common::own_devices::publish(&relays, &mut bob);
+    let bob_peers = bob.notice_peer_devices(&met.a_at_b).expect("Bob's peers");
+    assert!(
+        bob_peers.contains(&crate::common::own_devices::device_id(&tablet)),
+        "Bob must pin the activated tablet before editing"
+    );
     let mut card = bob.own_card().expect("card").expect("own card");
     let field = ContactField::new(FieldType::Email, "Email", BOB_EMAIL, 0);
     let field_id = field.id().to_string();

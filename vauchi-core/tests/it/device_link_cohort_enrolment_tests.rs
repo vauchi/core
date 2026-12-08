@@ -163,6 +163,11 @@ fn a_linked_device_registers_and_writes_its_first_tick() {
 #[test]
 fn a_contact_met_after_the_link_pins_the_linked_device_and_reaches_the_phone() {
     let mut alice = alice_with_a_linked_tablet();
+    // Slice 7: the linked tablet starts (publishes its first signed Rule E
+    // refresh) and the phone activates it before meeting Bob, so Bob learns
+    // both devices at the exchange.
+    crate::common::own_devices::publish(&alice.relays, &mut alice.tablet);
+    crate::common::own_devices::publish(&alice.relays, &mut alice.phone);
     let bob_install = Install::new();
     let mut bob = bob_install.open(&alice.relays);
     bob.create_identity("Bob").expect("identity");

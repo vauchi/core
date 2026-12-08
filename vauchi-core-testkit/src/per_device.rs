@@ -144,6 +144,7 @@ pub fn tablet_entry(key: &SigningKeyPair) -> RegisteredDevice {
         revoked: false,
         revoked_at: None,
         last_sync_at: None,
+        pending: false,
     }
 }
 

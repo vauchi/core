@@ -409,7 +409,8 @@ fn linked_device_entry(
     enrolled_at_link(
         new_device_info
             .to_registered(master_seed)
-            .with_signing_key(request.device_signing_public_key),
+            .with_signing_key(request.device_signing_public_key)
+            .with_pending(true),
     )
 }
 

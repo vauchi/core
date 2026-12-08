@@ -33,6 +33,7 @@ fn make_test_registry() -> DeviceRegistry {
         revoked: false,
         revoked_at: None,
         last_sync_at: None,
+        pending: false,
     };
     let signing_key = SigningKeyPair::generate();
     DeviceRegistry::new(device, &signing_key)

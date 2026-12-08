@@ -41,12 +41,23 @@ fn bob_writes_to(bob: &Vauchi, alice_at_bob: &str, device: &Vauchi) -> bool {
         .contains(&device_id(device))
 }
 
-/// The tablet syncs once, the phone reads it and syncs, and Bob reads what
-/// the phone wrote: the tablet has started, so no rule keeps it pending.
+/// The tablet syncs once, the phone reads it and finishes transmitting its
+/// multi-chunk signed registry push (2 FAST ticks for 3 content chunks), and
+/// Bob reads what the phone wrote: the tablet has started and Bob pins it.
 fn the_tablet_starts(alice: &mut Linked) {
     publish(&alice.relays, &mut alice.tablet);
-    publish(&alice.relays, &mut alice.phone);
+    publish_registry(&alice.relays, &mut alice.phone);
     sync(&mut alice.bob);
+}
+
+/// Transmits a complete `0x05` registry push from `device` (a 2-device
+/// signed `RegistryBroadcast` plus stream framing spans up to 4 content
+/// chunks, and may share ticks with an initial card chunk; at
+/// `FAST.contents = 2`, three ticks finish the envelope on the relay).
+fn publish_registry(relays: &crate::common::relay_installs::Relays, device: &mut Vauchi) {
+    for _ in 0..3 {
+        publish(relays, device);
+    }
 }
 
 // T4: Bob met the phone after the link, and the tablet has started, so he
@@ -77,15 +88,35 @@ fn a_tablet_removed_from_the_phone_is_dropped_by_the_phone_and_by_contacts() {
 // time only after the phone told Bob of its device list once.
 // @internal
 #[test]
-#[ignore = "private#1486: a new device is never carried to contacts, nor marked pending until it starts, nor shown to the person as waiting; slice 7, on stream slice 1b's push"]
 fn a_linked_device_that_never_syncs_stays_pending_and_no_contact_addresses_it() {
     let mut alice = met_then_linked(link_tablet);
-    publish(&alice.relays, &mut alice.phone);
+    let phone_version_before = alice
+        .phone
+        .storage()
+        .device()
+        .load_own_device_registry(alice.phone.identity().expect("identity"))
+        .expect("registry")
+        .expect("phone registry")
+        .version();
+    // Phone pushes its post-link registry (tablet is pending -> omitted from broadcast).
+    publish_registry(&alice.relays, &mut alice.phone);
     sync(&mut alice.bob);
+    let bob_version_before = alice
+        .bob
+        .storage()
+        .device()
+        .load_contact_device_registry(&alice.met.a_at_b)
+        .expect("registry")
+        .expect("Bob holds Alice's registry")
+        .version();
+    assert_eq!(
+        bob_version_before, phone_version_before,
+        "Bob must have received the phone's post-link broadcast before checking pending exclusion"
+    );
     let before_it_started = bob_writes_to(&alice.bob, &alice.met.a_at_b, &alice.tablet);
 
     publish(&alice.relays, &mut alice.tablet);
-    publish(&alice.relays, &mut alice.phone);
+    publish_registry(&alice.relays, &mut alice.phone);
     sync(&mut alice.bob);
 
     let after_it_started = bob_writes_to(&alice.bob, &alice.met.a_at_b, &alice.tablet);
@@ -99,9 +130,11 @@ fn a_linked_device_that_never_syncs_stays_pending_and_no_contact_addresses_it() 
 // to it, so only its being pending can keep it out.
 // @internal
 #[test]
-#[ignore = "private#1486: a registry push serializes the whole stored list, so a sibling announces a linked device that never started; slice 7 marks it pending in the signed list every device sends"]
 fn a_pending_device_is_not_in_a_push_from_another_device() {
-    let alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked(link_tablet);
+    // Establish the tablet as active before linking the unstarted laptop
+    // (Slice 7 Consult F3: newly linked devices stay pending until they start).
+    the_tablet_starts(&mut alice);
     let laptop_install = Install::new();
     let mut laptop = laptop_install.open(&alice.relays);
     link_device_named(&alice.phone, &mut laptop, "Laptop");

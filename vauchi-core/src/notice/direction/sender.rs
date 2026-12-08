@@ -163,6 +163,10 @@ pub struct Sender {
     /// Kind-4 stream acknowledgement actually emitted in the last write.
     #[serde(skip)]
     pub(super) last_written_stream_ack: Option<(u32, u64)>,
+    /// Set when `read_own` verified at least one peer-signed Rule E refresh
+    /// (vauchi/private#1486 slice 7).
+    #[serde(skip)]
+    pub(super) own_peer_authenticated: bool,
 }
 
 /// One period and three days: a receiver whose refreshes arrive further
@@ -203,6 +207,7 @@ impl Clone for Sender {
             pending_stream_ack: self.pending_stream_ack,
             last_written_stream_commitments: Vec::new(),
             last_written_stream_ack: None,
+            own_peer_authenticated: self.own_peer_authenticated,
         }
     }
 }
@@ -243,6 +248,7 @@ impl Sender {
             pending_stream_ack: None,
             last_written_stream_commitments: Vec::new(),
             last_written_stream_ack: None,
+            own_peer_authenticated: false,
         }
     }
 
@@ -377,6 +383,9 @@ impl Sender {
             Some(auth) => self.find_signed_refreshes(notices, now, auth),
             None => self.find_refreshes(notices, now),
         };
+        if own_auth.is_some() && !found.is_empty() {
+            self.own_peer_authenticated = true;
+        }
         let mut new = Vec::new();
         for refresh in found {
             if self.knows(&refresh) {

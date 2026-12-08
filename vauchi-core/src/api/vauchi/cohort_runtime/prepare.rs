@@ -62,7 +62,6 @@ pub(super) fn draft(
     if state.tick.is_some_and(|previous| previous >= tick) {
         if state.tick == Some(tick)
             && state.plan.is_none()
-            && !urgent_self_removal
             && state.context == Some(context.digest)
             && window.read_from.is_some()
         {

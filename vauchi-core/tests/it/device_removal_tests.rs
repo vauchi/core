@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use vauchi_core::api::{DeviceRemoval, Vauchi, VauchiConfig};
+use vauchi_core::clock::Clock;
 use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::identity::{DeviceInfo, DeviceNumber, DeviceRegistry, Identity};
@@ -246,6 +247,7 @@ fn self_removal_in_already_used_tick_defers_without_overwriting_and_tells_next_t
     sync(&mut alice.phone);
     let before_same_min = alice.relays.mark();
 
+    let before_ts = alice.relays.clock.unix_seconds();
     // MC-10 M12 (owner decision A2): self-removal in an already-used minute must
     // NOT issue a second gateway-visible batch or overwrite Plan 1's relay slots.
     let same_minute = alice
@@ -257,14 +259,19 @@ fn self_removal_in_already_used_tick_defers_without_overwriting_and_tells_next_t
         alice.phone.identity().is_some(),
         "phone must not wipe before the relay accepts its revocation"
     );
+    // `deliver_stored_since` verifies 0 cohort writes and advances the clock by one 60s tick.
     assert_eq!(
         alice.relays.deliver_stored_since(before_same_min),
         [0, 0],
         "same-minute removal must emit zero extra cohort writes"
     );
+    assert_eq!(
+        alice.relays.clock.unix_seconds() - before_ts,
+        60,
+        "next removal attempt must run on the immediately following 60s tick"
+    );
 
-    // Advancing to the next 60s tick tells the sibling and wipes cleanly.
-    alice.relays.clock.advance(Duration::from_secs(60));
+    // On the immediately following 60s tick, removal tells the sibling and wipes cleanly.
     let before_next_min = alice.relays.mark();
     let removal = alice
         .phone

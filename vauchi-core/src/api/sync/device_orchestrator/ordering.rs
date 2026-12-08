@@ -94,7 +94,7 @@ impl DeviceSyncOrchestrator<'_> {
             .entry(*sender)
             .or_insert_with(|| InterDeviceSyncState::new(*sender));
         let mut applied = Vec::new();
-        for (item, sequence) in items {
+        for (mut item, sequence) in items {
             // MC-10 M3 (Claude A2 F2): duress cover items are no-ops and must
             // never consume `received_sequences` or `field_timestamps` slots.
             if matches!(item, SyncItem::Cover { .. }) {
@@ -105,8 +105,20 @@ impl DeviceSyncOrchestrator<'_> {
             if floor.is_some_and(|floor| sequence.is_none_or(|sequence| sequence <= floor)) {
                 continue;
             }
-            if let Some(sequence) = sequence {
-                state.remember_sequence(key.clone(), sequence)?;
+            let is_security_critical = matches!(
+                item,
+                SyncItem::WipeThisDevice { .. } | SyncItem::DeviceRegistryChanged { .. }
+            );
+            if let Some(sequence) = sequence
+                && let Err(err) = state.remember_sequence(key.clone(), sequence)
+                && !is_security_critical
+            {
+                return Err(err);
+            }
+            // Clamp PictureDelivered's originating FieldStamp so a far-future
+            // picture stamp cannot permanently lock honest picture updates (Kimi F3).
+            if let SyncItem::PictureDelivered { ref mut stamp, .. } = item {
+                stamp.timestamp = stamp.timestamp.min(max_allowed_ts);
             }
             // Versioned ContactCardUpdated items are ordered deterministically
             // by the contact's own signed (revision, source_device, card_hash)
@@ -131,13 +143,17 @@ impl DeviceSyncOrchestrator<'_> {
                 applied.push(item);
                 continue;
             }
-            // MC-10 M9 (Claude A2 F3): clamp incoming LWW timestamps so a
-            // far-future timestamp cannot permanently lock a conflict key.
+            // MC-10 M9 (Claude A2 F3 + Claude F5): clamp both incoming and
+            // pre-existing local LWW timestamps so a far-future timestamp
+            // cannot permanently lock a conflict key.
             let incoming = FieldStamp {
                 timestamp: item.timestamp().min(max_allowed_ts),
                 device_id: *sender,
             };
-            let local = self.field_timestamps.get(&key).copied();
+            let local = self.field_timestamps.get(&key).copied().map(|mut stamp| {
+                stamp.timestamp = stamp.timestamp.min(max_allowed_ts);
+                stamp
+            });
             if local.is_none_or(|local| {
                 incoming >= local || (sequence.is_some() && local.device_id == *sender)
             }) {

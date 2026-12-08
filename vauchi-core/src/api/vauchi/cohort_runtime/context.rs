@@ -117,14 +117,17 @@ impl Context {
             .iter()
             .map(|contact| contact.id().to_owned())
             .collect();
-        let contacts: Vec<_> = all_contacts
-            .into_iter()
-            .filter(|contact| !contact.is_archived())
-            .collect();
-        let blocked = contacts
+        // MC-10 M6 + Claude F7 / Kimi F2: build `blocked` before filtering out
+        // archived contacts so a blocked+archived contact still has its Sender
+        // row scrubbed of superseded group keys.
+        let blocked = all_contacts
             .iter()
             .filter(|contact| contact.is_blocked())
             .map(|contact| contact.id().to_owned())
+            .collect();
+        let contacts: Vec<_> = all_contacts
+            .into_iter()
+            .filter(|contact| !contact.is_archived())
             .collect();
         let mut views = Vec::new();
         for contact in contacts {

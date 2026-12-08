@@ -148,10 +148,11 @@ pub(super) fn apply_own_stream_receive(
                     _ => None,
                 };
                 if let Some(decoded) = decoded {
-                    // MC-10 M2 (Claude A2 F1): isolate each own-device sync item in a
-                    // savepoint so one malformed or limit-rejected item settles as
-                    // skipped rather than rolling back the entire cohort transaction
-                    // and cursors for 119 days.
+                    // MC-10 M2 (Claude A2 F1 + Claude/Codex/Kimi F1): isolate each
+                    // own-device sync item in a savepoint. Settle deterministic item
+                    // rejections as skipped so one bad item cannot stall cohort sync
+                    // for 119 days, while propagating transient storage/I/O errors so
+                    // valid items remain retryable.
                     let item_res = engine.storage.with_savepoint(|| {
                         apply_decoded_own_sync_item(
                             engine,
@@ -163,10 +164,14 @@ pub(super) fn apply_own_stream_receive(
                         )
                     });
                     if let Err(err) = item_res {
-                        tracing::warn!(
-                            error = %err,
-                            "skipping rejected own-device sync item to preserve cohort progress"
-                        );
+                        if is_permanent_item_rejection(&err) {
+                            tracing::warn!(
+                                error = %err,
+                                "skipping rejected own-device sync item to preserve cohort progress"
+                            );
+                        } else {
+                            return Err(err);
+                        }
                     }
                 }
             }
@@ -214,7 +219,11 @@ fn apply_decoded_own_sync_item(
     };
     let mut orchestrator =
         DeviceSyncOrchestrator::load(&engine.storage, identity.create_device_info(now), registry)
-            .map_err(|e| VauchiError::InvalidState(format!("load device sync orchestrator: {e}")))?;
+            .map_err(|e| {
+            VauchiError::Storage(crate::storage::StorageError::InvalidData(format!(
+                "load device sync orchestrator: {e}"
+            )))
+        })?;
 
     let accepted = orchestrator
         .process_ordered_items(vec![(item, Some(decoded.origin_seq))], peer_device)
@@ -243,6 +252,27 @@ fn apply_decoded_own_sync_item(
         }
     }
     Ok(())
+}
+
+/// Returns `true` for deterministic per-item validation/domain/limit rejections
+/// that would fail identically on every retry, and `false` for transient or
+/// database-level storage errors (SQLITE_BUSY, I/O, trigger/commit faults) that
+/// must roll back the cohort transaction so the item remains retryable.
+fn is_permanent_item_rejection(err: &crate::api::VauchiError) -> bool {
+    use crate::api::VauchiError;
+    use crate::storage::StorageError;
+    matches!(
+        err,
+        VauchiError::InvalidState(_)
+            | VauchiError::Serialization(_)
+            | VauchiError::ContactNotFound(_)
+            | VauchiError::Storage(
+                StorageError::ParkedLimitExceeded { .. }
+                    | StorageError::TextTooLong(_)
+                    | StorageError::NotText(_)
+                    | StorageError::Serialization(_),
+            )
+    )
 }
 
 /// Runs V2 21-day expiry, low-advance maintenance, and prioritized seal-once

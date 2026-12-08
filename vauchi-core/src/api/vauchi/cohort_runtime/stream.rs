@@ -50,6 +50,7 @@ pub(super) fn apply_contact_stream_receive(
     // 1. Apply incoming kind-4 stream acknowledgements to our durable outbox.
     if !stream_acks.is_empty() {
         let mut snap = stream_store.load_outbox_snapshot()?;
+        let had_push = snap.outbox.has_active_kind(&stream_dir, KIND_REGISTRY_PUSH);
         let mut acked_any = false;
         for ack in stream_acks {
             if snap.outbox.apply_ack(&stream_dir, ack.floor, ack.bitmap) > 0 {
@@ -57,15 +58,19 @@ pub(super) fn apply_contact_stream_receive(
             }
         }
         if acked_any {
+            let push_settled =
+                had_push && !snap.outbox.has_active_kind(&stream_dir, KIND_REGISTRY_PUSH);
             stream_store.save_outbox_cas(&snap)?;
-            if let Some(tracker) = engine
-                .storage
-                .registry_activation()
-                .load_activation(contact.id())?
+            if push_settled
+                && let Some(tracker) = engine
+                    .storage
+                    .registry_activation()
+                    .load_activation(contact.id())?
                 && tracker.state() == ActivationState::Pushed
             {
-                // Refresh `updated_at` so an in-flight `0x06` app ACK gets a full
-                // cooldown window after kind-4 settles the `0x05` transport entry.
+                // Refresh `updated_at` ONLY when kind-4 actually settled the
+                // `0x05` push (Claude F4 / Kimi F4) so unrelated stream ACKs
+                // cannot starve the 4h retry cooldown.
                 engine
                     .storage
                     .registry_activation()
@@ -528,10 +533,17 @@ pub(super) fn maintain_contact_outbox(
         let confirmed = tracker.state() == ActivationState::Active
             && tracker.our_version_acked() == Some(own_version);
         if !confirmed && !tracker.may_push(own_version) {
-            let has_in_flight = view.peers.iter().any(|p| {
-                outbox.has_active_kind(&StreamDirectionId::Contact(p.id.peer()), KIND_REGISTRY_PUSH)
-            });
-            if !has_in_flight && now >= updated_at.saturating_add(UNACKED_PUSH_RETRY_SECS) {
+            // Re-arm once any peer device's push has settled without a `0x06`
+            // app ACK and the 4h cooldown has elapsed, so an offline sibling
+            // device cannot suppress retry to an online device (Codex F3).
+            let all_in_flight = !view.peers.is_empty()
+                && view.peers.iter().all(|p| {
+                    outbox.has_active_kind(
+                        &StreamDirectionId::Contact(p.id.peer()),
+                        KIND_REGISTRY_PUSH,
+                    )
+                });
+            if !all_in_flight && now >= updated_at.saturating_add(UNACKED_PUSH_RETRY_SECS) {
                 tracker.record_heard_from_peer();
             }
         }

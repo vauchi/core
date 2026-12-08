@@ -138,10 +138,11 @@ impl StreamOutbox {
                 let Some(body) = self.shared_bodies.get(&body_id) else {
                     continue;
                 };
-                let rolled = body
-                    .pub_week
-                    .is_none_or(|w| this_week > w.saturating_add(1));
-                let need_r0 = rolled || !body.acked_records[0];
+                let rolled = body.pub_week.is_none_or(|w| {
+                    this_week > w.saturating_add(1)
+                        || (this_week > w && body.next_transmission[0] >= TRANSMISSIONS)
+                });
+                let need_r0 = rolled || !body.acked_records[0] || !entry.notice_acked;
                 if need_r0 {
                     if rem_content == 0 || (!rolled && body.next_transmission[0] >= TRANSMISSIONS) {
                         continue;
@@ -194,12 +195,6 @@ impl StreamOutbox {
             now,
         )?;
         if plans.is_empty() {
-            return Err(OutboxError::OutboxFull);
-        }
-        if plans
-            .iter()
-            .any(|p| p.reuse_tail_seq.is_none() && p.preview_seq == u32::MAX)
-        {
             return Err(OutboxError::OutboxFull);
         }
 
@@ -484,6 +479,10 @@ impl StreamOutbox {
                 });
                 let preview_seq = reuse_tail_seq
                     .unwrap_or_else(|| self.directions.get(&dir_id).map_or(1, |d| d.next_sequence));
+                if reuse_tail_seq.is_none() && preview_seq == u32::MAX {
+                    newly_deferred.push(dev_id);
+                    continue;
+                }
                 let preview_low =
                     self.compute_low_after_dry_expiry(&dir_id, coalesce_seq, preview_seq, now);
                 plans.push(RecipientPlan {
@@ -681,8 +680,7 @@ impl StreamOutbox {
         }
 
         if late_republish {
-            // Reset shared record acks so `is_entry_published` stays false until this
-            // batch's record 0 and any follow-ups are relay-accepted for the late sibling.
+            // Reset shared record acks until this batch is relay-accepted for the late sibling.
             body.acked_records.fill(false);
             body.notice_batch_pub_order = Some(batch_pub_order);
         }
@@ -766,10 +764,9 @@ impl StreamOutbox {
                 continue;
             }
             for entry in &dir.entries {
-                if !kind_allowed(entry.kind) {
-                    continue;
-                }
-                if let Some(id) = entry.shared_body_id {
+                if kind_allowed(entry.kind)
+                    && let Some(id) = entry.shared_body_id
+                {
                     allowed_bodies.insert(id);
                     if priority_subject.is_some_and(|p| entry.subject_key == p) {
                         priority_bodies.insert(id);
@@ -779,23 +776,16 @@ impl StreamOutbox {
         }
         let mut body_ids: Vec<u64> = self
             .shared_bodies
-            .iter()
-            .filter(|(id, _)| allowed_bodies.contains(id))
-            .map(|(&id, _)| id)
+            .keys()
+            .copied()
+            .filter(|id| allowed_bodies.contains(id))
             .collect();
-        // Serve urgent subject bodies first, then bodies with fewer remaining
-        // follow-up records so small items (G16) are never delayed behind an
-        // 8-record multi-part body.
+        // Serve urgent subjects first, then bodies with fewer remaining follow-ups (G16).
         body_ids.sort_by_key(|id| {
-            let not_urgent = u8::from(!priority_bodies.contains(id));
             let rem = self.shared_bodies.get(id).map_or(usize::MAX, |b| {
-                b.acked_records
-                    .iter()
-                    .skip(1)
-                    .filter(|&&acked| !acked)
-                    .count()
+                b.acked_records.iter().skip(1).filter(|&&a| !a).count()
             });
-            (not_urgent, rem, *id)
+            (u8::from(!priority_bodies.contains(id)), rem, *id)
         });
         for body_id in body_ids {
             let Some(body) = self.shared_bodies.get_mut(&body_id) else {
@@ -804,10 +794,10 @@ impl StreamOutbox {
             if out.contents.len() >= slots {
                 return;
             }
-            let Some(notice_order) = body.notice_batch_pub_order else {
-                continue;
-            };
-            if current_batch_pub_order < notice_order {
+            if body
+                .notice_batch_pub_order
+                .is_none_or(|n| current_batch_pub_order < n)
+            {
                 continue;
             }
             let pub_week = match body.pub_week {

@@ -89,6 +89,18 @@ fn mc10_m1_seal_once_late_sibling_gets_record0_in_same_batch() {
     assert!(!outbox.is_entry_published(&d2, r2_seq));
 
     // Tick 15 (SAME week w, 5 minutes later): R2's cursor already passed tick 10.
+    // Kimi F5: with 0 content slots available, candidate count must be 0 so notice
+    // grants are never wasted on a late sibling that needs record 0.
+    assert_eq!(
+        outbox.coupled_notice_candidates(&d2, T0 + 310, 0, |_| true),
+        0,
+        "late sibling needing record 0 must not count as emit-ready with 0 content slots"
+    );
+    assert_eq!(
+        outbox.coupled_notice_candidates(&d2, T0 + 310, 1, |_| true),
+        1,
+        "late sibling must count as emit-ready once 1 content slot is available"
+    );
     // Now R2 exits Rule E. R2 MUST get BOTH its notice AND record 0 in tick 15.
     let w2 = outbox.write_coupled(&d2, T0 + 310, 4, 2, |_| true, 15);
     assert_eq!(w2.notices.len(), 1, "R2 must receive its kind-3 notice");
@@ -242,6 +254,48 @@ fn mc10_m3_duress_cover_does_not_consume_ordering_slots() {
         !stamps.keys().any(|k| k.starts_with("cover:")),
         "cover items must not populate field_timestamps"
     );
+
+    // Kimi F1: fill `received_sequences` to its 10,000-key cap, confirm a normal
+    // new key is rejected, then confirm security-critical WipeThisDevice still passes.
+    let initial_batch: Vec<(SyncItem, Option<u64>)> = (1..=9_990u64)
+        .map(|i| {
+            (
+                SyncItem::VisibilityChanged {
+                    contact_id: w.met.b_at_a.clone(),
+                    field_id: format!("f{i}"),
+                    is_visible: true,
+                    timestamp: now,
+                },
+                Some(i),
+            )
+        })
+        .collect();
+    orch.process_ordered_items_for_testing(initial_batch, &phone_id)
+        .expect("fill 9,990 ordering keys");
+    let mut seq = 9_991u64;
+    while orch
+        .process_ordered_items_for_testing(
+            vec![(
+                SyncItem::VisibilityChanged {
+                    contact_id: w.met.b_at_a.clone(),
+                    field_id: format!("f{seq}"),
+                    is_visible: true,
+                    timestamp: now,
+                },
+                Some(seq),
+            )],
+            &phone_id,
+        )
+        .is_ok()
+    {
+        seq += 1;
+        assert!(seq <= 10_020, "ordering cap must trigger at 10,000 keys");
+    }
+    let wipe = SyncItem::WipeThisDevice { timestamp: now };
+    let wipe_accepted = orch
+        .process_ordered_items_for_testing(vec![(wipe, Some(seq + 1))], &phone_id)
+        .expect("WipeThisDevice must bypass 10,000 ordering key cap");
+    assert_eq!(wipe_accepted.len(), 1);
 }
 
 /// MC-10 M4 (Codex A1 F4): when kind-4 transport ACK erases a contact's
@@ -412,6 +466,10 @@ fn mc10_m6_blocking_contact_scrubs_superseded_group_key_from_sender() {
     );
 
     alice.block_contact(&met_bob.b_at_a).expect("block bob");
+    // Claude F7 / Kimi F2: archiving a blocked contact must NOT skip group-key scrubbing.
+    alice
+        .archive_contact(&met_bob.b_at_a)
+        .expect("archive blocked bob");
     alice
         .add_own_field(ContactField::new(
             FieldType::Email,
@@ -459,6 +517,37 @@ fn mc10_m7_expired_held_stream_plaintext_is_reported_and_persisted() {
     );
     assert_eq!(pending.held_len(), 0);
     assert!(pending.is_empty());
+
+    // Claude F6: end-to-end runtime storage persistence when expiring a held-only
+    // StreamPending across a quiet cohort sync past the 21-day retention window.
+    let mut w = linked_then_met();
+    let phone_dir = StreamDirectionId::OwnDevice(device_id(&w.phone));
+    let mut stored_pending = StreamPending::new();
+    stored_pending.hold_above_window(
+        500,
+        zeroize::Zeroizing::new(b"stale-held-plaintext".to_vec()),
+        w.relays.clock.unix_seconds(),
+    );
+    w.tablet
+        .storage()
+        .stream()
+        .save_pending(&phone_dir, &stored_pending)
+        .expect("save held-only pending");
+    w.relays
+        .clock
+        .advance(Duration::from_secs(STREAM_RETENTION_SECONDS + 120));
+    publish(&w.relays, &mut w.tablet);
+    let reloaded = w
+        .tablet
+        .storage()
+        .stream()
+        .load_pending(&phone_dir)
+        .expect("reload pending");
+    assert_eq!(
+        reloaded.held_len(),
+        0,
+        "quiet cohort session must persist expiry of the last held plaintext"
+    );
 }
 
 /// MC-10 M9 (Claude A2 F3): an incoming far-future LWW timestamp (e.g. `u64::MAX - 1`)
@@ -492,6 +581,59 @@ fn mc10_m9_far_future_lww_timestamp_is_clamped() {
         stored.timestamp <= now.saturating_add(300),
         "far-future LWW timestamp must be clamped to <= now + 300s, got {}",
         stored.timestamp
+    );
+
+    // Claude F5: a pre-existing far-future stamp already stored in field_timestamps
+    // must also be clamped on compare so honest edits after the drift window win.
+    let mut poisoned = stamps.clone();
+    poisoned.insert(
+        "own:bio".into(),
+        vauchi_core::sync::FieldStamp {
+            timestamp: u64::MAX - 1,
+            device_id: phone_id,
+        },
+    );
+    w.tablet
+        .storage()
+        .sync()
+        .save_field_timestamps(&poisoned)
+        .expect("seed poisoned stamp");
+    let honest = SyncItem::OwnBioChanged {
+        bio: Some("honest-bio".into()),
+        timestamp: now.saturating_add(300),
+    };
+    let mut orch2 = orchestrator(&w.tablet);
+    let applied = orch2
+        .process_ordered_items_for_testing(vec![(honest, Some(2))], &[0xFF; 32])
+        .expect("process honest edit over poisoned stamp");
+    assert_eq!(
+        applied.len(),
+        1,
+        "honest edit must beat a pre-existing far-future local stamp"
+    );
+
+    // Kimi F3: PictureDelivered's originating stamp must also be clamped.
+    let far_pic = SyncItem::PictureDelivered {
+        target: vauchi_core::sync::PictureTarget::OwnCard,
+        hash: [0u8; 32],
+        bytes: Vec::new(),
+        stamp: vauchi_core::sync::FieldStamp {
+            timestamp: u64::MAX,
+            device_id: [0xFF; 32],
+        },
+        timestamp: u64::MAX,
+    };
+    let pic_applied = orch2
+        .process_ordered_items_for_testing(vec![(far_pic, Some(3))], &phone_id)
+        .expect("process picture item");
+    assert_eq!(pic_applied.len(), 1);
+    let SyncItem::PictureDelivered { stamp, .. } = &pic_applied[0] else {
+        panic!("expected PictureDelivered");
+    };
+    assert!(
+        stamp.timestamp <= now.saturating_add(300),
+        "PictureDelivered stamp must be clamped to <= now + 300s, got {}",
+        stamp.timestamp
     );
 }
 
@@ -597,6 +739,32 @@ fn mc10_m16_stream_sequence_exhaustion_refuses_u32_max_reuse() {
         Err(OutboxError::OutboxFull),
         "direction at u32::MAX must refuse rather than saturating and reusing u32::MAX"
     );
+
+    // Codex F5: in enqueue_v2, one exhausted sibling defers independently without
+    // rejecting delivery to a healthy sibling.
+    let mut v2 = StreamOutbox::new();
+    let a = [0xA1; 32];
+    let b = [0xB2; 32];
+    v2.set_next_sequence_for_testing(StreamDirectionId::OwnDevice(a), u32::MAX);
+    let outcome = v2
+        .enqueue_v2(
+            &[a, b],
+            &[0x11; 32],
+            &[0x01; 32],
+            &signer,
+            EnqueueRequest {
+                kind: 0x10,
+                subject_key: [2; 16],
+                barrier_key: [0; 16],
+                payload: b"healthy-sibling".to_vec(),
+                coalesce: false,
+                bypass_admission: false,
+            },
+            T0,
+        )
+        .expect("healthy sibling B must be accepted when A is at u32::MAX");
+    assert_eq!(outcome.accepted, vec![(b, 1)]);
+    assert_eq!(outcome.deferred, vec![a]);
 }
 
 /// MC-10 M18b (Kimi A2 F3): urgent duress covers (`duress_cover:device_registry`,

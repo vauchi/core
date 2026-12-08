@@ -201,7 +201,7 @@ impl ProfileEngine {
             };
 
             if let Some(prefix) = expected_prefix {
-                let actual_prefix = hex::encode(&device.device_id[..4]);
+                let actual_prefix = hex::encode(&device.device_id[..8]);
                 if actual_prefix != prefix {
                     return Ok(None);
                 }

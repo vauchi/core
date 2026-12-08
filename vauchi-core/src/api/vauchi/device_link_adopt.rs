@@ -44,8 +44,13 @@ impl Vauchi {
         } else {
             Sha256::digest(response.sync_payload_json().as_bytes()).into()
         };
-        let _ = self.adopt_device_link_response_with_digest(response, device_name, digest)?;
-        Ok(())
+        match self.adopt_device_link_response_with_digest(response, device_name, digest)? {
+            LinkAdoptOutcome::Adopted => Ok(()),
+            LinkAdoptOutcome::AlreadyAdoptedSameSnapshot
+            | LinkAdoptOutcome::AlreadyAdoptedDifferentSnapshot { .. } => {
+                Err(VauchiError::AlreadyInitialized)
+            }
+        }
     }
 
     /// Atomically adopts `response` alongside a durable [`JoinerLinkCeremonyRecord`]

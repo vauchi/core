@@ -264,7 +264,7 @@ impl DeviceLinkInitiatorMachine {
             State::Completed | State::Failed | State::Cancelled
         );
         if session != self.built_under && !finished {
-            return self.cancel(broker);
+            return self.abort_on_session_change(broker);
         }
         if !finished && self.retry_not_before.is_some_and(|t| now < t) {
             return InitiatorEvent::None;
@@ -376,7 +376,7 @@ impl DeviceLinkInitiatorMachine {
                 self.state,
                 State::Completed | State::Failed | State::Cancelled
             ) {
-                return self.cancel(broker);
+                return self.abort_on_session_change(broker);
             }
             return InitiatorEvent::None;
         }
@@ -423,6 +423,31 @@ impl DeviceLinkInitiatorMachine {
         }
     }
 
+    /// Stops an in-flight ceremony when `AuthSession` changes (e.g., duress
+    /// unlock — ADR-080 / Review F4) WITHOUT opening or writing the previous
+    /// session's storage handle.
+    fn abort_on_session_change(&mut self, broker: &dyn DeviceLinkBroker) -> InitiatorEvent {
+        match std::mem::replace(&mut self.state, State::Cancelled) {
+            State::AwaitingConfirmation { sender_token, .. } => {
+                let _ = self.refuse(
+                    broker,
+                    &sender_token,
+                    DeviceLinkRefusalReason::Cancelled,
+                    "cancelled",
+                );
+                self.state = State::Cancelled;
+            }
+            State::TransferringParts(_) => {
+                // Drop without touching the captured persistence handle;
+                // startup reconciliation cleans up any `Prepared` record once
+                // the original profile is unlocked again.
+                self.state = State::Cancelled;
+            }
+            _ => {}
+        }
+        InitiatorEvent::None
+    }
+
     /// Navigation left the device-linking screen. Absorbing; a joiner
     /// already waiting for confirmation (or a `Prepared` ceremony whose seed
     /// has not yet left) is told the link was canceled and any prepared
@@ -440,7 +465,15 @@ impl DeviceLinkInitiatorMachine {
             }
             State::TransferringParts(channel) => {
                 let now = self.initiator.qr().timestamp();
-                let _ = channel.cancel_if_unreleased(now);
+                if let Some(sender_token) = channel.cancel_if_unreleased(now) {
+                    let _ = self.refuse(
+                        broker,
+                        &sender_token,
+                        DeviceLinkRefusalReason::Cancelled,
+                        "cancelled",
+                    );
+                    self.state = State::Cancelled;
+                }
             }
             _ => {}
         }

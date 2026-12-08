@@ -269,6 +269,15 @@ impl AppEngine {
                 if let Some(mut holder) = self.device_link_initiator.take()
                     && let Some(burst) = holder.machine.take_picture_burst()
                 {
+                    if let Some(mut previous) = self.host_picture_burst.take() {
+                        // Drain any active prior normal-mode burst's remaining
+                        // host owed pictures before replacing the slot so
+                        // back-to-back links never strand device A (Redteam Kimi F4).
+                        previous.burst.abort_and_drain(
+                            self.vauchi.clock().unix_seconds(),
+                            self.vauchi.auth_session(),
+                        );
+                    }
                     self.host_picture_burst = Some(HostPictureBurstHolder {
                         burst,
                         transport: holder.transport,

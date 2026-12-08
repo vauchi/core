@@ -43,6 +43,17 @@ pub struct FinalizedDeviceLinkChannel {
     pub device_signing_public_key: [u8; 32],
 }
 
+/// Outcome of attempting to revoke a pending host link ceremony (Kimi Redteam F2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CeremonyRevokeOutcome {
+    /// Ceremony and device were pending and have now been revoked.
+    Revoked,
+    /// Ceremony or device was already revoked (or absent).
+    AlreadyRevoked,
+    /// Device was already activated (non-pending) by verified Ack or signed traffic.
+    AlreadyActive,
+}
+
 /// Failure during atomic phone-side device-link finalization.
 #[derive(Debug)]
 pub enum DeviceLinkFinalizeError {
@@ -156,11 +167,16 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .sync()
                 .load_field_timestamps()
                 .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+            let inherited_owed = storage
+                .owed_pictures()
+                .list_owed()
+                .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
             let owed_pictures = strip_payload_pictures_to_references(
                 &mut payload,
                 *identity.device_id(),
                 now,
                 &existing_stamps,
+                &inherited_owed,
             )
             .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
             let prepared_parts = PreparedSnapshotParts::from_payload(&payload, initial_pull_code)
@@ -200,22 +216,36 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Transitions a host ceremony record from `Prepared` to `Releasing`
     /// immediately before submitting the control response on the return channel.
+    ///
+    /// Fails closed if the ceremony record is missing or already moved to
+    /// `Revoked` / `Released` / `Acknowledged` (e.g., revoked concurrently by
+    /// startup reconciliation in another handle — Review/Redteam F1).
     pub fn mark_link_ceremony_releasing(
         storage: &'a Storage,
         device_id: &[u8; 32],
         now: u64,
     ) -> Result<(), StorageError> {
         storage.with_transaction(|| {
-            if let Some(mut record) = storage
+            let Some(mut record) = storage
                 .device_link_ceremony()
                 .load_host_ceremony(device_id)?
-                && matches!(record.state, HostLinkCeremonyState::Prepared)
-            {
-                record.state = HostLinkCeremonyState::Releasing;
-                record.updated_at = now;
-                storage.device_link_ceremony().save_host_ceremony(&record)?;
+            else {
+                return Err(StorageError::InvalidData(
+                    "host link ceremony record missing".into(),
+                ));
+            };
+            match record.state {
+                HostLinkCeremonyState::Prepared => {
+                    record.state = HostLinkCeremonyState::Releasing;
+                    record.updated_at = now;
+                    storage.device_link_ceremony().save_host_ceremony(&record)?;
+                    Ok(())
+                }
+                HostLinkCeremonyState::Releasing => Ok(()),
+                other => Err(StorageError::InvalidData(format!(
+                    "cannot release host link ceremony in state {other:?}"
+                ))),
             }
-            Ok(())
         })
     }
 
@@ -314,14 +344,27 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Revokes `device_id` on pre-send abort (T47/T56) or verified `Refuse` (T44).
     ///
-    /// Refuses (returns `Ok(false)`) if the ceremony is already `Acknowledged`
-    /// or if `device_id` is already non-pending active in `DeviceRegistry`
-    /// (e.g., activated by signed sibling traffic, T60).
+    /// Returns `Ok(true)` only when this call transitioned a pending device to
+    /// revoked; returns `Ok(false)` if already active or already revoked.
     pub fn revoke_link_ceremony(
         storage: &'a Storage,
         device_id: &[u8; 32],
         now: u64,
     ) -> Result<bool, DeviceLinkFinalizeError> {
+        Ok(matches!(
+            Self::revoke_link_ceremony_inner(storage, device_id, now, false)?,
+            CeremonyRevokeOutcome::Revoked
+        ))
+    }
+
+    /// Detailed variant of [`Self::revoke_link_ceremony`] that distinguishes
+    /// `AlreadyRevoked` from `AlreadyActive` so a verified `Refuse` never
+    /// reports `Completed` for an already-revoked device (Kimi Redteam F2).
+    pub fn revoke_link_ceremony_outcome(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<CeremonyRevokeOutcome, DeviceLinkFinalizeError> {
         Self::revoke_link_ceremony_inner(storage, device_id, now, false)
     }
 
@@ -333,7 +376,10 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         device_id: &[u8; 32],
         now: u64,
     ) -> Result<bool, DeviceLinkFinalizeError> {
-        Self::revoke_link_ceremony_inner(storage, device_id, now, true)
+        Ok(matches!(
+            Self::revoke_link_ceremony_inner(storage, device_id, now, true)?,
+            CeremonyRevokeOutcome::Revoked
+        ))
     }
 
     fn revoke_link_ceremony_inner(
@@ -341,7 +387,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         device_id: &[u8; 32],
         now: u64,
         only_if_prepared: bool,
-    ) -> Result<bool, DeviceLinkFinalizeError> {
+    ) -> Result<CeremonyRevokeOutcome, DeviceLinkFinalizeError> {
         storage.with_transaction(|| {
             let ceremony = storage
                 .device_link_ceremony()
@@ -353,31 +399,40 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     Some(HostLinkCeremonyState::Prepared)
                 )
             {
-                return Ok(false);
+                return Ok(match ceremony.as_ref().map(|r| &r.state) {
+                    Some(HostLinkCeremonyState::Acknowledged) => {
+                        CeremonyRevokeOutcome::AlreadyActive
+                    }
+                    _ => CeremonyRevokeOutcome::AlreadyRevoked,
+                });
             }
-            if matches!(
-                ceremony.as_ref().map(|r| &r.state),
-                Some(HostLinkCeremonyState::Acknowledged | HostLinkCeremonyState::Revoked)
-            ) {
-                return Ok(false);
+            match ceremony.as_ref().map(|r| &r.state) {
+                Some(HostLinkCeremonyState::Acknowledged) => {
+                    return Ok(CeremonyRevokeOutcome::AlreadyActive);
+                }
+                Some(HostLinkCeremonyState::Revoked) => {
+                    return Ok(CeremonyRevokeOutcome::AlreadyRevoked);
+                }
+                _ => {}
             }
             let (identity, mut registry) = Self::load_identity_and_registry(storage, now)?;
             let Some(entry) = registry.find_device(device_id) else {
-                return Ok(false);
+                return Ok(CeremonyRevokeOutcome::AlreadyRevoked);
             };
             if entry.revoked || !entry.pending {
                 // Already revoked or already activated by signed traffic (T60).
-                if !entry.revoked
-                    && let Some(mut rec) = ceremony
-                {
-                    rec.state = HostLinkCeremonyState::Acknowledged;
-                    rec.updated_at = now;
-                    storage
-                        .device_link_ceremony()
-                        .save_host_ceremony(&rec)
-                        .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                if !entry.revoked {
+                    if let Some(mut rec) = ceremony {
+                        rec.state = HostLinkCeremonyState::Acknowledged;
+                        rec.updated_at = now;
+                        storage
+                            .device_link_ceremony()
+                            .save_host_ceremony(&rec)
+                            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                    }
+                    return Ok(CeremonyRevokeOutcome::AlreadyActive);
                 }
-                return Ok(false);
+                return Ok(CeremonyRevokeOutcome::AlreadyRevoked);
             }
             registry
                 .revoke_device(device_id, identity.signing_keypair(), now)
@@ -396,7 +451,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .owed_pictures()
                 .clear_host_owed_for_device(device_id)
                 .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
-            Ok(true)
+            Ok(CeremonyRevokeOutcome::Revoked)
         })
     }
 
@@ -492,9 +547,11 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         let host_id = *identity.device_id();
         let mut items = Vec::with_capacity(owed.len());
         for reference in &owed {
-            items.push(crate::api::vauchi::pictures::build_live_picture_item(
+            if let Some(item) = crate::api::vauchi::pictures::build_live_picture_item(
                 storage, host_id, reference, now,
-            )?);
+            )? {
+                items.push(item);
+            }
         }
         Ok(items)
     }

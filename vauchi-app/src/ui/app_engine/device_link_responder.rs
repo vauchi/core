@@ -172,7 +172,10 @@ impl AppEngine {
                 self.finish_join_navigation()
             }
             ResponderEvent::AckUnconfirmed => self.finish_join_navigation(),
-            ResponderEvent::Failed { reason } => self.device_link_join_failed(reason).is_some(),
+            ResponderEvent::Failed { reason } => {
+                self.device_link_responder = None;
+                self.device_link_join_failed(reason).is_some()
+            }
         }
     }
 
@@ -258,14 +261,26 @@ impl AppEngine {
                 let another_identity =
                     matches!(e, vauchi_core::api::VauchiError::AlreadyInitialized);
                 let reason = format!("adopt_failed: {e}");
+                let mut keep_retrying_refusal = false;
                 if has_completion && let Some(holder) = self.device_link_responder.as_mut() {
                     let now = self.vauchi.clock().unix_seconds();
                     holder
                         .machine
                         .report_adopt_failed(another_identity, reason.clone());
                     let _ = holder.machine.advance(holder.broker.as_ref(), now);
+                    keep_retrying_refusal = !matches!(
+                        holder.machine.phase(),
+                        ResponderPhase::Failed | ResponderPhase::Completed
+                    );
                 }
-                self.device_link_responder = None;
+                if keep_retrying_refusal {
+                    // Retain the responder until subsequent ticks finish
+                    // sending the signed Refuse after rate limiting or
+                    // transient errors (Review F5 / Kimi F5 / Redteam Kimi F3).
+                    self.reschedule_wakeup_for_new_session();
+                } else {
+                    self.device_link_responder = None;
+                }
                 self.device_link_join_failed(reason).is_some()
             }
         }

@@ -29,7 +29,7 @@ use zeroize::Zeroizing;
 
 use crate::byte_reader::ByteReader;
 use crate::card::MAX_AVATAR_SIZE;
-use crate::crypto::encrypt_with_ad;
+use crate::crypto::{decrypt_with_ad, encrypt_with_ad};
 use crate::sync::{FieldStamp, PictureTarget};
 
 use super::super::ExchangeError;

@@ -431,7 +431,7 @@ fn drive_burst_to_completion(
 //     the remainder into per-device `PictureDelivered` stream items.
 // (C) Host crash mid-burst recovers via `reconcile_host_link_ceremonies`.
 // (D) Duress unlock mid-burst stops cleanly without draining real debt.
-// @scenario: device_management :: Post-Ack burst delivers pictures and falls back on interruption
+// @scenario: device_management :: New device receives full state
 #[test]
 fn the_burst_after_the_acknowledgement_delivers_every_picture_and_a_cut_short_one_falls_back_to_the_stream()
  {
@@ -740,5 +740,425 @@ fn fifty_picture_burst_measurements_and_four_slot_lan_rendezvous() {
             .list_active_host_owed(&tablet_lan_id)
             .expect("host owed")
             .is_empty()
+    );
+}
+
+// Review Codex F6/F8, Review Kimi F2/F6/F7/F8, Redteam Kimi F4/F6:
+// - Host and Joiner burst `advance` perform strictly <= 1 broker call per tick.
+// - `Ok(false)` (invalid WebP) for an owed target is NOT acknowledged in `applied`.
+// - A stopped burst continues returning `BurstStep::Stopped` on later ticks.
+// - `abort_and_drain` drains remaining host debt to per-device stream items.
+// - Drain failure reports `BurstStep::Stopped`, never `BurstStep::Completed`.
+// @internal
+#[test]
+fn burst_single_broker_call_per_advance_and_edge_invariants() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use sha2::{Digest, Sha256};
+    use vauchi_core::exchange::{BurstPictureItem, open_burst_pull_window, seal_burst_part};
+    use vauchi_core::sync::{FieldStamp, PictureTarget};
+
+    let t = now();
+    let host = HostFixture::build(1, 2, 0, true);
+    let broker = MeteredBroker::new();
+    let (tablet, tablet_id, hb, jb, session) = complete_link_up_to_ack(&host, &broker, t);
+    let mut hb = hb.expect("host burst");
+    let mut jb = jb.expect("joiner burst");
+
+    // 1. Every single `advance` on host and joiner makes <= 1 broker call.
+    let mut max_host_delta = 0usize;
+    let mut max_joiner_delta = 0usize;
+    for step in 0..200 {
+        let now_step = t + 1 + step as u64;
+        if !hb.is_done() {
+            let before = broker.snapshot().1;
+            let _ = hb.advance(&broker, now_step, session);
+            let delta = broker.snapshot().1 - before;
+            max_host_delta = max_host_delta.max(delta);
+        }
+        if !jb.is_done() {
+            let before = broker.snapshot().1;
+            let _ = jb.advance(&broker, &tablet, now_step);
+            let delta = broker.snapshot().1 - before;
+            max_joiner_delta = max_joiner_delta.max(delta);
+        }
+        if hb.is_done() && jb.is_done() {
+            break;
+        }
+    }
+    assert!(
+        max_host_delta <= 1 && max_joiner_delta <= 1,
+        "burst advance must perform <= 1 broker call per tick (host={max_host_delta}, joiner={max_joiner_delta})"
+    );
+    assert!(tablet.list_owed_pictures().expect("owed").is_empty());
+
+    // 2. Stopped burst keeps returning `BurstStep::Stopped` on subsequent calls (Kimi F8),
+    //    and `abort_and_drain` drains remaining host debt cleanly (Redteam Kimi F4).
+    let mut host2 = HostFixture::build(1, 2, 0, true);
+    let broker2 = MeteredBroker::new();
+    let (tablet2, tablet2_id, hb2, jb2, sess2) = complete_link_up_to_ack(&host2, &broker2, t);
+    let mut hb2 = hb2.expect("hb2");
+    let _jb2 = jb2.expect("jb2");
+    let _ = &tablet2;
+
+    host2.vauchi.setup_app_password("burst-pin").expect("pw");
+    host2
+        .vauchi
+        .setup_duress_pin_with_biometric_unlock("998877")
+        .expect("duress");
+    assert_eq!(
+        host2.vauchi.authenticate("998877").expect("auth"),
+        AuthMode::Duress
+    );
+    let wrong_session = host2.vauchi.auth_session();
+    assert_eq!(
+        hb2.advance(&broker2, t + 1, wrong_session),
+        BurstStep::Stopped
+    );
+    assert_eq!(
+        hb2.advance(&broker2, t + 2, sess2),
+        BurstStep::Stopped,
+        "a stopped host burst must never flip to Completed on a later advance"
+    );
+
+    // Fresh burst aborted via `abort_and_drain` drains remaining host debt.
+    let host3 = HostFixture::build(1, 2, 0, true);
+    let broker3 = MeteredBroker::new();
+    let (_tablet3, tablet3_id, hb3, _jb3, sess3) = complete_link_up_to_ack(&host3, &broker3, t);
+    let mut hb3 = hb3.expect("hb3");
+    hb3.abort_and_drain(t + 5, sess3);
+    assert!(
+        host3
+            .vauchi
+            .storage()
+            .owed_pictures()
+            .list_active_host_owed(&tablet3_id)
+            .expect("host3 owed")
+            .is_empty(),
+        "abort_and_drain must clear active host owed debt"
+    );
+    let drained_pending = host3
+        .vauchi
+        .storage()
+        .sync()
+        .load_pending_items_for_device(&tablet3_id)
+        .expect("drained pending")
+        .into_iter()
+        .filter(|(_, item, _)| matches!(item, SyncItem::PictureDelivered { .. }))
+        .count();
+    assert_eq!(drained_pending, host3.total_pictures());
+    let _ = tablet2_id;
+
+    // 3. Invalid WebP delivery (`Ok(false)` while target remains owed) MUST NOT
+    //    be acknowledged in the joiner's pull-window `applied` receipt (Review F6 / Kimi F2).
+    let host4 = HostFixture::build(0, 0, 0, true);
+    let broker4 = RelayLikeBroker::new();
+    let (tablet4, _tablet4_id, _hb4, jb4, _sess4) = complete_link_up_to_ack(&host4, &broker4, t);
+    let mut jb4 = jb4.expect("jb4");
+    assert!(tablet4.is_own_picture_owed().expect("tablet4 owes own"));
+
+    // Read the manifest and offer code directly by seeding a bogus WebP burst part
+    // on offer 0 via a controlled JoinerPictureBurst.
+    let bogus_bytes = b"not-a-valid-webp-image-payload".to_vec();
+    let bogus_hash: [u8; 32] = Sha256::digest(&bogus_bytes).into();
+    let offer0 = broker4.exchange_offer("", Some(300)).expect("offer0");
+    let pull_code = broker4.exchange_offer("", Some(300)).expect("pull");
+    let manifest = vauchi_core::exchange::LinkSnapshotManifest {
+        channel_key: [7u8; 32].into(),
+        snapshot_sha256: [9u8; 32],
+        part_count: 1,
+        snapshot_uncompressed_len: 100,
+        snapshot_compressed_len: 100,
+        initial_pull_code: String::new(),
+        completion_code: String::new(),
+        picture_count: 1,
+    };
+    let bad_item = BurstPictureItem {
+        target: PictureTarget::OwnCard,
+        hash: bogus_hash,
+        stamp: FieldStamp {
+            timestamp: t + 50,
+            device_id: [3u8; 32],
+        },
+        bytes: bogus_bytes,
+    };
+    let ct = seal_burst_part(&manifest, 0, true, &pull_code, &[bad_item]).expect("seal bad");
+    broker4
+        .exchange_claim(&offer0, &BASE64.encode(ct))
+        .expect("claim bad part");
+
+    let mut bad_joiner = JoinerPictureBurst::new(manifest.clone(), vec![offer0], t);
+    for step in 0..10 {
+        if bad_joiner.advance(&broker4, &tablet4, t + 1 + step) != BurstStep::Pending {
+            break;
+        }
+    }
+    let window_b64 = broker4
+        .exchange_complete(&pull_code)
+        .expect("poll pull")
+        .expect("joiner pull window");
+    let window = open_burst_pull_window(&manifest, 0, &BASE64.decode(window_b64).expect("b64"))
+        .expect("open window");
+    assert!(
+        window.applied.is_empty(),
+        "invalid WebP delivery returning Ok(false) while still owed must NOT appear in `applied`"
+    );
+    assert!(
+        tablet4.is_own_picture_owed().expect("still owed"),
+        "OwnCard must still be owed after rejected invalid WebP"
+    );
+    let _ = &mut jb4;
+
+    // 4. Drain failure on final window reports `BurstStep::Stopped`, NOT `Completed` (Kimi F6).
+    let bad_persistence = DeviceLinkPersistence {
+        storage_path: std::path::PathBuf::from("/nonexistent-dir-9e/fail.db"),
+        storage_key: SymmetricKey::generate(),
+    };
+    let mut failing_host = HostPictureBurst::new(
+        manifest.clone(),
+        bad_persistence,
+        [4u8; 32],
+        session,
+        vec!["unused".to_string()],
+        t,
+    );
+    assert_eq!(
+        failing_host.advance(&broker4, t + 1, session),
+        BurstStep::Stopped,
+        "host burst with unreadable storage must stop, not claim Completed"
+    );
+    assert_eq!(
+        failing_host.advance(&broker4, t + 2, session),
+        BurstStep::Stopped,
+        "stopped burst remains Stopped on retry"
+    );
+    let _ = tablet_id;
+}
+
+// Review Codex F2/F4, Review Kimi F3/F4, Redteam Kimi F5:
+// - Malformed post-send `InvalidMessage("missing payload in response")` on
+//   control claim does NOT revoke (treats as uncertain post-send delivery).
+// - Auth-session switch while control claim is rate-limited stops WITHOUT
+//   modifying the original profile's `Prepared` ceremony record.
+// - Explicit `cancel()` while control claim is rate-limited revokes AND sends
+//   `Cancelled` refusal so the joiner terminates immediately with `"cancelled"`.
+// - Responder `SendingCompletion` under persistent `RateLimited` reaches
+//   terminal `AckUnconfirmed` once past the timeout deadline.
+// @internal
+#[test]
+fn host_channel_and_responder_review_redteam_regressions() {
+    use vauchi_core::storage::HostLinkCeremonyState;
+
+    struct ScriptedBroker {
+        inner: RelayLikeBroker,
+        claim_err: Mutex<Option<NetworkError>>,
+        always_rate_limit_claims: std::sync::atomic::AtomicBool,
+    }
+    impl ScriptedBroker {
+        fn new() -> Self {
+            Self {
+                inner: RelayLikeBroker::new(),
+                claim_err: Mutex::new(None),
+                always_rate_limit_claims: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+    impl DeviceLinkBroker for ScriptedBroker {
+        fn exchange_offer(&self, payload: &str, ttl: Option<u64>) -> Result<String, NetworkError> {
+            self.inner.exchange_offer(payload, ttl)
+        }
+        fn exchange_claim(&self, code: &str, response: &str) -> Result<String, NetworkError> {
+            if self
+                .always_rate_limit_claims
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return Err(NetworkError::RateLimited {
+                    retry_after_secs: 1,
+                });
+            }
+            if let Some(err) = self.claim_err.lock().unwrap().take() {
+                return Err(err);
+            }
+            self.inner.exchange_claim(code, response)
+        }
+        fn exchange_complete(&self, code: &str) -> Result<Option<String>, NetworkError> {
+            self.inner.exchange_complete(code)
+        }
+    }
+
+    let drive_to_finalizing = |host: &HostFixture,
+                               broker: &ScriptedBroker,
+                               t: u64|
+     -> (
+        DeviceLinkInitiatorMachine,
+        DeviceLinkResponderMachine,
+        AuthSession,
+    ) {
+        let initiator = host.vauchi.device_link_initiator().expect("initiator");
+        let id = host.vauchi.identity().expect("id").public_id();
+        let session = host.vauchi.auth_session();
+        let mut h = DeviceLinkInitiatorMachine::new(
+            initiator,
+            id,
+            TIMEOUT_SECS,
+            Some(host.persistence.clone()),
+            session,
+        );
+        let ev = h.advance(broker, t, session);
+        assert!(matches!(ev, InitiatorEvent::QrReady { .. }));
+        let invitation = h.join_invitation().expect("invitation");
+        let mut r = DeviceLinkResponderMachine::new(invitation, "Tablet".into(), TIMEOUT_SECS)
+            .expect("responder");
+        let _ = r.advance(broker, t);
+        let code = match h.advance(broker, t, session) {
+            InitiatorEvent::ConfirmationRequired {
+                confirmation_code, ..
+            } => confirmation_code,
+            other => panic!("expected ConfirmationRequired, got {other:?}"),
+        };
+        let _ = h.confirm_manual(broker, code, t, session);
+        (h, r, session)
+    };
+
+    let t = now();
+
+    // 1. Auth-session switch during rate-limited control claim must NOT write to
+    //    original profile's storage (ceremony stays `Prepared`, Review F4).
+    let mut host1 = HostFixture::build(0, 0, 0, false);
+    let broker1 = ScriptedBroker::new();
+    let (mut h1, _r1, sess1) = drive_to_finalizing(&host1, &broker1, t);
+    *broker1.claim_err.lock().unwrap() = Some(NetworkError::RateLimited {
+        retry_after_secs: 5,
+    });
+    for _ in 0..3 {
+        assert!(matches!(
+            h1.advance(&broker1, t, sess1),
+            InitiatorEvent::None
+        ));
+    }
+    host1.vauchi.setup_app_password("reg-pin").expect("pw");
+    host1
+        .vauchi
+        .setup_duress_pin_with_biometric_unlock("887766")
+        .expect("duress");
+    assert_eq!(
+        host1.vauchi.authenticate("887766").expect("auth"),
+        AuthMode::Duress
+    );
+    let duress_sess = host1.vauchi.auth_session();
+    assert!(matches!(
+        h1.advance(&broker1, t + 1, duress_sess),
+        InitiatorEvent::None
+    ));
+    let real_storage = vauchi_core::storage::Storage::open(
+        &host1.persistence.storage_path,
+        host1.persistence.storage_key.clone(),
+    )
+    .expect("reopen real storage");
+    let rec1 = real_storage
+        .device_link_ceremony()
+        .list_host_ceremonies()
+        .expect("list")
+        .into_iter()
+        .next()
+        .expect("ceremony");
+    assert_eq!(
+        rec1.state,
+        HostLinkCeremonyState::Prepared,
+        "auth-session change must not reopen or mutate previous profile's Prepared ceremony"
+    );
+
+    // 2. Explicit `cancel()` during rate-limited control claim revokes AND sends
+    //    `Cancelled` refusal so joiner fails immediately with `"cancelled"` (Kimi F3/F5).
+    let host2 = HostFixture::build(0, 0, 0, false);
+    let broker2 = ScriptedBroker::new();
+    let (mut h2, mut r2, sess2) = drive_to_finalizing(&host2, &broker2, t);
+    *broker2.claim_err.lock().unwrap() = Some(NetworkError::RateLimited {
+        retry_after_secs: 5,
+    });
+    for _ in 0..3 {
+        assert!(matches!(
+            h2.advance(&broker2, t, sess2),
+            InitiatorEvent::None
+        ));
+    }
+    let _ = h2.cancel(&broker2);
+    let rec2 = host2
+        .vauchi
+        .storage()
+        .device_link_ceremony()
+        .list_host_ceremonies()
+        .expect("list")
+        .into_iter()
+        .next()
+        .expect("ceremony");
+    assert_eq!(rec2.state, HostLinkCeremonyState::Revoked);
+    assert_eq!(
+        r2.advance(&broker2, t + 1),
+        ResponderEvent::Failed {
+            reason: "cancelled".to_string()
+        },
+        "explicit cancel of unreleased TransferringParts must deliver Cancelled refusal"
+    );
+
+    // 3. Post-send malformed `InvalidMessage("missing payload in response")` on
+    //    control claim does NOT revoke (enters Released { uncertain: true }, Review F2).
+    let host3 = HostFixture::build(0, 0, 0, false);
+    let broker3 = ScriptedBroker::new();
+    let (mut h3, _r3, sess3) = drive_to_finalizing(&host3, &broker3, t);
+    for attempt in 0..8 {
+        *broker3.claim_err.lock().unwrap() = Some(NetworkError::InvalidMessage(
+            "missing payload in response".to_string(),
+        ));
+        let _ = h3.advance(&broker3, t + attempt, sess3);
+    }
+    let rec3 = host3
+        .vauchi
+        .storage()
+        .device_link_ceremony()
+        .list_host_ceremonies()
+        .expect("list")
+        .into_iter()
+        .next()
+        .expect("ceremony");
+    assert_eq!(
+        rec3.state,
+        HostLinkCeremonyState::Released { uncertain: true },
+        "response-decoding InvalidMessage after submission must never revoke"
+    );
+
+    // 4. Responder `SendingCompletion` under persistent `RateLimited` hits
+    //    deadline and finishes with `AckUnconfirmed` (Kimi F4).
+    let host4 = HostFixture::build(0, 0, 0, false);
+    let broker4 = ScriptedBroker::new();
+    let (mut h4, mut r4, sess4) = drive_to_finalizing(&host4, &broker4, t);
+    let mut ready = false;
+    for step in 0..30 {
+        let _ = h4.advance(&broker4, t + step, sess4);
+        if matches!(
+            r4.advance(&broker4, t + step),
+            ResponderEvent::ResponseReady
+        ) {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "responder must reach ResponseReady");
+    r4.confirm_adopted(LinkAdoptOutcome::Adopted);
+    broker4
+        .always_rate_limit_claims
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut settled = None;
+    for step in 0..=(TIMEOUT_SECS + 5) {
+        let ev = r4.advance(&broker4, t + 40 + step);
+        if !matches!(ev, ResponderEvent::None) {
+            settled = Some(ev);
+            break;
+        }
+    }
+    assert_eq!(
+        settled,
+        Some(ResponderEvent::AckUnconfirmed),
+        "persistent RateLimited on SendingCompletion must settle to AckUnconfirmed at deadline"
     );
 }

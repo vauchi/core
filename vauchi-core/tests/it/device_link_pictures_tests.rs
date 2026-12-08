@@ -67,7 +67,7 @@ fn make_imported_contact(name: &str, avatar: Vec<u8>, now: u64) -> Contact {
 /// adopts the stripped snapshot on `joiner`, and acknowledges on `host` (which
 /// activates the joiner and its `host_link_owed_pictures`, without delivering
 /// any pictures yet).
-fn link_via_channel_without_pictures(
+pub(crate) fn link_via_channel_without_pictures(
     host: &Vauchi,
     joiner: &mut Vauchi,
     device_name: &str,
@@ -277,7 +277,7 @@ fn deliver_two_device_registry_to_bob(rig: &mut PictureRig) {
 
 // T49: Every picture stripped from the link snapshot arrives over the
 // own-device stream and is shown on the tablet.
-// @scenario: device_management :: Pictures arrive after device link
+// @scenario: device_management :: New device receives full state
 #[test]
 fn the_tablet_shows_every_picture_once_the_stream_delivered_them() {
     let mut rig = PictureRig::new();
@@ -377,7 +377,7 @@ fn the_tablet_shows_every_picture_once_the_stream_delivered_them() {
 
 // T50: Editing a group, own card, or imported contact on a tablet that still
 // owes those pictures never removes the phone's stored pictures.
-// @scenario: device_management :: Owed pictures survive sibling edits
+// @scenario: device_management :: Changes sync between devices
 #[test]
 fn a_picture_owed_on_the_tablet_never_removes_the_picture_on_the_phone() {
     let mut rig = PictureRig::new();
@@ -461,7 +461,7 @@ fn a_picture_owed_on_the_tablet_never_removes_the_picture_on_the_phone() {
 
 // T51: A newer card from Bob clears the tablet's owed reference for Bob, and a
 // late PictureDelivered carrying the older avatar is dropped.
-// @scenario: device_management :: Newer contact card wins over owed picture
+// @scenario: device_management :: Changes sync between devices
 #[test]
 fn a_newer_card_wins_over_an_owed_picture() {
     let mut rig = PictureRig::new();
@@ -535,7 +535,7 @@ fn a_newer_card_wins_over_an_owed_picture() {
 
 // T52: While the tablet owes its own picture, it publishes no own card to
 // contacts; once the picture arrives, it publishes the complete card.
-// @scenario: device_management :: Tablet waits for own picture before publishing
+// @scenario: device_management :: New device receives full state
 #[test]
 fn the_tablet_publishes_no_own_card_while_its_own_picture_is_owed() {
     let mut rig = PictureRig::new();
@@ -618,7 +618,7 @@ fn the_tablet_publishes_no_own_card_while_its_own_picture_is_owed() {
 // keeps initials, asks a remaining sibling (Laptop) via PictureRequest, and
 // Laptop delivers the exact owed picture even if Laptop's stamp predates the
 // snapshot fallback stamp.
-// @scenario: device_management :: Remaining sibling delivers owed pictures when phone leaves
+// @scenario: device_management :: Changes sync between devices
 #[test]
 fn a_tablet_whose_phone_left_before_the_pictures_keeps_initials_and_asks_a_remaining_device() {
     let relays = Relays::start();
@@ -737,7 +737,7 @@ fn a_tablet_whose_phone_left_before_the_pictures_keeps_initials_and_asks_a_remai
 // T65 + Consult F1 & F4: B replaces A even within the same second, and own-card
 // text edits (display name, bio, fields) on a tablet still owing its own
 // picture reach contacts through the phone with the phone's picture intact.
-// @scenario: device_management :: Replaced own picture supersedes owed and text edits route through phone
+// @scenario: device_management :: Changes sync between devices
 #[test]
 fn a_replaced_own_picture_supersedes_the_owed_one_and_a_text_edit_still_reaches_contacts() {
     let mut rig = PictureRig::new();
@@ -834,7 +834,7 @@ fn a_replaced_own_picture_supersedes_the_owed_one_and_a_text_edit_still_reaches_
 // T69: When the phone is removed before the tablet receives its own picture,
 // the tablet refuses to publish until the person either picks a new picture or
 // chooses to continue without one.
-// @scenario: device_management :: Resolution when phone left before own picture
+// @scenario: device_management :: Changes sync between devices
 #[test]
 fn a_tablet_whose_phone_left_before_its_own_picture_publishes_once_the_person_picks_one_or_goes_on_without()
  {

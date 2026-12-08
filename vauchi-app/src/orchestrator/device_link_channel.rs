@@ -137,11 +137,32 @@ fn is_consumed_code(err: &NetworkError) -> bool {
     }
 }
 
+fn is_explicit_claim_rejection(err: &NetworkError) -> bool {
+    match err {
+        NetworkError::RelayRejected(_) => true,
+        NetworkError::InvalidMessage(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            lower.starts_with("exchange_claim failed:")
+                || lower.contains("already claimed")
+                || lower.contains("already_claimed")
+                || lower.contains("invalid or expired code")
+                || lower.contains("unknown rendezvous code")
+        }
+        _ => false,
+    }
+}
+
 fn is_post_send_transport_error(err: &NetworkError) -> bool {
-    matches!(
-        err,
-        NetworkError::SendFailed(_) | NetworkError::ReceiveFailed(_) | NetworkError::Timeout
-    )
+    match err {
+        NetworkError::SendFailed(_) | NetworkError::ReceiveFailed(_) | NetworkError::Timeout => {
+            true
+        }
+        // Any `InvalidMessage` that is NOT an explicit broker rejection (e.g.,
+        // `"missing payload in response"` or OHTTP response decode failure)
+        // occurs AFTER submission and proves no pre-send non-delivery (Review F2).
+        NetworkError::InvalidMessage(_) => !is_explicit_claim_rejection(err),
+        _ => false,
+    }
 }
 
 /// Result of one non-blocking host-side channel step.
@@ -171,6 +192,11 @@ enum HostChannelPhase {
         next_round: u32,
     },
     AwaitingCompletion,
+    /// Verified signed `Ack` received from the broker, awaiting durable SQLite
+    /// activation retry after a transient lock/storage error (Review F3 / Redteam F2).
+    PersistingAck {
+        burst_offers: Vec<String>,
+    },
     Done,
 }
 
@@ -275,6 +301,9 @@ impl HostChannelState {
             ),
             HostChannelPhase::AwaitingCompletion => {
                 self.step_awaiting_completion(broker, now, retry_not_before, built_under)
+            }
+            HostChannelPhase::PersistingAck { burst_offers } => {
+                self.step_persisting_ack(now, burst_offers, built_under)
             }
             HostChannelPhase::Done => HostChannelStep::Pending,
         }
@@ -384,6 +413,9 @@ impl HostChannelState {
             CompletionPollResult::Acknowledged { burst_offers } => {
                 self.completed_with_burst(burst_offers, now, built_under)
             }
+            CompletionPollResult::AckPersistFailed { burst_offers } => {
+                self.on_ack_persist_failed(now, burst_offers)
+            }
             CompletionPollResult::IgnoredRefusalAlreadyActive => {
                 self.completed_with_burst(Vec::new(), now, built_under)
             }
@@ -431,6 +463,9 @@ impl HostChannelState {
                 {
                     CompletionPollResult::Acknowledged { burst_offers } => {
                         return self.completed_with_burst(burst_offers, now, built_under);
+                    }
+                    CompletionPollResult::AckPersistFailed { burst_offers } => {
+                        return self.on_ack_persist_failed(now, burst_offers);
                     }
                     CompletionPollResult::IgnoredRefusalAlreadyActive => {
                         return self.completed_with_burst(Vec::new(), now, built_under);
@@ -619,6 +654,30 @@ impl HostChannelState {
             None => {
                 self.phase = HostChannelPhase::AwaitingCompletion;
                 HostChannelStep::Pending
+            }
+        }
+    }
+
+    fn on_ack_persist_failed(&mut self, now: u64, burst_offers: Vec<String>) -> HostChannelStep {
+        if now >= self.ceremony.channel_deadline_unix {
+            HostChannelStep::Failed("ceremony_persist_failed".to_string())
+        } else {
+            self.phase = HostChannelPhase::PersistingAck { burst_offers };
+            HostChannelStep::Pending
+        }
+    }
+
+    fn step_persisting_ack(
+        &mut self,
+        now: u64,
+        burst_offers: Vec<String>,
+        built_under: AuthSession,
+    ) -> HostChannelStep {
+        match self.ceremony.acknowledge(now) {
+            Ok(()) => self.completed_with_burst(burst_offers, now, built_under),
+            Err(e) => {
+                tracing::warn!("device-link: retrying ack activation failed: {e}");
+                self.on_ack_persist_failed(now, burst_offers)
             }
         }
     }

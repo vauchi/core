@@ -51,7 +51,9 @@ pub use card_update::{
 pub(crate) use card_update::{alert_event, process_single_card_update_for_authenticated_device};
 // INLINE_TEST_REQUIRED: sibling receive tests share the wire decoder without exposing it in production.
 pub use device_orchestrator::DeviceSyncOrchestrator;
-pub use link_finalize::{DeviceLinkFinalizeError, FinalizedDeviceLink, FinalizedDeviceLinkChannel};
+pub use link_finalize::{
+    CeremonyRevokeOutcome, DeviceLinkFinalizeError, FinalizedDeviceLink, FinalizedDeviceLinkChannel,
+};
 pub use manager::{SyncError, SyncManager};
 
 /// `PendingUpdate.update_type` tag for genesis registry-handshake messages

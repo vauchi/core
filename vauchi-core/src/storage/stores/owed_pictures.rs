@@ -95,6 +95,36 @@ impl OwedPictureStore<'_> {
         let blobs = stmt
             .query_map([], |r| r.get::<_, Vec<u8>>(0))?
             .collect::<Result<Vec<_>, _>>()?;
+        self.decode_and_sort_owed(&blobs)
+    }
+
+    /// Lists joiner owed pictures not yet requested at `reg_ver` (or all when
+    /// `force` is true), in priority order, bounded to `limit` (T53, F5).
+    pub fn list_unrequested_owed(
+        &self,
+        reg_ver: u64,
+        force: bool,
+        limit: usize,
+    ) -> Result<Vec<OwedPictureRef>, StorageError> {
+        if force {
+            let mut out = self.list_owed()?;
+            out.truncate(limit);
+            return Ok(out);
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT ref_encrypted FROM owed_pictures
+             WHERE last_requested_version IS NULL OR last_requested_version < ?1
+             ORDER BY target_key ASC",
+        )?;
+        let blobs = stmt
+            .query_map(params![reg_ver as i64], |r| r.get::<_, Vec<u8>>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out = self.decode_and_sort_owed(&blobs)?;
+        out.truncate(limit);
+        Ok(out)
+    }
+
+    fn decode_and_sort_owed(&self, blobs: &[Vec<u8>]) -> Result<Vec<OwedPictureRef>, StorageError> {
         let mut out: Vec<OwedPictureRef> = blobs
             .iter()
             .map(|enc| self.decrypt_ref(enc))
@@ -107,6 +137,24 @@ impl OwedPictureStore<'_> {
                 .then_with(|| a.target.cmp(&b.target))
         });
         Ok(out)
+    }
+
+    /// Marks the specified joiner owed-picture targets as requested at `reg_ver`
+    /// so subsequent ticks do not re-request them while still requesting any
+    /// remaining targets beyond the per-request cap (F5).
+    pub fn mark_owed_requested(
+        &self,
+        targets: &[PictureTarget],
+        reg_ver: u64,
+    ) -> Result<(), StorageError> {
+        for target in targets {
+            let key = target.conflict_key();
+            self.conn.execute(
+                "UPDATE owed_pictures SET last_requested_version = ?2 WHERE target_key = ?1",
+                params![key, reg_ver as i64],
+            )?;
+        }
+        Ok(())
     }
 
     /// Removes one joiner owed-picture row; returns true if a row existed.

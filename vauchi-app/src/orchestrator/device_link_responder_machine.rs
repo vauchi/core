@@ -111,12 +111,14 @@ enum State {
         handle: Box<JoinerCompletionHandle>,
         opened: Vec<String>,
         target_count: usize,
+        deadline_unix: Option<u64>,
     },
     SendingCompletion {
         claim: PendingClaim,
         ack_mode: bool,
         failure_reason: Option<String>,
         burst_setup: Option<(LinkSnapshotManifest, Vec<String>)>,
+        deadline_unix: Option<u64>,
     },
     Completed,
     Failed,
@@ -284,12 +286,21 @@ impl DeviceLinkResponderMachine {
                 handle,
                 opened,
                 target_count,
-            } => self.step_opening_burst_offers(broker, now, handle, opened, target_count),
+                deadline_unix,
+            } => self.step_opening_burst_offers(
+                broker,
+                now,
+                handle,
+                opened,
+                target_count,
+                deadline_unix,
+            ),
             State::SendingCompletion {
                 claim,
                 ack_mode,
                 failure_reason,
                 burst_setup,
+                deadline_unix,
             } => self.step_sending_completion(
                 broker,
                 now,
@@ -297,6 +308,7 @@ impl DeviceLinkResponderMachine {
                 ack_mode,
                 failure_reason,
                 burst_setup,
+                deadline_unix,
             ),
             terminal => {
                 self.state = terminal;
@@ -573,6 +585,7 @@ impl DeviceLinkResponderMachine {
                         handle,
                         opened: Vec::with_capacity(LINK_PULL_WINDOW),
                         target_count: LINK_PULL_WINDOW,
+                        deadline_unix: None,
                     };
                 } else if let Some(claim) = handle.seal_ack_claim() {
                     self.state = State::SendingCompletion {
@@ -580,6 +593,7 @@ impl DeviceLinkResponderMachine {
                         ack_mode: true,
                         failure_reason: None,
                         burst_setup: None,
+                        deadline_unix: None,
                     };
                 }
             }
@@ -598,7 +612,14 @@ impl DeviceLinkResponderMachine {
         handle: Box<JoinerCompletionHandle>,
         mut opened: Vec<String>,
         target_count: usize,
+        deadline_unix: Option<u64>,
     ) -> ResponderEvent {
+        let deadline = deadline_unix.unwrap_or_else(|| now.saturating_add(self.relay_timeout_secs));
+        if now >= deadline {
+            // Persistent rate limiting or stall while opening burst offers:
+            // fall back cleanly to plain v1 Ack or unconfirmed completion (Kimi F4).
+            return self.finish_completion_unconfirmed(true, None);
+        }
         if opened.len() < target_count {
             match broker.exchange_offer("", Some(BURST_OFFER_TTL_SECS)) {
                 Ok(code) => {
@@ -608,6 +629,7 @@ impl DeviceLinkResponderMachine {
                             handle,
                             opened,
                             target_count,
+                            deadline_unix: Some(deadline),
                         };
                         return ResponderEvent::None;
                     }
@@ -618,15 +640,23 @@ impl DeviceLinkResponderMachine {
                         handle,
                         opened,
                         target_count,
+                        deadline_unix: Some(deadline),
                     };
                     return ResponderEvent::None;
                 }
                 Err(_) => {
                     // Best-effort burst: if opening offers fails, fall back
-                    // cleanly to plain v1 Ack so the link still completes and
-                    // pictures flow over the own-device stream.
+                    // cleanly to plain v1 Ack on the next tick so the link still
+                    // completes and pictures flow over the own-device stream.
                     if let Some(claim) = handle.seal_ack_claim() {
-                        return self.step_sending_completion(broker, now, claim, true, None, None);
+                        self.state = State::SendingCompletion {
+                            claim,
+                            ack_mode: true,
+                            failure_reason: None,
+                            burst_setup: None,
+                            deadline_unix: Some(deadline),
+                        };
+                        return ResponderEvent::None;
                     }
                     return self.finish_completion_unconfirmed(true, None);
                 }
@@ -634,9 +664,23 @@ impl DeviceLinkResponderMachine {
         }
         let manifest = handle.manifest().clone();
         if let Some(claim) = handle.seal_ack_with_burst_claim(&opened) {
-            self.step_sending_completion(broker, now, claim, true, None, Some((manifest, opened)))
+            self.state = State::SendingCompletion {
+                claim,
+                ack_mode: true,
+                failure_reason: None,
+                burst_setup: Some((manifest, opened)),
+                deadline_unix: Some(deadline),
+            };
+            ResponderEvent::None
         } else if let Some(claim) = handle.seal_ack_claim() {
-            self.step_sending_completion(broker, now, claim, true, None, None)
+            self.state = State::SendingCompletion {
+                claim,
+                ack_mode: true,
+                failure_reason: None,
+                burst_setup: None,
+                deadline_unix: Some(deadline),
+            };
+            ResponderEvent::None
         } else {
             self.finish_completion_unconfirmed(true, None)
         }
@@ -664,10 +708,12 @@ impl DeviceLinkResponderMachine {
                 ack_mode: false,
                 failure_reason: Some(reason),
                 burst_setup: None,
+                deadline_unix: None,
             };
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_sending_completion(
         &mut self,
         broker: &dyn DeviceLinkBroker,
@@ -676,7 +722,12 @@ impl DeviceLinkResponderMachine {
         ack_mode: bool,
         failure_reason: Option<String>,
         burst_setup: Option<(LinkSnapshotManifest, Vec<String>)>,
+        deadline_unix: Option<u64>,
     ) -> ResponderEvent {
+        let deadline = deadline_unix.unwrap_or_else(|| now.saturating_add(self.relay_timeout_secs));
+        if now >= deadline {
+            return self.finish_completion_unconfirmed(ack_mode, failure_reason);
+        }
         let res = broker.exchange_claim(&claim.code, &claim.payload_b64);
         let outcome = if ack_mode {
             classify_ack_claim_result(res, claim.retried)
@@ -701,12 +752,17 @@ impl DeviceLinkResponderMachine {
                 }
             }
             ClaimOutcome::RateLimited(wait) => {
-                self.retry_not_before = Some(now.saturating_add(wait));
+                let next_try = now.saturating_add(wait);
+                if next_try >= deadline {
+                    return self.finish_completion_unconfirmed(ack_mode, failure_reason);
+                }
+                self.retry_not_before = Some(next_try);
                 self.state = State::SendingCompletion {
                     claim,
                     ack_mode,
                     failure_reason,
                     burst_setup,
+                    deadline_unix: Some(deadline),
                 };
                 ResponderEvent::None
             }
@@ -721,6 +777,7 @@ impl DeviceLinkResponderMachine {
                     ack_mode,
                     failure_reason,
                     burst_setup,
+                    deadline_unix: Some(deadline),
                 };
                 ResponderEvent::None
             }
@@ -734,6 +791,7 @@ impl DeviceLinkResponderMachine {
                     ack_mode,
                     failure_reason,
                     burst_setup,
+                    deadline_unix: Some(deadline),
                 };
                 ResponderEvent::None
             }

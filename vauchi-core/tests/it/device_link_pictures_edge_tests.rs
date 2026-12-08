@@ -7,7 +7,7 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
-use vauchi_core::api::{AuthMode, DeviceSyncOrchestrator};
+use vauchi_core::api::{AuthMode, CeremonyRevokeOutcome, DeviceSyncOrchestrator};
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::crypto::SigningKeyPair;
@@ -20,12 +20,15 @@ use vauchi_core::notice::stream::{
     is_picture_stream_kind,
 };
 use vauchi_core::storage::HostLinkCeremonyState;
-use vauchi_core::sync::{FieldStamp, PictureTarget, SyncItem};
+use vauchi_core::sync::{FieldStamp, OwedPictureRef, PictureTarget, SyncItem};
 use zeroize::Zeroizing;
 
 use crate::common::avatars::max_size_avatar;
 use crate::common::own_devices::{device_id, orchestrator};
-use crate::device_link_pictures_tests::{PictureRig, distinct_avatar, sha256, sync_pair_rounds};
+use crate::common::relay_installs::{Install, sync};
+use crate::device_link_pictures_tests::{
+    PictureRig, distinct_avatar, link_via_channel_without_pictures, sha256, sync_pair_rounds,
+};
 
 const APP_PASSWORD: &str = "slice9e-app-pin";
 const DURESS_PIN: &str = "909090";
@@ -34,7 +37,7 @@ const DURESS_PIN: &str = "909090";
 // state, stages a same-length SyncItem::Cover under `duress_cover:picture:own`,
 // maps both real and duress-cover pictures to picture stream kinds, and writes
 // fixed-slot cohort records identically.
-// @scenario: duress_mode :: Owed pictures flow alike under duress
+// @scenario: duress_mode :: Duress mode sync is real but carries nothing real
 #[test]
 fn owed_pictures_flow_alike_under_duress() {
     let mut rig = PictureRig::new();
@@ -331,4 +334,299 @@ fn r11_mixed_traffic_never_starves_non_picture_edits_and_measures_stream_remaind
         .expect("load")
         .expect("record");
     assert_eq!(host_rec.state, HostLinkCeremonyState::Acknowledged);
+}
+
+// Redteam Codex F3: Linking a laptop from a tablet that STILL owes its own
+// picture must propagate the OwnCard obligation to the laptop and MUST NOT
+// emit a false removal during the tablet's burst.
+// @internal
+#[test]
+fn chained_link_from_tablet_owing_own_picture_propagates_obligation_to_laptop() {
+    let rig = PictureRig::new();
+    let now = rig.relays.clock.unix_seconds();
+
+    assert!(rig.tablet.is_own_picture_owed().expect("tablet owed"));
+    let tablet_own_ref = rig
+        .tablet
+        .storage()
+        .owed_pictures()
+        .load_owed(&PictureTarget::OwnCard)
+        .expect("load tablet owed")
+        .expect("tablet owes own picture");
+
+    let laptop_install = Install::new();
+    let mut laptop = laptop_install.open(&rig.relays);
+    let (laptop_id, _picture_count) =
+        link_via_channel_without_pictures(&rig.tablet, &mut laptop, "Laptop", now + 10);
+
+    assert!(
+        laptop.is_own_picture_owed().expect("laptop owed"),
+        "laptop linked from tablet still owing OwnCard must also owe OwnCard"
+    );
+    let laptop_own_ref = laptop
+        .storage()
+        .owed_pictures()
+        .load_owed(&PictureTarget::OwnCard)
+        .expect("load laptop owed")
+        .expect("laptop owes own picture");
+    assert_eq!(laptop_own_ref.hash, tablet_own_ref.hash);
+
+    // Tablet has no bytes yet; its host burst MUST NOT emit a false removal for OwnCard.
+    let burst_items =
+        DeviceSyncOrchestrator::load_host_burst_items(rig.tablet.storage(), &laptop_id, now + 11)
+            .expect("load burst items");
+    assert!(
+        !burst_items
+            .iter()
+            .any(|it| it.target == PictureTarget::OwnCard && it.bytes.is_empty()),
+        "host that itself owes OwnCard must never emit a removal burst item"
+    );
+}
+
+// Redteam Codex F4: Replacing A -> B on a frozen clock, delivering B via burst,
+// and replacing B -> C on the SAME frozen clock must give C a strictly newer
+// stamp so C replaces B on the tablet instead of tying on B's stamp.
+// @internal
+#[test]
+fn frozen_clock_burst_delivery_does_not_steal_next_edit_monotonic_stamp() {
+    let rig = PictureRig::new();
+    let now = rig.relays.clock.unix_seconds();
+
+    let avatar_b = distinct_avatar([12, 180, 95]);
+    rig.phone
+        .set_own_avatar(&avatar_b)
+        .expect("set own avatar B");
+    let expected_b = rig
+        .phone
+        .own_card()
+        .expect("own")
+        .expect("card")
+        .avatar()
+        .expect("B")
+        .to_vec();
+
+    // Load live burst item for B on the frozen clock and apply to tablet.
+    let items_b =
+        DeviceSyncOrchestrator::load_host_burst_items(rig.phone.storage(), &rig.tablet_id, now)
+            .expect("burst items B");
+    let item_b = items_b
+        .iter()
+        .find(|i| i.target == PictureTarget::OwnCard)
+        .expect("OwnCard burst item B");
+    assert_eq!(item_b.bytes, expected_b);
+    assert!(
+        rig.tablet
+            .apply_picture_delivery(&item_b.target, item_b.hash, item_b.stamp, &item_b.bytes)
+            .expect("apply B")
+    );
+
+    // Replace B -> C on the EXACT same frozen clock timestamp.
+    let avatar_c = distinct_avatar([240, 40, 210]);
+    rig.phone
+        .set_own_avatar(&avatar_c)
+        .expect("set own avatar C");
+    let expected_c = rig
+        .phone
+        .own_card()
+        .expect("own")
+        .expect("card")
+        .avatar()
+        .expect("C")
+        .to_vec();
+
+    let pending_c = rig
+        .phone
+        .storage()
+        .sync()
+        .load_pending_items_for_device(&rig.tablet_id)
+        .expect("pending");
+    let (_, c_stamp, c_hash, c_bytes) = pending_c
+        .into_iter()
+        .filter_map(|(_, item, _)| match item {
+            SyncItem::PictureDelivered {
+                target: PictureTarget::OwnCard,
+                hash,
+                stamp,
+                bytes,
+                ..
+            } => Some((PictureTarget::OwnCard, stamp, hash, bytes)),
+            _ => None,
+        })
+        .next_back()
+        .expect("queued PictureDelivered for C");
+    assert!(
+        c_stamp > item_b.stamp,
+        "C's stamp ({c_stamp:?}) must strictly exceed B's burst stamp ({:?})",
+        item_b.stamp
+    );
+    assert!(
+        rig.tablet
+            .apply_picture_delivery(&PictureTarget::OwnCard, c_hash, c_stamp, &c_bytes)
+            .expect("apply C"),
+        "tablet must accept C after B on a frozen clock"
+    );
+    assert_eq!(
+        rig.tablet
+            .own_card()
+            .expect("own")
+            .expect("card")
+            .avatar()
+            .expect("C"),
+        expected_c.as_slice()
+    );
+}
+
+// Review Codex F7 / Redteam Codex F5: With >500 owed pictures at a fixed
+// registry version, sibling recovery requests the first 500, then requests
+// target 501 on the next tick, then stays quiet (zero duplicate spam) until
+// registry version advances.
+// @internal
+#[test]
+fn sibling_recovery_requests_picture_501_without_registry_version_change() {
+    let mut rig = PictureRig::new();
+    let now = rig.relays.clock.unix_seconds();
+
+    let mut refs = Vec::with_capacity(501);
+    for idx in 0..501usize {
+        let mut hash = [0u8; 32];
+        hash[0..8].copy_from_slice(&(idx as u64).to_le_bytes());
+        refs.push(OwedPictureRef {
+            target: PictureTarget::Contact(format!("bulk-contact-{idx:04}")),
+            hash,
+            len: 512,
+            stamp: FieldStamp {
+                timestamp: now,
+                device_id: device_id(&rig.phone),
+            },
+        });
+    }
+    rig.tablet
+        .storage()
+        .owed_pictures()
+        .replace_all_owed(&refs, now)
+        .expect("seed 501 owed refs");
+
+    let reg_ver = rig
+        .tablet
+        .storage()
+        .device()
+        .load_own_device_registry(rig.tablet.identity().expect("id"))
+        .expect("load reg")
+        .expect("reg")
+        .version();
+    assert_eq!(
+        rig.tablet
+            .storage()
+            .owed_pictures()
+            .list_unrequested_owed(reg_ver, false, 500)
+            .expect("before 1")
+            .len(),
+        500
+    );
+
+    // First sync tick: queues PictureRequest for the first 500 targets and marks
+    // ONLY those 500 at `reg_ver`, leaving target #501 unrequested.
+    sync(&mut rig.tablet);
+    let remaining_after_1 = rig
+        .tablet
+        .storage()
+        .owed_pictures()
+        .list_unrequested_owed(reg_ver, false, 500)
+        .expect("after 1");
+    assert_eq!(
+        remaining_after_1.len(),
+        1,
+        "after requesting first 500 at fixed reg_ver, target 501 must remain unrequested"
+    );
+
+    // Second sync tick at the EXACT same registry version: requests target 501!
+    rig.relays.clock.advance(std::time::Duration::from_secs(60));
+    sync(&mut rig.tablet);
+    let remaining_after_2 = rig
+        .tablet
+        .storage()
+        .owed_pictures()
+        .list_unrequested_owed(reg_ver, false, 500)
+        .expect("after 2");
+    assert!(
+        remaining_after_2.is_empty(),
+        "second sync tick at the same registry version must request target 501"
+    );
+}
+
+// Review Codex F1 / Redteam Codex F1 & Redteam Kimi F2:
+// `mark_link_ceremony_releasing` fails closed on a revoked ceremony, and
+// `revoke_link_ceremony_outcome` distinguishes `AlreadyRevoked` from `AlreadyActive`.
+// @internal
+#[test]
+fn ceremony_releasing_rejects_revoked_and_revoke_outcome_distinguishes_revoked_from_active() {
+    let rig = PictureRig::new();
+    let now = rig.relays.clock.unix_seconds();
+
+    // 1. Active (already acknowledged) device -> AlreadyActive.
+    assert_eq!(
+        DeviceSyncOrchestrator::revoke_link_ceremony_outcome(
+            rig.phone.storage(),
+            &rig.tablet_id,
+            now + 5,
+        )
+        .expect("revoke outcome active"),
+        CeremonyRevokeOutcome::AlreadyActive
+    );
+
+    // 2. Link a second device, revoke it while Prepared, then verify:
+    //    - mark_link_ceremony_releasing fails closed (Err)
+    //    - revoke_link_ceremony_outcome reports AlreadyRevoked (NOT AlreadyActive).
+    let initiator = rig.phone.device_link_initiator().expect("initiator");
+    let qr_data = initiator.qr().to_data_string();
+    let qr = vauchi_core::exchange::DeviceLinkQR::from_data_string(&qr_data).expect("qr");
+    let mut responder =
+        vauchi_core::exchange::DeviceLinkResponder::from_qr(qr, "Spare".to_string(), now + 20)
+            .expect("responder");
+    let req_bytes = responder.create_request(now + 20).expect("req");
+    let (confirmation, req) = initiator.prepare_confirmation(&req_bytes).expect("prepare");
+    let proof = vauchi_core::exchange::ProximityProof::manual_confirmation(
+        initiator.qr().link_key(),
+        &confirmation.confirmation_code,
+        now + 20,
+    );
+    let fin = DeviceSyncOrchestrator::finalize_device_link_channel(
+        rig.phone.storage(),
+        &initiator,
+        &req,
+        &proof,
+        now + 20,
+        "pull-spare".to_string(),
+        "comp-spare".to_string(),
+    )
+    .expect("finalize spare");
+    let spare_id = *fin.device_info.device_id();
+
+    assert_eq!(
+        DeviceSyncOrchestrator::revoke_link_ceremony_outcome(
+            rig.phone.storage(),
+            &spare_id,
+            now + 21,
+        )
+        .expect("first revoke"),
+        CeremonyRevokeOutcome::Revoked
+    );
+    assert!(
+        DeviceSyncOrchestrator::mark_link_ceremony_releasing(
+            rig.phone.storage(),
+            &spare_id,
+            now + 22,
+        )
+        .is_err(),
+        "mark_link_ceremony_releasing must fail closed on a Revoked ceremony"
+    );
+    assert_eq!(
+        DeviceSyncOrchestrator::revoke_link_ceremony_outcome(
+            rig.phone.storage(),
+            &spare_id,
+            now + 22,
+        )
+        .expect("second revoke"),
+        CeremonyRevokeOutcome::AlreadyRevoked
+    );
 }

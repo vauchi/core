@@ -64,7 +64,9 @@ enum HostBurstPhase {
         pull_code: String,
         expected_round: u32,
     },
-    Done,
+    Done {
+        completed: bool,
+    },
 }
 
 /// Host-side post-Ack picture burst machine.
@@ -114,7 +116,22 @@ impl HostPictureBurst {
 
     /// Whether this burst has finished (completed or stopped).
     pub fn is_done(&self) -> bool {
-        matches!(self.phase, HostBurstPhase::Done)
+        matches!(self.phase, HostBurstPhase::Done { .. })
+    }
+
+    /// Aborts an active normal-mode host burst (e.g., when a second link starts
+    /// a new burst) and drains remaining host owed pictures into the per-device
+    /// stream (Redteam Kimi F4). Does not touch storage if `session` differs
+    /// from `built_under` (T54) or if already terminal.
+    pub fn abort_and_drain(&mut self, now: u64, session: AuthSession) {
+        if matches!(self.phase, HostBurstPhase::Done { .. }) {
+            return;
+        }
+        if session != self.built_under {
+            self.phase = HostBurstPhase::Done { completed: false };
+            return;
+        }
+        let _ = self.drain_and_stop(now);
     }
 
     /// Advances the host burst by at most one non-blocking broker call.
@@ -128,11 +145,15 @@ impl HostPictureBurst {
         // stops the burst immediately WITHOUT touching storage or draining real
         // `host_link_owed_pictures`.
         if session != self.built_under {
-            self.phase = HostBurstPhase::Done;
+            self.phase = HostBurstPhase::Done { completed: false };
             return BurstStep::Stopped;
         }
-        if matches!(self.phase, HostBurstPhase::Done) {
-            return BurstStep::Completed;
+        if let HostBurstPhase::Done { completed } = self.phase {
+            return if completed {
+                BurstStep::Completed
+            } else {
+                BurstStep::Stopped
+            };
         }
         if now >= self.deadline_unix {
             return self.drain_and_stop(now);
@@ -141,7 +162,7 @@ impl HostPictureBurst {
             return BurstStep::Pending;
         }
 
-        match std::mem::replace(&mut self.phase, HostBurstPhase::Done) {
+        match std::mem::replace(&mut self.phase, HostBurstPhase::Done { completed: false }) {
             HostBurstPhase::PreparingBatch { offers } => {
                 self.step_preparing_batch(broker, now, offers)
             }
@@ -161,7 +182,14 @@ impl HostPictureBurst {
                 pull_code,
                 expected_round,
             } => self.step_awaiting_window(broker, now, pull_code, expected_round),
-            HostBurstPhase::Done => BurstStep::Completed,
+            HostBurstPhase::Done { completed } => {
+                self.phase = HostBurstPhase::Done { completed };
+                if completed {
+                    BurstStep::Completed
+                } else {
+                    BurstStep::Stopped
+                }
+            }
         }
     }
 
@@ -175,14 +203,25 @@ impl HostPictureBurst {
 
     /// Drains any remaining `active = 1` host owed pictures into per-device
     /// `PictureDelivered` stream items and finishes (normal mode only).
-    fn drain_and_finish(&mut self, now: u64, completed: bool) -> BurstStep {
-        if let Ok(storage) = self.open_storage()
-            && let Err(e) =
-                DeviceSyncOrchestrator::drain_host_owed_pictures(&storage, &self.device_id, now)
-        {
-            tracing::warn!("device-link burst: failed to drain remaining owed pictures: {e}");
+    /// Reports `Stopped` if storage open or draining failed (Review Kimi F6).
+    fn drain_and_finish(&mut self, now: u64, mut completed: bool) -> BurstStep {
+        match self.open_storage() {
+            Ok(storage) => {
+                if let Err(e) =
+                    DeviceSyncOrchestrator::drain_host_owed_pictures(&storage, &self.device_id, now)
+                {
+                    tracing::warn!(
+                        "device-link burst: failed to drain remaining owed pictures: {e}"
+                    );
+                    completed = false;
+                }
+            }
+            Err(e) => {
+                tracing::warn!("device-link burst: failed to open storage for drain: {e}");
+                completed = false;
+            }
         }
-        self.phase = HostBurstPhase::Done;
+        self.phase = HostBurstPhase::Done { completed };
         if completed {
             BurstStep::Completed
         } else {
@@ -212,7 +251,7 @@ impl HostPictureBurst {
             return self.drain_and_stop(now);
         };
         if live_items.is_empty() {
-            self.phase = HostBurstPhase::Done;
+            self.phase = HostBurstPhase::Done { completed: true };
             return BurstStep::Completed;
         }
 
@@ -264,9 +303,7 @@ impl HostPictureBurst {
             Ok(next_pull_code) => {
                 let mut pending_claims = VecDeque::with_capacity(batches.len());
                 let last_idx = batches.len().saturating_sub(1);
-                for (offset, (offer_code, items)) in
-                    offers.into_iter().zip(batches.into_iter()).enumerate()
-                {
+                for (offset, (offer_code, items)) in offers.into_iter().zip(batches).enumerate() {
                     let part_index = self.next_part_index;
                     self.next_part_index = self.next_part_index.saturating_add(1);
                     let is_final = is_final_round && offset == last_idx;
@@ -283,7 +320,14 @@ impl HostPictureBurst {
                 }
                 let expected_round = self.expected_round;
                 self.expected_round = self.expected_round.saturating_add(1);
-                self.step_serving_parts(broker, now, pending_claims, next_pull_code, expected_round)
+                // Strictly at most one broker call per `advance` (Review F8 / Kimi F7):
+                // serve the first part claim on the next tick.
+                self.phase = HostBurstPhase::ServingParts {
+                    pending_claims,
+                    next_pull_code,
+                    expected_round,
+                };
+                BurstStep::Pending
             }
             Err(NetworkError::RateLimited { retry_after_secs }) => {
                 self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
@@ -445,7 +489,9 @@ enum JoinerBurstPhase {
         next_offers: Vec<String>,
         is_done: bool,
     },
-    Done,
+    Done {
+        completed: bool,
+    },
 }
 
 /// Joiner-side post-Ack picture burst machine.
@@ -492,7 +538,7 @@ impl JoinerPictureBurst {
 
     /// Whether this burst has finished (completed or stopped).
     pub fn is_done(&self) -> bool {
-        matches!(self.phase, JoinerBurstPhase::Done)
+        matches!(self.phase, JoinerBurstPhase::Done { .. })
     }
 
     /// Advances the joiner burst by at most one non-blocking broker call.
@@ -504,21 +550,25 @@ impl JoinerPictureBurst {
     ) -> BurstStep {
         // T54: never apply real pictures or keep pulling under duress.
         if vauchi.auth_mode() == AuthMode::Duress {
-            self.phase = JoinerBurstPhase::Done;
+            self.phase = JoinerBurstPhase::Done { completed: false };
             return BurstStep::Stopped;
         }
-        if matches!(self.phase, JoinerBurstPhase::Done) {
-            return BurstStep::Completed;
+        if let JoinerBurstPhase::Done { completed } = self.phase {
+            return if completed {
+                BurstStep::Completed
+            } else {
+                BurstStep::Stopped
+            };
         }
         if now >= self.deadline_unix {
-            self.phase = JoinerBurstPhase::Done;
+            self.phase = JoinerBurstPhase::Done { completed: false };
             return BurstStep::Stopped;
         }
         if self.retry_not_before.is_some_and(|t| now < t) {
             return BurstStep::Pending;
         }
 
-        match std::mem::replace(&mut self.phase, JoinerBurstPhase::Done) {
+        match std::mem::replace(&mut self.phase, JoinerBurstPhase::Done { completed: false }) {
             JoinerBurstPhase::PollingParts {
                 pending_offers,
                 applied,
@@ -544,7 +594,14 @@ impl JoinerPictureBurst {
                 next_offers,
                 is_done,
             } => self.step_sending_window(broker, now, claim, next_offers, is_done),
-            JoinerBurstPhase::Done => BurstStep::Completed,
+            JoinerBurstPhase::Done { completed } => {
+                self.phase = JoinerBurstPhase::Done { completed };
+                if completed {
+                    BurstStep::Completed
+                } else {
+                    BurstStep::Stopped
+                }
+            }
         }
     }
 
@@ -560,16 +617,17 @@ impl JoinerPictureBurst {
         mut saw_final: bool,
     ) -> BurstStep {
         let Some((part_idx, offer_code)) = pending_offers.pop_front() else {
-            return self.finish_round(broker, vauchi, now, applied, next_pull_code, saw_final);
+            return self.transition_after_round(vauchi, applied, next_pull_code, saw_final);
         };
 
         match broker.exchange_complete(&offer_code) {
             Ok(None) => {
                 // If we already saw `is_final` on an earlier offer in this
                 // round (host had fewer parts than offers we opened), stop
-                // polling unused offers and send the final receipt immediately.
+                // polling unused offers and transition to sending the final
+                // receipt on the next tick (<= 1 broker call per advance).
                 if saw_final {
-                    return self.finish_round(broker, vauchi, now, applied, next_pull_code, true);
+                    return self.transition_after_round(vauchi, applied, next_pull_code, true);
                 }
                 pending_offers.push_front((part_idx, offer_code));
                 self.phase = JoinerBurstPhase::PollingParts {
@@ -582,17 +640,17 @@ impl JoinerPictureBurst {
             }
             Ok(Some(part_b64)) => {
                 let Ok(bytes) = BASE64.decode(&part_b64) else {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: false };
                     return BurstStep::Stopped;
                 };
                 let Ok(opened) = open_burst_part(&self.manifest, part_idx, &bytes) else {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: false };
                     return BurstStep::Stopped;
                 };
                 self.parts_received = self.parts_received.saturating_add(1);
                 for item in opened.items {
                     if vauchi.auth_mode() == AuthMode::Duress {
-                        self.phase = JoinerBurstPhase::Done;
+                        self.phase = JoinerBurstPhase::Done { completed: false };
                         return BurstStep::Stopped;
                     }
                     match vauchi.apply_picture_delivery(
@@ -601,8 +659,18 @@ impl JoinerPictureBurst {
                         item.stamp,
                         &item.bytes,
                     ) {
-                        Ok(_) => {
+                        Ok(true) => {
                             if applied.len() < MAX_BURST_APPLIED_PER_WINDOW {
+                                applied.push((item.target, item.hash));
+                            }
+                        }
+                        Ok(false) => {
+                            // Only acknowledge an `Ok(false)` delivery when the
+                            // joiner no longer owes the target (e.g. already
+                            // superseded); never acknowledge a rejected/invalid
+                            // delivery whose debt is still open (Review F6 / Kimi F2).
+                            let still_owed = vauchi.is_picture_owed(&item.target).unwrap_or(true);
+                            if !still_owed && applied.len() < MAX_BURST_APPLIED_PER_WINDOW {
                                 applied.push((item.target, item.hash));
                             }
                         }
@@ -620,7 +688,7 @@ impl JoinerPictureBurst {
                     saw_final = true;
                 }
                 if saw_final || pending_offers.is_empty() {
-                    self.finish_round(broker, vauchi, now, applied, next_pull_code, saw_final)
+                    self.transition_after_round(vauchi, applied, next_pull_code, saw_final)
                 } else {
                     self.phase = JoinerBurstPhase::PollingParts {
                         pending_offers,
@@ -643,23 +711,25 @@ impl JoinerPictureBurst {
                 BurstStep::Pending
             }
             Err(_) => {
-                self.phase = JoinerBurstPhase::Done;
+                self.phase = JoinerBurstPhase::Done { completed: false };
                 BurstStep::Stopped
             }
         }
     }
 
-    fn finish_round(
+    /// Transitions to the next joiner burst phase WITHOUT performing an extra
+    /// broker call in the same `advance` (Review F8 / Kimi F7).
+    fn transition_after_round(
         &mut self,
-        broker: &dyn DeviceLinkBroker,
         vauchi: &Vauchi,
-        now: u64,
         applied: Vec<(PictureTarget, [u8; 32])>,
         next_pull_code: Option<String>,
         saw_final: bool,
     ) -> BurstStep {
         let Some(pull_code) = next_pull_code else {
-            self.phase = JoinerBurstPhase::Done;
+            self.phase = JoinerBurstPhase::Done {
+                completed: saw_final,
+            };
             return if saw_final {
                 BurstStep::Completed
             } else {
@@ -677,17 +747,28 @@ impl JoinerPictureBurst {
                 done: true,
             };
             let Ok(ct) = seal_burst_pull_window(&self.manifest, &window) else {
-                self.phase = JoinerBurstPhase::Done;
+                self.phase = JoinerBurstPhase::Done { completed: false };
                 return BurstStep::Stopped;
             };
             let claim = PendingClaim::new(pull_code, BASE64.encode(ct));
-            return self.step_sending_window(broker, now, claim, Vec::new(), true);
+            self.phase = JoinerBurstPhase::SendingWindow {
+                claim,
+                next_offers: Vec::new(),
+                is_done: true,
+            };
+            return BurstStep::Pending;
         }
 
         let target_count = LINK_PULL_WINDOW.min(usize::from(
             MAX_BURST_PARTS.saturating_sub(self.next_part_index),
         ));
-        self.step_opening_offers(broker, now, pull_code, applied, Vec::new(), target_count)
+        self.phase = JoinerBurstPhase::OpeningOffers {
+            pull_code,
+            applied,
+            opened: Vec::new(),
+            target_count,
+        };
+        BurstStep::Pending
     }
 
     fn step_opening_offers(
@@ -724,7 +805,7 @@ impl JoinerPictureBurst {
                     return BurstStep::Pending;
                 }
                 Err(_) => {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: false };
                     return BurstStep::Stopped;
                 }
             }
@@ -746,11 +827,17 @@ impl JoinerPictureBurst {
             done: false,
         };
         let Ok(ct) = seal_burst_pull_window(&self.manifest, &window) else {
-            self.phase = JoinerBurstPhase::Done;
+            self.phase = JoinerBurstPhase::Done { completed: false };
             return BurstStep::Stopped;
         };
         let claim = PendingClaim::new(pull_code, BASE64.encode(ct));
-        self.step_sending_window(broker, now, claim, opened, false)
+        // Submit the pull window claim on the next tick (<= 1 broker call per advance).
+        self.phase = JoinerBurstPhase::SendingWindow {
+            claim,
+            next_offers: opened,
+            is_done: false,
+        };
+        BurstStep::Pending
     }
 
     fn step_sending_window(
@@ -767,7 +854,7 @@ impl JoinerPictureBurst {
         ) {
             ClaimOutcome::Stored => {
                 if is_done {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: true };
                     return BurstStep::Completed;
                 }
                 self.round = self.round.saturating_add(1);
@@ -797,7 +884,7 @@ impl JoinerPictureBurst {
                 claim.retried = true;
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: false };
                     return BurstStep::Stopped;
                 }
                 self.phase = JoinerBurstPhase::SendingWindow {
@@ -810,7 +897,7 @@ impl JoinerPictureBurst {
             ClaimOutcome::RetryBeforeSend(_) => {
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    self.phase = JoinerBurstPhase::Done;
+                    self.phase = JoinerBurstPhase::Done { completed: false };
                     return BurstStep::Stopped;
                 }
                 self.phase = JoinerBurstPhase::SendingWindow {
@@ -821,7 +908,7 @@ impl JoinerPictureBurst {
                 BurstStep::Pending
             }
             ClaimOutcome::Fatal(_) => {
-                self.phase = JoinerBurstPhase::Done;
+                self.phase = JoinerBurstPhase::Done { completed: false };
                 BurstStep::Stopped
             }
         }

@@ -14,7 +14,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use zeroize::Zeroizing;
 
-use vauchi_core::api::DeviceSyncOrchestrator;
+use vauchi_core::api::{CeremonyRevokeOutcome, DeviceSyncOrchestrator};
 use vauchi_core::exchange::{
     DeviceLinkControlResponse, JoinerRefusalReason, LinkCompletionMessage, LinkSnapshotManifest,
     open_link_completion, seal_link_ack, seal_link_ack_with_burst, seal_link_refuse,
@@ -35,7 +35,9 @@ pub(crate) enum CompletionPollResult {
     /// Verified signed `Ack` arrived; device activated in `DeviceRegistry`.
     /// `burst_offers` carries `0..=2` joiner burst offer codes (`KIND_ACK_WITH_BURST`).
     Acknowledged { burst_offers: Vec<String> },
-    /// Verified signed `Refuse` arrived while pending; device revoked.
+    /// Verified signed `Ack` arrived, but persisting activation failed (Review F3 / Redteam F2).
+    AckPersistFailed { burst_offers: Vec<String> },
+    /// Verified signed `Refuse` arrived while pending (or already revoked); device revoked.
     RefusedAndRevoked,
     /// Signed `Refuse` arrived after device was already active/acknowledged (T60).
     IgnoredRefusalAlreadyActive,
@@ -104,13 +106,17 @@ impl HostCeremonyContext {
             .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn acknowledge(&self, now: u64) {
-        if let Ok(storage) = self.open_storage()
-            && let Err(e) =
-                DeviceSyncOrchestrator::acknowledge_link_ceremony(&storage, &self.device_id, now)
-        {
-            tracing::warn!("device-link: failed to acknowledge ceremony: {e}");
-        }
+    pub(crate) fn revoke_outcome(&self, now: u64) -> Result<CeremonyRevokeOutcome, String> {
+        let storage = self.open_storage()?;
+        DeviceSyncOrchestrator::revoke_link_ceremony_outcome(&storage, &self.device_id, now)
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) fn acknowledge(&self, now: u64) -> Result<(), String> {
+        let storage = self.open_storage()?;
+        DeviceSyncOrchestrator::acknowledge_link_ceremony(&storage, &self.device_id, now)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     pub(crate) fn drain_owed_pictures(&self, now: u64) {
@@ -147,12 +153,24 @@ impl HostCeremonyContext {
                     &bytes,
                 ) {
                     Ok(LinkCompletionMessage::Ack { burst_offers, .. }) => {
-                        self.acknowledge(now);
-                        CompletionPollResult::Acknowledged { burst_offers }
+                        match self.acknowledge(now) {
+                            Ok(()) => CompletionPollResult::Acknowledged { burst_offers },
+                            Err(e) => {
+                                tracing::warn!(
+                                    "device-link: failed to persist ack activation: {e}"
+                                );
+                                CompletionPollResult::AckPersistFailed { burst_offers }
+                            }
+                        }
                     }
-                    Ok(LinkCompletionMessage::Refuse { .. }) => match self.revoke(now) {
-                        Ok(true) => CompletionPollResult::RefusedAndRevoked,
-                        Ok(false) => CompletionPollResult::IgnoredRefusalAlreadyActive,
+                    Ok(LinkCompletionMessage::Refuse { .. }) => match self.revoke_outcome(now) {
+                        Ok(CeremonyRevokeOutcome::Revoked)
+                        | Ok(CeremonyRevokeOutcome::AlreadyRevoked) => {
+                            CompletionPollResult::RefusedAndRevoked
+                        }
+                        Ok(CeremonyRevokeOutcome::AlreadyActive) => {
+                            CompletionPollResult::IgnoredRefusalAlreadyActive
+                        }
                         Err(e) => {
                             tracing::warn!(
                                 "device-link: failed to persist refusal revocation: {e}"

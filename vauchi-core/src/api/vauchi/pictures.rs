@@ -70,8 +70,8 @@ pub(crate) fn build_live_picture_item(
     host_device_id: [u8; 32],
     fallback_owed: &OwedPictureRef,
     now: u64,
-) -> Result<BurstPictureItem, StorageError> {
-    let stamps = storage.sync().load_field_timestamps()?;
+) -> Result<Option<BurstPictureItem>, StorageError> {
+    let mut stamps = storage.sync().load_field_timestamps()?;
     let key = fallback_owed.target.conflict_key();
     let stored_stamp = stamps.get(&key).copied();
     let floor_stamp = stored_stamp
@@ -82,23 +82,43 @@ pub(crate) fn build_live_picture_item(
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
         let stamp = if hash == fallback_owed.hash {
             stored_stamp.unwrap_or(fallback_owed.stamp)
+        } else if let Some(s) = stored_stamp.filter(|s| *s > fallback_owed.stamp) {
+            // Live bytes already have a recorded stamp strictly newer than the
+            // snapshot reference: reuse it directly so a frozen clock does not
+            // steal the next edit's monotonic stamp (Redteam F4).
+            s
         } else {
-            next_monotonic_stamp(Some(floor_stamp), host_device_id, now)
+            let bumped = next_monotonic_stamp(Some(floor_stamp), host_device_id, now);
+            stamps.insert(key, bumped);
+            storage.sync().save_field_timestamps(&stamps)?;
+            bumped
         };
-        Ok(BurstPictureItem {
+        Ok(Some(BurstPictureItem {
             target: fallback_owed.target.clone(),
             hash,
             stamp,
             bytes,
-        })
+        }))
+    } else if storage.owed_pictures().is_owed(&fallback_owed.target)? {
+        // Host itself still owes this picture (e.g., tablet linked laptop
+        // before receiving the picture from phone): do not emit a false
+        // removal (Redteam F3).
+        Ok(None)
     } else {
-        let stamp = next_monotonic_stamp(Some(floor_stamp), host_device_id, now);
-        Ok(BurstPictureItem {
+        let stamp = if let Some(s) = stored_stamp.filter(|s| *s > fallback_owed.stamp) {
+            s
+        } else {
+            let bumped = next_monotonic_stamp(Some(floor_stamp), host_device_id, now);
+            stamps.insert(key, bumped);
+            storage.sync().save_field_timestamps(&stamps)?;
+            bumped
+        };
+        Ok(Some(BurstPictureItem {
             target: fallback_owed.target.clone(),
             hash: [0u8; 32],
             stamp,
             bytes: Vec::new(),
-        })
+        }))
     }
 }
 
@@ -146,7 +166,9 @@ pub(crate) fn drain_host_owed_pictures_to_stream(
         let host_id = *identity.device_id();
         let mut queued = 0usize;
         for reference in &owed {
-            let live = build_live_picture_item(storage, host_id, reference, now)?;
+            let Some(live) = build_live_picture_item(storage, host_id, reference, now)? else {
+                continue;
+            };
             let item = SyncItem::PictureDelivered {
                 target: live.target,
                 hash: live.hash,
@@ -170,13 +192,16 @@ impl ProfileEngine {
     /// Whether this device still owes its own contact-card picture from a
     /// recent device link (T52, T65, T69).
     pub fn is_own_picture_owed(&self) -> VauchiResult<bool> {
+        self.is_picture_owed(&PictureTarget::OwnCard)
+    }
+
+    /// Whether `target` is currently owed on this device (returns `false` in
+    /// duress mode).
+    pub fn is_picture_owed(&self, target: &PictureTarget) -> VauchiResult<bool> {
         if self.in_duress_mode() {
             return Ok(false);
         }
-        Ok(self
-            .storage
-            .owed_pictures()
-            .is_owed(&PictureTarget::OwnCard)?)
+        Ok(self.storage.owed_pictures().is_owed(target)?)
     }
 
     /// Whether this device owes its own picture AND has no remaining active
@@ -458,22 +483,24 @@ impl ProfileEngine {
             return Ok(false);
         }
         let reg_ver = registry.version();
-        let last_ver = self
-            .storage
-            .device_link_ceremony()
-            .load_joiner_ceremony()?
-            .and_then(|r| r.last_picture_request_version);
-        if !force && last_ver.is_some_and(|v| v >= reg_ver) {
+        let targets = self.storage.owed_pictures().list_unrequested_owed(
+            reg_ver,
+            force,
+            MAX_PICTURE_REQUEST_TARGETS,
+        )?;
+        if targets.is_empty() {
             return Ok(false);
         }
-        let targets: Vec<OwedPictureRef> =
-            owed.into_iter().take(MAX_PICTURE_REQUEST_TARGETS).collect();
+        let target_ids: Vec<PictureTarget> = targets.iter().map(|r| r.target.clone()).collect();
         let item = SyncItem::PictureRequest {
             requester_device_id: *identity.device_id(),
             targets,
             timestamp: self.now_timestamp(),
         };
         self.record_sync_item(item)?;
+        self.storage
+            .owed_pictures()
+            .mark_owed_requested(&target_ids, reg_ver)?;
         self.storage
             .device_link_ceremony()
             .record_picture_request_version(reg_ver)?;

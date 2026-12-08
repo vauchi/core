@@ -940,7 +940,8 @@ const MIGRATION_V128_OWED_PICTURES: &str = "
 CREATE TABLE IF NOT EXISTS owed_pictures (
     target_key TEXT PRIMARY KEY NOT NULL,
     ref_encrypted BLOB NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    last_requested_version INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS host_link_owed_pictures (

@@ -141,8 +141,12 @@ pub fn strip_payload_pictures_to_references(
     host_device_id: [u8; 32],
     now: u64,
     existing_stamps: &HashMap<String, FieldStamp>,
+    inherited_owed: &[OwedPictureRef],
 ) -> Result<Vec<OwedPictureRef>, DeviceSyncError> {
+    use std::collections::HashSet;
+
     let mut owed = Vec::new();
+    let mut covered: HashSet<PictureTarget> = HashSet::new();
     let stamp_for = |target: &PictureTarget, fallback_ts: u64| -> FieldStamp {
         existing_stamps
             .get(&target.conflict_key())
@@ -157,8 +161,22 @@ pub fn strip_payload_pictures_to_references(
     if let Some((stripped_json, avatar_bytes)) = strip_card_json_avatar(&payload.own_card_json)? {
         let target = PictureTarget::OwnCard;
         let stamp = stamp_for(&target, now);
-        owed.push(OwedPictureRef::from_bytes(target, &avatar_bytes, stamp)?);
+        owed.push(OwedPictureRef::from_bytes(
+            target.clone(),
+            &avatar_bytes,
+            stamp,
+        )?);
+        covered.insert(target);
         payload.own_card_json = stripped_json;
+    } else if let Some(inherited) = inherited_owed
+        .iter()
+        .find(|r| r.target == PictureTarget::OwnCard)
+    {
+        // Linking from a device that still owes its own picture must propagate
+        // the obligation so the new device keeps its publication gate closed
+        // until the picture arrives (Redteam F3).
+        owed.push(inherited.clone());
+        covered.insert(PictureTarget::OwnCard);
     }
 
     // 2. Group avatar overrides second (sorted by group id for determinism).
@@ -169,8 +187,15 @@ pub fn strip_payload_pictures_to_references(
         {
             let target = PictureTarget::Group(group.id.clone());
             let stamp = stamp_for(&target, group.modified_at.max(1));
-            let reference = OwedPictureRef::from_bytes(target, &bytes, stamp)?;
+            let reference = OwedPictureRef::from_bytes(target.clone(), &bytes, stamp)?;
+            covered.insert(target);
             group_refs.push((group.modified_at, group.id.clone(), reference));
+        } else {
+            let target = PictureTarget::Group(group.id.clone());
+            if let Some(inherited) = inherited_owed.iter().find(|r| r.target == target) {
+                covered.insert(target);
+                group_refs.push((group.modified_at, group.id.clone(), inherited.clone()));
+            }
         }
     }
     group_refs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -187,9 +212,17 @@ pub fn strip_payload_pictures_to_references(
                 .unwrap_or(contact.exchange_timestamp);
             let stamp = stamp_for(&target, card_stamp);
             let sort_ts = stamp.timestamp.max(contact.exchange_timestamp);
-            let reference = OwedPictureRef::from_bytes(target, &avatar_bytes, stamp)?;
+            let reference = OwedPictureRef::from_bytes(target.clone(), &avatar_bytes, stamp)?;
+            covered.insert(target);
             contact.card_json = stripped_json;
             contact_refs.push((sort_ts, contact.id.clone(), reference));
+        } else {
+            let target = PictureTarget::Contact(contact.id.clone());
+            if let Some(inherited) = inherited_owed.iter().find(|r| r.target == target) {
+                let sort_ts = inherited.stamp.timestamp.max(contact.exchange_timestamp);
+                covered.insert(target);
+                contact_refs.push((sort_ts, contact.id.clone(), inherited.clone()));
+            }
         }
     }
     contact_refs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
@@ -201,11 +234,19 @@ pub fn strip_payload_pictures_to_references(
         if let Some((stripped_json, avatar_bytes)) = strip_card_json_avatar(&contact.card_json)? {
             let target = PictureTarget::ImportedContact(contact.id.clone());
             let stamp = stamp_for(&target, contact.imported_at);
-            let reference = OwedPictureRef::from_bytes(target, &avatar_bytes, stamp)?;
+            let reference = OwedPictureRef::from_bytes(target.clone(), &avatar_bytes, stamp)?;
+            covered.insert(target);
             contact.card_json = stripped_json;
             imported_refs.push((contact.imported_at, contact.id.clone(), reference));
+        } else {
+            let target = PictureTarget::ImportedContact(contact.id.clone());
+            if let Some(inherited) = inherited_owed.iter().find(|r| r.target == target) {
+                covered.insert(target);
+                imported_refs.push((contact.imported_at, contact.id.clone(), inherited.clone()));
+            }
         }
     }
+    let _ = &covered;
     imported_refs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     owed.extend(imported_refs.into_iter().map(|(_, _, r)| r));
 

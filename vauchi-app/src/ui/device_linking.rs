@@ -7,7 +7,7 @@
 //! Pair 5 of the Pure Humble UI retirement work
 //! (`_private/docs/problems/2026-04-28-pure-humble-ui-retire-native-screens/`).
 
-use crate::i18n::{Locale, get_string, get_string_with_args};
+use crate::i18n::{Locale, get_string, get_string_with_args, try_get_string};
 use crate::ui::device_link_pin::{EnteredPin, PIN_INPUT_ID, confirm_pin_screen};
 use crate::ui::*;
 
@@ -758,20 +758,50 @@ impl DeviceLinkingEngine {
     }
 }
 
-/// Map the device-link machine's stable failure id (the
-/// `DeviceLinkSessionListener::on_failed` reason) to a user-facing
-/// sentence, so a raw machine id never reaches the screen (M5 B2,
-/// mirrors `link_responder::failure_detail`).
-fn failure_detail(reason: &str, locale: Locale) -> String {
-    let key = match reason {
-        "user_denied" => "device_link.failure_user_denied",
-        "user_confirm_timeout" => "device_link.failure_confirm_timeout",
-        "cancelled" => "device_link.failure_cancelled",
-        "qr_expired" => "device_link.failure_qr_expired",
-        "device_name_taken" => "device_link.failure_device_name_taken",
-        _ => "device_link.failure_generic",
+/// Map the device-link machine's stable failure id to a user-facing
+/// sentence, shared by both `DeviceLinkingEngine` and `DeviceLinkJoinEngine`
+/// so a raw machine id never reaches the screen (M5 B2, Slice 9b).
+pub(crate) fn failure_detail(reason: &str, locale: Locale) -> String {
+    let (key, fallback) = match reason {
+        "user_denied" => ("device_link.failure_user_denied", None),
+        "user_confirm_timeout" => ("device_link.failure_confirm_timeout", None),
+        "cancelled" => ("device_link.failure_cancelled", None),
+        "qr_expired" => ("device_link.failure_qr_expired", None),
+        "device_name_taken" => ("device_link.failure_device_name_taken", None),
+        "snapshot_too_large" => (
+            "device_link.failure_snapshot_too_large",
+            Some(
+                "The data to transfer is too large for a single link. Try again after clearing unused data.",
+            ),
+        ),
+        "host_stopped" => (
+            "device_link.failure_host_stopped",
+            Some("The other device stopped sending the data. Try again."),
+        ),
+        "host_no_response" => (
+            "device_link.failure_host_no_response",
+            Some("The other device did not respond in time. Try again."),
+        ),
+        "joiner_refused" => (
+            "device_link.failure_joiner_refused",
+            Some("The new device could not complete the link and was removed. Try again."),
+        ),
+        "joiner_unconfirmed" => (
+            "device_link.failure_joiner_unconfirmed",
+            Some(
+                "The link was sent, but the new device has not confirmed yet. Check the new device or remove it from your device list.",
+            ),
+        ),
+        "control_refused" => (
+            "device_link.failure_control_refused",
+            Some("Could not send the link response. The new device was not added. Try again."),
+        ),
+        _ => ("device_link.failure_generic", None),
     };
-    get_string(locale, key)
+    match fallback {
+        Some(en) => try_get_string(locale, key).unwrap_or_else(|| en.to_string()),
+        None => get_string(locale, key),
+    }
 }
 
 impl WorkflowEngine for DeviceLinkingEngine {

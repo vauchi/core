@@ -517,12 +517,21 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
     let _ = host.confirm_manual(&broker, confirmation_code, now, test_normal());
     let mut completed = InitiatorEvent::None;
     let mut ready = ResponderEvent::None;
+    let mut response = None;
     for _ in 0..32 {
         if matches!(completed, InitiatorEvent::None) {
             completed = host.advance(&broker, now, test_normal());
         }
         if matches!(ready, ResponderEvent::None) {
             ready = joiner.advance(&broker, now);
+            if ready == ResponderEvent::ResponseReady {
+                response = joiner.take_response();
+                joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+            }
+        } else if joiner.phase()
+            != vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Completed
+        {
+            let _ = joiner.advance(&broker, now);
         }
         if !matches!(completed, InitiatorEvent::None) && !matches!(ready, ResponderEvent::None) {
             break;
@@ -534,7 +543,7 @@ fn a_device_linked_after_contacts_exist_receives_them_with_the_own_card() {
     );
     assert!(matches!(ready, ResponderEvent::ResponseReady), "{ready:?}");
 
-    let response = joiner.take_response().unwrap();
+    let response = response.expect("response ready");
     let payload = DeviceSyncPayload::from_json(response.sync_payload_json())
         .expect("the link response carries a sync payload");
     let names: Vec<&str> = payload

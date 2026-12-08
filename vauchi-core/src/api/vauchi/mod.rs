@@ -15,6 +15,7 @@ pub(in crate::api) mod cohort_runtime;
 mod contact_annotations;
 mod contacts;
 mod deletion_sync;
+mod device_link_adopt;
 mod device_removal;
 mod devices;
 mod duress_concealment;
@@ -87,6 +88,7 @@ mod user_presence;
 mod visibility;
 
 pub use builder::VauchiBuilder;
+pub use device_link_adopt::LinkAdoptOutcome;
 pub use device_removal::DeviceRemoval;
 pub use devices::{DeviceInfo, DeviceLinkResult};
 pub use exchange::ExchangeQrData;

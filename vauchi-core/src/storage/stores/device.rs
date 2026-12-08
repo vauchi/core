@@ -389,6 +389,8 @@ impl DeviceStore<'_> {
     pub fn clear_device_registry(&self) -> Result<(), StorageError> {
         super::run_in_savepoint(self.conn, "clear_device_registry", "device", || {
             self.conn.execute("DELETE FROM device_registry", [])?;
+            self.conn
+                .execute("DELETE FROM device_link_ceremonies", [])?;
             let deleted = self
                 .conn
                 .execute("DELETE FROM own_device_notice_states", [])?;

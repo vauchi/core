@@ -4,21 +4,27 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Device linking, as `DeviceLinkInitiator` and `DeviceLinkResponder` run
- * it (#757):
+ * it (#757, #1528 Slices 9a & 9b):
  *
  *   - the existing device shows a QR with its identity key and a random
  *     32-byte link key, signed with the identity key (device_link/qr.rs);
- *   - the new device scans it, checks the signature, and sends a request
- *     with its name and a fresh nonce, encrypted with the link key
+ *   - the new device scans it, checks the signature, generates its own
+ *     per-device signing key `~dk`, and sends a request with its name, a
+ *     fresh nonce, and `pk(~dk)`, encrypted with the link key
  *     (request.rs, responder.rs);
- *   - both screens show a code derived from the link key and that nonce
- *     (types.rs `derive_confirmation_code`); the user compares them and
- *     confirms on the existing device;
+ *   - both screens show a code derived from the link key, that nonce, and
+ *     `pk(~dk)` (types.rs `derive_confirmation_code`); the user compares
+ *     them and confirms on the existing device;
  *   - the existing device then sends the control response containing the
  *     master seed and a fresh 32-byte channel key `~ck`, encrypted under
  *     a key derived from the link key (`channel.rs`, `initiator.rs`),
- *     and transfers snapshot parts encrypted under `~ck`; the new device
- *     adopts after receiving the parts (`api/vauchi/identity.rs`).
+ *     and transfers snapshot parts encrypted under `~ck`;
+ *   - the new device either adopts and sends a signed `Ack` under `~dk`
+ *     encrypted with `ack_key = HKDF(~ck, "vauchi-device-link-ack-v1")`,
+ *     or refuses and sends a signed `Refuse` under `~dk` encrypted with
+ *     `ack_key` (`completion.rs`, Slice 9b). Because `~dk` never leaves
+ *     the joiner, even a compromised relay with a photographed QR cannot
+ *     forge an `Ack` or `Refuse` for an honest joiner's device key.
  *
  * The QR travels by camera, so only the device in the user's hand reads
  * it, unless someone photographs the screen: `Leak_qr`. The relay and
@@ -31,20 +37,19 @@
  * nonce of its own with the same code in about a million HMACs;
  * `initiator_agreement` holds only for an attacker without the link key.
  *
- * Out of scope: expiry and the proximity-proof timestamp, refusals, the
- * device registry and sync payload layout, the broker codes.
+ * Out of scope: expiry and the proximity-proof timestamp, host-side
+ * pre-release refusals, the device registry and sync payload layout, the
+ * broker codes.
  *
  * Run: tamarin-prover --prove device_link.spthy
  *   The two qr_leak_* lemmas are exists-trace on purpose: they find the
  *   attacks a photographed QR allows against a relay the threat model
  *   assumes compromised (docs/src/about/security.md).
- *   Prove `part_secrecy` can fail: add -DPARTS_IN_CLEAR, and `part_secrecy`
- *   must be falsified (parts sent without the channel key leak to the relay).
- * Honest relay: tamarin-prover --prove -DHONEST_RELAY device_link.spthy
- *   (a photographed QR alone keeps the seed: the confirmation code is
- *   what stops the attacker's own request). Prove it can fail: add
- *   -DNO_CODE_CHECK, and photographed_qr_alone_keeps_the_seed must be
- *   falsified.
+ *   Failing controls:
+ *     -DPARTS_IN_CLEAR  -> falsifies `part_secrecy`
+ *     -DNO_ACK_SIG      -> falsifies `acknowledgement_origin`
+ *     -DNO_REFUSE_SIG   -> falsifies `refusal_origin`
+ *     -DHONEST_RELAY -DNO_CODE_CHECK -> falsifies `photographed_qr_alone_keeps_the_seed`
  */
 
 theory VauchiDeviceLink
@@ -101,23 +106,24 @@ rule Attacker_receive:
 
 rule Joiner_scan:
   let qr = <'WBDL', pk_a, lk>
-      code = h(<'vauchi-device-link-confirm-code-v1', lk, ~n>)
+      code = h(<'vauchi-device-link-confirm-code-v1', lk, ~n, pk(~dk)>)
   in
-  [ !Screen(sid, qr, sig), Fr(~n) ]
+  [ !Screen(sid, qr, sig), Fr(~n), Fr(~dk) ]
   --[ Eq(verify(sig, qr, pk_a), true)
     , JoinerRequest(sid, $B, ~n)
+    , JoinerKey(sid, pk(~dk))
     ]->
-  [ Joiner(sid, $B, pk_a, lk)
+  [ Joiner(sid, $B, pk_a, lk, ~dk)
   , JoinerCode(sid, code)
-  , RelayRequest(sid, senc(<'request', $B, ~n>, lk), 'joiner')
+  , RelayRequest(sid, senc(<'request', $B, ~n, pk(~dk)>, lk), 'joiner')
   ]
 
 rule Initiator_confirm:
-  let code = h(<'vauchi-device-link-confirm-code-v1', lk, n>)
+  let code = h(<'vauchi-device-link-confirm-code-v1', lk, n, pk_dk>)
       ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
   [ Initiator(sid, A, seed, lk)
-  , RelayRequest(sid, senc(<'request', name, n>, lk), channel)
+  , RelayRequest(sid, senc(<'request', name, n, pk_dk>, lk), channel)
   , JoinerCode(sid, joiner_code)
   , Fr(~ck)
   ]
@@ -126,39 +132,41 @@ rule Initiator_confirm:
     ]->
   [ RelayResponse(sid, senc(<'response', seed, ~ck>, ctrl_key), channel)
   , !InitiatorChannel(sid, A, seed, ~ck)
+  , InitiatorAwaitingCompletion(sid, A, seed, ~ck, pk_dk)
   ]
 
 rule Joiner_receive_control:
   let ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
-  [ Joiner(sid, B, pk_a, lk)
+  [ Joiner(sid, B, pk_a, lk, dk)
   , RelayResponse(sid, senc(<'response', seed, ck>, ctrl_key), 'joiner')
   ]
   -->
-  [ JoinerChannel(sid, B, pk_a, seed, ck) ]
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk) ]
 #else
-/* The new device scans the QR and sends its request. */
+/* The new device scans the QR, mints its own device key ~dk, and sends its request. */
 rule Joiner_scan:
   let qr = <'WBDL', pk_a, lk>
-      code = h(<'vauchi-device-link-confirm-code-v1', lk, ~n>)
+      code = h(<'vauchi-device-link-confirm-code-v1', lk, ~n, pk(~dk)>)
   in
-  [ !Screen(sid, qr, sig), Fr(~n) ]
+  [ !Screen(sid, qr, sig), Fr(~n), Fr(~dk) ]
   --[ Eq(verify(sig, qr, pk_a), true)
     , JoinerRequest(sid, $B, ~n)
+    , JoinerKey(sid, pk(~dk))
     ]->
-  [ Joiner(sid, $B, pk_a, lk)
+  [ Joiner(sid, $B, pk_a, lk, ~dk)
   , JoinerCode(sid, code)
-  , Out(senc(<'request', $B, ~n>, lk))
+  , Out(senc(<'request', $B, ~n, pk(~dk)>, lk))
   ]
 
 /* A request arrives; the user compares the two codes and confirms; the
    existing device sends the control response (seed + fresh channel key). */
 rule Initiator_confirm:
-  let code = h(<'vauchi-device-link-confirm-code-v1', lk, n>)
+  let code = h(<'vauchi-device-link-confirm-code-v1', lk, n, pk_dk>)
       ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
   [ Initiator(sid, A, seed, lk)
-  , In(senc(<'request', name, n>, lk))
+  , In(senc(<'request', name, n, pk_dk>, lk))
   , JoinerCode(sid, joiner_code)
   , Fr(~ck)
   ]
@@ -167,35 +175,36 @@ rule Initiator_confirm:
     ]->
   [ Out(senc(<'response', seed, ~ck>, ctrl_key))
   , !InitiatorChannel(sid, A, seed, ~ck)
+  , InitiatorAwaitingCompletion(sid, A, seed, ~ck, pk_dk)
   ]
 
 rule Joiner_receive_control:
   let ctrl_key = h(<'vauchi-device-link-control-v1', lk>)
   in
-  [ Joiner(sid, B, pk_a, lk)
+  [ Joiner(sid, B, pk_a, lk, dk)
   , In(senc(<'response', seed, ck>, ctrl_key))
   ]
   -->
-  [ JoinerChannel(sid, B, pk_a, seed, ck) ]
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk) ]
 #endif
 
 /* The existing device sends each snapshot part under the channel key, and the
-   new device adopts once it receives the part. -DPARTS_IN_CLEAR sends the part
-   unencrypted as a failing control for `part_secrecy`. */
+   new device adopts once it receives the part, sending a signed Ack.
+   -DPARTS_IN_CLEAR sends the part unencrypted as a failing control for `part_secrecy`. */
 #ifdef PARTS_IN_CLEAR
 rule Initiator_send_part:
   [ !InitiatorChannel(sid, A, seed, ck), Fr(~part) ]
   --[ ReleasePart(sid, A, seed, ~part) ]->
   [ Out(<'part', ~part>) ]
 
-rule Joiner_adopt:
-  [ JoinerChannel(sid, B, pk_a, seed, ck)
+rule Joiner_receive_part:
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk)
   , In(<'part', part>)
   ]
   --[ Adopt(sid, B, pk_a, seed)
     , AdoptPart(sid, B, pk_a, part)
     ]->
-  [ ]
+  [ JoinerAdopted(sid, pk_a, ck, dk) ]
 #else
 rule Initiator_send_part:
   let part_key = h(<'vauchi-device-link-part-v1', ck>)
@@ -204,24 +213,116 @@ rule Initiator_send_part:
   --[ ReleasePart(sid, A, seed, ~part) ]->
   [ Out(senc(<'part', ~part>, part_key)) ]
 
-rule Joiner_adopt:
+rule Joiner_receive_part:
   let part_key = h(<'vauchi-device-link-part-v1', ck>)
   in
-  [ JoinerChannel(sid, B, pk_a, seed, ck)
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk)
   , In(senc(<'part', part>, part_key))
   ]
   --[ Adopt(sid, B, pk_a, seed)
     , AdoptPart(sid, B, pk_a, part)
     ]->
+  [ JoinerAdopted(sid, pk_a, ck, dk) ]
+#endif
+
+/* After committing adoption, the joiner sends Ack signed with ~dk.
+   -DNO_ACK_SIG drops the signature as a failing control for `acknowledgement_origin`. */
+#ifdef NO_ACK_SIG
+rule Joiner_send_ack:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ JoinerAdopted(sid, pk_a, ck, dk) ]
+  --[ JoinerAck(sid, pk_a, pk(dk)) ]->
+  [ Out(senc(<'ack', pk_a, pk(dk)>, ack_key)) ]
+#else
+rule Joiner_send_ack:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ JoinerAdopted(sid, pk_a, ck, dk) ]
+  --[ JoinerAck(sid, pk_a, pk(dk)) ]->
+  [ Out(senc(<'ack', pk_a, pk(dk), sign(<'vauchi-device-link-ack-sig-v1', pk_a, pk(dk)>, dk)>, ack_key)) ]
+#endif
+
+/* If part verification, digest check, or adoption fails, the joiner sends a
+   signed Refuse under ~dk (Consult F2). -DNO_REFUSE_SIG drops the signature
+   as a failing control for `refusal_origin`. */
+#ifdef NO_REFUSE_SIG
+rule Joiner_refuse:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk) ]
+  --[ JoinerRefused(sid, pk_a, pk(dk)) ]->
+  [ Out(senc(<'refuse', pk_a, pk(dk)>, ack_key)) ]
+#else
+rule Joiner_refuse:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ JoinerChannel(sid, B, pk_a, seed, ck, dk) ]
+  --[ JoinerRefused(sid, pk_a, pk(dk)) ]->
+  [ Out(senc(<'refuse', pk_a, pk(dk), sign(<'vauchi-device-link-refuse-sig-v1', pk_a, pk(dk)>, dk)>, ack_key)) ]
+#endif
+
+/* Host verifies the joiner's signed Ack and activates the pending device. */
+#ifdef NO_ACK_SIG
+rule Initiator_accept_ack:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ InitiatorAwaitingCompletion(sid, A, seed, ck, pk_dk)
+  , In(senc(<'ack', pk(seed), pk_dk>, ack_key))
+  ]
+  --[ HostActivated(sid, A, pk(seed), pk_dk) ]->
+  [ ]
+#else
+rule Initiator_accept_ack:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ InitiatorAwaitingCompletion(sid, A, seed, ck, pk_dk)
+  , In(senc(<'ack', pk(seed), pk_dk, sig>, ack_key))
+  ]
+  --[ Eq(verify(sig, <'vauchi-device-link-ack-sig-v1', pk(seed), pk_dk>, pk_dk), true)
+    , HostActivated(sid, A, pk(seed), pk_dk)
+    ]->
   [ ]
 #endif
 
-/* Sanity: a link with snapshot parts can complete with no QR leaked. */
+/* Host verifies the joiner's signed Refuse and revokes the pending device. */
+#ifdef NO_REFUSE_SIG
+rule Initiator_accept_refuse:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ InitiatorAwaitingCompletion(sid, A, seed, ck, pk_dk)
+  , In(senc(<'refuse', pk(seed), pk_dk>, ack_key))
+  ]
+  --[ HostRevokedByRefusal(sid, A, pk(seed), pk_dk) ]->
+  [ ]
+#else
+rule Initiator_accept_refuse:
+  let ack_key = h(<'vauchi-device-link-ack-v1', ck>)
+  in
+  [ InitiatorAwaitingCompletion(sid, A, seed, ck, pk_dk)
+  , In(senc(<'refuse', pk(seed), pk_dk, sig>, ack_key))
+  ]
+  --[ Eq(verify(sig, <'vauchi-device-link-refuse-sig-v1', pk(seed), pk_dk>, pk_dk), true)
+    , HostRevokedByRefusal(sid, A, pk(seed), pk_dk)
+    ]->
+  [ ]
+#endif
+
+/* Sanity: a link with snapshot parts and signed Ack completes with no QR leaked. */
 lemma executable:
   exists-trace
-  "Ex sid A B s n p #i #j #k.
+  "Ex sid A B s n p pk_dk #i #j #k #a.
      Release(sid, A, s, n) @ i & ReleasePart(sid, A, s, p) @ k
      & Adopt(sid, B, pk(s), s) @ j & AdoptPart(sid, B, pk(s), p) @ j
+     & HostActivated(sid, A, pk(s), pk_dk) @ a
+     & not (Ex sid2 pk #l. LeakQr(sid2, pk) @ l)"
+
+/* Sanity: a joiner refusal revokes the pending device on the host. */
+lemma refuse_executable:
+  exists-trace
+  "Ex sid A pk_a pk_dk #r #h.
+     JoinerRefused(sid, pk_a, pk_dk) @ r
+     & HostRevokedByRefusal(sid, A, pk_a, pk_dk) @ h
      & not (Ex sid2 pk #l. LeakQr(sid2, pk) @ l)"
 
 /* Multi-part reachability (Redteam F6): one ceremony can release at least
@@ -268,6 +369,28 @@ lemma joiner_agreement:
      Adopt(sid, B, pk_a, s) @ i
      ==> (pk_a = pk(s) & (Ex A n #j. Release(sid, A, s, n) @ j & j < i))
          | (Ex pk #l. LeakQr(sid, pk) @ l)"
+
+/* Signed Ack authenticity (Slice 9b): even if the QR leaked and the relay
+   is compromised (so the attacker learns ~ck and ack_key), the host only
+   activates an honest joiner's device key pk(~dk) if that joiner actually
+   committed adoption and signed Ack. Falsified with -DNO_ACK_SIG. */
+// @claim: S15
+lemma acknowledgement_origin:
+  "All sid A pk_a pk_dk #i #g.
+     HostActivated(sid, A, pk_a, pk_dk) @ i
+     & JoinerKey(sid, pk_dk) @ g
+     ==> (Ex #j. JoinerAck(sid, pk_a, pk_dk) @ j & j < i)"
+
+/* Signed Refuse authenticity (Slice 9b, Consult F2): even if the QR leaked
+   and the relay is compromised, the host only revokes an honest joiner's
+   device key pk(~dk) on a refusal if that joiner actually refused.
+   Falsified with -DNO_REFUSE_SIG. */
+// @claim: S15
+lemma refusal_origin:
+  "All sid A pk_a pk_dk #i #g.
+     HostRevokedByRefusal(sid, A, pk_a, pk_dk) @ i
+     & JoinerKey(sid, pk_dk) @ g
+     ==> (Ex #j. JoinerRefused(sid, pk_a, pk_dk) @ j & j < i)"
 
 #ifdef HONEST_RELAY
 /* With an honest relay, a photographed QR alone does not give the seed

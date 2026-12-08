@@ -487,12 +487,29 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     );
     let mut host_event = InitiatorEvent::None;
     let mut joiner_event = ResponderEvent::None;
+    let mut adopted = None;
     for _ in 0..512 {
         if matches!(host_event, InitiatorEvent::None) {
             host_event = host.advance(&host_broker, at, phone.vauchi.auth_session());
         }
         if matches!(joiner_event, ResponderEvent::None) {
             joiner_event = joiner.advance(&joiner_broker, at);
+            if joiner_event == ResponderEvent::ResponseReady {
+                if let Some(response) = joiner.take_response() {
+                    let res = adopt(&response);
+                    if res.is_ok() {
+                        joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+                    } else {
+                        joiner.report_adopt_failed(false, "adopt_failed".into());
+                    }
+                    adopted = Some(res);
+                }
+            }
+        } else if joiner_event == ResponderEvent::ResponseReady
+            && joiner.phase()
+                != vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Completed
+        {
+            let _ = joiner.advance(&joiner_broker, at);
         }
         if !matches!(host_event, InitiatorEvent::None)
             && !matches!(joiner_event, ResponderEvent::None)
@@ -503,7 +520,9 @@ fn link_switching(phone: &mut Phone, path: Path, before_confirm: impl FnOnce(&mu
     if joiner_event == ResponderEvent::None {
         joiner_event = joiner.advance(&joiner_broker, at + TIMEOUT_SECS);
     }
-    let adopted = joiner.take_response().map(|response| adopt(&response));
+    if adopted.is_none() {
+        adopted = joiner.take_response().map(|response| adopt(&response));
+    }
     Link {
         host: host_event,
         joiner: joiner_event,

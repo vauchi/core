@@ -177,6 +177,7 @@ mod delta_privacy_tests;
 mod demo_contact_integration_tests;
 mod device_decommission_tests;
 mod device_key_pins_store_tests;
+mod device_link_agreement_tests;
 mod device_link_codes_tests;
 mod device_link_cohort_enrolment_tests;
 mod device_link_crash_tests;

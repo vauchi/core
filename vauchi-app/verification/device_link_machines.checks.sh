@@ -5,9 +5,16 @@
 # Formal checks for vauchi-app/verification/device_link_machines.qnt.
 # Sourced by ci/formal-verification.sh.
 
-quint_expect device_link_machines.qnt reliable_relay ok verify no_device_registered_for_a_failed_joiner
+quint_expect device_link_machines.qnt reliable_relay ok verify no_active_device_for_a_failed_joiner
 quint_expect device_link_machines.qnt reliable_relay ok verify joiner_seed_implies_registered
-# Without the host's expiry check the host registers a device whose
-# joiner gave up; a lost response still does, which #808 leaves open.
-quint_expect device_link_machines.qnt before_808 violation run no_device_registered_for_a_failed_joiner
-quint_expect device_link_machines.qnt lossy_relay violation run no_device_registered_for_a_failed_joiner
+quint_expect device_link_machines.qnt reliable_relay ok verify adopted_joiner_never_revoked_by_own_refusal
+quint_expect device_link_machines.qnt reliable_relay ok verify crash_converges_to_same_list
+# Under a lossy relay with crashes and cancellations (Slice 9b), all four
+# invariants still hold: an unconfirmed device stays pending, never active.
+quint_expect device_link_machines.qnt lossy_relay ok verify no_active_device_for_a_failed_joiner
+quint_expect device_link_machines.qnt lossy_relay ok verify joiner_seed_implies_registered
+quint_expect device_link_machines.qnt lossy_relay ok verify adopted_joiner_never_revoked_by_own_refusal
+quint_expect device_link_machines.qnt lossy_relay ok verify crash_converges_to_same_list
+# Without the host's expiry check and signed Ack protocol (#808 control),
+# the host marks a device active whose joiner gave up.
+quint_expect device_link_machines.qnt before_808 violation run no_active_device_for_a_failed_joiner

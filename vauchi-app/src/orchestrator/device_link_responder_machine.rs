@@ -20,16 +20,18 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use vauchi_core::api::LinkAdoptOutcome;
 use vauchi_core::exchange::{
     DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason, DeviceLinkResponder,
-    DeviceLinkResponse, ExchangeError,
+    DeviceLinkResponse, ExchangeError, JoinerRefusalReason,
 };
 use vauchi_core::network::NetworkError;
 
 use super::device_link_channel::{
     ClaimOutcome, JoinerChannelState, JoinerChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
-    classify_claim_result,
+    classify_ack_claim_result, classify_claim_result,
 };
+use super::device_link_completion::JoinerCompletionHandle;
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
 
 /// Errors that prevent the responder machine from starting.
@@ -69,10 +71,12 @@ pub enum ResponderEvent {
     /// The response is decrypted and ready — retrieve it with
     /// [`DeviceLinkResponderMachine::take_response`] and adopt it.
     ResponseReady,
-    /// Terminal failure (stable reason ids: `qr_expired`, `decrypt_error`,
-    /// the host's `user_denied`, `user_confirm_timeout`, `device_name_taken`,
-    /// `cancelled`,
-    /// `invalid_qr`, `relay_failed`, `link_failed`).
+    /// Signed `Ack` was accepted by the broker on `completion_code` (Slice 9b).
+    AckSent,
+    /// Terminal failure (stable reason ids: `qr_expired`, `host_no_response`,
+    /// `host_stopped`, `decrypt_error`, the host's `user_denied`,
+    /// `user_confirm_timeout`, `device_name_taken`, `cancelled`,
+    /// `snapshot_too_large`, `invalid_qr`, `relay_failed`, `link_failed`).
     Failed { reason: String },
 }
 
@@ -96,6 +100,12 @@ enum State {
         deadline_unix: u64,
     },
     PullingParts(Box<JoinerChannelState>),
+    AwaitingAdoption(Option<Box<JoinerCompletionHandle>>),
+    SendingCompletion {
+        claim: PendingClaim,
+        ack_mode: bool,
+        failure_reason: Option<String>,
+    },
     Completed,
     Failed,
     Cancelled,
@@ -135,9 +145,10 @@ impl DeviceLinkResponderMachine {
     pub fn phase(&self) -> ResponderPhase {
         match &self.state {
             State::Scanning { .. } | State::RetryingRequestClaim { .. } => ResponderPhase::Scanning,
-            State::AwaitingResponse { .. } | State::PullingParts(_) => {
-                ResponderPhase::AwaitingResponse
-            }
+            State::AwaitingResponse { .. }
+            | State::PullingParts(_)
+            | State::AwaitingAdoption(_)
+            | State::SendingCompletion { .. } => ResponderPhase::AwaitingResponse,
             State::Completed => ResponderPhase::Completed,
             State::Failed => ResponderPhase::Failed,
             State::Cancelled => ResponderPhase::Cancelled,
@@ -195,7 +206,7 @@ impl DeviceLinkResponderMachine {
                     Ok(None) if now >= deadline_unix => {
                         self.state = State::Failed;
                         ResponderEvent::Failed {
-                            reason: "qr_expired".to_string(),
+                            reason: "host_no_response".to_string(),
                         }
                     }
                     Ok(None) => {
@@ -233,9 +244,12 @@ impl DeviceLinkResponderMachine {
                     self.state = State::PullingParts(channel);
                     ResponderEvent::None
                 }
-                JoinerChannelStep::Ready(response) => {
+                JoinerChannelStep::Ready(response, handle) => {
                     self.response = Some(*response);
-                    self.state = State::Completed;
+                    self.state = match handle {
+                        Some(h) => State::AwaitingAdoption(Some(h)),
+                        None => State::Completed,
+                    };
                     ResponderEvent::ResponseReady
                 }
                 JoinerChannelStep::Failed(reason) => {
@@ -243,6 +257,15 @@ impl DeviceLinkResponderMachine {
                     ResponderEvent::Failed { reason }
                 }
             },
+            State::AwaitingAdoption(handle) => {
+                self.state = State::AwaitingAdoption(handle);
+                ResponderEvent::None
+            }
+            State::SendingCompletion {
+                claim,
+                ack_mode,
+                failure_reason,
+            } => self.step_sending_completion(broker, now, claim, ack_mode, failure_reason),
             terminal => {
                 self.state = terminal;
                 ResponderEvent::None
@@ -331,8 +354,13 @@ impl DeviceLinkResponderMachine {
     ) -> ResponderEvent {
         if now >= deadline_unix {
             self.state = State::Failed;
+            let reason = if claim.retried {
+                "host_no_response"
+            } else {
+                "qr_expired"
+            };
             return ResponderEvent::Failed {
-                reason: "qr_expired".to_string(),
+                reason: reason.to_string(),
             };
         }
         match classify_claim_result(
@@ -423,8 +451,12 @@ impl DeviceLinkResponderMachine {
         match responder.process_control_response(&bytes) {
             Ok(control) => {
                 if control.manifest().part_count == 0 {
+                    let handle = JoinerCompletionHandle::from_control(&control).map(Box::new);
                     self.response = Some(control.into_device_link_response(String::new()));
-                    self.state = State::Completed;
+                    self.state = match handle {
+                        Some(h) => State::AwaitingAdoption(Some(h)),
+                        None => State::Completed,
+                    };
                     return ResponderEvent::ResponseReady;
                 }
                 self.state =
@@ -464,6 +496,160 @@ impl DeviceLinkResponderMachine {
     /// has been observed, for `Vauchi::adopt_device_link_response`.
     pub fn take_response(&mut self) -> Option<DeviceLinkResponse> {
         self.response.take()
+    }
+
+    /// Snapshot SHA-256 bound to the pending adoption, if a completion channel
+    /// is active (Slice 9b).
+    pub fn pending_snapshot_sha256(&self) -> Option<[u8; 32]> {
+        match &self.state {
+            State::AwaitingAdoption(Some(h)) => Some(h.snapshot_sha256()),
+            _ => None,
+        }
+    }
+
+    /// Whether a signed completion channel (`Ack`/`Refuse`) is awaiting the
+    /// caller's adoption result.
+    pub fn has_completion_channel(&self) -> bool {
+        matches!(self.state, State::AwaitingAdoption(Some(_)))
+    }
+
+    /// Reports that adoption committed locally so the machine sends a signed
+    /// `Ack` on `completion_code` (or completes silently without refusing when
+    /// a different snapshot was already committed per Consult F6).
+    pub fn confirm_adopted(&mut self, outcome: LinkAdoptOutcome) {
+        let handle = match std::mem::replace(&mut self.state, State::Completed) {
+            State::AwaitingAdoption(h) => h,
+            other => {
+                self.state = other;
+                return;
+            }
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        match outcome {
+            LinkAdoptOutcome::Adopted | LinkAdoptOutcome::AlreadyAdoptedSameSnapshot => {
+                if let Some(claim) = handle.seal_ack_claim() {
+                    self.state = State::SendingCompletion {
+                        claim,
+                        ack_mode: true,
+                        failure_reason: None,
+                    };
+                }
+            }
+            LinkAdoptOutcome::AlreadyAdoptedDifferentSnapshot { .. } => {
+                // Consult F6: never sign Ack for an unapplied snapshot, and
+                // never send Refuse for an already-adopted device.
+                self.state = State::Completed;
+            }
+        }
+    }
+
+    /// Reports that local adoption failed so the machine sends a signed
+    /// `Refuse` (`AnotherIdentityPresent` or `PayloadRejected`) on
+    /// `completion_code`.
+    pub fn report_adopt_failed(&mut self, another_identity: bool, reason: String) {
+        let handle = match std::mem::replace(&mut self.state, State::Failed) {
+            State::AwaitingAdoption(h) => h,
+            other => {
+                self.state = other;
+                return;
+            }
+        };
+        let refusal = if another_identity {
+            JoinerRefusalReason::AnotherIdentityPresent
+        } else {
+            JoinerRefusalReason::PayloadRejected
+        };
+        if let Some(claim) = handle.and_then(|h| h.seal_refuse_claim(refusal)) {
+            self.state = State::SendingCompletion {
+                claim,
+                ack_mode: false,
+                failure_reason: Some(reason),
+            };
+        }
+    }
+
+    fn step_sending_completion(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        now: u64,
+        mut claim: PendingClaim,
+        ack_mode: bool,
+        failure_reason: Option<String>,
+    ) -> ResponderEvent {
+        let res = broker.exchange_claim(&claim.code, &claim.payload_b64);
+        let outcome = if ack_mode {
+            classify_ack_claim_result(res, claim.retried)
+        } else {
+            classify_claim_result(res, claim.retried)
+        };
+        match outcome {
+            ClaimOutcome::Stored => {
+                if ack_mode {
+                    self.state = State::Completed;
+                    ResponderEvent::AckSent
+                } else {
+                    self.state = State::Failed;
+                    ResponderEvent::Failed {
+                        reason: failure_reason.unwrap_or_else(|| "link_failed".to_string()),
+                    }
+                }
+            }
+            ClaimOutcome::RateLimited(wait) => {
+                self.retry_not_before = Some(now.saturating_add(wait));
+                self.state = State::SendingCompletion {
+                    claim,
+                    ack_mode,
+                    failure_reason,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::RetryAfterSend(_) => {
+                claim.retried = true;
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    return self.finish_completion_unconfirmed(ack_mode, failure_reason);
+                }
+                self.state = State::SendingCompletion {
+                    claim,
+                    ack_mode,
+                    failure_reason,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::RetryBeforeSend(_) => {
+                claim.attempts = claim.attempts.saturating_add(1);
+                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
+                    return self.finish_completion_unconfirmed(ack_mode, failure_reason);
+                }
+                self.state = State::SendingCompletion {
+                    claim,
+                    ack_mode,
+                    failure_reason,
+                };
+                ResponderEvent::None
+            }
+            ClaimOutcome::Fatal(_) => self.finish_completion_unconfirmed(ack_mode, failure_reason),
+        }
+    }
+
+    fn finish_completion_unconfirmed(
+        &mut self,
+        ack_mode: bool,
+        failure_reason: Option<String>,
+    ) -> ResponderEvent {
+        if ack_mode {
+            // Tablet already committed adoption; leave `ack_owed = true` in DB
+            // so own-device sync activates it on the host (T59, Consult F3).
+            self.state = State::Completed;
+            ResponderEvent::None
+        } else {
+            self.state = State::Failed;
+            ResponderEvent::Failed {
+                reason: failure_reason.unwrap_or_else(|| "link_failed".to_string()),
+            }
+        }
     }
 
     /// Move to `Failed` and map the crypto error to a stable reason id

@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 125] = [
+const MIGRATIONS: [Migration; 126] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -915,7 +915,25 @@ const MIGRATIONS: [Migration; 125] = [
         name: "stream_states_expand_kinds",
         action: MigrationAction::Sql(MIGRATION_V125_STREAM_STATES_EXPAND_KINDS),
     },
+    Migration {
+        version: 126,
+        name: "device_link_ceremonies",
+        action: MigrationAction::Sql(MIGRATION_V126_DEVICE_LINK_CEREMONIES),
+    },
 ];
+
+/// v126 (vauchi/private#1486 / #1528, slice 9b): durable encrypted host and
+/// joiner ceremony records (`role = 0` host keyed by `device_id`, `role = 1`
+/// joiner singleton keyed by 32 zero bytes).
+const MIGRATION_V126_DEVICE_LINK_CEREMONIES: &str = "
+CREATE TABLE IF NOT EXISTS device_link_ceremonies (
+    role INTEGER NOT NULL CHECK (role IN (0, 1)),
+    ceremony_id BLOB NOT NULL CHECK (length(ceremony_id) = 32),
+    state_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (role, ceremony_id)
+);
+";
 
 /// v125 (vauchi/private#1375, slice 1b): widen `stream_states.state_kind` to
 /// include `4` (per-direction registry push part assembler) and `5` (in-flight

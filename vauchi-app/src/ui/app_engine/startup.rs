@@ -60,5 +60,14 @@ pub(super) fn run_start_up_work(vauchi: &Vauchi) {
     if let Err(error) = vauchi.surface_pending_safety_alerts() {
         tracing::warn!("[AppEngine] Failed to surface pending safety alerts: {error:?}");
     }
+    if vauchi.has_identity()
+        && !vauchi.is_duress_mode()
+        && let Err(error) = vauchi_core::api::DeviceSyncOrchestrator::reconcile_host_link_ceremonies(
+            vauchi.storage(),
+            vauchi.clock().unix_seconds(),
+        )
+    {
+        tracing::warn!("[AppEngine] Failed to reconcile device link ceremonies: {error}");
+    }
     super::overlays::advance_due_demo_tip(vauchi);
 }

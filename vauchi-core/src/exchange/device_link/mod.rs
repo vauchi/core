@@ -9,6 +9,7 @@
 //! scans it and receives the encrypted master seed to derive identical keys.
 
 mod channel;
+mod completion;
 mod identity_factory;
 mod initiator;
 mod invitation;
@@ -25,6 +26,10 @@ pub use channel::{
     MAX_DEVICE_NAME_CHARS, MAX_LINK_CODE_BYTES, MAX_LINK_PARTS, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
     PreparedSnapshotParts, bounded_inflate, open_part, open_pull_window, reassemble_snapshot,
     seal_part_chunk, seal_pull_window,
+};
+pub use completion::{
+    JoinerRefusalReason, LinkCompletionMessage, open_link_completion, seal_link_ack,
+    seal_link_ack_for_snapshot, seal_link_refuse,
 };
 pub use initiator::{DeviceLinkInitiator, DeviceLinkInitiatorRestored};
 pub use invitation::{DeviceLinkJoinInvitation, JoinInvitationError};

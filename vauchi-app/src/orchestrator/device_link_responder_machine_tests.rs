@@ -122,7 +122,7 @@ fn the_joiner_deadline_follows_the_qr_not_the_moment_it_was_scanned() {
     broker.push_complete(Ok(None));
     let event = m.advance(&broker, qr_expires_at + 1);
     assert!(
-        matches!(event, ResponderEvent::Failed { ref reason } if reason == "qr_expired"),
+        matches!(event, ResponderEvent::Failed { ref reason } if reason == "host_no_response"),
         "the joiner must expire with the QR rather than run its own \
          window from the scan, got {event:?}"
     );
@@ -237,7 +237,7 @@ fn cancel_is_absorbing() {
 
 // @internal
 #[test]
-fn advance_emits_qr_expired_at_deadline() {
+fn advance_emits_host_no_response_at_deadline() {
     let initiator = build_initiator("Alice", 0x11);
     let invitation = build_invitation(&initiator);
     let broker = FakeBroker::new();
@@ -250,7 +250,7 @@ fn advance_emits_qr_expired_at_deadline() {
     assert_eq!(
         event,
         ResponderEvent::Failed {
-            reason: "qr_expired".to_string()
+            reason: "host_no_response".to_string()
         }
     );
     assert_eq!(m.phase(), ResponderPhase::Failed);

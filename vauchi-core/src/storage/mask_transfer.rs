@@ -187,6 +187,7 @@ impl Storage {
              DELETE FROM pending_updates;
              DELETE FROM retry_entries;
              DELETE FROM device_signing_key;
+             DELETE FROM device_link_ceremonies;
              DELETE FROM device_info;
              DELETE FROM device_sync_state;
              DELETE FROM device_sync_pending;

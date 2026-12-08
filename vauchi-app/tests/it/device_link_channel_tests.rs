@@ -152,12 +152,32 @@ pub(crate) fn drive_pair(
 
     let mut host_event = InitiatorEvent::None;
     let mut joiner_event = ResponderEvent::None;
+    let mut adopted = None;
     for _ in 0..600 {
         if matches!(host_event, InitiatorEvent::None) {
             host_event = host.advance(host_broker, at, phone.vauchi.auth_session());
         }
         if matches!(joiner_event, ResponderEvent::None) {
             joiner_event = joiner.advance(joiner_broker, at);
+            if joiner_event == ResponderEvent::ResponseReady {
+                if let Some(r) = joiner.take_response() {
+                    let res = adopt(&r);
+                    if res.is_ok() {
+                        joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+                    } else {
+                        joiner.report_adopt_failed(false, "adopt_failed".into());
+                    }
+                    adopted = Some(res);
+                }
+            }
+        } else if joiner_event == ResponderEvent::ResponseReady
+            && !matches!(
+                joiner.phase(),
+                vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Completed
+                    | vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Failed
+            )
+        {
+            let _ = joiner.advance(joiner_broker, at);
         }
         if !matches!(host_event, InitiatorEvent::None)
             && !matches!(joiner_event, ResponderEvent::None)
@@ -165,7 +185,9 @@ pub(crate) fn drive_pair(
             break;
         }
     }
-    let adopted = joiner.take_response().map(|r| adopt(&r));
+    if adopted.is_none() {
+        adopted = joiner.take_response().map(|r| adopt(&r));
+    }
     (host_event, joiner_event, adopted)
 }
 
@@ -344,6 +366,7 @@ fn a_snapshot_that_expands_past_its_bound_is_refused_before_allocation() {
         picture_count: 0,
         channel_key: Zeroizing::new([0x22; 32]),
         initial_pull_code: "100001".to_string(),
+        completion_code: String::new(),
     };
     assert!(matches!(
         bad_manifest.validate(),
@@ -419,6 +442,7 @@ fn a_snapshot_that_expands_past_its_bound_is_refused_before_allocation() {
         picture_count: 0,
         channel_key: Zeroizing::new([0x77; 32]),
         initial_pull_code: m0.clone(),
+        completion_code: String::new(),
     };
     let (encrypted_control, _, _) = initiator
         .confirm_link_control(&request, manifest.clone(), &proof, at)
@@ -690,6 +714,7 @@ fn the_control_response_with_ten_devices_and_the_longest_names_fits_one_return_c
         picture_count: 2_000,
         channel_key: Zeroizing::new([0x44; 32]),
         initial_pull_code: "a".repeat(64),
+        completion_code: "b".repeat(64),
     };
     let (encrypted_control, updated_registry, _) = initiator
         .confirm_link_control(&request, manifest, &proof, at)
@@ -901,6 +926,7 @@ fn rate_limited_answers_pause_both_machines_without_failing() {
     let mut confirmation_code = None;
     let mut host_done = None;
     let mut joiner_done = None;
+    let mut adopted_contacts = None;
     for _ in 0..200 {
         clock += 1;
         if confirmation_code.is_none() {
@@ -914,8 +940,17 @@ fn rate_limited_answers_pause_both_machines_without_failing() {
         } else if joiner_done.is_none() {
             let ev = joiner.advance(&joiner_broker, clock);
             if !matches!(ev, ResponderEvent::None) {
+                if ev == ResponderEvent::ResponseReady {
+                    let response = joiner.take_response().expect("response ready");
+                    adopted_contacts = Some(adopt(&response));
+                    joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+                }
                 joiner_done = Some(ev);
             }
+        } else if joiner.phase()
+            != vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Completed
+        {
+            let _ = joiner.advance(&joiner_broker, clock);
         }
         if host_done.is_none() {
             match host.advance(&host_broker, clock, phone.vauchi.auth_session()) {
@@ -938,6 +973,5 @@ fn rate_limited_answers_pause_both_machines_without_failing() {
         "host must complete after rate limits: {host_done:?}"
     );
     assert_eq!(joiner_done, Some(ResponderEvent::ResponseReady));
-    let response = joiner.take_response().expect("response ready");
-    assert_eq!(adopt(&response), Ok(10));
+    assert_eq!(adopted_contacts, Some(Ok(10)));
 }

@@ -14,7 +14,7 @@ use crate::exchange::{
     DeviceLinkInitiator, DeviceLinkRequest, ExchangeError, PreparedSnapshotParts, ProximityProof,
 };
 use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
-use crate::storage::{Storage, StorageError};
+use crate::storage::{HostLinkCeremonyRecord, HostLinkCeremonyState, Storage, StorageError};
 use crate::sync::{DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload};
 
 use super::DeviceSyncOrchestrator;
@@ -33,6 +33,10 @@ pub struct FinalizedDeviceLinkChannel {
     pub registry: DeviceRegistry,
     /// Derived device info for the joining device.
     pub device_info: DeviceInfo,
+    /// Host identity Ed25519 public key (bound into completion signatures).
+    pub identity_public_key: [u8; 32],
+    /// Joiner's listed Ed25519 device signing public key (verifies `Ack` and `Refuse`).
+    pub device_signing_public_key: [u8; 32],
 }
 
 /// Failure during atomic phone-side device-link finalization.
@@ -130,8 +134,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Atomically snapshots the owner's state into compact bounded parts,
     /// builds the encrypted [`DeviceLinkControlResponse`], and ONLY IF within
-    /// every link ceiling persists the updated device registry in one SQLite
-    /// write transaction (vauchi/private#1528, Slice 9a, T38, T41).
+    /// every link ceiling persists the updated device registry (with the joiner
+    /// marked `pending: true`) and a `Prepared` host ceremony record in one
+    /// SQLite write transaction (vauchi/private#1528, Slices 9a & 9b, T38, T41).
     pub fn finalize_device_link_channel(
         storage: &'a Storage,
         initiator: &DeviceLinkInitiator,
@@ -139,22 +144,278 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         proof: &ProximityProof,
         now: u64,
         initial_pull_code: String,
+        completion_code: String,
     ) -> Result<FinalizedDeviceLinkChannel, DeviceLinkFinalizeError> {
         storage.with_transaction(|| {
             let (identity, payload) = Self::load_identity_and_full_sync_payload(storage, now)?;
             let prepared_parts = PreparedSnapshotParts::from_payload(&payload, initial_pull_code)
+                .and_then(|parts| parts.with_completion_code(completion_code))
                 .map_err(map_confirm_error)?;
             let (encrypted_control_response, registry, device_info) = initiator
                 .confirm_link_control(request, prepared_parts.manifest().clone(), proof, now)
                 .map_err(map_confirm_error)?;
             Self::persist_device_registry_change(storage, &identity, &registry, now)
                 .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            let record = HostLinkCeremonyRecord {
+                device_id: *device_info.device_id(),
+                snapshot_sha256: prepared_parts.manifest().snapshot_sha256,
+                state: HostLinkCeremonyState::Prepared,
+                updated_at: now,
+            };
+            storage
+                .device_link_ceremony()
+                .save_host_ceremony(&record)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
             Ok(FinalizedDeviceLinkChannel {
                 encrypted_control_response,
                 prepared_parts,
                 registry,
                 device_info,
+                identity_public_key: *identity.signing_public_key(),
+                device_signing_public_key: request.device_signing_public_key,
             })
         })
+    }
+
+    /// Transitions a host ceremony record from `Prepared` to `Releasing`
+    /// immediately before submitting the control response on the return channel.
+    pub fn mark_link_ceremony_releasing(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<(), StorageError> {
+        storage.with_transaction(|| {
+            if let Some(mut record) = storage
+                .device_link_ceremony()
+                .load_host_ceremony(device_id)?
+                && matches!(record.state, HostLinkCeremonyState::Prepared)
+            {
+                record.state = HostLinkCeremonyState::Releasing;
+                record.updated_at = now;
+                storage.device_link_ceremony().save_host_ceremony(&record)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Reverts a host ceremony record from `Releasing` back to `Prepared` when
+    /// a synchronous pre-store refusal (`RateLimited` / `ConnectionFailed` with
+    /// no prior post-send failure) proves nothing was stored on the broker.
+    pub fn revert_link_ceremony_to_prepared(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<(), StorageError> {
+        storage.with_transaction(|| {
+            if let Some(mut record) = storage
+                .device_link_ceremony()
+                .load_host_ceremony(device_id)?
+                && matches!(record.state, HostLinkCeremonyState::Releasing)
+            {
+                record.state = HostLinkCeremonyState::Prepared;
+                record.updated_at = now;
+                storage.device_link_ceremony().save_host_ceremony(&record)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Transitions a host ceremony record to `Released { uncertain }`.
+    /// Never downgrades `Acknowledged` or `Revoked`.
+    pub fn mark_link_ceremony_released(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        uncertain: bool,
+        now: u64,
+    ) -> Result<(), StorageError> {
+        storage.with_transaction(|| {
+            if let Some(mut record) = storage
+                .device_link_ceremony()
+                .load_host_ceremony(device_id)?
+            {
+                match record.state {
+                    HostLinkCeremonyState::Prepared | HostLinkCeremonyState::Releasing => {
+                        record.state = HostLinkCeremonyState::Released { uncertain };
+                        record.updated_at = now;
+                        storage.device_link_ceremony().save_host_ceremony(&record)?;
+                    }
+                    HostLinkCeremonyState::Released {
+                        uncertain: prev_uncertain,
+                    } if uncertain && !prev_uncertain => {
+                        record.state = HostLinkCeremonyState::Released { uncertain: true };
+                        record.updated_at = now;
+                        storage.device_link_ceremony().save_host_ceremony(&record)?;
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Records a verified `Ack` from `device_id`: activates the device in
+    /// `DeviceRegistry` (`pending: true -> false`) and marks the host ceremony
+    /// `Acknowledged` in one write transaction.
+    pub fn acknowledge_link_ceremony(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<bool, DeviceLinkFinalizeError> {
+        storage.with_transaction(|| {
+            let (identity, mut registry) = Self::load_identity_and_registry(storage, now)?;
+            let activated = registry
+                .activate_device(device_id, identity.signing_keypair())
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if activated {
+                Self::persist_device_registry_change(storage, &identity, &registry, now)
+                    .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            }
+            if let Some(mut record) = storage
+                .device_link_ceremony()
+                .load_host_ceremony(device_id)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?
+                && !matches!(record.state, HostLinkCeremonyState::Revoked)
+            {
+                record.state = HostLinkCeremonyState::Acknowledged;
+                record.updated_at = now;
+                storage
+                    .device_link_ceremony()
+                    .save_host_ceremony(&record)
+                    .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            }
+            Ok(activated)
+        })
+    }
+
+    /// Revokes `device_id` on pre-send abort (T47/T56) or verified `Refuse` (T44).
+    ///
+    /// Refuses (returns `Ok(false)`) if the ceremony is already `Acknowledged`
+    /// or if `device_id` is already non-pending active in `DeviceRegistry`
+    /// (e.g., activated by signed sibling traffic, T60).
+    pub fn revoke_link_ceremony(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<bool, DeviceLinkFinalizeError> {
+        storage.with_transaction(|| {
+            let ceremony = storage
+                .device_link_ceremony()
+                .load_host_ceremony(device_id)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if matches!(
+                ceremony.as_ref().map(|r| &r.state),
+                Some(HostLinkCeremonyState::Acknowledged | HostLinkCeremonyState::Revoked)
+            ) {
+                return Ok(false);
+            }
+            let (identity, mut registry) = Self::load_identity_and_registry(storage, now)?;
+            let Some(entry) = registry.find_device(device_id) else {
+                return Ok(false);
+            };
+            if entry.revoked || !entry.pending {
+                // Already revoked or already activated by signed traffic (T60).
+                if !entry.revoked
+                    && let Some(mut rec) = ceremony
+                {
+                    rec.state = HostLinkCeremonyState::Acknowledged;
+                    rec.updated_at = now;
+                    storage
+                        .device_link_ceremony()
+                        .save_host_ceremony(&rec)
+                        .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                }
+                return Ok(false);
+            }
+            registry
+                .revoke_device(device_id, identity.signing_keypair(), now)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            Self::persist_device_registry_change(storage, &identity, &registry, now)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if let Some(mut rec) = ceremony {
+                rec.state = HostLinkCeremonyState::Revoked;
+                rec.updated_at = now;
+                storage
+                    .device_link_ceremony()
+                    .save_host_ceremony(&rec)
+                    .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Reconciles unfinished host link ceremonies on startup (T61):
+    /// - `Prepared` (seed never left) -> revoke device and mark `Revoked`.
+    /// - `Releasing` (crashed during claim send) -> promote to
+    ///   `Released { uncertain: true }` without revoking.
+    /// - `Released` whose device has already been activated by sibling sync
+    ///   (`!pending`) -> promote to `Acknowledged`.
+    ///
+    /// Returns the number of records transitioned.
+    pub fn reconcile_host_link_ceremonies(
+        storage: &'a Storage,
+        now: u64,
+    ) -> Result<usize, DeviceLinkFinalizeError> {
+        let records = storage
+            .device_link_ceremony()
+            .list_host_ceremonies()
+            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+        let mut transitioned = 0usize;
+        for record in records {
+            match record.state {
+                HostLinkCeremonyState::Prepared => {
+                    if Self::revoke_link_ceremony(storage, &record.device_id, now)? {
+                        transitioned += 1;
+                    }
+                }
+                HostLinkCeremonyState::Releasing => {
+                    Self::mark_link_ceremony_released(storage, &record.device_id, true, now)
+                        .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                    transitioned += 1;
+                }
+                HostLinkCeremonyState::Released { .. } => {
+                    let is_activated = storage
+                        .device()
+                        .load_device_registry()
+                        .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?
+                        .and_then(|reg| reg.find_device(&record.device_id).cloned())
+                        .is_some_and(|entry| entry.is_active() && !entry.pending);
+                    if is_activated {
+                        let mut updated = record;
+                        updated.state = HostLinkCeremonyState::Acknowledged;
+                        updated.updated_at = now;
+                        storage
+                            .device_link_ceremony()
+                            .save_host_ceremony(&updated)
+                            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                        transitioned += 1;
+                    }
+                }
+                HostLinkCeremonyState::Acknowledged | HostLinkCeremonyState::Revoked => {}
+            }
+        }
+        Ok(transitioned)
+    }
+
+    fn load_identity_and_registry(
+        storage: &'a Storage,
+        now: u64,
+    ) -> Result<(Identity, DeviceRegistry), DeviceLinkFinalizeError> {
+        let identity_bytes = storage
+            .identity()
+            .load_identity()
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?
+            .ok_or_else(|| {
+                DeviceLinkFinalizeError::SyncPayload(
+                    "identity missing while updating device link ceremony".into(),
+                )
+            })?;
+        let identity = Identity::from_storage_bytes(&identity_bytes, now)
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+        let registry = storage
+            .device()
+            .load_device_registry_if_own(&identity)
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?
+            .unwrap_or_else(|| identity.initial_device_registry());
+        Ok((identity, registry))
     }
 }

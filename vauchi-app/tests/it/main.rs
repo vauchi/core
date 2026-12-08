@@ -180,6 +180,7 @@ mod delivery_screen_tests;
 mod demo_contact_retirement_tests;
 mod demo_presentation_tests;
 mod demo_tip_rotation_tests;
+mod device_link_agreement_tests;
 mod device_link_bridge_tests;
 mod device_link_channel_edge_tests;
 mod device_link_channel_tests;

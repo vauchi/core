@@ -80,14 +80,15 @@ pub use secure::{FileKeyStorage, KeyAccess, SecureStorage};
 pub use stores::RevokedSender;
 pub use stores::{
     ActivityLogStore, ConsentStore, ContactStore, DecoyStore, DeliveryStore, DeviceDeliveryStore,
-    DeviceStore, EmergencyStore, FieldNoteStore, GENESIS_CONTACT_ATTEMPTS_PER_WINDOW,
-    GENESIS_GLOBAL_ATTEMPTS_PER_WINDOW, GENESIS_WINDOW_SECS, GenesisFactWrite, GenesisLimitStore,
-    GuardianBackupStore, IdentityStore, KeptPiece, LabelStore, MAX_PARKED_ITEMS_PER_CONTACT,
-    MAX_PARKED_ITEMS_PER_PROFILE, MaskPublicValues, MaskPublicValuesStore, MaskSeed, MaskSeedStore,
-    NoticeStateKind, NoticeStore, OhttpCacheStore, OwnCardStore, OwnDeviceNoticeKind,
-    OwnDeviceNoticeStore, ParkedSyncItem, PendingStore, PlaceStore, RatchetStore,
-    ReceiveCheckpoint, ReceiveScope, RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore,
-    StoredSafetyAlertFact, SyncStore, TagStore, UxStore,
+    DeviceLinkCeremonyStore, DeviceStore, EmergencyStore, FieldNoteStore,
+    GENESIS_CONTACT_ATTEMPTS_PER_WINDOW, GENESIS_GLOBAL_ATTEMPTS_PER_WINDOW, GENESIS_WINDOW_SECS,
+    GenesisFactWrite, GenesisLimitStore, GuardianBackupStore, HostLinkCeremonyRecord,
+    HostLinkCeremonyState, IdentityStore, JoinerLinkCeremonyRecord, KeptPiece, LabelStore,
+    MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE, MaskPublicValues,
+    MaskPublicValuesStore, MaskSeed, MaskSeedStore, NoticeStateKind, NoticeStore, OhttpCacheStore,
+    OwnCardStore, OwnDeviceNoticeKind, OwnDeviceNoticeStore, ParkedSyncItem, PendingStore,
+    PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope, RecoveryStore, ReplayStore,
+    RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore, TagStore, UxStore,
 };
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};

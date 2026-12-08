@@ -122,6 +122,17 @@ impl AppEngine {
                 .device_link_join_request_posted(confirmation_code)
                 .is_some(),
             ResponderEvent::ResponseReady => self.on_device_link_response_ready(),
+            ResponderEvent::AckSent => {
+                if let Err(e) = self
+                    .vauchi
+                    .storage()
+                    .device_link_ceremony()
+                    .mark_joiner_ack_sent()
+                {
+                    tracing::warn!("device-link: failed to mark joiner ack sent: {e}");
+                }
+                self.finish_join_navigation()
+            }
             ResponderEvent::Failed { reason } => self.device_link_join_failed(reason).is_some(),
         }
     }
@@ -142,12 +153,22 @@ impl AppEngine {
     /// adopt the identity, then Complete and navigate home. If adoption
     /// fails, move to Failed.
     fn on_device_link_response_ready(&mut self) -> bool {
-        let response = match self
-            .device_link_responder
-            .as_mut()
-            .and_then(|holder| holder.machine.take_response())
-        {
-            Some(response) => response,
+        let (response, digest, has_completion) = match self.device_link_responder.as_mut() {
+            Some(holder) => {
+                let digest = holder
+                    .machine
+                    .pending_snapshot_sha256()
+                    .unwrap_or([0u8; 32]);
+                let has_completion = holder.machine.has_completion_channel();
+                match holder.machine.take_response() {
+                    Some(response) => (response, digest, has_completion),
+                    None => {
+                        return self
+                            .device_link_join_failed("response_missing".to_string())
+                            .is_some();
+                    }
+                }
+            }
             None => {
                 return self
                     .device_link_join_failed("response_missing".to_string())
@@ -168,25 +189,59 @@ impl AppEngine {
 
         match self
             .vauchi
-            .adopt_device_link_response(&response, device_name)
+            .adopt_device_link_response_with_digest(&response, device_name, digest)
         {
-            Ok(()) => {
-                self.device_link_responder = None;
-                let _ = self.engine.apply_update(EngineUpdate::DeviceLinkJoin(
-                    DeviceLinkJoinUpdate::Completed,
-                ));
-                // Navigate to the post-join landing screen. After adoption an
-                // identity exists, so MyInfo is appropriate (Lock will intercept
-                // if a password is set on the next foreground event).
-                let _ = self.navigate_to_internal(AppScreen::MyInfo);
-                true
+            Ok(outcome) => {
+                if has_completion && let Some(holder) = self.device_link_responder.as_mut() {
+                    let now = self.vauchi.clock().unix_seconds();
+                    holder.machine.confirm_adopted(outcome);
+                    match holder.machine.advance(holder.broker.as_ref(), now) {
+                        ResponderEvent::AckSent => {
+                            if let Err(e) = self
+                                .vauchi
+                                .storage()
+                                .device_link_ceremony()
+                                .mark_joiner_ack_sent()
+                            {
+                                tracing::warn!("device-link: failed to mark joiner ack sent: {e}");
+                            }
+                            return self.finish_join_navigation();
+                        }
+                        _ if !matches!(holder.machine.phase(), ResponderPhase::Completed) => {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+                self.finish_join_navigation()
             }
             Err(e) => {
+                let another_identity =
+                    matches!(e, vauchi_core::api::VauchiError::AlreadyInitialized);
+                let reason = format!("adopt_failed: {e}");
+                if has_completion && let Some(holder) = self.device_link_responder.as_mut() {
+                    let now = self.vauchi.clock().unix_seconds();
+                    holder
+                        .machine
+                        .report_adopt_failed(another_identity, reason.clone());
+                    let _ = holder.machine.advance(holder.broker.as_ref(), now);
+                }
                 self.device_link_responder = None;
-                self.device_link_join_failed(format!("adopt_failed: {e}"))
-                    .is_some()
+                self.device_link_join_failed(reason).is_some()
             }
         }
+    }
+
+    fn finish_join_navigation(&mut self) -> bool {
+        self.device_link_responder = None;
+        let _ = self.engine.apply_update(EngineUpdate::DeviceLinkJoin(
+            DeviceLinkJoinUpdate::Completed,
+        ));
+        // Navigate to the post-join landing screen. After adoption an
+        // identity exists, so MyInfo is appropriate (Lock will intercept
+        // if a password is set on the next foreground event).
+        let _ = self.navigate_to_internal(AppScreen::MyInfo);
+        true
     }
 
     /// Terminal failure on the join screen.

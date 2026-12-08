@@ -37,9 +37,9 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::byte_reader::ByteReader;
-use crate::crypto::{HKDF, SymmetricKey, decrypt_with_ad, encrypt_with_ad};
+use crate::crypto::{HKDF, SigningKeyPair, SymmetricKey, decrypt_with_ad, encrypt_with_ad};
 use crate::identity::device::MAX_REGISTRY_BROADCAST_JSON_BYTES;
-use crate::identity::{DeviceNumber, DeviceRegistry};
+use crate::identity::{DeviceInfo, DeviceNumber, DeviceRegistry};
 #[cfg(feature = "storage")]
 use crate::sync::DeviceSyncPayload;
 
@@ -103,6 +103,9 @@ pub struct LinkSnapshotManifest {
     pub channel_key: Zeroizing<[u8; 32]>,
     /// Host-offered broker code where the joiner posts its first [`LinkPullWindow`].
     pub initial_pull_code: String,
+    /// Host-offered broker code where the joiner posts its signed `Ack` or `Refuse`
+    /// (vauchi/private#1528, Slice 9b, Consult F4).
+    pub completion_code: String,
 }
 
 impl std::fmt::Debug for LinkSnapshotManifest {
@@ -113,6 +116,7 @@ impl std::fmt::Debug for LinkSnapshotManifest {
             .field("snapshot_compressed_len", &self.snapshot_compressed_len)
             .field("picture_count", &self.picture_count)
             .field("has_initial_pull_code", &!self.initial_pull_code.is_empty())
+            .field("has_completion_code", &!self.completion_code.is_empty())
             .finish_non_exhaustive()
     }
 }
@@ -128,6 +132,7 @@ impl LinkSnapshotManifest {
             picture_count: 0,
             channel_key: Zeroizing::new(crate::crypto::random_bytes()),
             initial_pull_code: String::new(),
+            completion_code: String::new(),
         }
     }
 
@@ -144,7 +149,9 @@ impl LinkSnapshotManifest {
         if (self.snapshot_compressed_len as usize) > max_compressed {
             return Err(ExchangeError::InvalidQRFormat);
         }
-        if self.initial_pull_code.len() > MAX_LINK_CODE_BYTES {
+        if self.initial_pull_code.len() > MAX_LINK_CODE_BYTES
+            || self.completion_code.len() > MAX_LINK_CODE_BYTES
+        {
             return Err(ExchangeError::InvalidQRFormat);
         }
         if part_count == 0 {
@@ -225,6 +232,23 @@ impl DeviceLinkControlResponse {
         &self.manifest
     }
 
+    /// The joiner's own Ed25519 device signing seed, attached by `DeviceLinkResponder`.
+    pub fn device_signing_seed(&self) -> Option<&Zeroizing<[u8; 32]>> {
+        self.device_signing_seed.as_ref()
+    }
+
+    /// Identity Ed25519 public key derived from `master_seed`.
+    pub fn identity_public_key(&self) -> [u8; 32] {
+        *SigningKeyPair::from_seed(&self.master_seed)
+            .public_key()
+            .as_bytes()
+    }
+
+    /// Deterministic device ID for `(master_seed, device_number)`.
+    pub fn device_id(&self) -> [u8; 32] {
+        *DeviceInfo::derive(&self.master_seed, self.device_number, String::new(), 0).device_id()
+    }
+
     /// Converts this validated control response and reassembled snapshot JSON
     /// into a [`DeviceLinkResponse`] ready for `Vauchi::adopt_device_link_response`.
     pub fn into_device_link_response(mut self, sync_payload_json: String) -> DeviceLinkResponse {
@@ -257,12 +281,16 @@ impl DeviceLinkControlResponse {
         let code_bytes = self.manifest.initial_pull_code.as_bytes();
         let code_len =
             u32::try_from(code_bytes.len()).map_err(|_| ExchangeError::SerializationFailed)?;
+        let completion_bytes = self.manifest.completion_code.as_bytes();
+        let completion_len = u32::try_from(completion_bytes.len())
+            .map_err(|_| ExchangeError::SerializationFailed)?;
 
         let mut data = Vec::with_capacity(
-            128usize
+            132usize
                 .saturating_add(name_bytes.len())
                 .saturating_add(registry_bytes.len())
-                .saturating_add(code_bytes.len()),
+                .saturating_add(code_bytes.len())
+                .saturating_add(completion_bytes.len()),
         );
         data.push(DEVICE_LINK_VERSION);
         data.extend_from_slice(&self.master_seed);
@@ -279,6 +307,8 @@ impl DeviceLinkControlResponse {
         data.extend_from_slice(&*self.manifest.channel_key);
         data.extend_from_slice(&code_len.to_le_bytes());
         data.extend_from_slice(code_bytes);
+        data.extend_from_slice(&completion_len.to_le_bytes());
+        data.extend_from_slice(completion_bytes);
         Ok(data)
     }
 
@@ -301,6 +331,15 @@ impl DeviceLinkControlResponse {
             return Err(invalid());
         }
         let initial_pull_code = String::from_utf8(code_slice.to_vec()).map_err(|_| invalid())?;
+        let completion_code = if reader.is_at_end() {
+            String::new()
+        } else {
+            let completion_slice = reader.prefixed().ok_or_else(invalid)?;
+            if completion_slice.len() > MAX_LINK_CODE_BYTES {
+                return Err(invalid());
+            }
+            String::from_utf8(completion_slice.to_vec()).map_err(|_| invalid())?
+        };
         if !reader.is_at_end() {
             return Err(invalid());
         }
@@ -313,6 +352,7 @@ impl DeviceLinkControlResponse {
             picture_count,
             channel_key,
             initial_pull_code,
+            completion_code,
         };
         manifest.validate()?;
 
@@ -414,10 +454,20 @@ impl PreparedSnapshotParts {
             picture_count: 0,
             channel_key: Zeroizing::new(crate::crypto::random_bytes()),
             initial_pull_code,
+            completion_code: String::new(),
         };
         manifest.validate()?;
 
         Ok(Self { manifest, chunks })
+    }
+
+    /// Attaches the host-offered broker code for the joiner's signed `Ack` or `Refuse`.
+    pub fn with_completion_code(mut self, completion_code: String) -> Result<Self, ExchangeError> {
+        if completion_code.is_empty() || completion_code.len() > MAX_LINK_CODE_BYTES {
+            return Err(ExchangeError::InvalidQRFormat);
+        }
+        self.manifest.completion_code = completion_code;
+        Ok(self)
     }
 
     pub fn manifest(&self) -> &LinkSnapshotManifest {
@@ -689,7 +739,7 @@ pub(super) fn validate_device_name(name: &str) -> Result<(), ExchangeError> {
     Ok(())
 }
 
-fn derive_subkey(ikm: &[u8; 32], info: &[u8]) -> Result<SymmetricKey, ExchangeError> {
+pub(super) fn derive_subkey(ikm: &[u8; 32], info: &[u8]) -> Result<SymmetricKey, ExchangeError> {
     if ikm.iter().all(|&b| b == 0) {
         return Err(ExchangeError::CryptoError);
     }

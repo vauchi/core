@@ -30,6 +30,12 @@ pub mod local_client;
 mod device_link_channel;
 
 #[cfg(all(feature = "network-http", feature = "storage"))]
+mod device_link_completion;
+
+#[cfg(all(feature = "network-http", feature = "storage"))]
+mod device_link_joiner_channel;
+
+#[cfg(all(feature = "network-http", feature = "storage"))]
 pub mod device_link_machine;
 
 #[cfg(all(feature = "network-http", feature = "storage"))]

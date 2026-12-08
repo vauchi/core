@@ -15,14 +15,13 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
 use vauchi_core::exchange::{
-    DeviceLinkControlResponse, DeviceLinkResponse, ExchangeError, LINK_PULL_WINDOW, LinkPullWindow,
-    MAX_LINK_PARTS, PreparedSnapshotParts, open_part, open_pull_window, reassemble_snapshot,
-    seal_pull_window,
+    ExchangeError, LinkPullWindow, MAX_LINK_PARTS, PreparedSnapshotParts, open_pull_window,
 };
 use vauchi_core::identity::DeviceNumber;
 use vauchi_core::network::NetworkError;
-use vauchi_core::sync::DeviceSyncPayload;
 
+use super::device_link_completion::{CompletionPollResult, HostCeremonyContext};
+pub(crate) use super::device_link_joiner_channel::{JoinerChannelState, JoinerChannelStep};
 use super::device_link_relay::DeviceLinkBroker;
 
 /// Maximum consecutive transport-error retries on a single `exchange_claim`.
@@ -94,6 +93,28 @@ pub(crate) fn classify_claim_result(
     }
 }
 
+/// Classifies an `exchange_claim` result for joiner `Ack` submission
+/// (Consult F3): ONLY explicit `Ok(_)` or `is_already_claimed` after a
+/// post-send retry counts as `Stored`. An expired/consumed slot MUST NOT clear
+/// `ack_owed` so subsequent own-device sync converges (T59).
+pub(crate) fn classify_ack_claim_result(
+    result: Result<String, NetworkError>,
+    is_retry: bool,
+) -> ClaimOutcome {
+    match result {
+        Ok(_) => ClaimOutcome::Stored,
+        Err(NetworkError::RateLimited { retry_after_secs }) => {
+            ClaimOutcome::RateLimited(retry_after_secs.max(1))
+        }
+        Err(ref e) if is_retry && is_already_claimed(e) => ClaimOutcome::Stored,
+        Err(ref e) if is_post_send_transport_error(e) => {
+            ClaimOutcome::RetryAfterSend(e.to_string())
+        }
+        Err(NetworkError::ConnectionFailed(msg)) => ClaimOutcome::RetryBeforeSend(msg),
+        Err(e) => ClaimOutcome::Fatal(e.to_string()),
+    }
+}
+
 fn is_already_claimed(err: &NetworkError) -> bool {
     match err {
         NetworkError::InvalidMessage(msg) | NetworkError::RelayRejected(msg) => {
@@ -146,15 +167,18 @@ enum HostChannelPhase {
         next_pull_code: Option<String>,
         next_round: u32,
     },
+    AwaitingCompletion,
     Done,
 }
 
-/// Host-side state for sending the control response and serving pulled parts.
+/// Host-side state for sending the control response, serving pulled parts,
+/// and awaiting the joiner's signed `Ack` or `Refuse`.
 pub(crate) struct HostChannelState {
     prepared_parts: PreparedSnapshotParts,
     served_parts: Vec<bool>,
     device_name: String,
     device_number: DeviceNumber,
+    ceremony: HostCeremonyContext,
     phase: HostChannelPhase,
 }
 
@@ -163,20 +187,37 @@ impl HostChannelState {
         prepared_parts: PreparedSnapshotParts,
         device_name: String,
         device_number: DeviceNumber,
-        response_channel_code: String,
+        ceremony: HostCeremonyContext,
         control_response_b64: String,
     ) -> Self {
         let part_count = usize::from(prepared_parts.part_count());
+        let response_channel_code = ceremony.sender_token.clone();
         Self {
             prepared_parts,
             served_parts: vec![false; part_count],
             device_name,
             device_number,
+            ceremony,
             phase: HostChannelPhase::SendingControl(PendingClaim::new(
                 response_channel_code,
                 control_response_b64,
             )),
         }
+    }
+
+    /// If the control response has never been transmitted (`!released` and no
+    /// post-send retry occurred), revokes the prepared device and returns its
+    /// `sender_token` so the caller can send a `Cancelled` refusal.
+    pub(crate) fn cancel_if_unreleased(&self, now: u64) -> Option<String> {
+        let retried = matches!(
+            &self.phase,
+            HostChannelPhase::SendingControl(claim) if claim.retried
+        );
+        if !self.ceremony.released && !retried {
+            let _ = self.ceremony.revoke(now);
+            return Some(self.ceremony.sender_token.clone());
+        }
+        None
     }
 
     pub(crate) fn advance(
@@ -225,6 +266,9 @@ impl HostChannelState {
                 next_pull_code,
                 next_round,
             ),
+            HostChannelPhase::AwaitingCompletion => {
+                self.step_awaiting_completion(broker, now, retry_not_before)
+            }
             HostChannelPhase::Done => HostChannelStep::Pending,
         }
     }
@@ -236,44 +280,108 @@ impl HostChannelState {
         retry_not_before: &mut Option<u64>,
         mut claim: PendingClaim,
     ) -> HostChannelStep {
+        // Pre-send QR expiry check (T47): if nothing has left the host yet and
+        // the QR expired, revoke the Prepared device and fail qr_expired.
+        if !claim.retried && !self.ceremony.released && now >= self.ceremony.qr_expires_at {
+            let _ = self.ceremony.revoke(now);
+            return HostChannelStep::Failed("qr_expired".to_string());
+        }
+        if !claim.retried {
+            self.ceremony.mark_releasing(now);
+        }
         match classify_claim_result(
             broker.exchange_claim(&claim.code, &claim.payload_b64),
             claim.retried,
         ) {
             ClaimOutcome::Stored => {
-                if self.prepared_parts.part_count() == 0 {
-                    return self.completed();
-                }
-                self.phase = HostChannelPhase::AwaitingPullWindow {
-                    pull_code: self.prepared_parts.manifest().initial_pull_code.clone(),
-                    expected_round: 0,
-                };
-                HostChannelStep::Pending
+                self.ceremony.mark_released(false, now);
+                self.enter_released_phase()
             }
             ClaimOutcome::RateLimited(wait) => {
+                if !claim.retried {
+                    self.ceremony.revert_to_prepared(now);
+                }
                 *retry_not_before = Some(now.saturating_add(wait));
                 self.phase = HostChannelPhase::SendingControl(claim);
                 HostChannelStep::Pending
             }
-            ClaimOutcome::RetryAfterSend(reason) => {
+            ClaimOutcome::RetryAfterSend(_) => {
                 claim.retried = true;
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    return HostChannelStep::Failed(format!("send_response: {reason}"));
+                    self.ceremony.mark_released(true, now);
+                    return self.enter_released_phase();
                 }
                 self.phase = HostChannelPhase::SendingControl(claim);
                 HostChannelStep::Pending
             }
-            ClaimOutcome::RetryBeforeSend(reason) => {
+            ClaimOutcome::RetryBeforeSend(_) => {
+                if !claim.retried {
+                    self.ceremony.revert_to_prepared(now);
+                }
                 claim.attempts = claim.attempts.saturating_add(1);
                 if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    return HostChannelStep::Failed(format!("send_response: {reason}"));
+                    return self.on_control_refused_or_uncertain(claim.retried, now);
                 }
                 self.phase = HostChannelPhase::SendingControl(claim);
                 HostChannelStep::Pending
             }
-            ClaimOutcome::Fatal(reason) => {
-                HostChannelStep::Failed(format!("send_response: {reason}"))
+            ClaimOutcome::Fatal(_) => self.on_control_refused_or_uncertain(claim.retried, now),
+        }
+    }
+
+    /// Consult F3: once any attempt hit a post-send failure (`retried == true`),
+    /// NEVER revoke — transition to `Released { uncertain: true }` (T55).
+    /// Only revoke when `retried == false` (proving nothing left — T56).
+    fn on_control_refused_or_uncertain(&mut self, retried: bool, now: u64) -> HostChannelStep {
+        if retried {
+            self.ceremony.mark_released(true, now);
+            self.enter_released_phase()
+        } else {
+            let _ = self.ceremony.revoke(now);
+            HostChannelStep::Failed("control_refused".to_string())
+        }
+    }
+
+    fn enter_released_phase(&mut self) -> HostChannelStep {
+        if self.prepared_parts.part_count() == 0 {
+            self.phase = HostChannelPhase::AwaitingCompletion;
+        } else {
+            self.phase = HostChannelPhase::AwaitingPullWindow {
+                pull_code: self.prepared_parts.manifest().initial_pull_code.clone(),
+                expected_round: 0,
+            };
+        }
+        HostChannelStep::Pending
+    }
+
+    fn step_awaiting_completion(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        now: u64,
+        retry_not_before: &mut Option<u64>,
+    ) -> HostChannelStep {
+        match self
+            .ceremony
+            .poll_completion(broker, self.prepared_parts.manifest(), now)
+        {
+            CompletionPollResult::Acknowledged
+            | CompletionPollResult::IgnoredRefusalAlreadyActive => self.completed(),
+            CompletionPollResult::RefusedAndRevoked => {
+                HostChannelStep::Failed("joiner_refused".to_string())
+            }
+            CompletionPollResult::RateLimited(wait) => {
+                *retry_not_before = Some(now.saturating_add(wait));
+                self.phase = HostChannelPhase::AwaitingCompletion;
+                HostChannelStep::Pending
+            }
+            CompletionPollResult::Pending | CompletionPollResult::TransportError => {
+                if now >= self.ceremony.channel_deadline_unix {
+                    HostChannelStep::Failed("joiner_unconfirmed".to_string())
+                } else {
+                    self.phase = HostChannelPhase::AwaitingCompletion;
+                    HostChannelStep::Pending
+                }
             }
         }
     }
@@ -292,6 +400,25 @@ impl HostChannelState {
         }
         match broker.exchange_complete(&pull_code) {
             Ok(None) => {
+                // Concurrently poll completion_code (Consult F4) so an early
+                // joiner Refuse on round 0 terminates without waiting for timeout.
+                match self
+                    .ceremony
+                    .poll_completion(broker, self.prepared_parts.manifest(), now)
+                {
+                    CompletionPollResult::Acknowledged
+                    | CompletionPollResult::IgnoredRefusalAlreadyActive => return self.completed(),
+                    CompletionPollResult::RefusedAndRevoked => {
+                        return HostChannelStep::Failed("joiner_refused".to_string());
+                    }
+                    CompletionPollResult::RateLimited(wait) => {
+                        *retry_not_before = Some(now.saturating_add(wait));
+                    }
+                    CompletionPollResult::Pending | CompletionPollResult::TransportError => {}
+                }
+                if now >= self.ceremony.channel_deadline_unix {
+                    return HostChannelStep::Failed("joiner_unconfirmed".to_string());
+                }
                 self.phase = HostChannelPhase::AwaitingPullWindow {
                     pull_code,
                     expected_round,
@@ -461,7 +588,10 @@ impl HostChannelState {
                 };
                 HostChannelStep::Pending
             }
-            None => self.completed(),
+            None => {
+                self.phase = HostChannelPhase::AwaitingCompletion;
+                HostChannelStep::Pending
+            }
         }
     }
 
@@ -497,336 +627,4 @@ fn has_duplicate_part_indices(window: &LinkPullWindow) -> bool {
             .skip(i + 1)
             .any(|(other, _)| other == idx)
     })
-}
-
-/// Result of one non-blocking joiner-side channel step.
-pub(crate) enum JoinerChannelStep {
-    Pending,
-    Ready(Box<DeviceLinkResponse>),
-    Failed(String),
-}
-
-enum JoinerChannelPhase {
-    OpeningOffers {
-        pull_code: String,
-        target_indices: Vec<u16>,
-        opened: Vec<(u16, String)>,
-        is_final: bool,
-    },
-    SendingWindow {
-        claim: PendingClaim,
-        pending_offers: Vec<(u16, String)>,
-    },
-    PollingParts {
-        pending_offers: VecDeque<(u16, String)>,
-        next_pull_code: Option<String>,
-    },
-    Done,
-}
-
-/// Joiner-side state for pulling, verifying, and reassembling snapshot parts.
-pub(crate) struct JoinerChannelState {
-    control: Option<DeviceLinkControlResponse>,
-    deadline_unix: u64,
-    parts: Vec<Option<Vec<u8>>>,
-    next_part_to_request: u16,
-    round: u32,
-    phase: JoinerChannelPhase,
-}
-
-impl JoinerChannelState {
-    pub(crate) fn new(control: DeviceLinkControlResponse, deadline_unix: u64) -> Self {
-        let part_count = control.manifest().part_count;
-        let initial_pull_code = control.manifest().initial_pull_code.clone();
-        let end = part_count.min(LINK_PULL_WINDOW as u16);
-        let target_indices: Vec<u16> = (0..end).collect();
-        let is_final = end == part_count;
-        Self {
-            control: Some(control),
-            deadline_unix,
-            parts: vec![None; usize::from(part_count)],
-            next_part_to_request: end,
-            round: 0,
-            phase: JoinerChannelPhase::OpeningOffers {
-                pull_code: initial_pull_code,
-                target_indices,
-                opened: Vec::new(),
-                is_final,
-            },
-        }
-    }
-
-    pub(crate) fn advance(
-        &mut self,
-        broker: &dyn DeviceLinkBroker,
-        now: u64,
-        relay_timeout_secs: u64,
-        retry_not_before: &mut Option<u64>,
-    ) -> JoinerChannelStep {
-        if retry_not_before.is_some_and(|t| now < t) {
-            return JoinerChannelStep::Pending;
-        }
-        match std::mem::replace(&mut self.phase, JoinerChannelPhase::Done) {
-            JoinerChannelPhase::OpeningOffers {
-                pull_code,
-                target_indices,
-                opened,
-                is_final,
-            } => self.step_opening_offers(
-                broker,
-                now,
-                relay_timeout_secs,
-                retry_not_before,
-                pull_code,
-                target_indices,
-                opened,
-                is_final,
-            ),
-            JoinerChannelPhase::SendingWindow {
-                claim,
-                pending_offers,
-            } => self.step_sending_window(broker, now, retry_not_before, claim, pending_offers),
-            JoinerChannelPhase::PollingParts {
-                pending_offers,
-                next_pull_code,
-            } => self.step_polling_parts(
-                broker,
-                now,
-                retry_not_before,
-                pending_offers,
-                next_pull_code,
-            ),
-            JoinerChannelPhase::Done => JoinerChannelStep::Pending,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn step_opening_offers(
-        &mut self,
-        broker: &dyn DeviceLinkBroker,
-        now: u64,
-        relay_timeout_secs: u64,
-        retry_not_before: &mut Option<u64>,
-        pull_code: String,
-        target_indices: Vec<u16>,
-        mut opened: Vec<(u16, String)>,
-        is_final: bool,
-    ) -> JoinerChannelStep {
-        if now >= self.deadline_unix {
-            return JoinerChannelStep::Failed("qr_expired".to_string());
-        }
-        while let Some(&part_idx) = target_indices.get(opened.len()) {
-            match broker.exchange_offer("", Some(relay_timeout_secs)) {
-                Ok(offer_code) => opened.push((part_idx, offer_code)),
-                Err(NetworkError::RateLimited { retry_after_secs }) => {
-                    *retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
-                    self.phase = JoinerChannelPhase::OpeningOffers {
-                        pull_code,
-                        target_indices,
-                        opened,
-                        is_final,
-                    };
-                    return JoinerChannelStep::Pending;
-                }
-                Err(_) => return JoinerChannelStep::Failed("relay_failed".to_string()),
-            }
-        }
-        let Some(control) = self.control.as_ref() else {
-            return JoinerChannelStep::Failed("decrypt_error".to_string());
-        };
-        let window = LinkPullWindow {
-            round: self.round,
-            slots: opened.clone(),
-            is_final,
-        };
-        let Ok(sealed) = seal_pull_window(control.manifest(), &window) else {
-            return JoinerChannelStep::Failed("decrypt_error".to_string());
-        };
-        self.step_sending_window(
-            broker,
-            now,
-            retry_not_before,
-            PendingClaim::new(pull_code, BASE64.encode(sealed)),
-            opened,
-        )
-    }
-
-    fn step_sending_window(
-        &mut self,
-        broker: &dyn DeviceLinkBroker,
-        now: u64,
-        retry_not_before: &mut Option<u64>,
-        mut claim: PendingClaim,
-        pending_offers: Vec<(u16, String)>,
-    ) -> JoinerChannelStep {
-        if now >= self.deadline_unix {
-            return JoinerChannelStep::Failed("qr_expired".to_string());
-        }
-        match classify_claim_result(
-            broker.exchange_claim(&claim.code, &claim.payload_b64),
-            claim.retried,
-        ) {
-            ClaimOutcome::Stored => {
-                self.phase = JoinerChannelPhase::PollingParts {
-                    pending_offers: VecDeque::from(pending_offers),
-                    next_pull_code: None,
-                };
-                JoinerChannelStep::Pending
-            }
-            ClaimOutcome::RateLimited(wait) => {
-                *retry_not_before = Some(now.saturating_add(wait));
-                self.phase = JoinerChannelPhase::SendingWindow {
-                    claim,
-                    pending_offers,
-                };
-                JoinerChannelStep::Pending
-            }
-            ClaimOutcome::RetryAfterSend(_) => {
-                claim.retried = true;
-                claim.attempts = claim.attempts.saturating_add(1);
-                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    return JoinerChannelStep::Failed("relay_failed".to_string());
-                }
-                self.phase = JoinerChannelPhase::SendingWindow {
-                    claim,
-                    pending_offers,
-                };
-                JoinerChannelStep::Pending
-            }
-            ClaimOutcome::RetryBeforeSend(_) => {
-                claim.attempts = claim.attempts.saturating_add(1);
-                if claim.attempts > MAX_CLAIM_TRANSPORT_RETRIES {
-                    return JoinerChannelStep::Failed("relay_failed".to_string());
-                }
-                self.phase = JoinerChannelPhase::SendingWindow {
-                    claim,
-                    pending_offers,
-                };
-                JoinerChannelStep::Pending
-            }
-            ClaimOutcome::Fatal(_) => JoinerChannelStep::Failed("relay_failed".to_string()),
-        }
-    }
-
-    fn step_polling_parts(
-        &mut self,
-        broker: &dyn DeviceLinkBroker,
-        now: u64,
-        retry_not_before: &mut Option<u64>,
-        mut pending_offers: VecDeque<(u16, String)>,
-        mut next_pull_code: Option<String>,
-    ) -> JoinerChannelStep {
-        let mut remaining_polls = pending_offers.len();
-        while remaining_polls > 0 {
-            remaining_polls -= 1;
-            let Some((part_idx, offer_code)) = pending_offers.pop_front() else {
-                break;
-            };
-            match broker.exchange_complete(&offer_code) {
-                Ok(Some(part_b64)) => {
-                    let Ok(bytes) = BASE64.decode(&part_b64) else {
-                        return JoinerChannelStep::Failed("decrypt_error".to_string());
-                    };
-                    let Some(control) = self.control.as_ref() else {
-                        return JoinerChannelStep::Failed("decrypt_error".to_string());
-                    };
-                    let (chunk, part_next_code) =
-                        match open_part(control.manifest(), part_idx, &bytes) {
-                            Ok(pair) => pair,
-                            Err(e) => {
-                                return JoinerChannelStep::Failed(
-                                    map_channel_error(&e).to_string(),
-                                );
-                            }
-                        };
-                    let Some(slot) = self.parts.get_mut(usize::from(part_idx)) else {
-                        return JoinerChannelStep::Failed("decrypt_error".to_string());
-                    };
-                    *slot = Some(chunk);
-                    if let Some(code) = part_next_code {
-                        if next_pull_code.as_ref().is_some_and(|prev| prev != &code) {
-                            return JoinerChannelStep::Failed("decrypt_error".to_string());
-                        }
-                        next_pull_code = Some(code);
-                    }
-                }
-                Ok(None) if now >= self.deadline_unix => {
-                    return JoinerChannelStep::Failed("qr_expired".to_string());
-                }
-                Ok(None) => {
-                    pending_offers.push_back((part_idx, offer_code));
-                }
-                Err(NetworkError::RateLimited { retry_after_secs }) => {
-                    pending_offers.push_front((part_idx, offer_code));
-                    *retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
-                    self.phase = JoinerChannelPhase::PollingParts {
-                        pending_offers,
-                        next_pull_code,
-                    };
-                    return JoinerChannelStep::Pending;
-                }
-                Err(_) => return JoinerChannelStep::Failed("relay_failed".to_string()),
-            }
-        }
-        if pending_offers.is_empty() {
-            self.finish_round(next_pull_code)
-        } else {
-            self.phase = JoinerChannelPhase::PollingParts {
-                pending_offers,
-                next_pull_code,
-            };
-            JoinerChannelStep::Pending
-        }
-    }
-
-    fn finish_round(&mut self, next_pull_code: Option<String>) -> JoinerChannelStep {
-        let Some(control) = self.control.as_ref() else {
-            return JoinerChannelStep::Failed("decrypt_error".to_string());
-        };
-        if self.parts.iter().all(Option::is_some) {
-            let collected: Vec<Vec<u8>> = self.parts.iter_mut().filter_map(Option::take).collect();
-            let uncompressed = match reassemble_snapshot(control.manifest(), &collected) {
-                Ok(bytes) => bytes,
-                Err(e) => return JoinerChannelStep::Failed(map_channel_error(&e).to_string()),
-            };
-            let Ok(payload) = DeviceSyncPayload::from_wire_bytes(&uncompressed) else {
-                return JoinerChannelStep::Failed("decrypt_error".to_string());
-            };
-            let Some(control) = self.control.take() else {
-                return JoinerChannelStep::Failed("decrypt_error".to_string());
-            };
-            return JoinerChannelStep::Ready(Box::new(
-                control.into_device_link_response(payload.to_json()),
-            ));
-        }
-
-        let Some(pull_code) = next_pull_code else {
-            return JoinerChannelStep::Failed("decrypt_error".to_string());
-        };
-        let part_count = control.manifest().part_count;
-        let start = self.next_part_to_request;
-        let end = start
-            .saturating_add(LINK_PULL_WINDOW as u16)
-            .min(part_count);
-        if start >= end {
-            return JoinerChannelStep::Failed("decrypt_error".to_string());
-        }
-        self.round = self.round.saturating_add(1);
-        self.next_part_to_request = end;
-        self.phase = JoinerChannelPhase::OpeningOffers {
-            pull_code,
-            target_indices: (start..end).collect(),
-            opened: Vec::new(),
-            is_final: end == part_count,
-        };
-        JoinerChannelStep::Pending
-    }
-}
-
-fn map_channel_error(e: &ExchangeError) -> &'static str {
-    match e {
-        ExchangeError::SnapshotTooLarge => "snapshot_too_large",
-        ExchangeError::InvalidQRFormat | ExchangeError::InvalidProtocolVersion => "invalid_qr",
-        _ => "decrypt_error",
-    }
 }

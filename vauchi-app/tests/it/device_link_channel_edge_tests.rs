@@ -328,6 +328,7 @@ fn forty_parts_complete_within_qr_window_on_one_second_ticks() {
 
     let mut host_event = InitiatorEvent::None;
     let mut joiner_event = ResponderEvent::None;
+    let mut adopted = None;
     while clock < start + 60 {
         clock += 1;
         if matches!(host_event, InitiatorEvent::None) {
@@ -335,6 +336,14 @@ fn forty_parts_complete_within_qr_window_on_one_second_ticks() {
         }
         if matches!(joiner_event, ResponderEvent::None) {
             joiner_event = joiner.advance(&relay, clock);
+            if joiner_event == ResponderEvent::ResponseReady {
+                adopted = Some(adopt(&joiner.take_response().unwrap()));
+                joiner.confirm_adopted(vauchi_core::api::LinkAdoptOutcome::Adopted);
+            }
+        } else if joiner.phase()
+            != vauchi_app::orchestrator::device_link_responder_machine::ResponderPhase::Completed
+        {
+            let _ = joiner.advance(&relay, clock);
         }
         if !matches!(host_event, InitiatorEvent::None)
             && !matches!(joiner_event, ResponderEvent::None)
@@ -348,7 +357,7 @@ fn forty_parts_complete_within_qr_window_on_one_second_ticks() {
         "40 parts must finish well under 60 ticks (elapsed {}s): host={host_event:?} joiner={joiner_event:?}",
         clock - start
     );
-    assert_eq!(adopt(&joiner.take_response().unwrap()), Ok(n_contacts));
+    assert_eq!(adopted, Some(Ok(n_contacts)));
 
     // Verify AppEngine schedules 1-second wakeups while device linking is live.
     let phone_engine_fixture = phone_with(ORDINARY, 1);

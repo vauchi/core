@@ -141,11 +141,12 @@ pub use device_link::{
     DeviceLinkConfirmation, DeviceLinkControlResponse, DeviceLinkInitiator,
     DeviceLinkInitiatorRestored, DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason,
     DeviceLinkRequest, DeviceLinkResponder, DeviceLinkResponse, JoinInvitationError,
-    LINK_PART_CIPHERTEXT_BYTES, LINK_PART_PAYLOAD_BYTES, LINK_PULL_WINDOW, LinkPullWindow,
-    LinkSnapshotManifest, MAX_DEVICE_NAME_BYTES, MAX_DEVICE_NAME_CHARS, MAX_LINK_CODE_BYTES,
-    MAX_LINK_PARTS, MAX_SNAPSHOT_UNCOMPRESSED_BYTES, PreparedSnapshotParts, ProximityProof,
-    bounded_inflate, compute_confirmation_mac, generate_numeric_code, open_part, open_pull_window,
-    reassemble_snapshot, seal_part_chunk, seal_pull_window,
+    JoinerRefusalReason, LINK_PART_CIPHERTEXT_BYTES, LINK_PART_PAYLOAD_BYTES, LINK_PULL_WINDOW,
+    LinkCompletionMessage, LinkPullWindow, LinkSnapshotManifest, MAX_DEVICE_NAME_BYTES,
+    MAX_DEVICE_NAME_CHARS, MAX_LINK_CODE_BYTES, MAX_LINK_PARTS, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
+    PreparedSnapshotParts, ProximityProof, bounded_inflate, compute_confirmation_mac,
+    generate_numeric_code, open_link_completion, open_part, open_pull_window, reassemble_snapshot,
+    seal_link_ack, seal_link_ack_for_snapshot, seal_link_refuse, seal_part_chunk, seal_pull_window,
 };
 pub use direct_transport::{ProximityLevel, UsbRole};
 pub use encrypted_message::{DecryptedExchangePayload, EncryptedExchangeMessage};

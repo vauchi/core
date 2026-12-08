@@ -55,6 +55,7 @@ use super::device_link_channel::{
     ClaimOutcome, HostChannelState, HostChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
     classify_claim_result,
 };
+use super::device_link_completion::HostCeremonyContext;
 use super::device_link_relay::{ClaimPayload, DeviceLinkBroker};
 
 /// Persistence handle the machine uses to save the updated device
@@ -123,6 +124,8 @@ enum State {
         request: DeviceLinkRequest,
         proof: ProximityProof,
         sender_token: String,
+        initial_pull_code: Option<String>,
+        completion_code: Option<String>,
     },
     SendingLegacyResponse {
         claim: PendingClaim,
@@ -306,10 +309,11 @@ impl DeviceLinkInitiatorMachine {
             }
             // The joiner stops waiting when the QR expires, so a link
             // finished later would register a device that never received
-            // the seed (vauchi/private#808).
-            State::Finalizing { .. }
-            | State::SendingLegacyResponse { .. }
-            | State::TransferringParts(_)
+            // the seed (vauchi/private#808). Once TransferringParts has
+            // begun, HostChannelState enforces pre-send QR expiry with
+            // durable revocation (T47) and uses channel_deadline_unix once
+            // Released (T45/T55/T57).
+            State::Finalizing { .. } | State::SendingLegacyResponse { .. }
                 if now >= self.initiator.qr().expires_at() =>
             {
                 self.state = State::Failed;
@@ -321,7 +325,17 @@ impl DeviceLinkInitiatorMachine {
                 request,
                 proof,
                 sender_token,
-            } => self.finalize(broker, request, proof, sender_token, now),
+                initial_pull_code,
+                completion_code,
+            } => self.finalize(
+                broker,
+                request,
+                proof,
+                sender_token,
+                initial_pull_code,
+                completion_code,
+                now,
+            ),
             State::SendingLegacyResponse {
                 claim,
                 device_name,
@@ -370,6 +384,8 @@ impl DeviceLinkInitiatorMachine {
                     request,
                     proof,
                     sender_token,
+                    initial_pull_code: None,
+                    completion_code: None,
                 };
                 InitiatorEvent::None
             }
@@ -398,18 +414,25 @@ impl DeviceLinkInitiatorMachine {
     }
 
     /// Navigation left the device-linking screen. Absorbing; a joiner
-    /// already waiting for confirmation is told the link was canceled.
+    /// already waiting for confirmation (or a `Prepared` ceremony whose seed
+    /// has not yet left) is told the link was canceled and any prepared
+    /// registry entry is revoked.
     pub fn cancel(&mut self, broker: &dyn DeviceLinkBroker) -> InitiatorEvent {
-        if let State::AwaitingConfirmation { sender_token, .. } =
-            std::mem::replace(&mut self.state, State::Cancelled)
-        {
-            let _ = self.refuse(
-                broker,
-                &sender_token,
-                DeviceLinkRefusalReason::Cancelled,
-                "cancelled",
-            );
-            self.state = State::Cancelled;
+        match std::mem::replace(&mut self.state, State::Cancelled) {
+            State::AwaitingConfirmation { sender_token, .. } => {
+                let _ = self.refuse(
+                    broker,
+                    &sender_token,
+                    DeviceLinkRefusalReason::Cancelled,
+                    "cancelled",
+                );
+                self.state = State::Cancelled;
+            }
+            State::TransferringParts(channel) => {
+                let now = self.initiator.qr().timestamp();
+                let _ = channel.cancel_if_unreleased(now);
+            }
+            _ => {}
         }
         InitiatorEvent::None
     }
@@ -523,13 +546,17 @@ impl DeviceLinkInitiatorMachine {
     }
 
     /// `confirm_link` + persist registry + send control response (and serve
-    /// pulled snapshot parts when persistence is attached) → `Completed`.
+    /// pulled snapshot parts + await signed `Ack`/`Refuse` when persistence is
+    /// attached) → `Completed`.
+    #[allow(clippy::too_many_arguments)]
     fn finalize(
         &mut self,
         broker: &dyn DeviceLinkBroker,
         request: DeviceLinkRequest,
         proof: ProximityProof,
         sender_token: String,
+        mut initial_pull_code: Option<String>,
+        mut completion_code: Option<String>,
         now: u64,
     ) -> InitiatorEvent {
         // Contacts, notes, stamps, and own-card entries made before this link
@@ -539,25 +566,34 @@ impl DeviceLinkInitiatorMachine {
         // one SQLite write transaction so no concurrent edit can land between
         // snapshot and registry (T38) and an oversized phone lists nothing (T41).
         if let Some(ctx) = self.persistence.clone() {
-            let initial_pull_code = match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
-                Ok(code) => code,
-                Err(NetworkError::RateLimited { retry_after_secs }) => {
-                    self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
-                    self.state = State::Finalizing {
-                        request,
-                        proof,
-                        sender_token,
-                    };
-                    return InitiatorEvent::None;
+            for slot in [&mut initial_pull_code, &mut completion_code] {
+                if slot.is_some() {
+                    continue;
                 }
-                Err(e) => {
-                    self.state = State::Failed;
-                    return InitiatorEvent::Failed {
-                        reason: format!("relay offer failed: {e}"),
-                    };
+                match broker.exchange_offer("", Some(self.relay_timeout_secs)) {
+                    Ok(code) => *slot = Some(code),
+                    Err(NetworkError::RateLimited { retry_after_secs }) => {
+                        self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
+                        self.state = State::Finalizing {
+                            request,
+                            proof,
+                            sender_token,
+                            initial_pull_code,
+                            completion_code,
+                        };
+                        return InitiatorEvent::None;
+                    }
+                    Err(e) => {
+                        self.state = State::Failed;
+                        return InitiatorEvent::Failed {
+                            reason: format!("relay offer failed: {e}"),
+                        };
+                    }
                 }
-            };
-            let finalized = Storage::open(&ctx.storage_path, ctx.storage_key)
+            }
+            let pull_code = initial_pull_code.unwrap_or_default();
+            let comp_code = completion_code.unwrap_or_default();
+            let finalized = Storage::open(&ctx.storage_path, ctx.storage_key.clone())
                 .map_err(|error| DeviceLinkFinalizeError::SyncPayload(error.to_string()))
                 .and_then(|storage| {
                     DeviceSyncOrchestrator::finalize_device_link_channel(
@@ -566,7 +602,8 @@ impl DeviceLinkInitiatorMachine {
                         &request,
                         &proof,
                         now,
-                        initial_pull_code,
+                        pull_code,
+                        comp_code,
                     )
                 });
             let channel_out = match finalized {
@@ -586,11 +623,21 @@ impl DeviceLinkInitiatorMachine {
                     };
                 }
             };
+            let ceremony = HostCeremonyContext {
+                persistence: ctx,
+                device_id: *channel_out.device_info.device_id(),
+                identity_public_key: channel_out.identity_public_key,
+                device_signing_public_key: channel_out.device_signing_public_key,
+                qr_expires_at: self.initiator.qr().expires_at(),
+                channel_deadline_unix: now.saturating_add(self.relay_timeout_secs),
+                sender_token,
+                released: false,
+            };
             let channel = Box::new(HostChannelState::new(
                 channel_out.prepared_parts,
                 channel_out.device_info.device_name().to_string(),
                 channel_out.device_info.device_number(),
-                sender_token,
+                ceremony,
                 BASE64.encode(&channel_out.encrypted_control_response),
             ));
             return self.advance_channel(broker, channel, now);

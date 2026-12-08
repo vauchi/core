@@ -252,6 +252,11 @@ pub struct ImportedContactSyncData {
     /// Whether this contact is a favorite.
     #[serde(default)]
     pub favorite: bool,
+    /// Present when the sender owes this imported contact's picture and sends
+    /// `card_json` without avatar bytes (Slice 9e, T50). A receiver holding
+    /// the picture preserves it instead of treating the omission as removal.
+    #[serde(default)]
+    pub avatar_owed_ref: Option<super::OwedPictureRef>,
 }
 
 impl ImportedContactSyncData {
@@ -272,6 +277,7 @@ impl ImportedContactSyncData {
             hidden: contact.is_hidden(),
             blocked: contact.is_blocked(),
             favorite: contact.is_favorite(),
+            avatar_owed_ref: None,
         })
     }
 
@@ -353,6 +359,11 @@ pub struct GroupSyncData {
     pub bio_override: Option<String>,
     #[serde(default, deserialize_with = "crate::card::deserialize_avatar")]
     pub avatar_override: Option<Vec<u8>>,
+    /// Present when the sender owes this group's avatar override and sends
+    /// `avatar_override: None` (Slice 9e, T50). A receiver holding the picture
+    /// preserves it instead of wiping it.
+    #[serde(default)]
+    pub avatar_owed_ref: Option<super::OwedPictureRef>,
     pub created_at: u64,
     pub modified_at: u64,
 }
@@ -371,6 +382,7 @@ impl GroupSyncData {
             display_name_override: group.display_name_override().map(str::to_string),
             bio_override: group.bio_override().map(str::to_string),
             avatar_override: group.avatar_override().map(<[u8]>::to_vec),
+            avatar_owed_ref: None,
             created_at: group.created_at(),
             modified_at: group.modified_at(),
         }

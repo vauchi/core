@@ -93,6 +93,7 @@ impl Vauchi {
             device_id: *identity.device_id(),
             adopted_snapshot_sha256: snapshot_sha256,
             ack_owed: true,
+            last_picture_request_version: None,
             updated_at: now,
         };
 

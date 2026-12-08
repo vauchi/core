@@ -353,50 +353,85 @@ impl ProfileEngine {
         // Under duress the rename lands on the copy only: the identity's
         // name is real, and so is every contact (vauchi/private#811).
         if self.in_duress_mode() {
-            let mut card = self.initialized_own_card()?;
-            let renamed = card.display_name() != name;
-            card.set_display_name(name)
-                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-            self.storage.own_card().save(&card)?;
+            let renamed = self.run_with_staged_sync(|| {
+                let mut card = self.initialized_own_card()?;
+                let renamed = card.display_name() != name;
+                card.set_display_name(name)
+                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                self.storage.own_card().save(&card)?;
+                let item = if renamed {
+                    self.mark_own_card_repropagate()?;
+                    Some(crate::sync::SyncItem::OwnDisplayNameChanged {
+                        display_name: name.to_string(),
+                        timestamp: self.now_timestamp(),
+                    })
+                } else {
+                    None
+                };
+                Ok((renamed, item))
+            })?;
             if renamed {
                 self.events.dispatch(VauchiEvent::OwnCardUpdated {
                     changed_fields: vec!["display_name".into()],
                 });
-                self.mark_own_card_repropagate()?;
             }
             return Ok(());
         }
 
-        // Get mutable reference to identity
-        let identity = self
-            .identity
-            .as_mut()
-            .ok_or(VauchiError::IdentityNotInitialized)?;
+        // Update identity and own card atomically with the own-device sync item.
+        // Keep `self.identity` populated during `run_with_staged_sync` so
+        // `stage_sync_item` sees it, restoring the old name if the tx fails.
+        let prev_identity_name = {
+            let identity = self
+                .identity
+                .as_mut()
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            let prev = identity.display_name().to_string();
+            identity.set_display_name(name);
+            prev
+        };
 
-        identity.set_display_name(name);
-        self.storage.identity().save(identity)?;
+        let result = self.run_with_staged_sync(|| {
+            let identity = self
+                .identity
+                .as_ref()
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            self.storage.identity().save(identity)?;
+            let mut card = self
+                .storage
+                .contacts()
+                .load_own_card()?
+                .unwrap_or_else(|| ContactCard::new(name));
+            let old_name = card.display_name().to_string();
+            card.set_display_name(name)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            self.storage.contacts().save_own_card(&card)?;
+            let renamed = old_name != name;
+            let item = if renamed {
+                self.mark_own_card_repropagate()?;
+                Some(crate::sync::SyncItem::OwnDisplayNameChanged {
+                    display_name: name.to_string(),
+                    timestamp: self.now_timestamp(),
+                })
+            } else {
+                None
+            };
+            Ok((renamed, item))
+        });
+        let renamed = match result {
+            Ok(renamed) => renamed,
+            Err(err) => {
+                if let Some(identity) = self.identity.as_mut() {
+                    identity.set_display_name(&prev_identity_name);
+                }
+                return Err(err);
+            }
+        };
 
-        // Update contact card display name
-        let mut card = self
-            .storage
-            .contacts()
-            .load_own_card()?
-            .unwrap_or_else(|| ContactCard::new(name));
-        let old_name = card.display_name().to_string();
-        card.set_display_name(name)
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        self.storage.contacts().save_own_card(&card)?;
-
-        if old_name != name {
+        if renamed {
             self.events.dispatch(VauchiEvent::OwnCardUpdated {
                 changed_fields: vec!["display_name".into()],
             });
-            // A renamed card must repropagate to contacts — the display name is
-            // shared with every contact (mirrors add/remove/update_own_field).
-            // The per-contact last_sent_display_name baseline makes the
-            // repropagate emit a DisplayNameChanged exactly when the name
-            // changed (2026-06-29-card-update-duplicate-message-paths).
-            self.mark_own_card_repropagate()?;
         }
 
         Ok(())
@@ -456,6 +491,37 @@ impl ProfileEngine {
                         timestamp: ts,
                     });
                 }
+            }
+            // Journal display-name and bio changes so edits made on a tablet
+            // still owing its own picture reach contacts through the phone
+            // (Slice 9e, Consult F4, OQ15).
+            if let Some(ref old) = old_card {
+                if old.display_name() != card.display_name() {
+                    items.push(crate::sync::SyncItem::OwnDisplayNameChanged {
+                        display_name: card.display_name().to_string(),
+                        timestamp: ts,
+                    });
+                }
+                if old.bio() != card.bio() {
+                    items.push(crate::sync::SyncItem::OwnBioChanged {
+                        bio: card.bio().map(str::to_string),
+                        timestamp: ts,
+                    });
+                }
+            }
+            // Journal own-card picture changes via PictureDelivered { target: OwnCard }
+            // (Slice 9e, T50/T65/T69). Crucially, `None -> None` while own picture
+            // is owed MUST NOT clear the owed reference or journal a removal.
+            let old_avatar = old_card.as_ref().and_then(ContactCard::avatar);
+            let new_avatar = card.avatar();
+            if old_avatar != new_avatar {
+                if !self.in_duress_mode() {
+                    let _ = self
+                        .storage
+                        .owed_pictures()
+                        .remove_owed(&crate::sync::PictureTarget::OwnCard)?;
+                }
+                items.push(self.build_own_picture_sync_item(new_avatar)?);
             }
             // A visibility-only change also reaches contacts.
             if !items.is_empty() || !changed_labels.is_empty() {

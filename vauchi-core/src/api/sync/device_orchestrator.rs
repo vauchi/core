@@ -162,6 +162,47 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         })
     }
 
+    /// Enqueues `item` strictly for one recipient `device_id` (used for
+    /// host burst-remainder draining and `PictureRequest` answers so pictures
+    /// never broadcast to siblings that did not ask for them; Consult F2).
+    pub(crate) fn enqueue_pending_item_for_device(
+        &mut self,
+        device_id: &[u8; 32],
+        item: SyncItem,
+    ) -> Result<(), DeviceSyncError> {
+        if !self.device_states.contains_key(device_id) {
+            return Ok(());
+        }
+        let key = Self::conflict_key(&item);
+        self.state_transaction(|current| {
+            let sequence = current
+                .version_vector
+                .get(current.current_device.device_id())
+                .checked_add(1)
+                .ok_or_else(|| {
+                    DeviceSyncError::Serialization("device sequence exhausted".into())
+                })?;
+            current
+                .version_vector
+                .increment(current.current_device.device_id());
+            current.pending.entry(*device_id).or_default().upsert(
+                key.clone(),
+                item.clone(),
+                sequence,
+            );
+            current
+                .storage
+                .sync()
+                .upsert_pending_item(device_id, &key, sequence, &item)
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            current
+                .storage
+                .sync()
+                .save_version_vector(&current.version_vector)
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+        })
+    }
+
     /// Atomically persist an expanded signed owner registry and queue it for
     /// every other active device, including devices linked before the newest
     /// one existed.
@@ -624,6 +665,42 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     stamps,
                 )?;
             }
+            // Ensure a freshly linked joiner's first own-card publication
+            // strictly beats any pre-link or concurrent initial host revision
+            // (`revision >= 1`) instead of tying at revision 1 (T52 / T69).
+            let rev_key = "own:card_revision_floor".to_string();
+            let needs_floor = self
+                .field_timestamps
+                .get(&rev_key)
+                .is_none_or(|s| s.timestamp < 1);
+            if needs_floor {
+                self.field_timestamps.insert(
+                    rev_key,
+                    FieldStamp {
+                        timestamp: 1,
+                        device_id: *self.current_device.device_id(),
+                    },
+                );
+                self.storage
+                    .sync()
+                    .save_field_timestamps(&self.field_timestamps)
+                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            }
+
+            // Slice 9e: validate and replace joiner owed-picture references
+            // atomically inside the full-sync transaction.
+            if payload.owed_pictures.len() > crate::sync::MAX_SNAPSHOT_OWED_PICTURES {
+                return Err(DeviceSyncError::Deserialization(
+                    "owed pictures count exceeds snapshot ceiling".into(),
+                ));
+            }
+            for owed in &payload.owed_pictures {
+                owed.validate()?;
+            }
+            self.storage
+                .owed_pictures()
+                .replace_all_owed(&payload.owed_pictures, self.storage.clock().unix_seconds())
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
 
             if !payload.contact_card_revisions.is_empty() {
                 let rows: Vec<crate::storage::ContactCardRevisionRow> = payload

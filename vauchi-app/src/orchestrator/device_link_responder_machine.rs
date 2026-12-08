@@ -22,11 +22,13 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use vauchi_core::api::LinkAdoptOutcome;
 use vauchi_core::exchange::{
-    DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason, DeviceLinkResponder,
-    DeviceLinkResponse, ExchangeError, JoinerRefusalReason,
+    BURST_OFFER_TTL_SECS, DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason,
+    DeviceLinkResponder, DeviceLinkResponse, ExchangeError, JoinerRefusalReason, LINK_PULL_WINDOW,
+    LinkSnapshotManifest,
 };
 use vauchi_core::network::NetworkError;
 
+use super::device_link_burst::JoinerPictureBurst;
 use super::device_link_channel::{
     ClaimOutcome, JoinerChannelState, JoinerChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
     classify_ack_claim_result, classify_claim_result,
@@ -105,10 +107,16 @@ enum State {
     },
     PullingParts(Box<JoinerChannelState>),
     AwaitingAdoption(Option<Box<JoinerCompletionHandle>>),
+    OpeningBurstOffers {
+        handle: Box<JoinerCompletionHandle>,
+        opened: Vec<String>,
+        target_count: usize,
+    },
     SendingCompletion {
         claim: PendingClaim,
         ack_mode: bool,
         failure_reason: Option<String>,
+        burst_setup: Option<(LinkSnapshotManifest, Vec<String>)>,
     },
     Completed,
     Failed,
@@ -121,6 +129,7 @@ pub struct DeviceLinkResponderMachine {
     relay_timeout_secs: u64,
     retry_not_before: Option<u64>,
     response: Option<DeviceLinkResponse>,
+    pending_burst: Option<JoinerPictureBurst>,
 }
 
 impl DeviceLinkResponderMachine {
@@ -142,7 +151,14 @@ impl DeviceLinkResponderMachine {
             relay_timeout_secs,
             retry_not_before: None,
             response: None,
+            pending_burst: None,
         })
+    }
+
+    /// Takes the post-Ack picture burst state machine created on `AckSent`
+    /// (Slice 9e, T67), if the snapshot referenced any deferred pictures.
+    pub fn take_picture_burst(&mut self) -> Option<JoinerPictureBurst> {
+        self.pending_burst.take()
     }
 
     /// Current observable phase.
@@ -152,6 +168,7 @@ impl DeviceLinkResponderMachine {
             State::AwaitingResponse { .. }
             | State::PullingParts(_)
             | State::AwaitingAdoption(_)
+            | State::OpeningBurstOffers { .. }
             | State::SendingCompletion { .. } => ResponderPhase::AwaitingResponse,
             State::Completed => ResponderPhase::Completed,
             State::Failed => ResponderPhase::Failed,
@@ -263,11 +280,24 @@ impl DeviceLinkResponderMachine {
                 self.state = State::AwaitingAdoption(handle);
                 ResponderEvent::None
             }
+            State::OpeningBurstOffers {
+                handle,
+                opened,
+                target_count,
+            } => self.step_opening_burst_offers(broker, now, handle, opened, target_count),
             State::SendingCompletion {
                 claim,
                 ack_mode,
                 failure_reason,
-            } => self.step_sending_completion(broker, now, claim, ack_mode, failure_reason),
+                burst_setup,
+            } => self.step_sending_completion(
+                broker,
+                now,
+                claim,
+                ack_mode,
+                failure_reason,
+                burst_setup,
+            ),
             terminal => {
                 self.state = terminal;
                 ResponderEvent::None
@@ -538,11 +568,18 @@ impl DeviceLinkResponderMachine {
         };
         match outcome {
             LinkAdoptOutcome::Adopted | LinkAdoptOutcome::AlreadyAdoptedSameSnapshot => {
-                if let Some(claim) = handle.seal_ack_claim() {
+                if handle.picture_count() > 0 {
+                    self.state = State::OpeningBurstOffers {
+                        handle,
+                        opened: Vec::with_capacity(LINK_PULL_WINDOW),
+                        target_count: LINK_PULL_WINDOW,
+                    };
+                } else if let Some(claim) = handle.seal_ack_claim() {
                     self.state = State::SendingCompletion {
                         claim,
                         ack_mode: true,
                         failure_reason: None,
+                        burst_setup: None,
                     };
                 }
             }
@@ -551,6 +588,57 @@ impl DeviceLinkResponderMachine {
                 // never send Refuse for an already-adopted device.
                 self.state = State::Completed;
             }
+        }
+    }
+
+    fn step_opening_burst_offers(
+        &mut self,
+        broker: &dyn DeviceLinkBroker,
+        now: u64,
+        handle: Box<JoinerCompletionHandle>,
+        mut opened: Vec<String>,
+        target_count: usize,
+    ) -> ResponderEvent {
+        if opened.len() < target_count {
+            match broker.exchange_offer("", Some(BURST_OFFER_TTL_SECS)) {
+                Ok(code) => {
+                    opened.push(code);
+                    if opened.len() < target_count {
+                        self.state = State::OpeningBurstOffers {
+                            handle,
+                            opened,
+                            target_count,
+                        };
+                        return ResponderEvent::None;
+                    }
+                }
+                Err(NetworkError::RateLimited { retry_after_secs }) => {
+                    self.retry_not_before = Some(now.saturating_add(retry_after_secs.max(1)));
+                    self.state = State::OpeningBurstOffers {
+                        handle,
+                        opened,
+                        target_count,
+                    };
+                    return ResponderEvent::None;
+                }
+                Err(_) => {
+                    // Best-effort burst: if opening offers fails, fall back
+                    // cleanly to plain v1 Ack so the link still completes and
+                    // pictures flow over the own-device stream.
+                    if let Some(claim) = handle.seal_ack_claim() {
+                        return self.step_sending_completion(broker, now, claim, true, None, None);
+                    }
+                    return self.finish_completion_unconfirmed(true, None);
+                }
+            }
+        }
+        let manifest = handle.manifest().clone();
+        if let Some(claim) = handle.seal_ack_with_burst_claim(&opened) {
+            self.step_sending_completion(broker, now, claim, true, None, Some((manifest, opened)))
+        } else if let Some(claim) = handle.seal_ack_claim() {
+            self.step_sending_completion(broker, now, claim, true, None, None)
+        } else {
+            self.finish_completion_unconfirmed(true, None)
         }
     }
 
@@ -575,6 +663,7 @@ impl DeviceLinkResponderMachine {
                 claim,
                 ack_mode: false,
                 failure_reason: Some(reason),
+                burst_setup: None,
             };
         }
     }
@@ -586,6 +675,7 @@ impl DeviceLinkResponderMachine {
         mut claim: PendingClaim,
         ack_mode: bool,
         failure_reason: Option<String>,
+        burst_setup: Option<(LinkSnapshotManifest, Vec<String>)>,
     ) -> ResponderEvent {
         let res = broker.exchange_claim(&claim.code, &claim.payload_b64);
         let outcome = if ack_mode {
@@ -596,6 +686,11 @@ impl DeviceLinkResponderMachine {
         match outcome {
             ClaimOutcome::Stored => {
                 if ack_mode {
+                    if let Some((manifest, offers)) = burst_setup
+                        && !offers.is_empty()
+                    {
+                        self.pending_burst = Some(JoinerPictureBurst::new(manifest, offers, now));
+                    }
                     self.state = State::Completed;
                     ResponderEvent::AckSent
                 } else {
@@ -611,6 +706,7 @@ impl DeviceLinkResponderMachine {
                     claim,
                     ack_mode,
                     failure_reason,
+                    burst_setup,
                 };
                 ResponderEvent::None
             }
@@ -624,6 +720,7 @@ impl DeviceLinkResponderMachine {
                     claim,
                     ack_mode,
                     failure_reason,
+                    burst_setup,
                 };
                 ResponderEvent::None
             }
@@ -636,6 +733,7 @@ impl DeviceLinkResponderMachine {
                     claim,
                     ack_mode,
                     failure_reason,
+                    burst_setup,
                 };
                 ResponderEvent::None
             }

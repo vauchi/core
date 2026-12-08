@@ -34,15 +34,17 @@ use crate::byte_reader::ByteReader;
 use crate::crypto::{PublicKey, Signature, SigningKeyPair, decrypt_with_ad, encrypt_with_ad};
 
 use super::super::ExchangeError;
-use super::channel::{LinkSnapshotManifest, derive_subkey};
+use super::channel::{LINK_PULL_WINDOW, LinkSnapshotManifest, MAX_LINK_CODE_BYTES, derive_subkey};
 
 const COMPLETION_FRAME_VERSION: u8 = 1;
 const KIND_ACK: u8 = 1;
 const KIND_REFUSE: u8 = 2;
+const KIND_ACK_WITH_BURST: u8 = 3;
 
 const ACK_KEY_INFO: &[u8] = b"vauchi-device-link-ack-v1";
 const ACK_AD_PREFIX: &[u8] = b"vauchi-link-ack-v1";
 const ACK_SIG_DOMAIN: &[u8] = b"vauchi-device-link-ack-sig-v1";
+const ACK_BURST_SIG_DOMAIN: &[u8] = b"vauchi-device-link-ack-burst-sig-v1";
 const REFUSE_SIG_DOMAIN: &[u8] = b"vauchi-device-link-refuse-sig-v1";
 
 /// Reason a joining device refused to complete a device-link ceremony.
@@ -87,9 +89,12 @@ impl JoinerRefusalReason {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkCompletionMessage {
     /// Joiner committed adoption of `(identity, device_id, snapshot_sha256)`.
+    /// `burst_offers` carries 0..=2 initial burst offer codes when the snapshot
+    /// deferred pictures (Slice 9e, Consult F3).
     Ack {
         device_id: [u8; 32],
         snapshot_sha256: [u8; 32],
+        burst_offers: Vec<String>,
     },
     /// Joiner refused the ceremony without adopting.
     Refuse {
@@ -97,6 +102,56 @@ pub enum LinkCompletionMessage {
         snapshot_sha256: [u8; 32],
         reason: JoinerRefusalReason,
     },
+}
+
+/// Seals a signed `Ack` for `manifest.snapshot_sha256` under `manifest.channel_key`,
+/// optionally binding 1..=2 initial burst offer codes (`KIND_ACK_WITH_BURST = 3`,
+/// keeping `KIND_ACK = 1` byte-identical when `burst_offers` is empty; Consult F3).
+pub fn seal_link_ack_with_burst(
+    manifest: &LinkSnapshotManifest,
+    identity_pk: &[u8; 32],
+    device_id: &[u8; 32],
+    device_signing_seed: &Zeroizing<[u8; 32]>,
+    burst_offers: &[String],
+) -> Result<Vec<u8>, ExchangeError> {
+    if burst_offers.is_empty() {
+        return seal_link_ack(manifest, identity_pk, device_id, device_signing_seed);
+    }
+    if burst_offers.len() > LINK_PULL_WINDOW {
+        return Err(ExchangeError::InvalidQRFormat);
+    }
+    for code in burst_offers {
+        if code.is_empty() || code.len() > MAX_LINK_CODE_BYTES {
+            return Err(ExchangeError::InvalidQRFormat);
+        }
+    }
+    let keypair = SigningKeyPair::from_seed(device_signing_seed);
+    let transcript = ack_burst_sig_transcript(
+        identity_pk,
+        device_id,
+        &manifest.snapshot_sha256,
+        burst_offers,
+    );
+    let sig = keypair.sign(&transcript);
+
+    let mut frame = Zeroizing::new(Vec::with_capacity(200));
+    frame.push(COMPLETION_FRAME_VERSION);
+    frame.push(KIND_ACK_WITH_BURST);
+    frame.extend_from_slice(device_id);
+    frame.extend_from_slice(&manifest.snapshot_sha256);
+    let offer_count =
+        u8::try_from(burst_offers.len()).map_err(|_| ExchangeError::InvalidQRFormat)?;
+    frame.push(offer_count);
+    for code in burst_offers {
+        let len = u32::try_from(code.len()).map_err(|_| ExchangeError::InvalidQRFormat)?;
+        frame.extend_from_slice(&len.to_le_bytes());
+        frame.extend_from_slice(code.as_bytes());
+    }
+    frame.extend_from_slice(sig.as_bytes());
+
+    let key = derive_subkey(&manifest.channel_key, ACK_KEY_INFO)?;
+    let aad = completion_aad(&manifest.snapshot_sha256, device_id);
+    encrypt_with_ad(&key, &frame, &aad).map_err(|_| ExchangeError::CryptoError)
 }
 
 /// Seals a signed `Ack` for `manifest.snapshot_sha256` under `manifest.channel_key`.
@@ -196,11 +251,34 @@ pub fn open_link_completion(
     let device_id: [u8; 32] = reader.array().ok_or_else(invalid)?;
     let snapshot_sha256: [u8; 32] = reader.array().ok_or_else(invalid)?;
 
-    let reason = match kind {
-        KIND_ACK => None,
+    enum ParsedKind {
+        Ack,
+        AckWithBurst(Vec<String>),
+        Refuse(JoinerRefusalReason),
+    }
+
+    let parsed = match kind {
+        KIND_ACK => ParsedKind::Ack,
+        KIND_ACK_WITH_BURST => {
+            let [count] = reader.array::<1>().ok_or_else(invalid)?;
+            let count = usize::from(count);
+            if count == 0 || count > LINK_PULL_WINDOW {
+                return Err(invalid());
+            }
+            let mut offers = Vec::with_capacity(count);
+            for _ in 0..count {
+                let code_slice = reader.prefixed().ok_or_else(invalid)?;
+                if code_slice.is_empty() || code_slice.len() > MAX_LINK_CODE_BYTES {
+                    return Err(invalid());
+                }
+                let code = String::from_utf8(code_slice.to_vec()).map_err(|_| invalid())?;
+                offers.push(code);
+            }
+            ParsedKind::AckWithBurst(offers)
+        }
         KIND_REFUSE => {
             let [tag] = reader.array::<1>().ok_or_else(invalid)?;
-            Some(JoinerRefusalReason::from_tag(tag).ok_or_else(invalid)?)
+            ParsedKind::Refuse(JoinerRefusalReason::from_tag(tag).ok_or_else(invalid)?)
         }
         _ => return Err(invalid()),
     };
@@ -217,8 +295,8 @@ pub fn open_link_completion(
 
     let verifier = PublicKey::from_bytes(*expected_device_signing_pk);
     let signature = Signature::from_bytes(sig_bytes);
-    match reason {
-        None => {
+    match parsed {
+        ParsedKind::Ack => {
             let transcript = ack_sig_transcript(identity_pk, &device_id, &snapshot_sha256);
             if !verifier.verify(&transcript, &signature) {
                 return Err(ExchangeError::InvalidSignature);
@@ -226,9 +304,22 @@ pub fn open_link_completion(
             Ok(LinkCompletionMessage::Ack {
                 device_id,
                 snapshot_sha256,
+                burst_offers: Vec::new(),
             })
         }
-        Some(reason) => {
+        ParsedKind::AckWithBurst(burst_offers) => {
+            let transcript =
+                ack_burst_sig_transcript(identity_pk, &device_id, &snapshot_sha256, &burst_offers);
+            if !verifier.verify(&transcript, &signature) {
+                return Err(ExchangeError::InvalidSignature);
+            }
+            Ok(LinkCompletionMessage::Ack {
+                device_id,
+                snapshot_sha256,
+                burst_offers,
+            })
+        }
+        ParsedKind::Refuse(reason) => {
             let transcript =
                 refuse_sig_transcript(identity_pk, &device_id, &snapshot_sha256, reason);
             if !verifier.verify(&transcript, &signature) {
@@ -261,6 +352,27 @@ fn ack_sig_transcript(
     buf.extend_from_slice(identity_pk);
     buf.extend_from_slice(device_id);
     buf.extend_from_slice(snapshot_sha256);
+    buf
+}
+
+fn ack_burst_sig_transcript(
+    identity_pk: &[u8; 32],
+    device_id: &[u8; 32],
+    snapshot_sha256: &[u8; 32],
+    burst_offers: &[String],
+) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(ACK_BURST_SIG_DOMAIN.len().saturating_add(160));
+    buf.extend_from_slice(ACK_BURST_SIG_DOMAIN);
+    buf.extend_from_slice(identity_pk);
+    buf.extend_from_slice(device_id);
+    buf.extend_from_slice(snapshot_sha256);
+    let count = u8::try_from(burst_offers.len()).unwrap_or(0);
+    buf.push(count);
+    for code in burst_offers {
+        let len = u32::try_from(code.len()).unwrap_or(0);
+        buf.extend_from_slice(&len.to_le_bytes());
+        buf.extend_from_slice(code.as_bytes());
+    }
     buf
 }
 

@@ -723,13 +723,19 @@ impl StreamOutbox {
         slots: usize,
         current_batch_pub_order: u64,
         allowed: &impl Fn(&StreamDirectionId) -> bool,
+        kind_allowed: &impl Fn(u8) -> bool,
         out: &mut FollowUpWrite,
     ) {
         let allowed_bodies: BTreeSet<u64> = self
             .directions
             .iter()
             .filter(|(dir_id, _)| allowed(dir_id))
-            .flat_map(|(_, d)| d.entries.iter().filter_map(|e| e.shared_body_id))
+            .flat_map(|(_, d)| {
+                d.entries
+                    .iter()
+                    .filter(|e| kind_allowed(e.kind))
+                    .filter_map(|e| e.shared_body_id)
+            })
             .collect();
         let mut body_ids: Vec<u64> = self
             .shared_bodies

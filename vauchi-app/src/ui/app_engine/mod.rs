@@ -246,6 +246,10 @@ pub struct AppEngine {
     /// only on `AppScreen::DeviceLinking`. See `app_engine/device_link_initiator.rs`.
     #[cfg(all(feature = "network-http", feature = "storage"))]
     device_link_initiator: Option<device_link_initiator::DeviceLinkInitiatorHolder>,
+    /// Post-Ack host-side picture burst (Slice 9e, T67); survives leaving the
+    /// DeviceLinking screen and drops immediately on auth-mode change (T54).
+    #[cfg(all(feature = "network-http", feature = "storage"))]
+    host_picture_burst: Option<device_link_initiator::HostPictureBurstHolder>,
     /// Wrong PINs at any PIN re-confirmation step since the last right one,
     /// counted together so moving between steps cannot reset it; survives
     /// leaving the screen for the same reason (#469).
@@ -269,6 +273,10 @@ pub struct AppEngine {
     /// `app_engine/device_link_responder.rs`.
     #[cfg(all(feature = "network-http", feature = "storage"))]
     device_link_responder: Option<device_link_responder::DeviceLinkResponderHolder>,
+    /// Post-Ack joiner-side picture burst (Slice 9e, T67); survives navigating
+    /// home and drops immediately on auth-mode change (T54).
+    #[cfg(all(feature = "network-http", feature = "storage"))]
+    joiner_picture_burst: Option<device_link_responder::JoinerPictureBurstHolder>,
     /// Engine-owned multi-stage exchange machine (slice 32m T1.2b), live
     /// only on `AppScreen::MultiStageExchange`. See
     /// `app_engine/multi_stage_exchange.rs`. Replaces the
@@ -638,12 +646,16 @@ impl AppEngine {
             link_initiator: None,
             #[cfg(all(feature = "network-http", feature = "storage"))]
             device_link_initiator: None,
+            #[cfg(all(feature = "network-http", feature = "storage"))]
+            host_picture_burst: None,
             confirm_pin_failures: 0,
             pending_first_password: None,
             pending_credential_change: None,
             local_network_address: None,
             #[cfg(all(feature = "network-http", feature = "storage"))]
             device_link_responder: None,
+            #[cfg(all(feature = "network-http", feature = "storage"))]
+            joiner_picture_burst: None,
             multi_stage_session: None,
             last_good_qr_layout: None,
             ble_handshake_session: None,

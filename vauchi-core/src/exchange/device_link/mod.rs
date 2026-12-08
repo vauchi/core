@@ -8,6 +8,8 @@
 //! The existing device generates a QR containing a link key, the new device
 //! scans it and receives the encrypted master seed to derive identical keys.
 
+#[cfg(feature = "storage")]
+mod burst;
 mod channel;
 mod completion;
 mod identity_factory;
@@ -20,6 +22,13 @@ mod responder;
 mod response;
 mod types;
 
+#[cfg(feature = "storage")]
+pub use burst::{
+    BURST_OFFER_TTL_SECS, BurstPictureItem, LinkBurstPullWindow, MAX_BURST_APPLIED_PER_WINDOW,
+    MAX_BURST_DURATION_SECS, MAX_BURST_ITEMS_PER_PART, MAX_BURST_PARTS, OpenedBurstPart,
+    count_burst_items_for_part, open_burst_part, open_burst_pull_window, seal_burst_part,
+    seal_burst_pull_window,
+};
 pub use channel::{
     DeviceLinkControlResponse, LINK_PART_CIPHERTEXT_BYTES, LINK_PART_PAYLOAD_BYTES,
     LINK_PULL_WINDOW, LinkPullWindow, LinkSnapshotManifest, MAX_DEVICE_NAME_BYTES,
@@ -29,7 +38,7 @@ pub use channel::{
 };
 pub use completion::{
     JoinerRefusalReason, LinkCompletionMessage, open_link_completion, seal_link_ack,
-    seal_link_ack_for_snapshot, seal_link_refuse,
+    seal_link_ack_for_snapshot, seal_link_ack_with_burst, seal_link_refuse,
 };
 pub use initiator::{DeviceLinkInitiator, DeviceLinkInitiatorRestored};
 pub use invitation::{DeviceLinkJoinInvitation, JoinInvitationError};

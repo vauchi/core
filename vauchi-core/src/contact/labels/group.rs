@@ -218,6 +218,27 @@ impl Group {
         Ok(())
     }
 
+    /// Sets an already-normalized WebP avatar override without re-encoding
+    /// (preserves exact bytes and SHA-256 across device-sync deliveries).
+    pub fn set_validated_avatar_override(
+        &mut self,
+        avatar: Option<Vec<u8>>,
+        now: u64,
+    ) -> Result<(), GroupError> {
+        match avatar {
+            None => self.avatar_override = None,
+            Some(webp) => {
+                let mut probe = crate::card::ContactCard::new("probe");
+                probe
+                    .set_received_avatar(webp.clone())
+                    .map_err(|e| GroupError::InvalidAvatar(e.to_string()))?;
+                self.avatar_override = Some(webp);
+            }
+        }
+        self.touch(now);
+        Ok(())
+    }
+
     /// Resolves the avatar for this group's contacts: the override if set,
     /// otherwise the provided default (the card's avatar).
     pub fn resolve_avatar<'a>(&'a self, default_avatar: Option<&'a [u8]>) -> Option<&'a [u8]> {

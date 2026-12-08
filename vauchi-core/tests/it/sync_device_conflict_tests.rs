@@ -541,6 +541,7 @@ fn test_conflict_group_change_and_deletion() {
             display_name_override: None,
             bio_override: None,
             avatar_override: None,
+            avatar_owed_ref: None,
             created_at: 1000,
             modified_at: 2000,
         },

@@ -101,14 +101,18 @@ impl DeviceSyncOrchestrator<'_> {
             // Versioned ContactCardUpdated items are ordered deterministically
             // by the contact's own signed (revision, source_device, card_hash)
             // in `sync_apply`, never by the passing sibling's wall clock
-            // (T19, consult F4). Still apply the per-origin sequence floor above.
+            // (T19, consult F4). PictureDelivered carries its own originating
+            // FieldStamp + exact-hash settlement rules in `apply_picture_delivery`
+            // (Slice 9e, consult F1), and PictureRequest is stateless per
+            // request. Still apply the per-origin sequence floor above.
             if matches!(
                 item,
                 SyncItem::ContactCardUpdated {
                     source_device: Some(_),
                     revision: Some(_),
                     ..
-                }
+                } | SyncItem::PictureDelivered { .. }
+                    | SyncItem::PictureRequest { .. }
             ) {
                 applied.push(item);
                 continue;

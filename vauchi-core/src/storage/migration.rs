@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 126] = [
+const MIGRATIONS: [Migration; 128] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -925,7 +925,34 @@ const MIGRATIONS: [Migration; 126] = [
         name: "device_link_ceremonies",
         action: MigrationAction::Sql(MIGRATION_V127_DEVICE_LINK_CEREMONIES),
     },
+    Migration {
+        version: 128,
+        name: "owed_pictures",
+        action: MigrationAction::Sql(MIGRATION_V128_OWED_PICTURES),
+    },
 ];
+
+/// v128 (vauchi/private#1486 / #1528, slice 9e): encrypted joiner owed-picture
+/// references (`owed_pictures`) and host per-tablet burst debt
+/// (`host_link_owed_pictures`, staged `active = 0` at finalize and flipped to
+/// `active = 1` on verified `Ack`).
+const MIGRATION_V128_OWED_PICTURES: &str = "
+CREATE TABLE IF NOT EXISTS owed_pictures (
+    target_key TEXT PRIMARY KEY NOT NULL,
+    ref_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS host_link_owed_pictures (
+    device_id BLOB NOT NULL CHECK (length(device_id) = 32),
+    target_key TEXT NOT NULL,
+    ordinal INTEGER NOT NULL,
+    ref_encrypted BLOB NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (device_id, target_key)
+);
+";
 
 /// v127 (vauchi/private#1486 / #1528, slice 9b): durable encrypted host and
 /// joiner ceremony records (`role = 0` host keyed by `device_id`, `role = 1`

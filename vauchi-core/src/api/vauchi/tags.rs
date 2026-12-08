@@ -247,7 +247,7 @@ impl ProfileEngine {
             }
             group.set_visible_fields(visible_fields.into_iter().collect(), now);
             self.storage.labels().save_group(&group)?;
-            let group_item = Self::group_changed_sync_item(&group);
+            let group_item = self.group_changed_sync_item(&group);
 
             // Replace: consume the tag in the same transaction.
             self.storage.tags().delete_tag(tag_id)?;

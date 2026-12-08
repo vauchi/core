@@ -86,10 +86,10 @@ pub use stores::{
     HostLinkCeremonyRecord, HostLinkCeremonyState, IdentityStore, JoinerLinkCeremonyRecord,
     KeptPiece, LabelStore, MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE,
     MaskPublicValues, MaskPublicValuesStore, MaskSeed, MaskSeedStore, NoticeStateKind, NoticeStore,
-    OhttpCacheStore, OwnCardStore, OwnDeviceNoticeKind, OwnDeviceNoticeStore, ParkedSyncItem,
-    PendingStore, PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope, RecoveryStore,
-    ReplayStore, RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore, TagStore,
-    UxStore,
+    OhttpCacheStore, OwedPictureStore, OwnCardStore, OwnDeviceNoticeKind, OwnDeviceNoticeStore,
+    ParkedSyncItem, PendingStore, PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope,
+    RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore,
+    TagStore, UxStore,
 };
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};

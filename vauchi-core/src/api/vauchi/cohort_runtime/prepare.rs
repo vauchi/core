@@ -334,6 +334,7 @@ fn reconcile_groups(
         .filter_map(|pair| pair.pair.id.contact_id())
         .collect();
     let projection = digest(&(
+        context.own_picture_owed,
         context.projection,
         pairs
             .iter()
@@ -341,14 +342,40 @@ fn reconcile_groups(
             .map(|pair| &pair.pair.id)
             .collect::<Vec<_>>(),
     ))?;
-    let views: Vec<_> = context
-        .views
-        .iter()
-        .filter(|view| active.contains(view.contact.id()))
-        .collect();
+    let views: Vec<_> = if context.own_picture_owed {
+        Vec::new()
+    } else {
+        context
+            .views
+            .iter()
+            .filter(|view| active.contains(view.contact.id()))
+            .collect()
+    };
     if state.projection != Some(projection) {
         if !views.is_empty() {
-            state.revision = state.revision.checked_add(1).ok_or_else(unavailable)?;
+            let mut stamps = engine.storage.sync().load_field_timestamps()?;
+            let floor = stamps
+                .get("own:card_revision_floor")
+                .map_or(0u32, |s| u32::try_from(s.timestamp).unwrap_or(u32::MAX));
+            state.revision = state
+                .revision
+                .max(floor)
+                .checked_add(1)
+                .ok_or_else(unavailable)?;
+            let rev_u64 = u64::from(state.revision);
+            if stamps
+                .get("own:card_revision_floor")
+                .is_none_or(|prev| prev.timestamp < rev_u64)
+            {
+                stamps.insert(
+                    "own:card_revision_floor".to_string(),
+                    crate::sync::FieldStamp {
+                        timestamp: rev_u64,
+                        device_id: context.device,
+                    },
+                );
+                engine.storage.sync().save_field_timestamps(&stamps)?;
+            }
         }
         let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         let signing = engine
@@ -385,7 +412,9 @@ fn reconcile_groups(
             .known
             .iter()
             .find(|known| known.id.target == pair.id.target);
-        let group = if let Some(contact_id) = pair.id.contact_id() {
+        let group = if !context.own_picture_owed
+            && let Some(contact_id) = pair.id.contact_id()
+        {
             let previous = old.and_then(|known| known.group.clone());
             let audience = state
                 .groups

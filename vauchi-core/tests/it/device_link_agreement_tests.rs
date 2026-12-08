@@ -89,6 +89,7 @@ fn signed_ack_and_refuse_roundtrip_and_reject_forgeries() {
         LinkCompletionMessage::Ack {
             device_id,
             snapshot_sha256: manifest.snapshot_sha256,
+            burst_offers: Vec::new(),
         }
     );
 
@@ -222,6 +223,7 @@ fn device_link_ceremonies_survive_storage_rekey() {
         device_id: [0x78; 32],
         adopted_snapshot_sha256: [0x9A; 32],
         ack_owed: true,
+        last_picture_request_version: None,
         updated_at: NOW,
     };
     storage

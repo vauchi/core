@@ -59,6 +59,10 @@ pub struct JoinerLinkCeremonyRecord {
     pub device_id: [u8; 32],
     pub adopted_snapshot_sha256: [u8; 32],
     pub ack_owed: bool,
+    /// Registry version at which this device last queued a `PictureRequest`
+    /// for remaining owed pictures (Slice 9e, T53). `None` until first request.
+    #[serde(default)]
+    pub last_picture_request_version: Option<u64>,
     pub updated_at: u64,
 }
 
@@ -128,6 +132,18 @@ impl DeviceLinkCeremonyStore<'_> {
             && rec.ack_owed
         {
             rec.ack_owed = false;
+            self.save_joiner_ceremony(&rec)?;
+        }
+        Ok(())
+    }
+
+    /// Records that this device queued a `PictureRequest` at `registry_version`.
+    pub fn record_picture_request_version(
+        &self,
+        registry_version: u64,
+    ) -> Result<(), StorageError> {
+        if let Some(mut rec) = self.load_joiner_ceremony()? {
+            rec.last_picture_request_version = Some(registry_version);
             self.save_joiner_ceremony(&rec)?;
         }
         Ok(())

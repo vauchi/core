@@ -14,12 +14,14 @@ use std::collections::VecDeque;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
+use vauchi_core::api::AuthSession;
 use vauchi_core::exchange::{
     ExchangeError, LinkPullWindow, MAX_LINK_PARTS, PreparedSnapshotParts, open_pull_window,
 };
 use vauchi_core::identity::DeviceNumber;
 use vauchi_core::network::NetworkError;
 
+use super::device_link_burst::HostPictureBurst;
 use super::device_link_completion::{CompletionPollResult, HostCeremonyContext};
 pub(crate) use super::device_link_joiner_channel::{JoinerChannelState, JoinerChannelStep};
 use super::device_link_relay::DeviceLinkBroker;
@@ -148,6 +150,7 @@ pub(crate) enum HostChannelStep {
     Completed {
         device_name: String,
         device_number: DeviceNumber,
+        burst: Option<Box<HostPictureBurst>>,
     },
     Failed(String),
 }
@@ -228,6 +231,7 @@ impl HostChannelState {
         now: u64,
         relay_timeout_secs: u64,
         retry_not_before: &mut Option<u64>,
+        built_under: AuthSession,
     ) -> HostChannelStep {
         if retry_not_before.is_some_and(|t| now < t) {
             return HostChannelStep::Pending;
@@ -246,6 +250,7 @@ impl HostChannelState {
                 retry_not_before,
                 pull_code,
                 expected_round,
+                built_under,
             ),
             HostChannelPhase::OpeningNextPull { window, next_round } => self
                 .step_opening_next_pull(
@@ -269,7 +274,7 @@ impl HostChannelState {
                 next_round,
             ),
             HostChannelPhase::AwaitingCompletion => {
-                self.step_awaiting_completion(broker, now, retry_not_before)
+                self.step_awaiting_completion(broker, now, retry_not_before, built_under)
             }
             HostChannelPhase::Done => HostChannelStep::Pending,
         }
@@ -370,13 +375,18 @@ impl HostChannelState {
         broker: &dyn DeviceLinkBroker,
         now: u64,
         retry_not_before: &mut Option<u64>,
+        built_under: AuthSession,
     ) -> HostChannelStep {
         match self
             .ceremony
             .poll_completion(broker, self.prepared_parts.manifest(), now)
         {
-            CompletionPollResult::Acknowledged
-            | CompletionPollResult::IgnoredRefusalAlreadyActive => self.completed(),
+            CompletionPollResult::Acknowledged { burst_offers } => {
+                self.completed_with_burst(burst_offers, now, built_under)
+            }
+            CompletionPollResult::IgnoredRefusalAlreadyActive => {
+                self.completed_with_burst(Vec::new(), now, built_under)
+            }
             CompletionPollResult::RefusedAndRevoked
             | CompletionPollResult::RefusalPersistFailed => {
                 HostChannelStep::Failed("joiner_refused".to_string())
@@ -397,6 +407,7 @@ impl HostChannelState {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn step_awaiting_window(
         &mut self,
         broker: &dyn DeviceLinkBroker,
@@ -405,6 +416,7 @@ impl HostChannelState {
         retry_not_before: &mut Option<u64>,
         pull_code: String,
         expected_round: u32,
+        built_under: AuthSession,
     ) -> HostChannelStep {
         if expected_round >= MAX_PULL_ROUNDS {
             return HostChannelStep::Failed("invalid_pull_window".to_string());
@@ -417,8 +429,12 @@ impl HostChannelState {
                     .ceremony
                     .poll_completion(broker, self.prepared_parts.manifest(), now)
                 {
-                    CompletionPollResult::Acknowledged
-                    | CompletionPollResult::IgnoredRefusalAlreadyActive => return self.completed(),
+                    CompletionPollResult::Acknowledged { burst_offers } => {
+                        return self.completed_with_burst(burst_offers, now, built_under);
+                    }
+                    CompletionPollResult::IgnoredRefusalAlreadyActive => {
+                        return self.completed_with_burst(Vec::new(), now, built_under);
+                    }
                     CompletionPollResult::RefusedAndRevoked
                     | CompletionPollResult::RefusalPersistFailed => {
                         return HostChannelStep::Failed("joiner_refused".to_string());
@@ -607,10 +623,34 @@ impl HostChannelState {
         }
     }
 
-    fn completed(&self) -> HostChannelStep {
+    fn completed_with_burst(
+        &self,
+        burst_offers: Vec<String>,
+        now: u64,
+        built_under: AuthSession,
+    ) -> HostChannelStep {
+        let manifest = self.prepared_parts.manifest();
+        let burst = if manifest.picture_count > 0 && !burst_offers.is_empty() {
+            Some(Box::new(HostPictureBurst::new(
+                manifest.clone(),
+                self.ceremony.persistence.clone(),
+                self.ceremony.device_id,
+                built_under,
+                burst_offers,
+                now,
+            )))
+        } else {
+            if manifest.picture_count > 0 {
+                // Joiner sent v1 Ack without burst offers (or already active):
+                // drain host owed pictures directly into the own-device stream.
+                self.ceremony.drain_owed_pictures(now);
+            }
+            None
+        };
         HostChannelStep::Completed {
             device_name: self.device_name.clone(),
             device_number: self.device_number,
+            burst,
         }
     }
 

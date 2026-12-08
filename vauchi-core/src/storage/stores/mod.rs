@@ -35,6 +35,7 @@ mod mask_public_values;
 mod mask_seed;
 pub(super) mod notice;
 mod ohttp_cache;
+mod owed_pictures;
 mod own_card;
 pub(in crate::storage) mod own_device_notice;
 mod pending;
@@ -84,6 +85,7 @@ pub(crate) use notice::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};
 pub use notice::{NoticeSnapshot, NoticeWrite};
 pub use notice::{NoticeStateKind, NoticeStore};
 pub use ohttp_cache::OhttpCacheStore;
+pub use owed_pictures::OwedPictureStore;
 pub use own_card::OwnCardStore;
 pub use own_device_notice::{OwnDeviceNoticeKind, OwnDeviceNoticeStore};
 #[cfg(feature = "notice-core")]

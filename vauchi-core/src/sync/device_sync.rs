@@ -25,10 +25,15 @@ use serde::{Deserialize, Serialize};
 mod compact_snapshot;
 mod compact_types;
 mod payload;
+mod pictures;
 mod wire;
 
 pub use compact_snapshot::COMPACT_SNAPSHOT_VERSION;
 pub use payload::{ContactCardRevisionSyncData, DeviceSyncPayload};
+pub use pictures::{
+    MAX_PICTURE_REQUEST_TARGETS, MAX_SNAPSHOT_OWED_PICTURES, OwedPictureRef, PictureTarget,
+    next_monotonic_stamp, strip_payload_pictures_to_references,
+};
 
 pub(crate) mod stamp_groups;
 
@@ -490,6 +495,36 @@ pub enum SyncItem {
         /// The stood-in item's timestamp.
         timestamp: u64,
     },
+
+    /// Delivers a picture (or explicit removal when `bytes` is empty and
+    /// `hash == [0; 32]`) for an owed link-snapshot target or an ongoing
+    /// own-card picture change (vauchi/private#1486 / #1528, Slice 9e).
+    PictureDelivered {
+        target: PictureTarget,
+        hash: [u8; 32],
+        stamp: FieldStamp,
+        bytes: Vec<u8>,
+        timestamp: u64,
+    },
+
+    /// Requests owed pictures from remaining active sibling devices after a
+    /// cut-short link burst or when a new sibling joins (Slice 9e, T53).
+    PictureRequest {
+        requester_device_id: [u8; 32],
+        targets: Vec<OwedPictureRef>,
+        timestamp: u64,
+    },
+
+    /// Owner's display name changed on another device (Slice 9e, Consult F4,
+    /// OQ15: ensures display-name edits on a tablet still owing its own
+    /// picture reach contacts through the phone).
+    OwnDisplayNameChanged {
+        display_name: String,
+        timestamp: u64,
+    },
+
+    /// Owner's bio changed on another device (Slice 9e, Consult F4, OQ15).
+    OwnBioChanged { bio: Option<String>, timestamp: u64 },
 }
 
 impl SyncItem {
@@ -563,6 +598,10 @@ impl SyncItem {
             SyncItem::ContactUnignored { timestamp, .. } => *timestamp,
             SyncItem::ContactBlocked { timestamp, .. } => *timestamp,
             SyncItem::ContactUnblocked { timestamp, .. } => *timestamp,
+            SyncItem::PictureDelivered { timestamp, .. } => *timestamp,
+            SyncItem::PictureRequest { timestamp, .. } => *timestamp,
+            SyncItem::OwnDisplayNameChanged { timestamp, .. } => *timestamp,
+            SyncItem::OwnBioChanged { timestamp, .. } => *timestamp,
         }
     }
 

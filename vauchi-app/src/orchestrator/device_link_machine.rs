@@ -51,6 +51,7 @@ use vauchi_core::identity::DeviceNumber;
 use vauchi_core::network::NetworkError;
 use vauchi_core::storage::Storage;
 
+use super::device_link_burst::HostPictureBurst;
 use super::device_link_channel::{
     ClaimOutcome, HostChannelState, HostChannelStep, MAX_CLAIM_TRANSPORT_RETRIES, PendingClaim,
     classify_claim_result,
@@ -150,6 +151,7 @@ pub struct DeviceLinkInitiatorMachine {
     persistence: Option<DeviceLinkPersistence>,
     local_rendezvous: Option<String>,
     built_under: AuthSession,
+    pending_burst: Option<HostPictureBurst>,
 }
 
 impl DeviceLinkInitiatorMachine {
@@ -176,7 +178,15 @@ impl DeviceLinkInitiatorMachine {
             persistence,
             local_rendezvous: None,
             built_under,
+            pending_burst: None,
         }
+    }
+
+    /// Takes the post-Ack picture burst state machine created on `Completed`
+    /// (Slice 9e, T67), if the snapshot referenced any deferred pictures and
+    /// the joiner supplied burst offers.
+    pub fn take_picture_burst(&mut self) -> Option<HostPictureBurst> {
+        self.pending_burst.take()
     }
 
     /// Current observable phase.
@@ -749,6 +759,7 @@ impl DeviceLinkInitiatorMachine {
             now,
             self.relay_timeout_secs,
             &mut self.retry_not_before,
+            self.built_under,
         ) {
             HostChannelStep::Pending => {
                 self.state = State::TransferringParts(channel);
@@ -757,7 +768,9 @@ impl DeviceLinkInitiatorMachine {
             HostChannelStep::Completed {
                 device_name,
                 device_number,
+                burst,
             } => {
+                self.pending_burst = burst.map(|b| *b);
                 self.state = State::Completed;
                 InitiatorEvent::Completed {
                     device_name,

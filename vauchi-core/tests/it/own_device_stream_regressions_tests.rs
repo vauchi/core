@@ -457,6 +457,7 @@ fn redteam_f5_two_thousand_member_group_fits_stream_item_ceiling() {
             display_name_override: None,
             bio_override: None,
             avatar_override: None,
+            avatar_owed_ref: None,
         },
         timestamp: 1_000,
     };

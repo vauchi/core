@@ -453,13 +453,25 @@ impl Session {
         let mut stream_receipt = StreamSessionReceipt::default();
         let use_stream_reserve = stream.is_some();
         if let Some(sched) = stream.as_mut() {
-            // Two-phase stream content scheduling (vauchi/private#1486 slice 5b):
-            // 1. Own-device coupled record-0 + own-device follow-up records first
-            //    so multi-record sibling sync items complete without losing their
-            //    follow-up slot to a background contact `0x05` registry push.
-            // 2. Contact coupled record-0 + contact follow-up records with any
-            //    remaining content slots.
-            for want_own in [true, false] {
+            // Three-phase stream content scheduling (vauchi/private#1486 slices 5b & 9e, R11):
+            // 1. Non-picture own-device items (text/card/control sync).
+            // 2. Contact stream items (registry pushes/acks).
+            // 3. Picture own-device items (`KIND_PICTURE_ITEM` / `KIND_PICTURE_ITEM_PART`),
+            //    capped at `max(1, slots.contents / 2)` whenever any card or
+            //    non-picture stream traffic is present so pictures never starve
+            //    contact or text traffic, while using free slots when idle.
+            let mut notices_used = vec![0usize; senders.len()];
+            let non_picture_busy = !contents.is_empty() || sched.outbox.has_non_picture_entries();
+            let picture_budget = if non_picture_busy {
+                (slots.contents / 2).max(1)
+            } else {
+                slots.contents
+            };
+            let mut picture_written = 0usize;
+
+            for (want_own, want_picture) in [(true, false), (false, false), (true, true)] {
+                let kind_ok =
+                    |kind: u8| super::stream::is_picture_stream_kind(kind) == want_picture;
                 for (i, (sender, auth)) in senders.iter_mut().enumerate() {
                     let Some(dir_id) = sched.directions.get(i) else {
                         continue;
@@ -468,13 +480,18 @@ impl Session {
                     if is_own != want_own {
                         continue;
                     }
-                    let notice_grant = grants[i].update;
+                    let notice_grant = grants[i].update.saturating_sub(notices_used[i]);
                     if notice_grant == 0 {
                         continue;
                     }
-                    let rem_content = slots.contents.saturating_sub(contents.len());
-                    let mut taken = 0usize;
-                    let coupled = sched.outbox.write_coupled(
+                    let rem_total = slots.contents.saturating_sub(contents.len());
+                    let rem_content = if want_picture {
+                        rem_total.min(picture_budget.saturating_sub(picture_written))
+                    } else {
+                        rem_total
+                    };
+                    let mut taken = notices_used[i];
+                    let coupled = sched.outbox.write_coupled_matching(
                         dir_id,
                         now,
                         notice_grant,
@@ -492,7 +509,12 @@ impl Session {
                             ok
                         },
                         sched.batch_pub_order,
+                        kind_ok,
                     );
+                    notices_used[i] = notices_used[i].saturating_add(coupled.notices.len());
+                    if want_picture {
+                        picture_written = picture_written.saturating_add(coupled.contents.len());
+                    }
                     for notice in coupled.notices {
                         sender.queue_stream_message(
                             *notice.message_key,
@@ -503,10 +525,15 @@ impl Session {
                     contents.extend(coupled.contents);
                     stream_receipt.merge(coupled.receipt);
                 }
-                let rem_content = slots.contents.saturating_sub(contents.len());
+                let rem_total = slots.contents.saturating_sub(contents.len());
+                let rem_content = if want_picture {
+                    rem_total.min(picture_budget.saturating_sub(picture_written))
+                } else {
+                    rem_total
+                };
                 if rem_content > 0 {
                     let allowed_dirs = sched.directions;
-                    let follow = sched.outbox.write_follow_up_records_for(
+                    let follow = sched.outbox.write_follow_up_records_matching(
                         now,
                         rem_content,
                         sched.batch_pub_order,
@@ -514,7 +541,11 @@ impl Session {
                             let is_own = matches!(dir, StreamDirectionId::OwnDevice(_));
                             is_own == want_own && allowed_dirs.contains(dir)
                         },
+                        &kind_ok,
                     );
+                    if want_picture {
+                        picture_written = picture_written.saturating_add(follow.contents.len());
+                    }
                     contents.extend(follow.contents);
                     stream_receipt.merge(follow.receipt);
                 }

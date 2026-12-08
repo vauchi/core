@@ -144,6 +144,14 @@ pub(super) fn install(
         result.events.push(event);
         result.incoming.push(contact_id.to_owned());
     }
+    // T51 (Slice 9e): a newer card received from the contact replaces the
+    // stripped card whole and clears any owed picture reference.
+    if !engine.in_duress_mode() {
+        let _ = engine
+            .storage
+            .owed_pictures()
+            .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.to_owned()))?;
+    }
     // OQ3 / OQ11 (vauchi/private#1486 slice 5b): pass every received contact
     // card to every other active device in the same transaction (and as a
     // same-length cover item under duress, T17).

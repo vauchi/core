@@ -11,11 +11,15 @@
 use std::fmt;
 
 use crate::exchange::{
-    DeviceLinkInitiator, DeviceLinkRequest, ExchangeError, PreparedSnapshotParts, ProximityProof,
+    BurstPictureItem, DeviceLinkInitiator, DeviceLinkRequest, ExchangeError, PreparedSnapshotParts,
+    ProximityProof,
 };
 use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
 use crate::storage::{HostLinkCeremonyRecord, HostLinkCeremonyState, Storage, StorageError};
-use crate::sync::{DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload};
+use crate::sync::{
+    DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, PictureTarget,
+    strip_payload_pictures_to_references,
+};
 
 use super::DeviceSyncOrchestrator;
 
@@ -147,7 +151,18 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         completion_code: String,
     ) -> Result<FinalizedDeviceLinkChannel, DeviceLinkFinalizeError> {
         storage.with_transaction(|| {
-            let (identity, payload) = Self::load_identity_and_full_sync_payload(storage, now)?;
+            let (identity, mut payload) = Self::load_identity_and_full_sync_payload(storage, now)?;
+            let existing_stamps = storage
+                .sync()
+                .load_field_timestamps()
+                .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+            let owed_pictures = strip_payload_pictures_to_references(
+                &mut payload,
+                *identity.device_id(),
+                now,
+                &existing_stamps,
+            )
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
             let prepared_parts = PreparedSnapshotParts::from_payload(&payload, initial_pull_code)
                 .and_then(|parts| parts.with_completion_code(completion_code))
                 .map_err(map_confirm_error)?;
@@ -166,6 +181,12 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .device_link_ceremony()
                 .save_host_ceremony(&record)
                 .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if !owed_pictures.is_empty() {
+                storage
+                    .owed_pictures()
+                    .stage_host_owed(device_info.device_id(), &owed_pictures, now)
+                    .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            }
             Ok(FinalizedDeviceLinkChannel {
                 encrypted_control_response,
                 prepared_parts,
@@ -283,6 +304,10 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     .save_host_ceremony(&record)
                     .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
             }
+            storage
+                .owed_pictures()
+                .activate_host_owed(device_id, now)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
             Ok(activated)
         })
     }
@@ -367,6 +392,10 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                     .save_host_ceremony(&rec)
                     .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
             }
+            storage
+                .owed_pictures()
+                .clear_host_owed_for_device(device_id)
+                .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
             Ok(true)
         })
     }
@@ -415,13 +444,96 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                             .device_link_ceremony()
                             .save_host_ceremony(&updated)
                             .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+                        storage
+                            .owed_pictures()
+                            .activate_host_owed(&updated.device_id, now)
+                            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
                         transitioned += 1;
                     }
                 }
                 HostLinkCeremonyState::Acknowledged | HostLinkCeremonyState::Revoked => {}
             }
         }
+        // Crash recovery for post-Ack picture bursts (Slice 9e, plan §10.1):
+        // any remaining active host owed pictures (from a crashed or closed
+        // burst) drain into per-device `PictureDelivered` stream items.
+        let active_debt_devices = storage
+            .owed_pictures()
+            .list_devices_with_active_host_owed()
+            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+        for dev_id in active_debt_devices {
+            let drained = crate::api::vauchi::pictures::drain_host_owed_pictures_to_stream(
+                storage, &dev_id, now,
+            )
+            .map_err(|e| DeviceLinkFinalizeError::SaveRegistry(e.to_string()))?;
+            if drained > 0 {
+                transitioned += 1;
+            }
+        }
         Ok(transitioned)
+    }
+
+    /// Loads current live [`BurstPictureItem`]s for all active host-side owed
+    /// pictures of `device_id` in burst priority order (Slice 9e).
+    pub fn load_host_burst_items(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<Vec<BurstPictureItem>, StorageError> {
+        let owed = storage.owed_pictures().list_active_host_owed(device_id)?;
+        if owed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(identity_bytes) = storage.identity().load_identity()? else {
+            return Ok(Vec::new());
+        };
+        let identity = Identity::from_storage_bytes(&identity_bytes, now)
+            .map_err(|e| StorageError::InvalidData(e.to_string()))?;
+        let host_id = *identity.device_id();
+        let mut items = Vec::with_capacity(owed.len());
+        for reference in &owed {
+            items.push(crate::api::vauchi::pictures::build_live_picture_item(
+                storage, host_id, reference, now,
+            )?);
+        }
+        Ok(items)
+    }
+
+    /// Retires acknowledged `(target, hash)` pairs from `host_link_owed_pictures`
+    /// ONLY when each acknowledged hash matches the current stored picture hash
+    /// (Consult F2).
+    pub fn retire_host_burst_applied(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        applied: &[(PictureTarget, [u8; 32])],
+    ) -> Result<usize, StorageError> {
+        storage.with_transaction(|| {
+            let mut retired = 0usize;
+            for (target, acked_hash) in applied {
+                let current_hash =
+                    crate::api::vauchi::pictures::current_picture_hash(storage, target)?;
+                if storage.owed_pictures().retire_host_owed_if_hash_matches(
+                    device_id,
+                    target,
+                    acked_hash,
+                    current_hash.as_ref(),
+                )? {
+                    retired = retired.saturating_add(1);
+                }
+            }
+            Ok(retired)
+        })
+    }
+
+    /// Drains any remaining active host-side owed pictures for `device_id` into
+    /// recipient-specific `SyncItem::PictureDelivered` rows in
+    /// `device_sync_pending` (called when a burst ends early or hits a cap).
+    pub fn drain_host_owed_pictures(
+        storage: &'a Storage,
+        device_id: &[u8; 32],
+        now: u64,
+    ) -> Result<usize, StorageError> {
+        crate::api::vauchi::pictures::drain_host_owed_pictures_to_stream(storage, device_id, now)
     }
 
     fn load_identity_and_registry(

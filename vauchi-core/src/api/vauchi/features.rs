@@ -733,6 +733,11 @@ impl ProfileEngine {
         if self.in_duress_mode() {
             return self.run_owed_cover();
         }
+        // T52 / OQ15: a device still owing its own picture publishes no own
+        // card directly; edits reach contacts through the phone.
+        if self.is_own_picture_owed()? {
+            return Ok(());
+        }
         let mut state = self.storage.ux().load_own_card_repropagate()?;
         if !state.should_run() {
             return Ok(());

@@ -8,9 +8,25 @@ use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
 
 impl ProfileEngine {
-    pub(crate) fn group_changed_sync_item(group: &crate::contact::Group) -> crate::sync::SyncItem {
+    pub(crate) fn group_changed_sync_item(
+        &self,
+        group: &crate::contact::Group,
+    ) -> crate::sync::SyncItem {
+        let mut group_data = crate::sync::GroupSyncData::from_group(group);
+        // T50 (Slice 9e): if this device owes this group's picture and holds no
+        // local override bytes, carry the owed reference so siblings holding
+        // the picture preserve it instead of reading the omission as removal.
+        if !self.in_duress_mode()
+            && group_data.avatar_override.is_none()
+            && let Ok(Some(owed)) = self
+                .storage
+                .owed_pictures()
+                .load_owed(&crate::sync::PictureTarget::Group(group.id().to_string()))
+        {
+            group_data.avatar_owed_ref = Some(owed);
+        }
         crate::sync::SyncItem::GroupChanged {
-            group_data: crate::sync::GroupSyncData::from_group(group),
+            group_data,
             timestamp: group.modified_at(),
         }
     }
@@ -24,7 +40,7 @@ impl ProfileEngine {
         let mut items = Vec::with_capacity(groups.len());
         for group in groups {
             let updated = self.storage.labels().load_group(group.id())?;
-            items.push(Self::group_changed_sync_item(&updated));
+            items.push(self.group_changed_sync_item(&updated));
         }
         Ok(items)
     }
@@ -47,7 +63,7 @@ impl ProfileEngine {
     pub fn create_group(&self, name: &str) -> VauchiResult<crate::contact::Group> {
         self.run_with_staged_sync(|| {
             let group = self.storage.labels().create_group(name)?;
-            let item = Self::group_changed_sync_item(&group);
+            let item = self.group_changed_sync_item(&group);
             Ok((group, Some(item)))
         })
     }
@@ -57,7 +73,7 @@ impl ProfileEngine {
         self.run_with_staged_sync(|| {
             self.storage.labels().rename_group(label_id, new_name)?;
             let updated = self.storage.labels().load_group(label_id)?;
-            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+            Ok(((), Some(self.group_changed_sync_item(&updated))))
         })
     }
 
@@ -77,7 +93,7 @@ impl ProfileEngine {
                 .set_display_name_override(name_override, self.clock.unix_seconds())
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
             self.storage.labels().save_group(&label)?;
-            Ok(((), Some(Self::group_changed_sync_item(&label))))
+            Ok(((), Some(self.group_changed_sync_item(&label))))
         })
     }
 
@@ -96,7 +112,7 @@ impl ProfileEngine {
                 .set_bio_override(bio_override, self.clock.unix_seconds())
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
             self.storage.labels().save_group(&label)?;
-            Ok(((), Some(Self::group_changed_sync_item(&label))))
+            Ok(((), Some(self.group_changed_sync_item(&label))))
         })
     }
 
@@ -116,7 +132,13 @@ impl ProfileEngine {
                 .set_avatar_override(avatar_override, self.clock.unix_seconds())
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
             self.storage.labels().save_group(&label)?;
-            Ok(((), Some(Self::group_changed_sync_item(&label))))
+            if !self.in_duress_mode() {
+                let _ = self
+                    .storage
+                    .owed_pictures()
+                    .remove_owed(&crate::sync::PictureTarget::Group(label_id.to_string()))?;
+            }
+            Ok(((), Some(self.group_changed_sync_item(&label))))
         })
     }
 
@@ -190,7 +212,7 @@ impl ProfileEngine {
                 .labels()
                 .add_contact_to_group(label_id, contact_id)?;
             let updated = self.storage.labels().load_group(label_id)?;
-            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+            Ok(((), Some(self.group_changed_sync_item(&updated))))
         })
     }
 
@@ -201,7 +223,7 @@ impl ProfileEngine {
                 .labels()
                 .remove_contact_from_group(label_id, contact_id)?;
             let updated = self.storage.labels().load_group(label_id)?;
-            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+            Ok(((), Some(self.group_changed_sync_item(&updated))))
         })
     }
 
@@ -228,7 +250,7 @@ impl ProfileEngine {
                 .labels()
                 .set_group_field_visibility(label_id, field_id, is_visible)?;
             let updated = self.storage.labels().load_group(label_id)?;
-            Ok(((), Some(Self::group_changed_sync_item(&updated))))
+            Ok(((), Some(self.group_changed_sync_item(&updated))))
         })
     }
 

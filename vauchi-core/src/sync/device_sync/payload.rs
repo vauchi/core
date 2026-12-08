@@ -14,7 +14,7 @@ use crate::contact::Contact;
 use super::{
     ContactActivationSyncData, ContactDeviceRegistrySyncData, ContactExchangeLocation,
     ContactSyncData, DeviceSyncError, GroupSyncData, GroupedStamps, ImportedContactSyncData,
-    PlaceSyncData, RecoveryRekeySyncData, TagSyncData,
+    OwedPictureRef, PlaceSyncData, RecoveryRekeySyncData, TagSyncData,
 };
 
 /// One contact-card revision watermark snapshotted during device linking
@@ -91,6 +91,10 @@ pub struct DeviceSyncPayload {
     /// Per-contact signed card revision watermarks (Slice 5b, T19, consult F4).
     #[serde(default)]
     pub contact_card_revisions: Vec<ContactCardRevisionSyncData>,
+    /// Picture references omitted from the link snapshot and delivered in the
+    /// post-Ack burst or own-device stream (vauchi/private#1486 / #1528, Slice 9e).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub owed_pictures: Vec<OwedPictureRef>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -114,6 +118,7 @@ impl DeviceSyncPayload {
             field_notes: None,
             conflict_stamps: None,
             contact_card_revisions: Vec::new(),
+            owed_pictures: Vec::new(),
             version: 0,
         }
     }
@@ -155,6 +160,7 @@ impl DeviceSyncPayload {
             field_notes: None,
             conflict_stamps: None,
             contact_card_revisions: Vec::new(),
+            owed_pictures: Vec::new(),
             version,
         }
     }
@@ -243,6 +249,13 @@ impl DeviceSyncPayload {
         revisions: Vec<ContactCardRevisionSyncData>,
     ) -> Self {
         self.contact_card_revisions = revisions;
+        self
+    }
+
+    /// Attaches owed picture references (Slice 9e).
+    #[must_use]
+    pub fn with_owed_pictures(mut self, owed_pictures: Vec<OwedPictureRef>) -> Self {
+        self.owed_pictures = owed_pictures;
         self
     }
 

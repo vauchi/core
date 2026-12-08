@@ -50,6 +50,11 @@ impl ProfileEngine {
     ) -> VauchiResult<usize> {
         use crate::storage::{PendingUpdate, UpdateStatus};
 
+        // T52 / OQ15: never publish own card while own picture is owed.
+        if self.is_own_picture_owed()? {
+            return Ok(0);
+        }
+
         let contacts = self.storage.contacts().list_contacts()?;
         let mut queued = 0;
 
@@ -98,6 +103,11 @@ impl ProfileEngine {
     pub fn queue_initial_card_for_contact(&self, contact_id: &str) -> VauchiResult<()> {
         use crate::card::ContactCard;
         use crate::storage::{PendingUpdate, UpdateStatus};
+
+        // T52 / OQ15: never publish own card while own picture is owed.
+        if self.is_own_picture_owed()? {
+            return Ok(());
+        }
 
         let identity = self
             .identity

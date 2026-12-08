@@ -24,7 +24,7 @@ use vauchi_app::orchestrator::device_link_responder_machine::{
 use vauchi_app::orchestrator::local_client::RemoteRendezvousBroker;
 use vauchi_app::orchestrator::local_rendezvous::{LocalDeviceLinkBroker, SingleCeremonyRendezvous};
 use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::{ContactCard, ContactField, FieldType, MAX_AVATAR_SIZE};
+use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::{SigningKeyPair, SymmetricKey};
 use vauchi_core::exchange::{
     DeviceLinkInitiator, DeviceLinkQR, DeviceLinkRequest, DeviceLinkResponder, ExchangeError,
@@ -46,26 +46,23 @@ use crate::device_link_size_tests::{
 
 pub(crate) const PADDED_PART_B64_LEN: usize = LINK_PART_CIPHERTEXT_BYTES.div_ceil(3) * 4;
 
-/// Builds a valid `MAX_AVATAR_SIZE` WebP with unique per-contact incompressible
-/// noise so `flate2` cannot deduplicate avatars across contacts.
-fn unique_avatar_at_cap(seed: usize) -> Vec<u8> {
-    let mut bytes = vauchi_core::avatar::generate_initials_avatar([90, 140, 200], 32);
-    let chunk = MAX_AVATAR_SIZE - bytes.len() - 8;
-    bytes.extend_from_slice(b"JUNK");
-    bytes.extend_from_slice(&(chunk as u32).to_le_bytes());
+/// Builds deterministic high-entropy ASCII text (base64 alphabet) so `flate2`
+/// cannot deduplicate or compress snapshot text across contacts (since Slice 9e
+/// strips avatars out of snapshot parts into references + post-Ack burst).
+fn incompressible_text(seed: usize, len: usize) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut x: u32 = ((seed as u32).wrapping_add(1)).wrapping_mul(0x9E37_79B9) ^ 0xA5A5_5A5A;
     if x == 0 {
         x = 0x9E37_79B9;
     }
-    bytes.extend((0..chunk).map(|_| {
+    let mut out = String::with_capacity(len);
+    for _ in 0..len {
         x ^= x << 13;
         x ^= x >> 17;
         x ^= x << 5;
-        x.to_le_bytes()[0]
-    }));
-    let riff = (bytes.len() - 8) as u32;
-    bytes[4..8].copy_from_slice(&riff.to_le_bytes());
-    bytes
+        out.push(ALPHABET[(x as usize) & 63] as char);
+    }
+    out
 }
 
 fn add_unique_avatar_contact(vauchi: &vauchi_core::api::Vauchi, n: usize, at: u64) {
@@ -77,9 +74,18 @@ fn add_unique_avatar_contact(vauchi: &vauchi_core::api::Vauchi, n: usize, at: u6
         at,
     ))
     .expect("field");
-    let mut json = serde_json::to_value(&card).expect("card json");
-    json["avatar"] = serde_json::json!(unique_avatar_at_cap(n));
-    let card: ContactCard = serde_json::from_value(json).expect("card with avatar");
+    // 10 × 940 chars of 6-bit entropy ≈ 7.5 KiB compressed per contact
+    // (matches the ~7.5 KiB compressed footprint avatars used before Slice 9e).
+    for f in 0..10usize {
+        let seed = n.wrapping_mul(31).wrapping_add(f);
+        card.add_field(ContactField::new(
+            FieldType::Custom,
+            &format!("Data{f}"),
+            &incompressible_text(seed, 940),
+            at,
+        ))
+        .expect("entropy field");
+    }
     let mut pk = [0xC0u8; 32];
     pk[..8].copy_from_slice(&(n as u64).to_be_bytes());
     let contact = Contact::from_exchange(pk, card, SymmetricKey::generate(), at);

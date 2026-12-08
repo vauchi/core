@@ -137,6 +137,13 @@ pub use ble_handshake::{
     BleHandshakeState, KEY_ACK_SIZE, KEY_OFFER_SIZE,
 };
 pub use ble_payload::BleCardPayload;
+#[cfg(feature = "storage")]
+pub use device_link::{
+    BURST_OFFER_TTL_SECS, BurstPictureItem, LinkBurstPullWindow, MAX_BURST_APPLIED_PER_WINDOW,
+    MAX_BURST_DURATION_SECS, MAX_BURST_ITEMS_PER_PART, MAX_BURST_PARTS, OpenedBurstPart,
+    count_burst_items_for_part, open_burst_part, open_burst_pull_window, seal_burst_part,
+    seal_burst_pull_window,
+};
 pub use device_link::{
     DeviceLinkConfirmation, DeviceLinkControlResponse, DeviceLinkInitiator,
     DeviceLinkInitiatorRestored, DeviceLinkJoinInvitation, DeviceLinkQR, DeviceLinkRefusalReason,
@@ -146,7 +153,8 @@ pub use device_link::{
     MAX_DEVICE_NAME_CHARS, MAX_LINK_CODE_BYTES, MAX_LINK_PARTS, MAX_SNAPSHOT_UNCOMPRESSED_BYTES,
     PreparedSnapshotParts, ProximityProof, bounded_inflate, compute_confirmation_mac,
     generate_numeric_code, open_link_completion, open_part, open_pull_window, reassemble_snapshot,
-    seal_link_ack, seal_link_ack_for_snapshot, seal_link_refuse, seal_part_chunk, seal_pull_window,
+    seal_link_ack, seal_link_ack_for_snapshot, seal_link_ack_with_burst, seal_link_refuse,
+    seal_part_chunk, seal_pull_window,
 };
 pub use direct_transport::{ProximityLevel, UsbRole};
 pub use encrypted_message::{DecryptedExchangePayload, EncryptedExchangeMessage};

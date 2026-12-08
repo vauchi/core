@@ -12,8 +12,9 @@ use crate::card::{ContactCard, ContactField};
 use crate::sync::device_sync::{FieldStamp, SyncItem};
 
 use super::super::error::{VauchiError, VauchiResult};
-use super::super::events::{EventOrigin, VauchiEvent};
+use super::super::events::VauchiEvent;
 use super::ProfileEngine;
+use super::sync_apply_events::sync_item_event;
 
 /// Deterministic content hash of a contact card used as tie-breaker in
 /// cross-source card revision ordering (T19, consult F4).
@@ -122,6 +123,13 @@ impl ProfileEngine {
                 | SyncItem::CardUpdated { .. }
                 | SyncItem::CardFieldSynced { .. }
                 | SyncItem::CardFieldRemoved { .. }
+                | SyncItem::OwnDisplayNameChanged { .. }
+                | SyncItem::OwnBioChanged { .. }
+                | SyncItem::PictureDelivered {
+                    target: crate::sync::PictureTarget::OwnCard
+                        | crate::sync::PictureTarget::Group(_),
+                    ..
+                }
                 | SyncItem::VisibilityChanged { .. }
                 | SyncItem::VisibilityOverrideRemoved { .. }
                 | SyncItem::GroupChanged { .. }
@@ -182,11 +190,39 @@ impl ProfileEngine {
             }
             SyncItem::CardUpdated { .. }
             | SyncItem::CardFieldSynced { .. }
-            | SyncItem::CardFieldRemoved { .. } => self.apply_own_card_item(item, event),
+            | SyncItem::CardFieldRemoved { .. }
+            | SyncItem::OwnDisplayNameChanged { .. }
+            | SyncItem::OwnBioChanged { .. } => self.apply_own_card_item(item, event),
+            SyncItem::PictureDelivered {
+                ref target,
+                hash,
+                stamp,
+                ref bytes,
+                ..
+            } => {
+                if self.apply_picture_delivery(target, hash, stamp, bytes)? {
+                    Ok(ApplyOutcome::applied(event.into_iter().collect()))
+                } else {
+                    Ok(ApplyOutcome::SkippedDomainRejection)
+                }
+            }
+            SyncItem::PictureRequest {
+                requester_device_id,
+                ref targets,
+                ..
+            } => {
+                let _ = self.answer_picture_request(&requester_device_id, targets)?;
+                Ok(ApplyOutcome::applied(Vec::new()))
+            }
             SyncItem::DeviceRegistryChanged {
                 ref registry_json, ..
             } => match self.apply_owner_registry_changed(registry_json) {
-                Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
+                Ok(()) => {
+                    // T53: when a new sibling joins while pictures are owed,
+                    // ask the fleet for any remaining owed pictures.
+                    let _ = self.queue_owed_picture_request_if_needed(false)?;
+                    Ok(ApplyOutcome::applied(event.into_iter().collect()))
+                }
                 Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
                 Err(err) => Err(err),
             },
@@ -224,6 +260,12 @@ impl ProfileEngine {
                     self.storage.delete_contact(&contact_id)?;
                 }
                 self.storage.contacts().save_contact(&contact)?;
+                if !self.in_duress_mode() {
+                    let _ = self
+                        .storage
+                        .owed_pictures()
+                        .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
+                }
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
                 Ok(ApplyOutcome::applied(events))
@@ -232,12 +274,36 @@ impl ProfileEngine {
                 let contact = contact_data.to_contact()?;
                 let contact_id = contact.id().to_string();
                 self.storage.contacts().save_contact(&contact)?;
+                if !self.in_duress_mode() {
+                    let _ = self.storage.owed_pictures().remove_owed(
+                        &crate::sync::PictureTarget::ImportedContact(contact_id.clone()),
+                    )?;
+                }
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
                 Ok(ApplyOutcome::applied(events))
             }
             SyncItem::ImportedContactUpdated { contact_data, .. } => {
-                let contact = contact_data.to_contact()?;
+                let mut contact = contact_data.to_contact()?;
+                // T50: if the sender owed this imported contact's picture and
+                // holds no avatar bytes, preserve the receiver's existing avatar.
+                if contact.card().avatar().is_none()
+                    && contact_data.avatar_owed_ref.is_some()
+                    && let Some(existing) = self.storage.contacts().load_contact(contact.id())?
+                    && let Some(existing_avatar) = existing.card().avatar()
+                {
+                    let mut preserved = contact.card().clone();
+                    if preserved
+                        .set_validated_avatar(existing_avatar.to_vec())
+                        .is_ok()
+                    {
+                        contact.update_card(preserved, self.now_timestamp());
+                    }
+                } else if !self.in_duress_mode() && contact_data.avatar_owed_ref.is_none() {
+                    let _ = self.storage.owed_pictures().remove_owed(
+                        &crate::sync::PictureTarget::ImportedContact(contact.id().to_string()),
+                    )?;
+                }
                 self.storage.contacts().save_contact(&contact)?;
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
@@ -247,6 +313,15 @@ impl ProfileEngine {
                 self.storage
                     .sync()
                     .drop_parked_items_for_contact(contact_id)?;
+                if !self.in_duress_mode() {
+                    let _ = self
+                        .storage
+                        .owed_pictures()
+                        .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
+                    let _ = self.storage.owed_pictures().remove_owed(
+                        &crate::sync::PictureTarget::ImportedContact(contact_id.clone()),
+                    )?;
+                }
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactCardUpdated {
@@ -282,6 +357,14 @@ impl ProfileEngine {
                 }
                 contact.update_card(card, timestamp);
                 self.storage.contacts().save_contact(&contact)?;
+                // T51: a newer contact card replaces the stripped card whole
+                // and clears any owed picture reference for that contact.
+                if !self.in_duress_mode() {
+                    let _ = self
+                        .storage
+                        .owed_pictures()
+                        .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
+                }
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::ContactRekeyed {
@@ -574,7 +657,42 @@ impl ProfileEngine {
                 {
                     card.remove_field(&field_id).map_err(VauchiError::from)?;
                     self.storage.contacts().save_own_card(&card)?;
+                    self.mark_own_card_repropagate()?;
                 }
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
+            }
+            SyncItem::OwnDisplayNameChanged {
+                ref display_name, ..
+            } => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                card.set_display_name(display_name)
+                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                self.storage.contacts().save_own_card(&card)?;
+                if !self.in_duress_mode()
+                    && let Some(bytes) = self.storage.identity().load_identity()?
+                    && let Ok(mut id) =
+                        crate::identity::Identity::from_storage_bytes(&bytes, self.now_timestamp())
+                {
+                    id.set_display_name(display_name);
+                    self.storage.identity().save(&id)?;
+                }
+                self.mark_own_card_repropagate()?;
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
+            }
+            SyncItem::OwnBioChanged { ref bio, .. } => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                card.set_bio(bio.as_deref().unwrap_or_default())
+                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                self.storage.contacts().save_own_card(&card)?;
+                self.mark_own_card_repropagate()?;
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             _ => unreachable!("dispatched only for own-card variants"),
@@ -610,7 +728,29 @@ impl ProfileEngine {
                 self.mark_own_card_repropagate()?;
             }
             SyncItem::GroupChanged { ref group_data, .. } => {
-                match self.storage.labels().save_group(&group_data.to_group()) {
+                let mut incoming = group_data.to_group();
+                // T50 (Slice 9e): if the sender owed this group's picture and
+                // sent `avatar_override: None` alongside `avatar_owed_ref`,
+                // preserve the receiver's existing avatar override.
+                if incoming.avatar_override().is_none()
+                    && group_data.avatar_owed_ref.is_some()
+                    && let Ok(existing) = self.storage.labels().load_group(incoming.id())
+                    && let Some(existing_avatar) = existing.avatar_override()
+                {
+                    if let Err(err) = incoming.set_validated_avatar_override(
+                        Some(existing_avatar.to_vec()),
+                        incoming.modified_at(),
+                    ) {
+                        tracing::warn!(
+                            "group-sync: failed to preserve owed group avatar override: {err}"
+                        );
+                    }
+                } else if !self.in_duress_mode() && group_data.avatar_owed_ref.is_none() {
+                    let _ = self.storage.owed_pictures().remove_owed(
+                        &crate::sync::PictureTarget::Group(incoming.id().to_string()),
+                    )?;
+                }
+                match self.storage.labels().save_group(&incoming) {
                     Ok(()) => {}
                     Err(
                         crate::storage::StorageError::TextTooLong(_)
@@ -626,6 +766,12 @@ impl ProfileEngine {
                 match self.storage.labels().delete_group(group_id) {
                     Ok(()) | Err(crate::storage::StorageError::NotFound(_)) => {}
                     Err(err) => return Err(err.into()),
+                }
+                if !self.in_duress_mode() {
+                    let _ = self
+                        .storage
+                        .owed_pictures()
+                        .remove_owed(&crate::sync::PictureTarget::Group(group_id.clone()))?;
                 }
             }
             SyncItem::TagChanged { ref tag_data, .. } => {
@@ -771,128 +917,5 @@ fn contact_scoped_id(item: &SyncItem) -> Option<&str> {
         | SyncItem::ContactBlocked { contact_id, .. }
         | SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.as_str()),
         _ => None,
-    }
-}
-
-/// Map an applied [`SyncItem`] to the screen-invalidation [`VauchiEvent`] its
-/// successful apply should dispatch.
-///
-/// Pure: no storage, no dispatch. [`ProfileEngine::apply_sync_items`] calls
-/// this before the per-item match consumes the item, then dispatches the
-/// result at the success seam so a device-synced change live-refreshes the
-/// matching screen (ADR-021/043; Gap A of
-/// `2026-06-30-sync-ui-invalidation-sibling-gaps`, same class as the `!1209`
-/// relay-receive fix).
-fn sync_item_event(item: &SyncItem) -> Option<VauchiEvent> {
-    match item {
-        SyncItem::ContactAdded { contact_data, .. } => {
-            contact_data
-                .to_contact()
-                .ok()
-                .map(|contact| VauchiEvent::ContactAdded {
-                    contact_id: contact.id().to_string(),
-                    origin: EventOrigin::Synced,
-                })
-        }
-        SyncItem::ContactRemoved { contact_id, .. } => Some(VauchiEvent::ContactRemoved {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactCardUpdated { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
-            contact_id: contact_id.clone(),
-            changed_fields: vec!["card".to_string()],
-        }),
-        SyncItem::ContactRekeyed { rekey, .. } => Some(VauchiEvent::ContactRemoved {
-            contact_id: rekey.old_contact_id.clone(),
-        }),
-        SyncItem::RekeySettled { .. }
-        | SyncItem::DeviceRegistryChanged { .. }
-        | SyncItem::ContactRegistryReceived { .. }
-        | SyncItem::ContactActivationChanged { .. } => None,
-        SyncItem::CardUpdated { field_label, .. } => Some(VauchiEvent::OwnCardUpdated {
-            changed_fields: vec![field_label.clone()],
-        }),
-        SyncItem::CardFieldSynced { field, .. } => Some(VauchiEvent::OwnCardUpdated {
-            changed_fields: vec![field.label().to_string()],
-        }),
-        SyncItem::CardFieldRemoved { field_label, .. } => Some(VauchiEvent::OwnCardUpdated {
-            changed_fields: vec![field_label.clone()],
-        }),
-        SyncItem::VisibilityChanged {
-            contact_id,
-            field_id,
-            ..
-        }
-        | SyncItem::VisibilityOverrideRemoved {
-            contact_id,
-            field_id,
-            ..
-        } => Some(VauchiEvent::VisibilityChanged {
-            contact_id: contact_id.clone(),
-            field: field_id.clone(),
-        }),
-        SyncItem::GroupChanged { group_data, .. } => Some(VauchiEvent::LabelSyncCompleted {
-            label_id: group_data.id.clone(),
-        }),
-        SyncItem::GroupDeleted { group_id, .. } => Some(VauchiEvent::LabelSyncCompleted {
-            label_id: group_id.clone(),
-        }),
-        SyncItem::TagChanged { .. } | SyncItem::TagDeleted { .. } | SyncItem::Cover { .. } => None,
-        SyncItem::ContactTrustChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
-            contact_id: contact_id.clone(),
-            changed_fields: vec!["recovery_trusted".to_string()],
-        }),
-        SyncItem::PersonalNoteChanged { contact_id, .. }
-        | SyncItem::PersonalNoteRemoved { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
-            contact_id: contact_id.clone(),
-            changed_fields: vec!["personal_note".to_string()],
-        }),
-        SyncItem::ContactFieldNoteChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
-            contact_id: contact_id.clone(),
-            changed_fields: vec!["field_note".to_string()],
-        }),
-        SyncItem::ProposalTrustChanged { contact_id, .. } => Some(VauchiEvent::ContactUpdated {
-            contact_id: contact_id.clone(),
-            changed_fields: vec!["proposal_trusted".to_string()],
-        }),
-        SyncItem::ImportedContactAdded { contact_data, .. } => {
-            contact_data
-                .to_contact()
-                .ok()
-                .map(|contact| VauchiEvent::ContactAdded {
-                    contact_id: contact.id().to_string(),
-                    origin: EventOrigin::Synced,
-                })
-        }
-        SyncItem::ImportedContactUpdated { contact_data, .. } => contact_data
-            .to_contact()
-            .ok()
-            .map(|contact| VauchiEvent::ContactUpdated {
-                contact_id: contact.id().to_string(),
-                changed_fields: Vec::new(),
-            }),
-        SyncItem::ImportedContactRemoved { contact_id, .. } => Some(VauchiEvent::ContactRemoved {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactArchived { contact_id, .. } => Some(VauchiEvent::ContactArchived {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactUnarchived { contact_id, .. } => Some(VauchiEvent::ContactUnarchived {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactIgnored { contact_id, .. } => Some(VauchiEvent::ContactIgnored {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactUnignored { contact_id, .. } => Some(VauchiEvent::ContactUnignored {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactBlocked { contact_id, .. } => Some(VauchiEvent::ContactBlocked {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::ContactUnblocked { contact_id, .. } => Some(VauchiEvent::ContactUnblocked {
-            contact_id: contact_id.clone(),
-        }),
-        SyncItem::DeletionScheduled { .. }
-        | SyncItem::DeletionCancelled { .. }
-        | SyncItem::WipeThisDevice { .. } => None,
     }
 }

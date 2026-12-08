@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 use vauchi_core::api::DeviceSyncOrchestrator;
 use vauchi_core::exchange::{
     DeviceLinkControlResponse, JoinerRefusalReason, LinkCompletionMessage, LinkSnapshotManifest,
-    open_link_completion, seal_link_ack, seal_link_refuse,
+    open_link_completion, seal_link_ack, seal_link_ack_with_burst, seal_link_refuse,
 };
 use vauchi_core::network::NetworkError;
 use vauchi_core::storage::Storage;
@@ -33,7 +33,8 @@ pub(crate) enum CompletionPollResult {
     /// Broker rate-limited the poll; pause for at least this many seconds.
     RateLimited(u64),
     /// Verified signed `Ack` arrived; device activated in `DeviceRegistry`.
-    Acknowledged,
+    /// `burst_offers` carries `0..=2` joiner burst offer codes (`KIND_ACK_WITH_BURST`).
+    Acknowledged { burst_offers: Vec<String> },
     /// Verified signed `Refuse` arrived while pending; device revoked.
     RefusedAndRevoked,
     /// Signed `Refuse` arrived after device was already active/acknowledged (T60).
@@ -112,6 +113,15 @@ impl HostCeremonyContext {
         }
     }
 
+    pub(crate) fn drain_owed_pictures(&self, now: u64) {
+        if let Ok(storage) = self.open_storage()
+            && let Err(e) =
+                DeviceSyncOrchestrator::drain_host_owed_pictures(&storage, &self.device_id, now)
+        {
+            tracing::warn!("device-link: failed to drain host owed pictures: {e}");
+        }
+    }
+
     /// Polls `manifest.completion_code` once and applies the verified `Ack` or `Refuse`.
     pub(crate) fn poll_completion(
         &self,
@@ -136,9 +146,9 @@ impl HostCeremonyContext {
                     &self.device_signing_public_key,
                     &bytes,
                 ) {
-                    Ok(LinkCompletionMessage::Ack { .. }) => {
+                    Ok(LinkCompletionMessage::Ack { burst_offers, .. }) => {
                         self.acknowledge(now);
-                        CompletionPollResult::Acknowledged
+                        CompletionPollResult::Acknowledged { burst_offers }
                     }
                     Ok(LinkCompletionMessage::Refuse { .. }) => match self.revoke(now) {
                         Ok(true) => CompletionPollResult::RefusedAndRevoked,
@@ -191,6 +201,14 @@ impl JoinerCompletionHandle {
         self.manifest.snapshot_sha256
     }
 
+    pub(crate) fn picture_count(&self) -> u32 {
+        self.manifest.picture_count
+    }
+
+    pub(crate) fn manifest(&self) -> &LinkSnapshotManifest {
+        &self.manifest
+    }
+
     pub(crate) fn seal_ack_claim(&self) -> Option<PendingClaim> {
         let seed = self.device_signing_seed.as_ref()?;
         let ct = seal_link_ack(
@@ -198,6 +216,22 @@ impl JoinerCompletionHandle {
             &self.identity_public_key,
             &self.device_id,
             seed,
+        )
+        .ok()?;
+        Some(PendingClaim::new(
+            self.manifest.completion_code.clone(),
+            BASE64.encode(ct),
+        ))
+    }
+
+    pub(crate) fn seal_ack_with_burst_claim(&self, offers: &[String]) -> Option<PendingClaim> {
+        let seed = self.device_signing_seed.as_ref()?;
+        let ct = seal_link_ack_with_burst(
+            &self.manifest,
+            &self.identity_public_key,
+            &self.device_id,
+            seed,
+            offers,
         )
         .ok()?;
         Some(PendingClaim::new(

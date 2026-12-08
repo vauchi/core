@@ -391,6 +391,9 @@ impl DeviceStore<'_> {
             self.conn.execute("DELETE FROM device_registry", [])?;
             self.conn
                 .execute("DELETE FROM device_link_ceremonies", [])?;
+            self.conn.execute("DELETE FROM owed_pictures", [])?;
+            self.conn
+                .execute("DELETE FROM host_link_owed_pictures", [])?;
             let deleted = self
                 .conn
                 .execute("DELETE FROM own_device_notice_states", [])?;

@@ -22,12 +22,12 @@ use crate::api::{VauchiError, VauchiResult};
 use crate::crypto::PublicKey;
 use crate::notice::direction::{MessageKeyRead, StreamAckRead};
 use crate::notice::stream::{
-    DecodedSyncItem, EnqueueRequest, InFlightTransfer, KIND_SYNC_ITEM, KIND_SYNC_ITEM_PART,
-    MAX_IN_FLIGHT_PARTS_PER_TRANSFER, MAX_OUTBOUND_TRANSFERS, MAX_SYNC_ITEM_BYTES,
-    OwnSyncSenderState, RecipientTransferProgress, SYNC_ITEM_HEADER_BYTES, StreamDelivery,
-    StreamDirectionId, StreamEnvelopeV2, StreamOutbox, SyncItemPart, build_sync_item_part,
-    decode_sync_item, encode_sync_item, max_v2_payload_bytes, max_v2_small_payload_bytes,
-    sync_item_part_count,
+    DecodedSyncItem, EnqueueRequest, InFlightTransfer, KIND_PICTURE_ITEM, KIND_PICTURE_ITEM_PART,
+    KIND_SYNC_ITEM, KIND_SYNC_ITEM_PART, MAX_IN_FLIGHT_PARTS_PER_TRANSFER, MAX_OUTBOUND_TRANSFERS,
+    MAX_SYNC_ITEM_BYTES, OwnSyncSenderState, RecipientTransferProgress, SYNC_ITEM_HEADER_BYTES,
+    StreamDelivery, StreamDirectionId, StreamEnvelopeV2, StreamOutbox, SyncItemPart,
+    build_sync_item_part, decode_sync_item, encode_sync_item, max_v2_payload_bytes,
+    max_v2_small_payload_bytes, sync_item_part_count,
 };
 use crate::sync::device_sync::SyncItem;
 
@@ -121,8 +121,10 @@ pub(super) fn apply_own_stream_receive(
             }
             StreamDelivery::Deliver => {
                 let decoded = match opened.envelope.kind {
-                    KIND_SYNC_ITEM => decode_sync_item(&opened.envelope.payload).ok(),
-                    KIND_SYNC_ITEM_PART => {
+                    KIND_SYNC_ITEM | KIND_PICTURE_ITEM => {
+                        decode_sync_item(&opened.envelope.payload).ok()
+                    }
+                    KIND_SYNC_ITEM_PART | KIND_PICTURE_ITEM_PART => {
                         if let Ok(part) = SyncItemPart::decode(&opened.envelope.payload) {
                             dir_dirty = true;
                             dir_state.assembler.insert_part(part, now)
@@ -164,6 +166,16 @@ fn apply_decoded_own_sync_item(
     let Ok(item) = SyncItem::decode_from_stream(&decoded.payload_json) else {
         return Ok(());
     };
+    // Verify PictureRequest requester matches the authenticated own-device
+    // stream sender (prevents spoofing another sibling's device_id).
+    if let SyncItem::PictureRequest {
+        requester_device_id,
+        ..
+    } = &item
+        && requester_device_id != peer_device
+    {
+        return Ok(());
+    }
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
     let Some(registry) = engine.storage.device().load_own_device_registry(identity)? else {
         return Ok(());
@@ -232,6 +244,10 @@ pub(super) fn maintain_own_outbox(
         return Ok(());
     }
 
+    // T53 (Slice 9e): on a device still holding owed pictures, emit a bounded
+    // PictureRequest once per registry version (real mode only).
+    let _ = engine.queue_owed_picture_request_if_needed(false)?;
+
     // Group unadmitted `device_sync_pending` rows across active siblings by
     // `(conflict_key, pending_seq)` so siblings receive ONE seal-once V2 body.
     type PendingBatchMap = BTreeMap<(u64, String), (SyncItem, Vec<[u8; 32]>)>;
@@ -257,11 +273,18 @@ pub(super) fn maintain_own_outbox(
     let mut small_singles = Vec::new();
     let mut bulk_singles = Vec::new();
     let mut multiparts = Vec::new();
+    let mut picture_singles = Vec::new();
+    let mut picture_multiparts = Vec::new();
 
     for ((pending_seq, conflict_key), (item, mut recips)) in grouped {
         recips.sort_unstable();
         recips.dedup();
         let is_urgent = matches!(item, SyncItem::WipeThisDevice { .. });
+        // Consult F5 (duress cover parity): classify `duress_cover:picture:*`
+        // identically to real `PictureDelivered`.
+        let is_picture = matches!(item, SyncItem::PictureDelivered { .. })
+            || conflict_key.starts_with("picture:")
+            || conflict_key.starts_with("duress_cover:picture:");
         let Ok(json) = item.encode_for_stream() else {
             continue;
         };
@@ -273,6 +296,12 @@ pub(super) fn maintain_own_outbox(
         let max_cap = max_v2_payload_bytes(recips.len()).unwrap_or(0);
         if is_urgent && wire_len <= small_cap {
             urgent_singles.push((pending_seq, conflict_key, json, recips));
+        } else if is_picture {
+            if wire_len <= max_cap {
+                picture_singles.push((pending_seq, conflict_key, json, recips));
+            } else {
+                picture_multiparts.push((pending_seq, conflict_key, json, recips));
+            }
         } else if wire_len <= small_cap {
             small_singles.push((pending_seq, conflict_key, json, recips));
         } else if wire_len <= max_cap {
@@ -294,6 +323,7 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            KIND_SYNC_ITEM,
             true,
             now,
         );
@@ -309,18 +339,30 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            KIND_SYNC_ITEM,
             false,
             now,
         );
     }
 
-    // 2. Advance already-active multi-part transfers (up to 4 parts in flight
-    //    per sibling so a 67 KiB item never overflows the 64 KiB bulk budget).
-    for transfer in sender_state.transfers.values_mut() {
-        changed |= admit_transfer_window(context, outbox, transfer, now);
+    // 2. Advance already-active non-picture multi-part transfers first, then
+    //    active picture transfers (R11).
+    for want_picture in [false, true] {
+        for transfer in sender_state.transfers.values_mut() {
+            let is_pic = transfer.conflict_key.starts_with("picture:")
+                || transfer.conflict_key.starts_with("duress_cover:picture:");
+            if is_pic == want_picture {
+                let kind = if is_pic {
+                    KIND_PICTURE_ITEM_PART
+                } else {
+                    KIND_SYNC_ITEM_PART
+                };
+                changed |= admit_transfer_window(context, outbox, transfer, kind, now);
+            }
+        }
     }
 
-    // 3. Bulk single-part items next.
+    // 3. Bulk single-part non-picture items next.
     for (pending_seq, conflict_key, json, recips) in bulk_singles {
         changed |= admit_single_item(
             context,
@@ -330,15 +372,101 @@ pub(super) fn maintain_own_outbox(
             &conflict_key,
             &json,
             &recips,
+            KIND_SYNC_ITEM,
             false,
             now,
         );
     }
 
-    // 4. Start new immutable multi-part transfers (consult F1) and admit their
-    //    initial window of parts.
+    // 4. Start new non-picture multi-part transfers (full transfer cap).
+    changed |= start_new_transfers(
+        engine,
+        context,
+        outbox,
+        &mut sender_state,
+        multiparts,
+        KIND_SYNC_ITEM_PART,
+        MAX_OUTBOUND_TRANSFERS,
+        now,
+    );
+
+    // 5. Lowest priority (R11): single-part picture deliveries, then picture
+    //    multi-part transfers (capped at half of MAX_OUTBOUND_TRANSFERS so
+    //    pictures never block large contact/group transfers).
+    for (pending_seq, conflict_key, json, recips) in picture_singles {
+        changed |= admit_single_item(
+            context,
+            outbox,
+            &mut sender_state,
+            pending_seq,
+            &conflict_key,
+            &json,
+            &recips,
+            KIND_PICTURE_ITEM,
+            false,
+            now,
+        );
+    }
+    let picture_transfer_cap = (MAX_OUTBOUND_TRANSFERS / 2).max(1);
+    let active_picture_transfers = sender_state
+        .transfers
+        .values()
+        .filter(|t| {
+            t.conflict_key.starts_with("picture:")
+                || t.conflict_key.starts_with("duress_cover:picture:")
+        })
+        .count();
+    let allowed_total_for_pictures = sender_state
+        .transfers
+        .len()
+        .saturating_add(picture_transfer_cap.saturating_sub(active_picture_transfers))
+        .min(MAX_OUTBOUND_TRANSFERS);
+    changed |= start_new_transfers(
+        engine,
+        context,
+        outbox,
+        &mut sender_state,
+        picture_multiparts,
+        KIND_PICTURE_ITEM_PART,
+        allowed_total_for_pictures,
+        now,
+    );
+
+    if changed {
+        stream_store.save_own_sync_sender(&sender_state)?;
+    }
+    Ok(())
+}
+
+fn conflict_subject_key(conflict_key: &str) -> [u8; 16] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"vauchi-own-sync-subject-v1:");
+    hasher.update(conflict_key.as_bytes());
+    let digest = hasher.finalize();
+    let mut key = [0u8; 16];
+    key.copy_from_slice(&digest[..16]);
+    if key == [0u8; 16] {
+        key[0] = 1;
+    }
+    key
+}
+
+type MultipartCandidate = (u64, String, Vec<u8>, Vec<[u8; 32]>);
+
+#[allow(clippy::too_many_arguments)]
+fn start_new_transfers(
+    engine: &ProfileEngine,
+    context: &Context,
+    outbox: &mut StreamOutbox,
+    sender_state: &mut OwnSyncSenderState,
+    multiparts: Vec<MultipartCandidate>,
+    part_kind: u8,
+    max_total_transfers: usize,
+    now: u64,
+) -> bool {
+    let mut changed = false;
     for (pending_seq, conflict_key, json, recips) in multiparts {
-        if sender_state.transfers.len() >= MAX_OUTBOUND_TRANSFERS {
+        if sender_state.transfers.len() >= max_total_transfers {
             break;
         }
         let Ok(part_count) = sync_item_part_count(json.len()) else {
@@ -369,29 +497,12 @@ pub(super) fn maintain_own_outbox(
             started_at: now,
             recipients,
         };
-        if admit_transfer_window(context, outbox, &mut transfer, now) {
+        if admit_transfer_window(context, outbox, &mut transfer, part_kind, now) {
             sender_state.transfers.insert(transfer_id, transfer);
             changed = true;
         }
     }
-
-    if changed {
-        stream_store.save_own_sync_sender(&sender_state)?;
-    }
-    Ok(())
-}
-
-fn conflict_subject_key(conflict_key: &str) -> [u8; 16] {
-    let mut hasher = Sha256::new();
-    hasher.update(b"vauchi-own-sync-subject-v1:");
-    hasher.update(conflict_key.as_bytes());
-    let digest = hasher.finalize();
-    let mut key = [0u8; 16];
-    key.copy_from_slice(&digest[..16]);
-    if key == [0u8; 16] {
-        key[0] = 1;
-    }
-    key
+    changed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -403,6 +514,7 @@ fn admit_single_item(
     conflict_key: &str,
     json: &[u8],
     recipients: &[[u8; 32]],
+    kind: u8,
     bypass_admission: bool,
     now: u64,
 ) -> bool {
@@ -415,7 +527,7 @@ fn admit_single_item(
         &context.device,
         &context.own_signing,
         EnqueueRequest {
-            kind: KIND_SYNC_ITEM,
+            kind,
             barrier_key: [0; 16],
             subject_key: conflict_subject_key(conflict_key),
             payload,
@@ -448,6 +560,7 @@ fn admit_transfer_window(
     context: &Context,
     outbox: &mut StreamOutbox,
     transfer: &mut InFlightTransfer,
+    part_kind: u8,
     now: u64,
 ) -> bool {
     let mut admitted_any = false;
@@ -496,7 +609,7 @@ fn admit_transfer_window(
             &context.device,
             &context.own_signing,
             EnqueueRequest {
-                kind: KIND_SYNC_ITEM_PART,
+                kind: part_kind,
                 barrier_key: [0; 16],
                 subject_key: [0; 16],
                 payload,

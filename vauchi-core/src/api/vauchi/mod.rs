@@ -44,6 +44,7 @@ mod merge;
 mod ohttp_key_error;
 mod onboarding;
 mod personal_data;
+pub(in crate::api) mod pictures;
 mod places;
 mod propagation;
 #[cfg(feature = "network-http")]
@@ -53,6 +54,7 @@ mod reciprocity_send;
 mod recovery;
 mod recovery_offline;
 mod sync_apply;
+mod sync_apply_events;
 pub use recovery_offline::RecoveryClaimContact;
 pub use recovery_rekey::{RekeyAnswerTaken, RekeyDelivery, RekeyWait};
 #[cfg(feature = "network-http")]

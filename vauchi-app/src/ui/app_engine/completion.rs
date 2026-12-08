@@ -794,7 +794,14 @@ impl AppEngine {
         };
         if let Some((removed, avatar)) = editor {
             if removed {
-                if let Ok(Some(mut card)) = self.vauchi.own_card() {
+                if self.vauchi.is_own_picture_owed().unwrap_or(false) {
+                    if let Err(e) = self.vauchi.continue_without_own_picture() {
+                        return ActionResult::ShowAlert {
+                            title: self.t("avatar_editor.update_failed_title"),
+                            message: format!("{e}"),
+                        };
+                    }
+                } else if let Ok(Some(mut card)) = self.vauchi.own_card() {
                     card.clear_avatar();
                     if let Err(e) = self.vauchi.update_own_card(&card) {
                         return ActionResult::ShowAlert {

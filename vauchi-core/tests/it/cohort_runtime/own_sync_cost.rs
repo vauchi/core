@@ -466,6 +466,7 @@ fn measure_large_items_and_background_backlog() {
             display_name_override: None,
             bio_override: None,
             avatar_override: None,
+            avatar_owed_ref: None,
         },
         timestamp: 1_000,
     };

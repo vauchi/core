@@ -42,6 +42,13 @@ pub(crate) struct DeviceLinkResponderHolder {
     broker: Box<dyn DeviceLinkBroker + Send>,
 }
 
+/// Holds the post-Ack joiner picture burst plus the broker it pulls from after
+/// navigating home (Slice 9e, T67).
+pub(crate) struct JoinerPictureBurstHolder {
+    burst: crate::orchestrator::device_link_burst::JoinerPictureBurst,
+    broker: Box<dyn DeviceLinkBroker + Send>,
+}
+
 impl AppEngine {
     /// Build / drop the responder machine on entry / exit of the
     /// `DeviceLinkJoin` screen. Called from `navigate_to_internal`.
@@ -111,6 +118,37 @@ impl AppEngine {
             None => return false,
         };
         self.apply_responder_event(event)
+    }
+
+    /// Advances the post-Ack joiner picture burst one non-blocking broker step.
+    pub(crate) fn advance_joiner_picture_burst(&mut self) {
+        let now = self.vauchi.clock().unix_seconds();
+        let done = match self.joiner_picture_burst.as_mut() {
+            Some(holder) => !matches!(
+                holder
+                    .burst
+                    .advance(holder.broker.as_ref(), &self.vauchi, now),
+                crate::orchestrator::device_link_burst::BurstStep::Pending
+            ),
+            None => return,
+        };
+        if done {
+            self.joiner_picture_burst = None;
+        }
+    }
+
+    /// Hands off any post-Ack joiner picture burst + broker before dropping
+    /// `device_link_responder` on `finish_join_navigation` (Slice 9e, T67).
+    fn handoff_joiner_picture_burst(&mut self) {
+        if let Some(mut holder) = self.device_link_responder.take()
+            && let Some(burst) = holder.machine.take_picture_burst()
+        {
+            self.joiner_picture_burst = Some(JoinerPictureBurstHolder {
+                burst,
+                broker: holder.broker,
+            });
+            self.reschedule_wakeup_for_new_session();
+        }
     }
 
     /// Translate a responder event into a `DeviceLinkJoinUpdate` for the
@@ -234,6 +272,7 @@ impl AppEngine {
     }
 
     fn finish_join_navigation(&mut self) -> bool {
+        self.handoff_joiner_picture_burst();
         self.device_link_responder = None;
         let _ = self.engine.apply_update(EngineUpdate::DeviceLinkJoin(
             DeviceLinkJoinUpdate::Completed,

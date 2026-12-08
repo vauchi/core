@@ -24,6 +24,20 @@ pub const KIND_SYNC_ITEM: u8 = 0x10;
 /// carried inside `StreamEnvelopeV2` (`format = 2`).
 pub const KIND_SYNC_ITEM_PART: u8 = 0x11;
 
+/// Application class tag for one self-contained picture delivery (`PictureDelivered`
+/// or matching duress cover) carried inside `StreamEnvelopeV2` at lower R11
+/// content-slot priority than text/card traffic (vauchi/private#1486 slice 9e).
+pub const KIND_PICTURE_ITEM: u8 = 0x12;
+
+/// Application class tag for one chunk of a multi-part picture delivery
+/// (`PictureDelivered` or matching duress cover, slice 9e).
+pub const KIND_PICTURE_ITEM_PART: u8 = 0x13;
+
+/// Whether `kind` is a lower-priority picture stream message (R11).
+pub const fn is_picture_stream_kind(kind: u8) -> bool {
+    matches!(kind, KIND_PICTURE_ITEM | KIND_PICTURE_ITEM_PART)
+}
+
 /// Fixed wire header of `KIND_SYNC_ITEM`: `origin_seq(8 BE)`.
 pub const SYNC_ITEM_HEADER_BYTES: usize = 8;
 

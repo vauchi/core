@@ -181,5 +181,12 @@ pub(crate) fn conflict_key(item: &SyncItem) -> String {
         SyncItem::ContactUnblocked { contact_id, .. } => {
             format!("block:{}", contact_id)
         }
+        SyncItem::PictureDelivered { target, .. } => target.conflict_key(),
+        SyncItem::PictureRequest {
+            requester_device_id,
+            ..
+        } => format!("picture_req:{}", hex::encode(requester_device_id)),
+        SyncItem::OwnDisplayNameChanged { .. } => "own:display_name".to_string(),
+        SyncItem::OwnBioChanged { .. } => "own:bio".to_string(),
     }
 }

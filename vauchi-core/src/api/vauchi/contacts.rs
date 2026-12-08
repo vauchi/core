@@ -633,15 +633,10 @@ impl ProfileEngine {
 
     // === Imported Contact Editing ===
 
-    /// Update a field value on an imported contact.
-    ///
-    /// Imported contacts allow full local editing (the user owns the card).
-    /// Exchanged contacts reject this — their card is owned by the other party.
-    pub fn update_imported_contact_field(
+    fn mutate_imported_contact_card(
         &self,
         id: &str,
-        field_id: &str,
-        new_value: &str,
+        mutate: impl FnOnce(&mut crate::card::ContactCard) -> VauchiResult<()>,
     ) -> VauchiResult<()> {
         let mut contact = self
             .storage
@@ -654,11 +649,46 @@ impl ProfileEngine {
             ));
         }
         let mut card = contact.card().clone();
-        card.update_field_value(field_id, new_value, self.clock.unix_seconds())
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+        mutate(&mut card)?;
         contact.update_card(card, 0);
-        self.storage.contacts().save_contact(&contact)?;
-        Ok(())
+        let now = self.clock.unix_seconds();
+        self.run_with_staged_sync(|| {
+            self.storage.contacts().save_contact(&contact)?;
+            let item = if let Some(mut contact_data) =
+                crate::sync::ImportedContactSyncData::from_contact(&contact)
+            {
+                if contact.card().avatar().is_none() {
+                    contact_data.avatar_owed_ref = self
+                        .storage
+                        .owed_pictures()
+                        .load_owed(&crate::sync::PictureTarget::ImportedContact(id.to_string()))?;
+                }
+                Some(crate::sync::SyncItem::ImportedContactUpdated {
+                    contact_data,
+                    timestamp: now,
+                })
+            } else {
+                None
+            };
+            Ok(((), item))
+        })
+    }
+
+    /// Update a field value on an imported contact.
+    ///
+    /// Imported contacts allow full local editing (the user owns the card).
+    /// Exchanged contacts reject this — their card is owned by the other party.
+    pub fn update_imported_contact_field(
+        &self,
+        id: &str,
+        field_id: &str,
+        new_value: &str,
+    ) -> VauchiResult<()> {
+        let now = self.clock.unix_seconds();
+        self.mutate_imported_contact_card(id, |card| {
+            card.update_field_value(field_id, new_value, now)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))
+        })
     }
 
     /// Add a field to an imported contact.
@@ -671,49 +701,23 @@ impl ProfileEngine {
         label: &str,
         value: &str,
     ) -> VauchiResult<()> {
-        let mut contact = self
-            .storage
-            .contacts()
-            .load_contact(id)?
-            .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
-        if contact.is_exchanged() {
-            return Err(VauchiError::InvalidState(
-                "Cannot edit exchanged contact fields — card is owned by the other party".into(),
-            ));
-        }
-        let mut card = contact.card().clone();
-        card.add_field(crate::card::ContactField::new(
-            field_type,
-            label,
-            value,
-            self.clock.unix_seconds(),
-        ))
-        .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        contact.update_card(card, 0);
-        self.storage.contacts().save_contact(&contact)?;
-        Ok(())
+        let now = self.clock.unix_seconds();
+        self.mutate_imported_contact_card(id, |card| {
+            card.add_field(crate::card::ContactField::new(
+                field_type, label, value, now,
+            ))
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))
+        })
     }
 
     /// Remove a field from an imported contact.
     ///
     /// Exchanged contacts reject this — their card is owned by the other party.
     pub fn remove_imported_contact_field(&self, id: &str, field_id: &str) -> VauchiResult<()> {
-        let mut contact = self
-            .storage
-            .contacts()
-            .load_contact(id)?
-            .ok_or_else(|| VauchiError::ContactNotFound(id.to_string()))?;
-        if contact.is_exchanged() {
-            return Err(VauchiError::InvalidState(
-                "Cannot edit exchanged contact fields — card is owned by the other party".into(),
-            ));
-        }
-        let mut card = contact.card().clone();
-        card.remove_field(field_id)
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        contact.update_card(card, 0);
-        self.storage.contacts().save_contact(&contact)?;
-        Ok(())
+        self.mutate_imported_contact_card(id, |card| {
+            card.remove_field(field_id)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))
+        })
     }
 
     // === Contact Field Notes Operations ===

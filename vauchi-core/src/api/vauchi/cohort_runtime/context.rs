@@ -45,6 +45,10 @@ pub(super) struct Context {
     pub(super) device: [u8; 32],
     pub(super) own_signing: SigningKeyPair,
     pub(super) own_pending: bool,
+    /// True when this device still owes its own card picture from a link
+    /// snapshot (Slice 9e, T52/OQ15): suppresses own-card publication while
+    /// keeping contact receive and own-device text-edit sync active.
+    pub(super) own_picture_owed: bool,
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) views: Vec<View>,
@@ -217,12 +221,14 @@ impl Context {
                     .map(|peer| (&peer.id, peer.capability, peer.registry))
             })
             .collect();
+        let own_picture_owed = engine.is_own_picture_owed()?;
         let scope = relay_scope(&engine.config.relay)?;
         let digest = digest(&(
             scope,
             identity.device_id(),
             own.notice_capability_version,
             own.pending,
+            own_picture_owed,
             registry.version(),
             &projection,
             routing,
@@ -233,6 +239,7 @@ impl Context {
             device: own_id,
             own_signing: signing,
             own_pending: own.pending,
+            own_picture_owed,
             cohort: 1,
             created_at: own.created_at,
             views,

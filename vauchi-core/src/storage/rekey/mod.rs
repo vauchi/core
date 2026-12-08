@@ -88,8 +88,11 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("device_info", "device_info_encrypted"),
     // V113 per-device signing key
     ("device_signing_key", "key_encrypted"),
-    // V126 durable device-link ceremony state
+    // V127 durable device-link ceremony state
     ("device_link_ceremonies", "state_encrypted"),
+    // V128 owed pictures and host link-burst picture debt (Slice 9e)
+    ("owed_pictures", "ref_encrypted"),
+    ("host_link_owed_pictures", "ref_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -353,6 +356,12 @@ impl Storage {
         )?;
         report("device_link_ceremonies");
 
+        self.rekey_nullable_column(old_key, new_key, "owed_pictures", "ref_encrypted")?;
+        report("owed_pictures");
+
+        self.rekey_nullable_column(old_key, new_key, "host_link_owed_pictures", "ref_encrypted")?;
+        report("host_link_owed_pictures");
+
         self.rekey_version_vector(old_key, new_key)?;
         report("version_vector");
 
@@ -562,7 +571,7 @@ impl Storage {
         let old_key = &self.encryption_key;
         let old_mask_key = self.mask_key().clone();
         let new_mask_key = super::duress_content::mask_key(&new_key);
-        const TOTAL_TABLES: u32 = 44;
+        const TOTAL_TABLES: u32 = 46;
         let mut completed: u32 = 0;
 
         let report = |completed: &mut u32, table: &str| {

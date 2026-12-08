@@ -186,6 +186,8 @@ mod device_link_invitation_security_tests;
 mod device_link_join_adopt_tests;
 mod device_link_local_invitation_tests;
 mod device_link_note_tests;
+mod device_link_pictures_edge_tests;
+mod device_link_pictures_tests;
 mod device_link_proximity_tests;
 mod device_link_ratchet_resume_tests;
 mod device_link_refusal_tests;

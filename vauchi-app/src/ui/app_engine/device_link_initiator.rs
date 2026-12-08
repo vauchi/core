@@ -51,6 +51,15 @@ pub(crate) struct DeviceLinkInitiatorHolder {
     _listener: Option<LocalRendezvousListener>,
 }
 
+/// Holds the post-Ack host picture burst plus the broker (and optional LAN
+/// rendezvous listener) it continues serving on after the link screen finishes
+/// (Slice 9e, T67).
+pub(crate) struct HostPictureBurstHolder {
+    burst: crate::orchestrator::device_link_burst::HostPictureBurst,
+    transport: Box<dyn DeviceLinkBroker + Send>,
+    _listener: Option<LocalRendezvousListener>,
+}
+
 impl AppEngine {
     /// Build / cancel the initiator machine on entry / exit of the
     /// `DeviceLinking` screen. Mirrors `sync_link_responder_lifecycle`.
@@ -253,7 +262,22 @@ impl AppEngine {
             } => self
                 .device_link_request_received(device_name, confirmation_code)
                 .is_some(),
-            InitiatorEvent::Completed { .. } => self.device_link_completed().is_some(),
+            InitiatorEvent::Completed { .. } => {
+                // Hand off any post-Ack picture burst + broker + LAN listener
+                // before the link screen closes so pictures flow in the
+                // background without blocking "Linked" (Slice 9e, T67).
+                if let Some(mut holder) = self.device_link_initiator.take()
+                    && let Some(burst) = holder.machine.take_picture_burst()
+                {
+                    self.host_picture_burst = Some(HostPictureBurstHolder {
+                        burst,
+                        transport: holder.transport,
+                        _listener: holder._listener,
+                    });
+                    self.reschedule_wakeup_for_new_session();
+                }
+                self.device_link_completed().is_some()
+            }
             InitiatorEvent::Failed { reason } => match reason.as_str() {
                 "qr_expired" => self.device_link_qr_expired().is_some(),
                 _ => self.device_link_failed(reason).is_some(),
@@ -309,6 +333,24 @@ impl AppEngine {
     /// Whether an initiator machine is currently held.
     pub fn device_link_initiator_active(&self) -> bool {
         self.device_link_initiator.is_some()
+    }
+
+    /// Advances the post-Ack host picture burst one non-blocking broker step.
+    pub(crate) fn advance_host_picture_burst(&mut self) {
+        let now = self.vauchi.clock().unix_seconds();
+        let session = self.vauchi.auth_session();
+        let done = match self.host_picture_burst.as_mut() {
+            Some(holder) => !matches!(
+                holder
+                    .burst
+                    .advance(holder.transport.as_ref(), now, session),
+                crate::orchestrator::device_link_burst::BurstStep::Pending
+            ),
+            None => return,
+        };
+        if done {
+            self.host_picture_burst = None;
+        }
     }
 }
 

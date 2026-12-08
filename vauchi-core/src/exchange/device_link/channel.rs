@@ -74,8 +74,8 @@ pub const MAX_LINK_CODE_BYTES: usize = 64;
 /// XChaCha20-Poly1305 AD ciphertext overhead: 1 tag byte + 24 nonce + 16 MAC.
 const AEAD_AD_OVERHEAD_BYTES: usize = 41;
 
-/// Fixed padded plaintext size of every snapshot part (`49,152 - 41`).
-const PART_FRAME_PLAINTEXT_BYTES: usize = 49_111;
+/// Fixed padded plaintext size of every snapshot/burst part (`49,152 - 41`).
+pub(super) const PART_FRAME_PLAINTEXT_BYTES: usize = 49_111;
 
 const PART_FRAME_VERSION: u8 = 1;
 const CONTROL_KEY_INFO: &[u8] = b"vauchi-device-link-control-v1";
@@ -409,7 +409,11 @@ impl PreparedSnapshotParts {
                 .to_compact_bytes()
                 .map_err(|_| ExchangeError::SerializationFailed)?,
         );
-        Self::from_uncompressed_bytes(&encoded, initial_pull_code)
+        let picture_count = u32::try_from(payload.owed_pictures.len())
+            .map_err(|_| ExchangeError::SnapshotTooLarge)?;
+        let mut parts = Self::from_uncompressed_bytes(&encoded, initial_pull_code)?;
+        parts.manifest.picture_count = picture_count;
+        Ok(parts)
     }
 
     /// Compresses raw encoded snapshot bytes into bounded link parts.
@@ -551,6 +555,24 @@ pub fn seal_part_chunk(
     Ok(ciphertext)
 }
 
+/// Decrypts and checks the fixed plaintext frame length of a padded link or
+/// burst part under a derived channel subkey.
+pub(super) fn decrypt_padded_part_frame(
+    channel_key: &[u8; 32],
+    key_info: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, ExchangeError> {
+    let key = derive_subkey(channel_key, key_info)?;
+    let plaintext = Zeroizing::new(
+        decrypt_with_ad(&key, ciphertext, aad).map_err(|_| ExchangeError::CryptoError)?,
+    );
+    if plaintext.len() != PART_FRAME_PLAINTEXT_BYTES {
+        return Err(ExchangeError::InvalidQRFormat);
+    }
+    Ok(plaintext)
+}
+
 /// Opens and authenticates a padded link part for `expected_part_index`.
 ///
 /// Refuses altered ciphertexts, swapped indices, wrong part counts, replayed
@@ -564,18 +586,13 @@ pub fn open_part(
     {
         return Err(ExchangeError::InvalidQRFormat);
     }
-    let key = derive_subkey(&manifest.channel_key, PART_KEY_INFO)?;
     let aad = part_aad(
         &manifest.snapshot_sha256,
         expected_part_index,
         manifest.part_count,
     );
-    let plaintext = Zeroizing::new(
-        decrypt_with_ad(&key, ciphertext, &aad).map_err(|_| ExchangeError::CryptoError)?,
-    );
-    if plaintext.len() != PART_FRAME_PLAINTEXT_BYTES {
-        return Err(ExchangeError::InvalidQRFormat);
-    }
+    let plaintext =
+        decrypt_padded_part_frame(&manifest.channel_key, PART_KEY_INFO, &aad, ciphertext)?;
 
     let mut reader = ByteReader::new(&plaintext);
     let invalid = || ExchangeError::InvalidQRFormat;

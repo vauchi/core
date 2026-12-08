@@ -48,6 +48,10 @@ impl AppEngine {
         {
             self.cancel_device_link_session();
             self.cancel_device_link_responder();
+            // T54: drop any post-Ack picture burst immediately without draining
+            // real host owed pictures under duress.
+            self.host_picture_burst = None;
+            self.joiner_picture_burst = None;
             self.link_initiator = None;
             self.link_responder = None;
         }

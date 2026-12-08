@@ -199,7 +199,10 @@ impl AppEngine {
     fn device_link_session_active(&self) -> bool {
         #[cfg(all(feature = "network-http", feature = "storage"))]
         {
-            self.device_link_initiator_active() || self.device_link_responder_active()
+            self.device_link_initiator_active()
+                || self.device_link_responder_active()
+                || self.host_picture_burst.is_some()
+                || self.joiner_picture_burst.is_some()
         }
         #[cfg(not(all(feature = "network-http", feature = "storage")))]
         false
@@ -237,6 +240,12 @@ impl AppEngine {
         // M5 B3 Slice 3: advance the device-link join (responder) one relay step.
         #[cfg(all(feature = "network-http", feature = "storage"))]
         self.advance_device_link_responder_session();
+        // Slice 9e: advance any post-Ack background picture bursts (no-op when idle).
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        {
+            self.advance_host_picture_burst();
+            self.advance_joiner_picture_burst();
+        }
         // ADR-049: advance the link-mode responder one relay step
         // (no-op off the DeepLinkResponder screen / with no live machine).
         #[cfg(all(feature = "network-http", feature = "storage"))]

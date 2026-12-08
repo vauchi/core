@@ -253,3 +253,11 @@ pub(super) struct CompactSnapshotV2 {
     pub(super) base: CompactSnapshot,
     pub(super) contact_card_revisions: Vec<CompactCardRevision>,
 }
+
+/// Version-3 compact snapshot: v2 layout followed by `owed_pictures` (Slice 9e),
+/// preserving full backward decode of v1 and v2 snapshots.
+#[derive(Serialize, Deserialize)]
+pub(super) struct CompactSnapshotV3 {
+    pub(super) v2: CompactSnapshotV2,
+    pub(super) owed_pictures: Vec<super::OwedPictureRef>,
+}

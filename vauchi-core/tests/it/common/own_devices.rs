@@ -177,7 +177,13 @@ pub struct Linked {
 /// The phone meets Bob, then links the tablet with `link`: Bob does not
 /// know the tablet.
 pub fn met_then_linked(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
-    linked(true, link)
+    linked_with_warmup(true, link, true)
+}
+
+/// Like [`met_then_linked`] without warming the own-device channel, so the
+/// newly linked tablet has not completed its first sync yet (T5).
+pub fn met_then_linked_unwarmed(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
+    linked_with_warmup(true, link, false)
 }
 
 /// As [`met_then_linked`], with the phone↔tablet own-device channel already
@@ -241,10 +247,10 @@ pub fn met_then_linked_bob_unaware(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
 
 /// The phone links the tablet, then meets Bob: Bob learns both devices.
 pub fn linked_then_met() -> Linked {
-    linked(false, link_tablet)
+    linked_with_warmup(false, link_tablet, true)
 }
 
-fn linked(meet_first: bool, link: fn(&Vauchi, &mut Vauchi)) -> Linked {
+fn linked_with_warmup(meet_first: bool, link: fn(&Vauchi, &mut Vauchi), warm: bool) -> Linked {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new(), Install::new()];
     let [mut phone, mut tablet, mut bob] = installs.each_ref().map(|i| i.open(&relays));
@@ -253,11 +259,15 @@ fn linked(meet_first: bool, link: fn(&Vauchi, &mut Vauchi)) -> Linked {
     let met = if meet_first {
         let met = cohort_meet(&phone, &bob, NOW);
         link(&phone, &mut tablet);
-        warm_own_device_channel(&relays, &mut phone, &mut tablet);
+        if warm {
+            warm_own_device_channel(&relays, &mut phone, &mut tablet);
+        }
         met
     } else {
         link(&phone, &mut tablet);
-        warm_own_device_channel(&relays, &mut phone, &mut tablet);
+        if warm {
+            warm_own_device_channel(&relays, &mut phone, &mut tablet);
+        }
         cohort_meet(&phone, &bob, relays.clock.unix_seconds())
     };
     Linked {

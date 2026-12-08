@@ -21,7 +21,8 @@ use vauchi_core::identity::BroadcastDevice;
 use vauchi_core_testkit::scenarios::duress_mode::worker::{link_device_named, link_tablet};
 
 use crate::common::own_devices::{
-    Linked, carry, device_id, linked_then_met, met_then_linked, publish, take_journal,
+    Linked, carry_sequenced, device_id, linked_then_met, met_then_linked, met_then_linked_unwarmed,
+    publish, take_sequenced_journal,
 };
 use crate::common::relay_installs::{Install, sync};
 
@@ -89,7 +90,7 @@ fn a_tablet_removed_from_the_phone_is_dropped_by_the_phone_and_by_contacts() {
 // @internal
 #[test]
 fn a_linked_device_that_never_syncs_stays_pending_and_no_contact_addresses_it() {
-    let mut alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked_unwarmed(link_tablet);
     let phone_version_before = alice
         .phone
         .storage()
@@ -155,7 +156,7 @@ fn a_pending_device_is_not_in_a_push_from_another_device() {
             )
         });
 
-    carry(phone, tablet, take_journal(phone, tablet));
+    carry_sequenced(phone, tablet, take_sequenced_journal(phone, tablet));
     let push = tablet
         .own_registry_broadcast(tablet.identity().expect("identity"))
         .expect("the tablet's push");

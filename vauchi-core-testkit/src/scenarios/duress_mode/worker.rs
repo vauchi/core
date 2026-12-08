@@ -669,28 +669,29 @@ pub fn link_tablet_with_state(phone: &Vauchi, tablet: &mut Vauchi, state: &str) 
 }
 
 fn link(phone: &Vauchi, tablet: &mut Vauchi, state: Option<&str>, name: &str) {
+    let now = phone.storage().clock().unix_seconds();
     let initiator = phone.device_link_initiator().expect("initiator");
     let qr = DeviceLinkQR::from_data_string(&initiator.qr().to_data_string()).expect("qr");
-    let mut responder = DeviceLinkResponder::from_qr(qr, name.into(), NOW).expect("responder");
-    let encrypted_request = responder.create_request(NOW).expect("request");
+    let mut responder = DeviceLinkResponder::from_qr(qr, name.into(), now).expect("responder");
+    let encrypted_request = responder.create_request(now).expect("request");
     let (confirmation, request) = initiator
         .prepare_confirmation(&encrypted_request)
         .expect("confirmation");
     let proof = ProximityProof::manual_confirmation(
         initiator.qr().link_key(),
         &confirmation.confirmation_code,
-        NOW,
+        now,
     );
     let (encrypted_response, registry, _tablet_info) = match state {
-        Some(state) => initiator.confirm_link_with_sync(&request, state, &proof, NOW),
-        None => initiator.confirm_link(&request, &proof, NOW),
+        Some(state) => initiator.confirm_link_with_sync(&request, state, &proof, now),
+        None => initiator.confirm_link(&request, &proof, now),
     }
     .expect("the phone confirms the link");
     DeviceSyncOrchestrator::persist_device_registry_change(
         phone.storage(),
         phone.identity().expect("identity"),
         &registry,
-        NOW,
+        now,
     )
     .expect("the registry is saved");
     let response = responder

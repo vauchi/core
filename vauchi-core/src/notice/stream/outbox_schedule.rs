@@ -279,4 +279,30 @@ impl StreamOutbox {
         }
         out
     }
+
+    /// Returns whether any own-device entry matching `subject_key` already had
+    /// a notice or record-0 written at `batch_pub_order`. Used to forbid a
+    /// same-minute slot replacement from overwriting relay records that this
+    /// outbox already counts as published (Codex Review F3 / Redteam F3).
+    pub fn own_subject_written_at_order(
+        &self,
+        subject_key: [u8; 16],
+        batch_pub_order: u64,
+    ) -> bool {
+        self.directions
+            .iter()
+            .filter(|(dir_id, _)| matches!(dir_id, StreamDirectionId::OwnDevice(_)))
+            .flat_map(|(_, dir)| dir.entries.iter())
+            .filter(|e| e.subject_key == subject_key)
+            .any(|e| {
+                if let Some(body_id) = e.shared_body_id
+                    && let Some(body) = self.shared_bodies.get(&body_id)
+                {
+                    body.notice_batch_pub_order == Some(batch_pub_order)
+                        || body.record0_batch_pub_order == Some(batch_pub_order)
+                } else {
+                    e.notice_batch_pub_order == Some(batch_pub_order)
+                }
+            })
+    }
 }

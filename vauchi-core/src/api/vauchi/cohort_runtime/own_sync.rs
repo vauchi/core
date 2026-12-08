@@ -70,12 +70,25 @@ pub(super) fn apply_own_stream_receive(
                 outbox_changed = true;
                 sender_changed = true;
             }
+            let registry_key =
+                DeviceSyncOrchestrator::conflict_key(&SyncItem::DeviceRegistryChanged {
+                    registry_json: String::new(),
+                    version: 0,
+                });
             for done in completed {
-                engine.storage.sync().delete_pending_item_if_seq(
+                let deleted = engine.storage.sync().delete_pending_item_if_seq(
                     &done.device_id,
                     &done.conflict_key,
                     done.pending_seq,
                 )?;
+                if deleted
+                    && done.conflict_key == registry_key
+                    && let Some(mut sr) = engine.storage.self_removal().load()?
+                    && sr.pending_seq == done.pending_seq
+                    && sr.acked_siblings.insert(done.device_id)
+                {
+                    engine.storage.self_removal().save(&sr, now)?;
+                }
             }
         }
         if outbox_changed {
@@ -217,6 +230,7 @@ pub(super) fn maintain_own_outbox(
     context: &Context,
     outbox: &mut StreamOutbox,
     now: u64,
+    urgent_self_removal: bool,
 ) -> VauchiResult<()> {
     let expired = outbox.expire_v2(
         now,
@@ -248,6 +262,27 @@ pub(super) fn maintain_own_outbox(
     // PictureRequest once per registry version (real mode only).
     let _ = engine.queue_owed_picture_request_if_needed(false)?;
 
+    // Never admit an uncompleted tell-first self-removal revocation during an
+    // ordinary background sync: only `remove_identity_from_this_device` /
+    // `resume_pending_self_removal` (`urgent_self_removal == true`) may emit
+    // it so a live device cannot be revoked on siblings before the user wipes
+    // (Redteam Kimi F2 / Codex Review F3).
+    let held_self_removal_seq: Option<u64> = if urgent_self_removal {
+        None
+    } else {
+        engine
+            .storage
+            .self_removal()
+            .load()?
+            .filter(|sr| !sr.relay_accepted)
+            .map(|sr| sr.pending_seq)
+    };
+    let registry_conflict_key =
+        DeviceSyncOrchestrator::conflict_key(&SyncItem::DeviceRegistryChanged {
+            registry_json: String::new(),
+            version: 0,
+        });
+
     // Group unadmitted `device_sync_pending` rows across active siblings by
     // `(conflict_key, pending_seq)` so siblings receive ONE seal-once V2 body.
     type PendingBatchMap = BTreeMap<(u64, String), (SyncItem, Vec<[u8; 32]>)>;
@@ -258,6 +293,9 @@ pub(super) fn maintain_own_outbox(
             continue;
         }
         for (conflict_key, item, seq) in rows {
+            if held_self_removal_seq == Some(*seq) && conflict_key == &registry_conflict_key {
+                continue;
+            }
             if sender_state.is_admitted_or_transferring(&dev_id, conflict_key, *seq) {
                 continue;
             }

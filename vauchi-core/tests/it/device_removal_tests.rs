@@ -8,6 +8,7 @@
 //! before wiping, so the user can try again or erase anyway; in duress
 //! mode it is the emergency wipe and sends nothing.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use vauchi_core::api::{DeviceRemoval, Vauchi, VauchiConfig};
@@ -21,7 +22,7 @@ use vauchi_core::sync::{FieldStamp, OwedPictureRef, PictureTarget, SyncItem};
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::mock_relay::MockRelay;
-use crate::common::own_devices::{device_id, own_devices, publish};
+use crate::common::own_devices::{device_id, orchestrator, own_devices, publish};
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
@@ -36,6 +37,10 @@ struct Phone {
 /// My phone with a tablet linked to the same identity, reaching the relay
 /// through `outer` when `online`.
 fn phone_with_a_tablet(online: bool) -> Phone {
+    phone_with_a_tablet_opts(online, false)
+}
+
+fn phone_with_a_tablet_opts(online: bool, offline_config: bool) -> Phone {
     let outer = MockRelay::start();
     outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
     let application = MockRelay::start();
@@ -45,11 +50,12 @@ fn phone_with_a_tablet(online: bool) -> Phone {
     } else {
         "http://127.0.0.1:9".into()
     };
-    let config = VauchiConfig::with_profile_directory(dir.path())
+    let mut config = VauchiConfig::with_profile_directory(dir.path())
         .with_storage_key(SymmetricKey::generate())
         .with_relay_url(application.url())
         .with_ohttp_relay_url(outer_url)
         .with_test_request_limit();
+    config.offline = offline_config;
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Alice").expect("identity");
     vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));
@@ -213,6 +219,7 @@ fn self_removal_state_survives_storage_rekey() {
         pending_seq: 7,
         target_siblings: vec![[0x42; 32]],
         relay_accepted: false,
+        acked_siblings: BTreeSet::new(),
         forced_tick: Some(100),
         created_at: NOW,
     };
@@ -301,9 +308,11 @@ fn self_removal_crash_recovery_resumes_after_offline_and_finishes_after_relay_ac
     sync(&mut alice.tablet);
     assert_eq!(listed_active(&alice.tablet, &phone_prefix), Some(false));
 
-    // 2. Crash AFTER relay acceptance before local wipe: resume wipes without writing.
-    let mut alice2 = phone_and_a_linked_tablet();
-    let mut sr = SelfRemovalState {
+    // 2. Crash AFTER relay acceptance before local wipe: ordinary launch
+    //    completes the wipe automatically without writing to the relay
+    //    (Codex Review F5 / Redteam F5).
+    let alice2 = phone_and_a_linked_tablet();
+    let sr = SelfRemovalState {
         revoked_registry_json: alice2
             .phone
             .storage()
@@ -316,10 +325,10 @@ fn self_removal_crash_recovery_resumes_after_offline_and_finishes_after_relay_ac
         pending_seq: 1,
         target_siblings: vec![device_id(&alice2.tablet)],
         relay_accepted: true,
+        acked_siblings: BTreeSet::new(),
         forced_tick: None,
         created_at: NOW,
     };
-    sr.relay_accepted = true;
     alice2
         .phone
         .storage()
@@ -327,17 +336,16 @@ fn self_removal_crash_recovery_resumes_after_offline_and_finishes_after_relay_ac
         .save(&sr, NOW)
         .expect("seed accepted crash state");
     let before_writes = alice2.relays.outer.ohttp_inner_requests().len();
-    let resumed2 = alice2
-        .phone
-        .resume_pending_self_removal(false)
-        .expect("crash resume")
-        .expect("had accepted state");
-    assert_eq!(resumed2, DeviceRemoval::OtherDevicesTold);
-    assert!(alice2.phone.identity().is_none(), "phone wiped");
+    drop(alice2.phone);
+    let reopened2 = alice2._phone_install.open(&alice2.relays);
+    assert!(
+        reopened2.identity().is_none(),
+        "ordinary launch after relay_accepted=true must complete the wipe automatically"
+    );
     assert_eq!(
         alice2.relays.outer.ohttp_inner_requests().len(),
         before_writes,
-        "post-accept crash recovery must wipe without extra relay writes"
+        "post-accept launch recovery must wipe without extra relay writes"
     );
 }
 
@@ -658,4 +666,260 @@ fn revoking_sibling_prunes_all_device_keyed_state_locally_and_on_sibling_adoptio
         }])
         .expect("laptop adopts revocation");
     assert_device_keyed_state_pruned(laptop, &tablet_id, "sibling adoption");
+}
+
+// @internal
+#[test]
+fn review_f2_redteam_f1_refused_write_still_enforces_last_device_guard_with_wipe_anyway() {
+    let mut alice = phone_and_a_linked_tablet();
+    let tablet_mark = alice.relays.mark();
+    assert_eq!(
+        alice
+            .tablet
+            .remove_identity_from_this_device(false)
+            .expect("tablet leaves"),
+        DeviceRemoval::OtherDevicesTold
+    );
+    alice.relays.deliver_since(tablet_mark);
+
+    // Refuse phone's outbound write while phone still receives tablet's
+    // departure during the read phase; wipe_if_not_told=true must NOT wipe the
+    // last active device.
+    alice.relays.outer.queue_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "error", "error": "refused"}),
+    );
+    let err = alice
+        .phone
+        .remove_identity_from_this_device(true)
+        .expect_err("must refuse wiping last active device even on send failure");
+    assert!(
+        err.to_string().contains("CannotRemoveLastDevice"),
+        "expected CannotRemoveLastDevice, got {err}"
+    );
+    assert!(
+        alice.phone.identity().is_some(),
+        "last active device must survive"
+    );
+}
+
+// @internal
+#[test]
+fn review_f3_same_minute_retry_never_overwrites_already_written_revocation_records() {
+    // Part A (Codex Review F3): offline stage -> ordinary sync publishes it in
+    // minute M -> same-minute resume wipes without overwriting minute M's slots.
+    let mut alice = phone_and_a_linked_tablet();
+    let phone_prefix = this_device(&alice.phone);
+    alice.relays.outer.queue_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "error", "error": "refused"}),
+    );
+    assert_eq!(
+        alice
+            .phone
+            .remove_identity_from_this_device(false)
+            .expect("offline stage"),
+        DeviceRemoval::OtherDevicesNotTold
+    );
+    alice.relays.clock.advance(Duration::from_secs(60));
+    let before_ordinary = alice.relays.mark();
+    sync(&mut alice.phone);
+    let after_ordinary = alice.relays.outer.ohttp_inner_requests().len();
+
+    let resumed = alice
+        .phone
+        .resume_pending_self_removal(false)
+        .expect("resume")
+        .expect("pending");
+    assert_eq!(resumed, DeviceRemoval::OtherDevicesTold);
+    assert!(alice.phone.identity().is_none(), "phone wiped");
+    assert_eq!(
+        alice.relays.outer.ohttp_inner_requests().len(),
+        after_ordinary,
+        "must not issue a replacement batch over already-published revocation slots"
+    );
+    alice.relays.deliver_since(before_ordinary);
+    sync(&mut alice.tablet);
+    assert_eq!(listed_active(&alice.tablet, &phone_prefix), Some(false));
+
+    // Part B (Codex Redteam F3 / Review F8): a 3-record revocation (8 revoked
+    // historical entries + 2 active) writes records 0 & 1 on tick 1
+    // (OtherDevicesNotTold); a same-minute retry MUST defer (0 writes) rather
+    // than replacing tick 1's slots, and the next minute finishes record 2.
+    let mut alice2 = phone_and_a_linked_tablet();
+    let phone2_prefix = this_device(&alice2.phone);
+    let identity2 = alice2.phone.identity().expect("identity");
+    let seed2 = *identity2.master_seed();
+    let mut reg2 = alice2
+        .phone
+        .storage()
+        .device()
+        .load_own_device_registry(identity2)
+        .expect("reg")
+        .expect("present");
+    for idx in 2..10u32 {
+        let mut entry = DeviceInfo::derive(
+            &seed2,
+            DeviceNumber::from_u32(idx),
+            format!("Historical Device Number {idx:02} With Long Name"),
+            NOW,
+        )
+        .to_registered(&seed2)
+        .with_signing_key([idx as u8; 32]);
+        entry.notice_cohort = Some(1);
+        entry.notice_capability_version = 1;
+        let id = entry.device_id;
+        reg2.add_device(entry, identity2.signing_keypair())
+            .expect("add");
+        reg2.revoke_device(&id, identity2.signing_keypair(), NOW + 1)
+            .expect("revoke historical");
+    }
+    alice2
+        .phone
+        .storage()
+        .device()
+        .save_device_registry(&reg2)
+        .expect("save 10-entry registry");
+    alice2
+        .tablet
+        .storage()
+        .device()
+        .save_device_registry(&reg2)
+        .expect("save 10-entry registry on tablet");
+
+    let tick1_mark = alice2.relays.mark();
+    let first = alice2
+        .phone
+        .remove_identity_from_this_device(false)
+        .expect("tick 1 of 3-record revocation");
+    assert_eq!(
+        first,
+        DeviceRemoval::OtherDevicesNotTold,
+        "3-record revocation needs 2 FAST ticks; tick 1 must not falsely claim told"
+    );
+    let after_tick1 = alice2.relays.outer.ohttp_inner_requests().len();
+
+    // Same-minute retry MUST defer (0 new writes) so records 0 & 1 survive!
+    let same_min_retry = alice2
+        .phone
+        .remove_identity_from_this_device(false)
+        .expect("same-minute retry");
+    assert_eq!(same_min_retry, DeviceRemoval::OtherDevicesNotTold);
+    assert_eq!(
+        alice2.relays.outer.ohttp_inner_requests().len(),
+        after_tick1,
+        "same-minute retry must not replace tick 1's partial revocation records"
+    );
+
+    // Deliver tick 1 (advances 1 minute), then tick 2 finishes record 2 and wipes.
+    alice2.relays.deliver_since(tick1_mark);
+    let tick2_mark = alice2.relays.mark();
+    let second = alice2
+        .phone
+        .remove_identity_from_this_device(false)
+        .expect("tick 2 completes 3-record revocation");
+    assert_eq!(second, DeviceRemoval::OtherDevicesTold);
+    assert!(alice2.phone.identity().is_none(), "phone wiped on tick 2");
+    alice2.relays.deliver_since(tick2_mark);
+    sync(&mut alice2.tablet);
+    assert_eq!(
+        listed_active(&alice2.tablet, &phone2_prefix),
+        Some(false),
+        "tablet must reassemble the 2-tick 3-record revocation cleanly"
+    );
+}
+
+// @internal
+#[test]
+fn review_f6_remote_wipe_during_failed_self_removal_sync_still_wipes() {
+    let mut alice = phone_and_a_linked_tablet();
+    // Tablet queues WipeThisDevice and delivers it on the relay.
+    alice
+        .tablet
+        .schedule_identity_deletion(vauchi_core::api::DeletionChoice {
+            erase_guardian_set: false,
+            wipe_other_devices: true,
+        })
+        .expect("schedule deletion");
+    let mark = alice.relays.mark();
+    assert!(
+        alice
+            .tablet
+            .tell_other_devices_to_wipe()
+            .expect("tablet tells phone to wipe")
+    );
+    alice.relays.deliver_since(mark);
+
+    // Phone refuses outbound cohort write, then tries self-removal with
+    // wipe_if_not_told=false: received WipeThisDevice must still wipe immediately.
+    alice.relays.outer.queue_ohttp_action(
+        "cohort_write",
+        serde_json::json!({"status": "error", "error": "refused"}),
+    );
+    let outcome = alice
+        .phone
+        .remove_identity_from_this_device(false)
+        .expect("remote wipe applies during removal sync");
+    assert_eq!(outcome, DeviceRemoval::Wiped);
+    assert!(alice.phone.identity().is_none(), "phone must be wiped");
+    assert!(alice.phone.was_wiped_by_another_device());
+}
+
+// @internal
+#[test]
+fn review_f7_redteam_f6_stale_orchestrator_handle_cannot_recreate_revoked_queue() {
+    let devices = own_devices(2);
+    let (phone, tablet, laptop) = (&devices[0], &devices[1], &devices[2]);
+    let tablet_id = device_id(tablet);
+    let laptop_id = device_id(laptop);
+
+    // Retain an orchestrator handle loaded BEFORE revocation.
+    let mut stale_orch = orchestrator(phone);
+    phone.revoke_device(1).expect("revoke tablet");
+
+    // Recording a new change through the pre-revocation handle must NOT
+    // recreate `device_sync_pending` rows for the revoked tablet.
+    stale_orch
+        .record_local_change(SyncItem::OwnDisplayNameChanged {
+            display_name: "Alice Renamed".into(),
+            timestamp: NOW + 10,
+        })
+        .expect("record change via stale handle");
+    assert!(
+        phone
+            .storage()
+            .sync()
+            .load_pending_items_for_device(&tablet_id)
+            .expect("tablet pending")
+            .is_empty(),
+        "revoked tablet's persisted queue must stay empty after stale-handle edit"
+    );
+    assert!(
+        phone
+            .storage()
+            .sync()
+            .load_pending_items_for_device(&laptop_id)
+            .expect("laptop pending")
+            .iter()
+            .any(|(_, item, _)| matches!(item, SyncItem::OwnDisplayNameChanged { .. })),
+        "active laptop must still receive the edit"
+    );
+}
+
+// @internal
+#[test]
+fn review_kimi_f6_offline_config_refuses_network_even_with_cached_ohttp_key() {
+    let mut phone = phone_with_a_tablet_opts(true, true);
+    let before = phone.outer.received().len();
+    let outcome = phone
+        .vauchi
+        .remove_identity_from_this_device(false)
+        .expect("offline removal");
+    assert_eq!(outcome, DeviceRemoval::OtherDevicesNotTold);
+    assert_eq!(
+        phone.outer.received().len(),
+        before,
+        "offline config must make zero relay requests even with a cached OHTTP key"
+    );
+    assert!(phone.vauchi.identity().is_some());
 }

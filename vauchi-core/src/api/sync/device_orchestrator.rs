@@ -84,6 +84,18 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     }
 
     fn refresh_persisted_state(&mut self) -> Result<(), DeviceSyncError> {
+        // Reload the latest persisted device registry so a long-lived
+        // orchestrator handle cannot recreate queues for a sibling revoked via
+        // another handle (Codex Review F7 / Redteam F6).
+        if let Some(latest) = self
+            .storage
+            .device()
+            .load_device_registry()
+            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+            && latest.version() > self.registry.version()
+        {
+            self.registry = latest;
+        }
         let own_id = *self.current_device.device_id();
         let active_siblings: std::collections::BTreeSet<[u8; 32]> = self
             .registry
@@ -93,8 +105,15 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .filter(|id| *id != own_id)
             .collect();
 
-        // Load existing sync states only for active sibling devices so a
-        // revoked device is never queued new items (vauchi/private#1486 slice 6, T8).
+        // Drop any cached states for siblings no longer active, and ensure
+        // newly active siblings are tracked (vauchi/private#1486 slice 6, T8).
+        self.device_states
+            .retain(|id, _| active_siblings.contains(id));
+        for &id in &active_siblings {
+            self.device_states
+                .entry(id)
+                .or_insert_with(|| InterDeviceSyncState::new(id));
+        }
         let stored_states = self
             .storage
             .sync()

@@ -35,6 +35,11 @@ pub struct SelfRemovalState {
     /// so a crash between relay acceptance and wipe finishes wiping on launch
     /// (Codex F5 / Kimi F3).
     pub relay_accepted: bool,
+    /// Siblings from `target_siblings` that explicitly sent a verified kind-4
+    /// stream ACK for `pending_seq`, causing `delete_pending_item_if_seq` to
+    /// clear their pending row (Kimi Review F2).
+    #[serde(default)]
+    pub acked_siblings: std::collections::BTreeSet<[u8; 32]>,
     /// Cohort tick (`now / 60`) in which urgent self-removal already consumed
     /// the relay's single slot replacement for an already-used minute
     /// (Codex F1). Prevents issuing a second replacement in the same minute.

@@ -90,15 +90,20 @@ impl ProfileEngine {
             }
         }
 
-        // 2. Attempt sync, with one retry on a stale OHTTP key. A stale-key
-        // failure surfaces on EITHER leg: the receive leg returns a typed
-        // `Err`, the send leg folds it into `Ok { errors }`. Both must reach
-        // the evict+refetch+retry path, otherwise a send-leg 502 is deferred a
-        // full sync cadence (2026-05-25-relay-ohttp-forward-hop-502,
-        // send-phase swallow).
-        let first = self.sync_inner();
+        // 2. Attempt sync with one stale-OHTTP-key refetch+retry across both
+        // receive and send legs (2026-05-25-relay-ohttp-forward-hop-502).
+        let outcome = self.run_with_ohttp_key_retry(Self::sync_inner)?;
+        self.update_timing_after_outcome(&outcome);
+        Ok(outcome)
+    }
+
+    /// Runs `attempt` with one stale-OHTTP-key refetch and retry (Kimi F5).
+    pub(super) fn run_with_ohttp_key_retry(
+        &mut self,
+        mut attempt: impl FnMut(&mut Self) -> VauchiResult<VauchiSyncOutcome>,
+    ) -> VauchiResult<VauchiSyncOutcome> {
+        let first = attempt(self);
         if should_refetch_key_and_retry(&first) {
-            // The held key was just refused: only a new signed record helps.
             let relay_url = self.http_relay_url();
             let anchor = self
                 .config
@@ -108,20 +113,11 @@ impl ProfileEngine {
             let key_bytes = self
                 .resolve_signed_ohttp_key(&relay_url, &anchor, true)?
                 .key_config;
-            let client = OhttpClient::new(key_bytes).map_err(VauchiError::Network)?;
-            self.relay().ohttp_key = Some(client);
-
-            let outcome = self.sync_inner()?;
-            self.update_timing_after_outcome(&outcome);
-            return Ok(outcome);
+            self.relay().ohttp_key =
+                Some(OhttpClient::new(key_bytes).map_err(VauchiError::Network)?);
+            return attempt(self);
         }
-        match first {
-            Ok(outcome) => {
-                self.update_timing_after_outcome(&outcome);
-                Ok(outcome)
-            }
-            Err(e) => Err(e),
-        }
+        first
     }
 
     /// Inner sync body — assumes gate checks already passed.

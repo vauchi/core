@@ -62,6 +62,18 @@ pub(super) fn draft(
     if state.tick.is_some_and(|previous| previous >= tick) {
         if state.tick == Some(tick) && state.plan.is_none() {
             if urgent_self_removal && allow_same_tick_replacement {
+                let already_wrote_revocation = engine
+                    .storage
+                    .stream()
+                    .load_outbox_snapshot()?
+                    .outbox
+                    .own_subject_written_at_order(
+                        super::own_sync::device_registry_subject_key(),
+                        tick,
+                    );
+                if already_wrote_revocation {
+                    return deferred(state, now);
+                }
                 replacing_same_tick = true;
             } else if state.context == Some(context.digest) && window.read_from.is_some() {
                 return read_on(engine, state, &context, now, window);
@@ -130,7 +142,13 @@ pub(super) fn draft(
     state.roster = roster;
     let mut outbox_snap = engine.storage.stream().load_outbox_snapshot()?;
     super::stream::maintain_contact_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
-    super::own_sync::maintain_own_outbox(engine, &context, &mut outbox_snap.outbox, now)?;
+    super::own_sync::maintain_own_outbox(
+        engine,
+        &context,
+        &mut outbox_snap.outbox,
+        now,
+        urgent_self_removal,
+    )?;
     super::stream::queue_pending_transport_acks(engine, &mut pairs)?;
     super::own_sync::queue_pending_own_transport_acks(engine, &mut pairs)?;
     let stream_dirs: Vec<StreamDirectionId> = pairs

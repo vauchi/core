@@ -687,6 +687,7 @@ impl ProfileEngine {
         if !wb.is_password_enabled().unwrap_or(true) {
             wb.check_notice_state_at_unlock()?;
         }
+        wb.complete_accepted_self_removal_on_launch()?;
         Ok(wb)
     }
 

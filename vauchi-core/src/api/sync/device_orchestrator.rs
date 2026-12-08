@@ -87,6 +87,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         // Reload the latest persisted device registry so a long-lived
         // orchestrator handle cannot recreate queues for a sibling revoked via
         // another handle (Codex Review F7 / Redteam F6).
+        let mut reloaded_from_storage = false;
         if let Some(latest) = self
             .storage
             .device()
@@ -95,8 +96,16 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             && latest.version() > self.registry.version()
         {
             self.registry = latest;
+            reloaded_from_storage = true;
         }
         let own_id = *self.current_device.device_id();
+        let revoked_ids: std::collections::BTreeSet<[u8; 32]> = self
+            .registry
+            .all_devices()
+            .iter()
+            .filter(|d| d.revoked)
+            .map(|d| d.device_id)
+            .collect();
         let active_siblings: std::collections::BTreeSet<[u8; 32]> = self
             .registry
             .active_devices()
@@ -105,10 +114,14 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .filter(|id| *id != own_id)
             .collect();
 
-        // Drop any cached states for siblings no longer active, and ensure
-        // newly active siblings are tracked (vauchi/private#1486 slice 6, T8).
-        self.device_states
-            .retain(|id, _| active_siblings.contains(id));
+        // Drop any cached states for siblings revoked in our registry (or no
+        // longer active after reloading a newer registry from storage), while
+        // preserving devices added directly via `add_device` (T8, Codex F7).
+        self.device_states.retain(|id, _| {
+            *id != own_id
+                && !revoked_ids.contains(id)
+                && (!reloaded_from_storage || active_siblings.contains(id))
+        });
         for &id in &active_siblings {
             self.device_states
                 .entry(id)
@@ -121,13 +134,17 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
 
         for state in stored_states {
-            if active_siblings.contains(state.device_id()) {
-                self.device_states.insert(*state.device_id(), state);
+            let id = state.device_id();
+            if *id != own_id
+                && !revoked_ids.contains(id)
+                && (active_siblings.contains(id) || self.device_states.contains_key(id))
+            {
+                self.device_states.insert(*id, state);
             }
         }
 
         // Load coalesced pending items from `device_sync_pending` (slice 5a),
-        // skipping any rows for devices no longer active in our registry.
+        // skipping any rows for devices revoked in our registry.
         let stored_pending = self
             .storage
             .sync()
@@ -135,7 +152,11 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
         self.pending = stored_pending
             .into_iter()
-            .filter(|(id, _)| active_siblings.contains(id))
+            .filter(|(id, _)| {
+                *id != own_id
+                    && !revoked_ids.contains(id)
+                    && (active_siblings.contains(id) || self.device_states.contains_key(id))
+            })
             .map(|(id, rows)| (id, DevicePending::from_rows(rows)))
             .collect();
 

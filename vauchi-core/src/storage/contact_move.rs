@@ -67,6 +67,14 @@ pub const CONTACT_REFERENCES: &[(&str, &str, ContactReference)] = &[
         "contact_id",
         ContactReference::StaleId,
     ),
+    // Card-revision high-water marks belong to the old contact identity's
+    // devices; a rekeyed contact starts fresh revisions under its new identity
+    // (vauchi/private#1486, Slice 5b).
+    (
+        "contact_card_revisions",
+        "contact_id",
+        ContactReference::StaleId,
+    ),
     ("tags", "contact_ids_json", ContactReference::IdList),
     ("local_groups", "contact_ids_json", ContactReference::IdList),
     (

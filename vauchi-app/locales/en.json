@@ -956,6 +956,8 @@
   "devices.no_identity": "No identity configured",
   "devices.open_vauchi_instruction": "Open Vauchi on your new device and select \"Join Existing Identity\" to scan this code.",
   "devices.paste_placeholder": "Paste device link data here...",
+  "devices.pending_detail": "Waiting for first sync",
+  "devices.pending_stale_prompt": "{name} hasn’t synced since it was linked. Open Vauchi on {name} to finish linking, or remove it.",
   "devices.primary_description": "This is the primary device. You can link additional devices to access your identity from multiple places.",
   "devices.qr_expired": "QR code expired",
   "devices.revoke": "Revoke selected device",

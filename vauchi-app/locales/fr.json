@@ -956,6 +956,8 @@
   "devices.no_identity": "Aucune identité configurée",
   "devices.open_vauchi_instruction": "Ouvrez Vauchi sur votre nouvel appareil et sélectionnez « Rejoindre une identité existante » pour scanner ce code.",
   "devices.paste_placeholder": "Collez les données de liaison ici...",
+  "devices.pending_detail": "En attente de la première synchronisation",
+  "devices.pending_stale_prompt": "{name} ne s’est pas synchronisé depuis son association. Ouvrez Vauchi sur {name} pour terminer l’association, ou supprimez-le.",
   "devices.primary_description": "Ceci est l'appareil principal. Vous pouvez lier des appareils supplémentaires pour accéder à votre identité depuis plusieurs endroits.",
   "devices.qr_expired": "Code QR expiré",
   "devices.revoke": "Révoquer l'appareil sélectionné",

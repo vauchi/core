@@ -956,6 +956,8 @@
   "devices.no_identity": "Keine Identität konfiguriert",
   "devices.open_vauchi_instruction": "Öffne Vauchi auf deinem neuen Gerät und wähle \"Bestehender Identität beitreten\", um diesen Code zu scannen.",
   "devices.paste_placeholder": "Geräte-Verknüpfungsdaten hier einfügen...",
+  "devices.pending_detail": "Wartet auf erste Synchronisierung",
+  "devices.pending_stale_prompt": "{name} wurde seit dem Verknüpfen nicht synchronisiert. Öffne Vauchi auf {name}, um die Verknüpfung abzuschließen, oder entferne das Gerät.",
   "devices.primary_description": "Dies ist das Hauptgerät. Du kannst zusätzliche Geräte verknüpfen, um von mehreren Orten auf deine Identität zuzugreifen.",
   "devices.qr_expired": "QR-Code abgelaufen",
   "devices.revoke": "Ausgewähltes Gerät widerrufen",

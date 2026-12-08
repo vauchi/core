@@ -956,6 +956,8 @@
   "devices.no_identity": "Ninguna identidad configurada",
   "devices.open_vauchi_instruction": "Abre Vauchi en su nuevo dispositivo y seleccione \"Unirse a una identidad existente\" para escanear este código.",
   "devices.paste_placeholder": "Pega los datos del enlace de dispositivo aquí...",
+  "devices.pending_detail": "Esperando la primera sincronización",
+  "devices.pending_stale_prompt": "{name} no se ha sincronizado desde que se vinculó. Abre Vauchi en {name} para completar la vinculación o elimínalo.",
   "devices.primary_description": "Este es el dispositivo principal. Puede vincular dispositivos adicionales para acceder a su identidad desde varios lugares.",
   "devices.qr_expired": "Código QR expirado",
   "devices.revoke": "Revocar dispositivo seleccionado",

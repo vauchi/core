@@ -137,7 +137,6 @@ fn a_full_queue_for_another_device_does_not_block_removing_it() {
 // control that the edit was kept for the devices that remain.
 // @scenario: device_management :: Unlink a device remotely
 #[test]
-#[ignore = "private#1486: the phone loads every stored queue, a removed device's too, and puts each new item in all of them; slice 6 (ii) deletes a removed device's queue"]
 fn a_removed_device_is_queued_nothing_more() {
     let devices = own_devices(2);
     let (phone, tablet, laptop) = (&devices[0], &devices[1], &devices[2]);

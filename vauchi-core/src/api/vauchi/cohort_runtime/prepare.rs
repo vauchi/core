@@ -46,6 +46,8 @@ pub(super) fn draft(
     now: u64,
     window: &BatchWindow,
     parent: Option<StateId>,
+    urgent_self_removal: bool,
+    allow_same_tick_replacement: bool,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     if observed.state().is_none() && engine.storage.notices().holds_direction_state()? {
         return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
@@ -56,42 +58,59 @@ pub(super) fn draft(
     state.scope = Some(context.scope);
     validate_plan(&state, &context)?;
     let tick = now / 60;
+    let mut replacing_same_tick = false;
     if state.tick.is_some_and(|previous| previous >= tick) {
-        if state.tick == Some(tick)
-            && state.plan.is_none()
-            && state.context == Some(context.digest)
-            && window.read_from.is_some()
-        {
-            return read_on(engine, state, &context, now, window);
-        }
-        if state.tick != Some(tick) || state.plan.is_none() || state.context != Some(context.digest)
+        if state.tick == Some(tick) && state.plan.is_none() {
+            if urgent_self_removal && allow_same_tick_replacement {
+                replacing_same_tick = true;
+            } else if state.context == Some(context.digest) && window.read_from.is_some() {
+                return read_on(engine, state, &context, now, window);
+            } else {
+                return deferred(state, now);
+            }
+        } else if state.tick != Some(tick)
+            || state.plan.is_none()
+            || state.context != Some(context.digest)
         {
             return deferred(state, now);
+        } else {
+            let pairs = load_pairs(engine, &state, &context, now)?;
+            if !roster_matches_pairs(&state.roster, &pairs) {
+                return deferred(state, now);
+            }
+            return finish_draft(state, pairs, &context, false, ReadResult::default());
         }
-        let pairs = load_pairs(engine, &state, &context, now)?;
-        if !roster_matches_pairs(&state.roster, &pairs) {
-            return deferred(state, now);
-        }
-        return finish_draft(state, pairs, &context, false, ReadResult::default());
     }
-    let read_from = if state.cursors.all_set() {
-        context.created_at
+    let (mut pairs, read) = if replacing_same_tick {
+        if let Some(mut removal_state) = engine.storage.self_removal().load()? {
+            removal_state.forced_tick = Some(tick);
+            engine.storage.self_removal().save(&removal_state, now)?;
+        }
+        (
+            load_pairs(engine, &state, &context, now)?,
+            ReadResult::default(),
+        )
     } else {
-        context.read_from(now)
+        let read_from = if state.cursors.all_set() {
+            context.created_at
+        } else {
+            context.read_from(now)
+        };
+        if window.read_from != Some(read_from) {
+            return Err(crate::storage::StorageError::NoticeMoved.into());
+        }
+        let mut pairs = load_pairs(engine, &state, &context, now)?;
+        let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
+        if read.registry_changed {
+            // Refresh context and peer directions before planning outbound writes
+            // so devices added/activated/removed on this tick take effect right
+            // away, while surviving pairs keep their read state and refresh their
+            // DB snapshots (including the updated `device_registry.version`).
+            context = Context::read(engine)?.ok_or_else(unavailable)?;
+            pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
+        }
+        (pairs, read)
     };
-    if window.read_from != Some(read_from) {
-        return Err(crate::storage::StorageError::NoticeMoved.into());
-    }
-    let mut pairs = load_pairs(engine, &state, &context, now)?;
-    let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
-    if read.registry_changed {
-        // Refresh context and peer directions before planning outbound writes
-        // so devices added/activated/removed on this tick take effect right
-        // away, while surviving pairs keep their read state and refresh their
-        // DB snapshots (including the updated `device_registry.version`).
-        context = Context::read(engine)?.ok_or_else(unavailable)?;
-        pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
-    }
     heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
     heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
@@ -163,6 +182,8 @@ pub(super) fn draft(
                 outbox: &mut outbox_snap.outbox,
                 directions: &stream_dirs,
                 batch_pub_order: tick,
+                urgent_subject_key: urgent_self_removal
+                    .then(super::own_sync::device_registry_subject_key),
             }),
         )
     };

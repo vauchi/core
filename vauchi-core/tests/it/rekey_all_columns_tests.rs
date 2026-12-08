@@ -1093,6 +1093,8 @@ const COVERED_ELSEWHERE: &[(&str, &str)] = &[
     // owed_pictures_survive_storage_rekey in device_link_pictures_tests.rs.
     ("owed_pictures", "ref_encrypted"),
     ("host_link_owed_pictures", "ref_encrypted"),
+    // self_removal_state_survives_storage_rekey in device_removal_tests.rs.
+    ("self_removal_state", "state_encrypted"),
     // the_revoked_contacts_name_survives_a_key_rotation in
     // recovery_after_revocation_tests.rs.
     ("revoked_senders", "display_name_encrypted"),

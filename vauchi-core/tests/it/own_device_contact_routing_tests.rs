@@ -65,7 +65,6 @@ fn publish_registry(relays: &crate::common::relay_installs::Relays, device: &mut
 // writes to it; then the phone removes it.
 // @scenario: device_management :: Unlink a device remotely
 #[test]
-#[ignore = "private#1486: nothing sends a contact the registry that drops the removed device; slice 6 (ii) pushes it once stream slice 1b carries the push"]
 fn a_tablet_removed_from_the_phone_is_dropped_by_the_phone_and_by_contacts() {
     let mut alice = linked_then_met();
     the_tablet_starts(&mut alice);
@@ -77,7 +76,7 @@ fn a_tablet_removed_from_the_phone_is_dropped_by_the_phone_and_by_contacts() {
         .revoke_device(tablet)
         .expect("the tablet is removed");
 
-    publish(&alice.relays, &mut alice.phone);
+    publish_registry(&alice.relays, &mut alice.phone);
     sync(&mut alice.bob);
 
     let phone_lists_it = alice.phone.list_devices().expect("devices")[tablet].is_active;
@@ -173,5 +172,52 @@ fn a_pending_device_is_not_in_a_push_from_another_device() {
             [named(phone), named(tablet), named(&laptop)]
         ),
         (Some((Some(1), true, true)), 3, [true, true, false])
+    );
+}
+
+// @internal
+#[test]
+fn revoking_tablet_pushes_new_registry_to_contact_even_with_unacked_prior_push() {
+    // Kimi F6: phone pushes a 2-device registry to Bob (outstanding, Bob has
+    // not ACKed yet), then immediately revokes tablet before Bob responds ->
+    // `ActivationTracker::may_push` must still push the newer revocation so Bob
+    // drops the tablet once he syncs.
+    let mut alice = met_then_linked_unwarmed(link_tablet);
+    the_tablet_starts(&mut alice);
+    assert!(
+        bob_writes_to(&alice.bob, &alice.met.a_at_b, &alice.tablet),
+        "Bob must initially address the started tablet"
+    );
+    // Note: Bob read the 2-device push, but phone has NOT synced Bob's ACK yet,
+    // so phone's ActivationTracker still has an outstanding unacknowledged push.
+    let tracker_before = alice
+        .phone
+        .storage()
+        .registry_activation()
+        .load_activation(&alice.met.b_at_a)
+        .expect("tracker")
+        .expect("outstanding push recorded");
+    assert!(
+        tracker_before.outstanding_push().is_some(),
+        "prior push must still be unacknowledged on phone"
+    );
+
+    let tablet_idx = alice
+        .phone
+        .list_devices()
+        .expect("devices")
+        .iter()
+        .position(|d| !d.is_current)
+        .expect("tablet");
+    alice
+        .phone
+        .revoke_device(tablet_idx)
+        .expect("revoke tablet while prior push is unacked");
+
+    publish_registry(&alice.relays, &mut alice.phone);
+    sync(&mut alice.bob);
+    assert!(
+        !bob_writes_to(&alice.bob, &alice.met.a_at_b, &alice.tablet),
+        "Bob must stop addressing the revoked tablet even when prior push was unacked"
     );
 }

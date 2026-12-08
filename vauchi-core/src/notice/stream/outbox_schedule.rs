@@ -194,13 +194,19 @@ impl StreamOutbox {
         current_batch_pub_order: u64,
         allowed: &impl Fn(&StreamDirectionId) -> bool,
     ) -> FollowUpWrite {
-        self.write_follow_up_records_matching(now, slots, current_batch_pub_order, allowed, &|_| {
-            true
-        })
+        self.write_follow_up_records_matching(
+            now,
+            slots,
+            current_batch_pub_order,
+            allowed,
+            &|_| true,
+            None,
+        )
     }
 
     /// As [`Self::write_follow_up_records_for`], additionally filtering entries
-    /// by envelope `kind` (R11 priority passes).
+    /// by envelope `kind` (R11 priority passes) and optionally prioritizing one
+    /// own-device `subject_key`.
     pub fn write_follow_up_records_matching(
         &mut self,
         now: u64,
@@ -208,6 +214,7 @@ impl StreamOutbox {
         current_batch_pub_order: u64,
         allowed: &impl Fn(&StreamDirectionId) -> bool,
         kind_allowed: &impl Fn(u8) -> bool,
+        priority_subject: Option<[u8; 16]>,
     ) -> FollowUpWrite {
         let mut out = FollowUpWrite::default();
         if slots == 0 {
@@ -223,6 +230,7 @@ impl StreamOutbox {
             current_batch_pub_order,
             allowed,
             kind_allowed,
+            priority_subject,
             &mut out,
         );
         if out.contents.len() >= slots {

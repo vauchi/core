@@ -279,7 +279,10 @@ pub(super) fn maintain_own_outbox(
     for ((pending_seq, conflict_key), (item, mut recips)) in grouped {
         recips.sort_unstable();
         recips.dedup();
-        let is_urgent = matches!(item, SyncItem::WipeThisDevice { .. });
+        let is_urgent = matches!(
+            item,
+            SyncItem::WipeThisDevice { .. } | SyncItem::DeviceRegistryChanged { .. }
+        );
         // Consult F5 (duress cover parity): classify `duress_cover:picture:*`
         // identically to real `PictureDelivered`.
         let is_picture = matches!(item, SyncItem::PictureDelivered { .. })
@@ -294,7 +297,7 @@ pub(super) fn maintain_own_outbox(
         let wire_len = SYNC_ITEM_HEADER_BYTES.saturating_add(json.len());
         let small_cap = max_v2_small_payload_bytes(recips.len()).unwrap_or(0);
         let max_cap = max_v2_payload_bytes(recips.len()).unwrap_or(0);
-        if is_urgent && wire_len <= small_cap {
+        if is_urgent && wire_len <= max_cap {
             urgent_singles.push((pending_seq, conflict_key, json, recips));
         } else if is_picture {
             if wire_len <= max_cap {
@@ -436,6 +439,14 @@ pub(super) fn maintain_own_outbox(
         stream_store.save_own_sync_sender(&sender_state)?;
     }
     Ok(())
+}
+
+pub(super) fn device_registry_subject_key() -> [u8; 16] {
+    let key = DeviceSyncOrchestrator::conflict_key(&SyncItem::DeviceRegistryChanged {
+        registry_json: String::new(),
+        version: 0,
+    });
+    conflict_subject_key(&key)
 }
 
 fn conflict_subject_key(conflict_key: &str) -> [u8; 16] {

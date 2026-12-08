@@ -238,6 +238,10 @@ pub struct StreamSchedule<'a> {
     pub outbox: &'a mut StreamOutbox,
     pub directions: &'a [StreamDirectionId],
     pub batch_pub_order: u64,
+    /// When set (urgent self-removal, vauchi/private#1486 slice 6), skips
+    /// card content writes so 100% of `FAST`'s content slots go to the stream
+    /// and schedules own-device entries matching this subject key first.
+    pub urgent_subject_key: Option<[u8; 16]>,
 }
 
 impl Session {
@@ -387,7 +391,17 @@ impl Session {
     ) -> (SessionWrite, StreamSessionReceipt) {
         // Content first: a new edit's notice goes only once record 0 of its
         // publication is written, in this session or before (section 4).
-        let mut contents = write_card_contents(publishers, slots.contents, now);
+        // Urgent self-removal skips card content writes so 100% of FAST's
+        // content slots carry the signed revocation (slice 6, Codex F2).
+        let urgent_subject_key = stream.as_ref().and_then(|s| s.urgent_subject_key);
+        if let (Some(sched), Some(subj)) = (stream.as_mut(), urgent_subject_key) {
+            sched.outbox.prioritize_own_subject(subj);
+        }
+        let mut contents = if urgent_subject_key.is_some() {
+            Vec::new()
+        } else {
+            write_card_contents(publishers, slots.contents, now)
+        };
         // Keyed on the update key, not the group: an old edit's publisher
         // still held must not let the new key go first (gate review 12).
         let eligible = |group: GroupId, update_key: &[u8; 32]| {
@@ -542,6 +556,7 @@ impl Session {
                             is_own == want_own && allowed_dirs.contains(dir)
                         },
                         &kind_ok,
+                        sched.urgent_subject_key,
                     );
                     if want_picture {
                         picture_written = picture_written.saturating_add(follow.contents.len());

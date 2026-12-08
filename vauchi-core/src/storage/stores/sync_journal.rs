@@ -214,6 +214,19 @@ impl SyncStore<'_> {
         Ok(())
     }
 
+    /// Deletes all queued pending sync items for `device_id` (used when
+    /// revoking a sibling device, vauchi/private#1486 slice 6).
+    pub fn delete_pending_items_for_device(
+        &self,
+        device_id: &[u8; 32],
+    ) -> Result<usize, StorageError> {
+        let deleted = self.conn.execute(
+            "DELETE FROM device_sync_pending WHERE device_id = ?1",
+            params![device_id.as_slice()],
+        )?;
+        Ok(deleted)
+    }
+
     /// Compare-and-deletes `(device_id, conflict_key)` from `device_sync_pending`
     /// ONLY when its stored sequence still equals `expected_seq`, so a newer edit
     /// coalesced while an earlier item was in flight is never removed (consult F1/F3).
@@ -535,4 +548,49 @@ fn parked_card_supersedes(held: &SyncItem, incoming: &SyncItem) -> Option<bool> 
         (_, (Some(_), Some(_))) => Some(false),
         _ => None,
     }
+}
+
+/// Deletes device-keyed sync rows belonging to any device no longer in
+/// `active_ids` (called inside `DeviceStore::save_device_registry`'s atomic
+/// savepoint so local and sibling-adopted revocations both prune all
+/// device-keyed state cleanly, vauchi/private#1486 slice 6, Kimi F5).
+pub(super) fn prune_inactive_device_sync_rows(
+    conn: &rusqlite::Connection,
+    active_ids: &std::collections::BTreeSet<[u8; 32]>,
+) -> Result<(), StorageError> {
+    const TABLES: &[(&str, &str)] = &[
+        (
+            "SELECT DISTINCT device_id FROM device_sync_state",
+            "DELETE FROM device_sync_state WHERE device_id = ?1",
+        ),
+        (
+            "SELECT DISTINCT device_id FROM device_sync_pending",
+            "DELETE FROM device_sync_pending WHERE device_id = ?1",
+        ),
+        (
+            "SELECT DISTINCT target_device_id FROM device_sync_checkpoints",
+            "DELETE FROM device_sync_checkpoints WHERE target_device_id = ?1",
+        ),
+        (
+            "SELECT DISTINCT device_id FROM host_link_owed_pictures",
+            "DELETE FROM host_link_owed_pictures WHERE device_id = ?1",
+        ),
+    ];
+    for &(select_sql, delete_sql) in TABLES {
+        let ids: Vec<Vec<u8>> = conn
+            .prepare(select_sql)?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        for raw_id in ids {
+            let is_active = raw_id
+                .as_slice()
+                .try_into()
+                .ok()
+                .is_some_and(|id: [u8; 32]| active_ids.contains(&id));
+            if !is_active {
+                conn.execute(delete_sql, [raw_id.as_slice()])?;
+            }
+        }
+    }
+    Ok(())
 }

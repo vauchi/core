@@ -394,6 +394,7 @@ impl DeviceStore<'_> {
             self.conn.execute("DELETE FROM owed_pictures", [])?;
             self.conn
                 .execute("DELETE FROM host_link_owed_pictures", [])?;
+            self.conn.execute("DELETE FROM self_removal_state", [])?;
             let deleted = self
                 .conn
                 .execute("DELETE FROM own_device_notice_states", [])?;
@@ -496,6 +497,7 @@ impl DeviceStore<'_> {
             }
             #[cfg(feature = "notice-core")]
             super::stream::purge_revoked_own_device_outbox(self.conn, self.key, now, &active_ids)?;
+            super::sync_journal::prune_inactive_device_sync_rows(self.conn, &active_ids)?;
             #[cfg(not(feature = "notice-core"))]
             if erased || newly_revoked_or_dropped || has_revoked {
                 // Fail-closed key erasure (Review F4): without `notice-core` we cannot

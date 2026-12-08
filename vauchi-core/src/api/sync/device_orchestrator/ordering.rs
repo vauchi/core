@@ -103,8 +103,11 @@ impl DeviceSyncOrchestrator<'_> {
             // in `sync_apply`, never by the passing sibling's wall clock
             // (T19, consult F4). PictureDelivered carries its own originating
             // FieldStamp + exact-hash settlement rules in `apply_picture_delivery`
-            // (Slice 9e, consult F1), and PictureRequest is stateless per
-            // request. Still apply the per-origin sequence floor above.
+            // (Slice 9e, consult F1), PictureRequest is stateless per request,
+            // and DeviceRegistryChanged merges via monotone cryptographic
+            // `DeviceRegistry::reconcile` (Slice 6, Codex F4: LWW would drop a
+            // sibling's concurrent same-version revocation or link when its
+            // device_id sorts lower). Still apply the per-origin sequence floor above.
             if matches!(
                 item,
                 SyncItem::ContactCardUpdated {
@@ -113,6 +116,7 @@ impl DeviceSyncOrchestrator<'_> {
                     ..
                 } | SyncItem::PictureDelivered { .. }
                     | SyncItem::PictureRequest { .. }
+                    | SyncItem::DeviceRegistryChanged { .. }
             ) {
                 applied.push(item);
                 continue;

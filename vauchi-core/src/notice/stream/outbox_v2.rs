@@ -717,6 +717,19 @@ impl StreamOutbox {
         }
     }
 
+    /// Moves own-device entries matching `subject_key` to the front of each
+    /// sibling direction queue so an urgent self-removal revocation is
+    /// scheduled ahead of earlier queued edits (vauchi/private#1486 slice 6).
+    pub fn prioritize_own_subject(&mut self, subject_key: [u8; 16]) {
+        for (dir_id, dir) in &mut self.directions {
+            if matches!(dir_id, StreamDirectionId::OwnDevice(_)) {
+                dir.entries
+                    .sort_by_key(|e| u8::from(e.subject_key != subject_key));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn write_shared_follow_up_records(
         &mut self,
         this_week: u32,
@@ -724,28 +737,38 @@ impl StreamOutbox {
         current_batch_pub_order: u64,
         allowed: &impl Fn(&StreamDirectionId) -> bool,
         kind_allowed: &impl Fn(u8) -> bool,
+        priority_subject: Option<[u8; 16]>,
         out: &mut FollowUpWrite,
     ) {
-        let allowed_bodies: BTreeSet<u64> = self
-            .directions
-            .iter()
-            .filter(|(dir_id, _)| allowed(dir_id))
-            .flat_map(|(_, d)| {
-                d.entries
-                    .iter()
-                    .filter(|e| kind_allowed(e.kind))
-                    .filter_map(|e| e.shared_body_id)
-            })
-            .collect();
+        let mut priority_bodies: BTreeSet<u64> = BTreeSet::new();
+        let mut allowed_bodies: BTreeSet<u64> = BTreeSet::new();
+        for (dir_id, dir) in &self.directions {
+            if !allowed(dir_id) {
+                continue;
+            }
+            for entry in &dir.entries {
+                if !kind_allowed(entry.kind) {
+                    continue;
+                }
+                if let Some(id) = entry.shared_body_id {
+                    allowed_bodies.insert(id);
+                    if priority_subject.is_some_and(|p| entry.subject_key == p) {
+                        priority_bodies.insert(id);
+                    }
+                }
+            }
+        }
         let mut body_ids: Vec<u64> = self
             .shared_bodies
             .iter()
             .filter(|(id, _)| allowed_bodies.contains(id))
             .map(|(&id, _)| id)
             .collect();
-        // Serve bodies with fewer remaining follow-up records first so small
-        // items (G16) are never delayed behind an 8-record multi-part body.
+        // Serve urgent subject bodies first, then bodies with fewer remaining
+        // follow-up records so small items (G16) are never delayed behind an
+        // 8-record multi-part body.
         body_ids.sort_by_key(|id| {
+            let not_urgent = u8::from(!priority_bodies.contains(id));
             let rem = self.shared_bodies.get(id).map_or(usize::MAX, |b| {
                 b.acked_records
                     .iter()
@@ -753,7 +776,7 @@ impl StreamOutbox {
                     .filter(|&&acked| !acked)
                     .count()
             });
-            (rem, *id)
+            (not_urgent, rem, *id)
         });
         for body_id in body_ids {
             let Some(body) = self.shared_bodies.get_mut(&body_id) else {

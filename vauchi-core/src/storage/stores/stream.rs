@@ -539,13 +539,17 @@ pub(in crate::storage) fn purge_revoked_own_device_outbox(
         .filter(|id| !active_ids.contains(id))
         .map(StreamDirectionId::OwnDevice)
         .collect();
-    if to_remove.is_empty() {
-        return Ok(());
+    if !to_remove.is_empty() {
+        for dir in to_remove {
+            snap.outbox.remove_direction(&dir);
+        }
+        store.save_outbox_cas(&snap)?;
     }
-    for dir in to_remove {
-        snap.outbox.remove_direction(&dir);
+    let mut sender = store.load_own_sync_sender()?;
+    if sender.retain_peers(active_ids) {
+        store.save_own_sync_sender(&sender)?;
     }
-    store.save_outbox_cas(&snap)
+    Ok(())
 }
 
 /// Removes outbox entries for all peer devices of a deleted contact (Review F1).

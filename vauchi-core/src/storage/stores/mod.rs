@@ -48,6 +48,7 @@ mod registry_activation;
 mod replay;
 mod retry;
 mod safety_alert;
+mod self_removal;
 pub(in crate::storage) mod stream;
 mod sync;
 mod sync_journal;
@@ -99,6 +100,7 @@ pub use recovery::RecoveryStore;
 pub use replay::ReplayStore;
 pub use retry::RetryStore;
 pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlertFact};
+pub use self_removal::{SelfRemovalState, SelfRemovalStore};
 #[cfg(feature = "notice-core")]
 pub use stream::{StreamOutboxSnapshot, StreamStore};
 pub use sync::{ReceiveCheckpoint, ReceiveScope, SyncStore};

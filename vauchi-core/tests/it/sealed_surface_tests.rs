@@ -250,6 +250,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::has_identity, read),
         row!(ProfileEngine::has_someone_to_sync_with, read),
         row!(ProfileEngine::has_ohttp_key, read),
+        row!(ProfileEngine::has_pending_self_removal, read),
         row!(ProfileEngine::has_recovery_passphrase, read),
         row!(ProfileEngine::has_seen_aha_moment, StandIn),
         row!(ProfileEngine::has_user_presence_secret, read),
@@ -389,6 +390,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::restore_demo_contact, read),
         row!(ProfileEngine::restore_from_returned_backups, StandIn),
         row!(ProfileEngine::restore_identity_from_hand_backs, StandIn),
+        row!(ProfileEngine::resume_pending_self_removal, StandIn),
         row!(ProfileEngine::return_guardian_backup, StandIn),
         row!(ProfileEngine::returned_backup_needs_passphrase, read),
         row!(ProfileEngine::revoke_consent, StandIn),
@@ -772,7 +774,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            134 + usize::from(cfg!(feature = "notice-core")),
+            135 + usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

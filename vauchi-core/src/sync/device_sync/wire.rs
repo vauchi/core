@@ -15,13 +15,151 @@
 //! so both forms are unambiguously self-delimiting and backward compatible.
 
 use crate::card::{ContactCard, MAX_AVATAR_SIZE};
+use crate::identity::RegisteredDevice;
 
 use super::{DeviceSyncError, SyncItem};
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RawDeviceRegistryJson {
+    devices: Vec<RegisteredDevice>,
+    version: u64,
+    signature: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CompactRegisteredDeviceWire {
+    device_id: [u8; 32],
+    exchange_public_key: [u8; 32],
+    signing_public_key: Option<[u8; 32]>,
+    notice_cohort: Option<u32>,
+    notice_capability_version: u64,
+    device_name: String,
+    created_at: u64,
+    revoked: bool,
+    revoked_at: Option<u64>,
+    last_sync_at: Option<u64>,
+    pending: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CompactRegistryChangedWire {
+    item_version: u64,
+    registry_version: u64,
+    signature_lo: [u8; 32],
+    signature_hi: [u8; 32],
+    devices: Vec<CompactRegisteredDeviceWire>,
+}
+
+impl From<RegisteredDevice> for CompactRegisteredDeviceWire {
+    fn from(d: RegisteredDevice) -> Self {
+        let RegisteredDevice {
+            device_id,
+            exchange_public_key,
+            signing_public_key,
+            notice_cohort,
+            notice_capability_version,
+            device_name,
+            created_at,
+            revoked,
+            revoked_at,
+            last_sync_at,
+            pending,
+        } = d;
+        Self {
+            device_id,
+            exchange_public_key,
+            signing_public_key,
+            notice_cohort,
+            notice_capability_version,
+            device_name,
+            created_at,
+            revoked,
+            revoked_at,
+            last_sync_at,
+            pending,
+        }
+    }
+}
+
+impl From<CompactRegisteredDeviceWire> for RegisteredDevice {
+    fn from(d: CompactRegisteredDeviceWire) -> Self {
+        Self {
+            device_id: d.device_id,
+            exchange_public_key: d.exchange_public_key,
+            signing_public_key: d.signing_public_key,
+            notice_cohort: d.notice_cohort,
+            notice_capability_version: d.notice_capability_version,
+            device_name: d.device_name,
+            created_at: d.created_at,
+            revoked: d.revoked,
+            revoked_at: d.revoked_at,
+            last_sync_at: d.last_sync_at,
+            pending: d.pending,
+        }
+    }
+}
+
+fn encode_compact_registry_changed(version: u64, registry_json: &str) -> Option<Vec<u8>> {
+    let raw: RawDeviceRegistryJson = serde_json::from_str(registry_json).ok()?;
+    let sig_bytes = hex::decode(&raw.signature).ok()?;
+    if sig_bytes.len() != 64 {
+        return None;
+    }
+    let signature_lo: [u8; 32] = sig_bytes.get(..32)?.try_into().ok()?;
+    let signature_hi: [u8; 32] = sig_bytes.get(32..64)?.try_into().ok()?;
+    let wire = CompactRegistryChangedWire {
+        item_version: version,
+        registry_version: raw.version,
+        signature_lo,
+        signature_hi,
+        devices: raw
+            .devices
+            .into_iter()
+            .map(CompactRegisteredDeviceWire::from)
+            .collect(),
+    };
+    let body = postcard::to_allocvec(&wire).ok()?;
+    let mut out = Vec::with_capacity(body.len().saturating_add(1));
+    out.push(RAW_REGISTRY_CHANGED_TAG);
+    out.extend_from_slice(&body);
+    Some(out)
+}
+
+fn decode_compact_registry_changed(body: &[u8]) -> Result<SyncItem, DeviceSyncError> {
+    let (wire, trailing): (CompactRegistryChangedWire, &[u8]) = postcard::take_from_bytes(body)
+        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+    if !trailing.is_empty() {
+        return Err(DeviceSyncError::Deserialization(
+            "trailing bytes after compact DeviceRegistryChanged".into(),
+        ));
+    }
+    let mut sig = [0u8; 64];
+    sig[..32].copy_from_slice(&wire.signature_lo);
+    sig[32..64].copy_from_slice(&wire.signature_hi);
+    let raw = RawDeviceRegistryJson {
+        devices: wire
+            .devices
+            .into_iter()
+            .map(RegisteredDevice::from)
+            .collect(),
+        version: wire.registry_version,
+        signature: hex::encode(sig),
+    };
+    let registry_json =
+        serde_json::to_string(&raw).map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+    Ok(SyncItem::DeviceRegistryChanged {
+        registry_json,
+        version: wire.item_version,
+    })
+}
 
 /// Leading tag byte indicating a raw-bytes card avatar prefix before JSON.
 const RAW_AVATAR_TAG: u8 = 0x01;
 /// Leading tag byte indicating a raw-bytes `PictureDelivered` prefix before JSON.
 const RAW_PICTURE_DELIVERED_TAG: u8 = 0x02;
+/// Leading tag byte indicating a postcard-encoded `DeviceRegistryChanged` item
+/// (`0x03 || postcard((version, DeviceRegistry))`, vauchi/private#1486 slice 6).
+const RAW_REGISTRY_CHANGED_TAG: u8 = 0x03;
 /// Header size for the raw-avatar frame: `tag(1) + avatar_len(4 BE)`.
 const RAW_AVATAR_HEADER_BYTES: usize = 5;
 
@@ -40,6 +178,16 @@ fn card_json_mut(item: &mut SyncItem) -> Option<&mut String> {
 /// Encodes `item` for the own-device cohort stream, carrying any card avatar
 /// or `PictureDelivered` payload as raw bytes rather than a JSON number list.
 pub(super) fn encode_for_stream(item: &SyncItem) -> Result<Vec<u8>, serde_json::Error> {
+    if let SyncItem::DeviceRegistryChanged {
+        registry_json,
+        version,
+    } = item
+    {
+        if let Some(compact) = encode_compact_registry_changed(*version, registry_json) {
+            return Ok(compact);
+        }
+        return serde_json::to_vec(item);
+    }
     if let SyncItem::PictureDelivered { bytes, .. } = item {
         if !bytes.is_empty() && bytes.len() <= MAX_AVATAR_SIZE {
             let mut cloned = item.clone();
@@ -100,6 +248,12 @@ pub(super) fn decode_from_stream(bytes: &[u8]) -> Result<SyncItem, DeviceSyncErr
             "empty own-device stream sync item".into(),
         ));
     };
+    if first == RAW_REGISTRY_CHANGED_TAG {
+        let body = bytes.get(1..).ok_or_else(|| {
+            DeviceSyncError::Deserialization("truncated compact DeviceRegistryChanged".into())
+        })?;
+        return decode_compact_registry_changed(body);
+    }
     if first != RAW_AVATAR_TAG && first != RAW_PICTURE_DELIVERED_TAG {
         return serde_json::from_slice(bytes)
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()));

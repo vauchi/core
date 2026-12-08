@@ -190,6 +190,7 @@ impl Storage {
              DELETE FROM device_link_ceremonies;
              DELETE FROM owed_pictures;
              DELETE FROM host_link_owed_pictures;
+             DELETE FROM self_removal_state;
              DELETE FROM device_info;
              DELETE FROM device_sync_state;
              DELETE FROM device_sync_pending;

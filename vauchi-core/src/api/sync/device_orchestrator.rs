@@ -84,7 +84,17 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     }
 
     fn refresh_persisted_state(&mut self) -> Result<(), DeviceSyncError> {
-        // Load existing sync states from storage
+        let own_id = *self.current_device.device_id();
+        let active_siblings: std::collections::BTreeSet<[u8; 32]> = self
+            .registry
+            .active_devices()
+            .into_iter()
+            .map(|d| d.device_id)
+            .filter(|id| *id != own_id)
+            .collect();
+
+        // Load existing sync states only for active sibling devices so a
+        // revoked device is never queued new items (vauchi/private#1486 slice 6, T8).
         let stored_states = self
             .storage
             .sync()
@@ -92,10 +102,13 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
 
         for state in stored_states {
-            self.device_states.insert(*state.device_id(), state);
+            if active_siblings.contains(state.device_id()) {
+                self.device_states.insert(*state.device_id(), state);
+            }
         }
 
-        // Load coalesced pending items from `device_sync_pending` (slice 5a).
+        // Load coalesced pending items from `device_sync_pending` (slice 5a),
+        // skipping any rows for devices no longer active in our registry.
         let stored_pending = self
             .storage
             .sync()
@@ -103,6 +116,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
         self.pending = stored_pending
             .into_iter()
+            .filter(|(id, _)| active_siblings.contains(id))
             .map(|(id, rows)| (id, DevicePending::from_rows(rows)))
             .collect();
 
@@ -200,6 +214,47 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .sync()
                 .save_version_vector(&current.version_vector)
                 .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+        })
+    }
+
+    /// Stages a root-signed self-removal `DeviceRegistryChanged` item in
+    /// `device_sync_pending` for every active sibling WITHOUT persisting
+    /// `revoked_registry` into `device_registry` yet (tell-first own-device
+    /// removal, vauchi/private#1486 slice 6). Returns the exact monotonic
+    /// `pending_seq` assigned to the staged revocation.
+    pub(crate) fn stage_self_removal_revocation(
+        storage: &'a Storage,
+        identity: &crate::identity::Identity,
+        current_registry: &DeviceRegistry,
+        revoked_registry: &DeviceRegistry,
+        timestamp: u64,
+    ) -> Result<u64, DeviceSyncError> {
+        if !revoked_registry.verify(&identity.signing_keypair().public_key()) {
+            return Err(DeviceSyncError::Deserialization(
+                "self-removal device registry signature is invalid".to_string(),
+            ));
+        }
+        if revoked_registry.version() <= current_registry.version() {
+            return Err(DeviceSyncError::Deserialization(format!(
+                "self-removal registry version {} is not newer than {}",
+                revoked_registry.version(),
+                current_registry.version()
+            )));
+        }
+        let mut orchestrator = Self::load(
+            storage,
+            identity.create_device_info(timestamp),
+            current_registry.clone(),
+        )?;
+        let item = SyncItem::DeviceRegistryChanged {
+            registry_json: revoked_registry.to_json(),
+            version: revoked_registry.version(),
+        };
+        orchestrator.state_transaction(|current| {
+            let key = Self::conflict_key(&item);
+            let (key, item, sequence) = current.stage_local_change(item, key)?;
+            current.persist_pending_change(&key, &item, sequence)?;
+            Ok(sequence)
         })
     }
 
@@ -741,13 +796,27 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .or_insert_with(|| InterDeviceSyncState::new(device_id));
     }
 
-    /// Removes a device from tracking (called after device revocation).
+    /// Removes a device from tracking and deletes its device-keyed sync state,
+    /// pending items, checkpoints, and staged link picture debt (called after
+    /// device revocation, vauchi/private#1486 slice 6).
     pub fn remove_device(&mut self, device_id: &[u8; 32]) -> Result<(), DeviceSyncError> {
         self.device_states.remove(device_id);
         self.pending.remove(device_id);
         self.storage
             .sync()
             .delete_device_sync_state(device_id)
+            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+        self.storage
+            .sync()
+            .delete_pending_items_for_device(device_id)
+            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+        self.storage
+            .sync()
+            .clear_sync_checkpoint(device_id)
+            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+        self.storage
+            .owed_pictures()
+            .clear_host_owed_for_device(device_id)
             .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
         Ok(())
     }

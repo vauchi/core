@@ -88,8 +88,8 @@ pub use stores::{
     MaskPublicValues, MaskPublicValuesStore, MaskSeed, MaskSeedStore, NoticeStateKind, NoticeStore,
     OhttpCacheStore, OwedPictureStore, OwnCardStore, OwnDeviceNoticeKind, OwnDeviceNoticeStore,
     ParkedSyncItem, PendingStore, PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope,
-    RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore, StoredSafetyAlertFact, SyncStore,
-    TagStore, UxStore,
+    RecoveryStore, ReplayStore, RetryStore, SafetyAlertFactStore, SelfRemovalState,
+    SelfRemovalStore, StoredSafetyAlertFact, SyncStore, TagStore, UxStore,
 };
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};

@@ -93,51 +93,34 @@ impl PlatformAppEngine {
                 Ok(DomainCommandResult::Devices { devices })
             }
             DomainCommand::UnlinkDevice { device_index } => {
-                let identity = engine
-                    .vauchi()
-                    .identity()
-                    .ok_or_else(|| MobileError::Other {
-                        detail: "Identity not initialized".into(),
-                    })?;
-                let storage = engine.vauchi().storage();
+                use vauchi_core::api::VauchiError;
 
-                let mut registry = match storage.device().load_device_registry().map_err(|e| {
-                    MobileError::StorageError {
-                        detail: e.to_string(),
+                let result = match engine.vauchi().revoke_device(device_index as usize) {
+                    Ok(_) => true,
+                    Err(VauchiError::IdentityNotInitialized) => {
+                        return Err(MobileError::Other {
+                            detail: "Identity not initialized".into(),
+                        });
                     }
-                })? {
-                    Some(r) => r,
-                    None => return Ok(DomainCommandResult::Bool { value: false }),
-                };
-
-                let devices = registry.all_devices();
-                if device_index as usize >= devices.len() {
-                    return Ok(DomainCommandResult::Bool { value: false });
-                }
-
-                let device_id = devices[device_index as usize].device_id;
-                if device_id == *identity.device_info().device_id() {
-                    return Err(MobileError::InvalidInput {
-                        field: String::new(),
-                        detail: "Cannot unlink the current device".into(),
-                    });
-                }
-
-                let result = match registry.revoke_device(
-                    &device_id,
-                    identity.signing_keypair(),
-                    storage.clock().unix_seconds(),
-                ) {
-                    Ok(()) => {
-                        storage
-                            .device()
-                            .save_device_registry(&registry)
-                            .map_err(|e| MobileError::StorageError {
-                                detail: e.to_string(),
-                            })?;
-                        true
+                    Err(VauchiError::Storage(e)) => {
+                        return Err(MobileError::StorageError {
+                            detail: e.to_string(),
+                        });
                     }
-                    Err(_) => false,
+                    Err(VauchiError::InvalidState(msg))
+                        if msg == "Cannot revoke the current device" =>
+                    {
+                        return Err(MobileError::InvalidInput {
+                            field: String::new(),
+                            detail: "Cannot unlink the current device".into(),
+                        });
+                    }
+                    Err(VauchiError::InvalidState(_)) => false,
+                    Err(e) => {
+                        return Err(MobileError::Other {
+                            detail: e.to_string(),
+                        });
+                    }
                 };
 
                 engine.invalidate_screen(&AppScreen::DeviceManagement);

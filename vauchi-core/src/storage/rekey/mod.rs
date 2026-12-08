@@ -93,6 +93,8 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     // V128 owed pictures and host link-burst picture debt (Slice 9e)
     ("owed_pictures", "ref_encrypted"),
     ("host_link_owed_pictures", "ref_encrypted"),
+    // V129 durable tell-first own-device removal state (Slice 6)
+    ("self_removal_state", "state_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -362,6 +364,9 @@ impl Storage {
         self.rekey_nullable_column(old_key, new_key, "host_link_owed_pictures", "ref_encrypted")?;
         report("host_link_owed_pictures");
 
+        self.rekey_nullable_column(old_key, new_key, "self_removal_state", "state_encrypted")?;
+        report("self_removal_state");
+
         self.rekey_version_vector(old_key, new_key)?;
         report("version_vector");
 
@@ -571,7 +576,7 @@ impl Storage {
         let old_key = &self.encryption_key;
         let old_mask_key = self.mask_key().clone();
         let new_mask_key = super::duress_content::mask_key(&new_key);
-        const TOTAL_TABLES: u32 = 46;
+        const TOTAL_TABLES: u32 = 47;
         let mut completed: u32 = 0;
 
         let report = |completed: &mut u32, table: &str| {

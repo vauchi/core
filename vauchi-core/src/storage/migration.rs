@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 128] = [
+const MIGRATIONS: [Migration; 129] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -930,7 +930,22 @@ const MIGRATIONS: [Migration; 128] = [
         name: "owed_pictures",
         action: MigrationAction::Sql(MIGRATION_V128_OWED_PICTURES),
     },
+    Migration {
+        version: 129,
+        name: "self_removal_state",
+        action: MigrationAction::Sql(MIGRATION_V129_SELF_REMOVAL_STATE),
+    },
 ];
+
+/// v129 (vauchi/private#1486, slice 6): encrypted singleton durable state for
+/// tell-first own-device removal crash recovery.
+const MIGRATION_V129_SELF_REMOVAL_STATE: &str = "
+CREATE TABLE IF NOT EXISTS self_removal_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
 
 /// v128 (vauchi/private#1486 / #1528, slice 9e): encrypted joiner owed-picture
 /// references (`owed_pictures`) and host per-tablet burst debt

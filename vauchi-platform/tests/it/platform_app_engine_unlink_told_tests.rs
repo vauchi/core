@@ -70,7 +70,6 @@ fn link_a_tablet_and_a_laptop(phone: &Vauchi) -> [[u8; 32]; 2] {
 // stored list dropping the tablet is the control that the unlink ran.
 // @scenario: device_management :: Unlink a device remotely
 #[test]
-#[ignore = "private#1486: the app's unlink revokes and saves the list but journals nothing for the devices that stay; slice 6 (ii) routes it through Core's removal"]
 fn unlinking_a_device_in_the_app_tells_the_devices_that_stay() {
     let dir = tempfile::tempdir().expect("temp dir");
     let key = SymmetricKey::generate();

@@ -33,7 +33,7 @@ use vauchi_core_testkit::scenarios::duress_mode::worker::{
 };
 
 use crate::common::cohort_relay::cohort_meet;
-use crate::common::own_devices::{device_id, met_then_linked, publish};
+use crate::common::own_devices::{device_id, met_then_linked_unwarmed, publish};
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::common::signed_gateway::NOW;
 
@@ -272,7 +272,7 @@ fn older_build_contact_accepts_unrelated_revocation_while_third_device_is_pendin
 // @internal
 #[test]
 fn revoked_pending_device_is_never_learned_or_pinned_by_contacts() {
-    let mut alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked_unwarmed(link_tablet);
     let tablet_id = device_id(&alice.tablet);
     let devices = alice.phone.list_devices().expect("devices");
     let tablet_idx = devices.iter().position(|d| !d.is_current).expect("tablet");
@@ -425,7 +425,7 @@ fn forged_seed_holder_refresh_cannot_activate_pending_device() {
 // @internal
 #[test]
 fn pending_device_suppresses_outbound_contact_pushes_until_sibling_activates_it() {
-    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let mut alice = met_then_linked_unwarmed(link_tablet_with_the_phone_s_state);
     let tablet_id = device_id(&alice.tablet);
 
     // Tick 1 on pending tablet: tablet has Bob in contacts, must suppress
@@ -491,7 +491,7 @@ fn pending_activation_during_read_on_catchup_persists_and_pushes_next_minute() {
     // its first Rule E refresh at the end of that gap, phone's first sync spends
     // minute M's tick on the first 65 empty periods, then a same-minute `read_on`
     // catch-up activates tablet durably and the next minute pushes it to Bob.
-    let mut alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked_unwarmed(link_tablet);
     let tablet_id = device_id(&alice.tablet);
 
     // Phone sets initial cursors while tablet is still pending.
@@ -582,7 +582,7 @@ fn duress_mode_never_exposes_is_pending_on_linked_device() {
 // @internal
 #[test]
 fn review_f1_pending_tablet_cannot_revoke_only_active_sibling() {
-    let alice = met_then_linked(link_tablet);
+    let alice = met_then_linked_unwarmed(link_tablet);
     let phone_idx = alice
         .tablet
         .list_devices()
@@ -610,7 +610,7 @@ fn review_f1_pending_tablet_cannot_revoke_only_active_sibling() {
 // @internal
 #[test]
 fn review_f2_contact_device_learned_during_read_on_still_receives_card_edits() {
-    let mut alice = met_then_linked(link_tablet_with_the_phone_s_state);
+    let mut alice = met_then_linked_unwarmed(link_tablet_with_the_phone_s_state);
     let tablet_id = device_id(&alice.tablet);
 
     // Bob establishes initial cursors, then goes offline > 65 minutes (STEP_CHUNKS).
@@ -742,7 +742,7 @@ fn review_f4_locked_receive_opening_activates_pending_tablet_after_unlock() {
 // @internal
 #[test]
 fn review_f5_pending_tablet_refuses_in_person_exchange_and_broadcast_until_activated() {
-    let mut alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked_unwarmed(link_tablet);
     let card = alice.tablet.own_card().expect("card").expect("own card");
     let identity = alice.tablet.identity().expect("identity");
 
@@ -776,7 +776,7 @@ fn review_f5_pending_tablet_refuses_in_person_exchange_and_broadcast_until_activ
 // @internal
 #[test]
 fn review_f6_read_on_activation_allows_third_same_minute_catchup_batch() {
-    let mut alice = met_then_linked(link_tablet);
+    let mut alice = met_then_linked_unwarmed(link_tablet);
     let tablet_id = device_id(&alice.tablet);
 
     // Phone sets initial cursors while tablet is pending.

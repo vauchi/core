@@ -8,6 +8,7 @@
 //! ordered-messages design sections 3.4 & 8.3 K5).
 
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 use super::envelope::{MAX_V1_PAYLOAD_BYTES, StreamEnvelopeError};
 use super::outbox::{EnqueueRequest, OutboxError, StreamOutbox};
@@ -385,7 +386,7 @@ pub fn enqueue_registry_push_v1(
     let subject = registry_subject_key(sender_identity_pk);
 
     // Snapshot & restore on failure so a multi-part push is all-or-nothing.
-    let backup = postcard::to_allocvec(outbox).ok();
+    let backup = postcard::to_allocvec(outbox).ok().map(Zeroizing::new);
     outbox.remove_unwritten_by_subject(&direction, subject);
 
     let mut sequences = Vec::with_capacity(parts.len());

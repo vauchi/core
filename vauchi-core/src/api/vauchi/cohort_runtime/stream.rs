@@ -25,7 +25,7 @@ use crate::notice::stream::{
     enqueue_registry_ack_v1, enqueue_registry_push_v1,
 };
 use crate::storage::StorageError;
-use crate::sync::registry_activation::ActivationState;
+use crate::sync::registry_activation::{ActivationState, ActivationTracker};
 
 /// Processes received kind-3 `MessageKey` and kind-4 `StreamAck` notices plus
 /// matching content records for one contact pair inside `prepare_runtime`'s
@@ -58,6 +58,19 @@ pub(super) fn apply_contact_stream_receive(
         }
         if acked_any {
             stream_store.save_outbox_cas(&snap)?;
+            if let Some(tracker) = engine
+                .storage
+                .registry_activation()
+                .load_activation(contact.id())?
+                && tracker.state() == ActivationState::Pushed
+            {
+                // Refresh `updated_at` so an in-flight `0x06` app ACK gets a full
+                // cooldown window after kind-4 settles the `0x05` transport entry.
+                engine
+                    .storage
+                    .registry_activation()
+                    .save_activation(contact.id(), &tracker)?;
+            }
         }
     }
 
@@ -201,8 +214,9 @@ pub(super) fn load_stream_work(
     let win = stream_store.load_window(stream_dir)?;
     let before_win = (win.floor_u64(), win.bitmap(), win.open_barriers_len());
     let mut work = completed;
+    let before_held = pending.held_len();
     let mut ready_from_held = pending.take_ready(win.floor(), now);
-    if !ready_from_held.is_empty() {
+    if !ready_from_held.is_empty() || pending.held_len() != before_held {
         pending_dirty = true;
         for (_, body) in ready_from_held.drain(..) {
             work.push(body);
@@ -500,15 +514,27 @@ pub(super) fn maintain_contact_outbox(
     let own_broadcast = engine.own_registry_broadcast(identity)?;
     let own_version = own_broadcast.version();
     let broadcast_bytes = own_broadcast.to_json().into_bytes();
+    /// Cooldown (4h = 1 background period) before re-arming a contact registry
+    /// push whose transport entries were settled (kind-4 ACK) without receiving
+    /// the `0x06` app ACK (MC-10 M4 / Codex A1 F4).
+    const UNACKED_PUSH_RETRY_SECS: u64 = 14_400;
     for view in &context.views {
         let contact_id = view.contact.id();
-        let mut tracker = engine
+        let (mut tracker, updated_at) = engine
             .storage
             .registry_activation()
-            .load_activation(contact_id)?
-            .unwrap_or_default();
+            .load_activation_with_updated_at(contact_id)?
+            .unwrap_or_else(|| (ActivationTracker::new(), 0));
         let confirmed = tracker.state() == ActivationState::Active
             && tracker.our_version_acked() == Some(own_version);
+        if !confirmed && !tracker.may_push(own_version) {
+            let has_in_flight = view.peers.iter().any(|p| {
+                outbox.has_active_kind(&StreamDirectionId::Contact(p.id.peer()), KIND_REGISTRY_PUSH)
+            });
+            if !has_in_flight && now >= updated_at.saturating_add(UNACKED_PUSH_RETRY_SECS) {
+                tracker.record_heard_from_peer();
+            }
+        }
         if confirmed || !tracker.may_push(own_version) {
             continue;
         }

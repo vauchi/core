@@ -84,12 +84,22 @@ impl DeviceSyncOrchestrator<'_> {
         items: Vec<(SyncItem, Option<u64>)>,
         sender: &[u8; 32],
     ) -> Result<Vec<SyncItem>, DeviceSyncError> {
+        let max_allowed_ts = self
+            .storage
+            .clock()
+            .unix_seconds()
+            .saturating_add(crate::sync::MAX_FUTURE_DRIFT_SECS);
         let state = self
             .device_states
             .entry(*sender)
             .or_insert_with(|| InterDeviceSyncState::new(*sender));
         let mut applied = Vec::new();
         for (item, sequence) in items {
+            // MC-10 M3 (Claude A2 F2): duress cover items are no-ops and must
+            // never consume `received_sequences` or `field_timestamps` slots.
+            if matches!(item, SyncItem::Cover { .. }) {
+                continue;
+            }
             let key = Self::conflict_key(&item);
             let floor = state.received_sequence(&key);
             if floor.is_some_and(|floor| sequence.is_none_or(|sequence| sequence <= floor)) {
@@ -121,8 +131,10 @@ impl DeviceSyncOrchestrator<'_> {
                 applied.push(item);
                 continue;
             }
+            // MC-10 M9 (Claude A2 F3): clamp incoming LWW timestamps so a
+            // far-future timestamp cannot permanently lock a conflict key.
             let incoming = FieldStamp {
-                timestamp: item.timestamp(),
+                timestamp: item.timestamp().min(max_allowed_ts),
                 device_id: *sender,
             };
             let local = self.field_timestamps.get(&key).copied();

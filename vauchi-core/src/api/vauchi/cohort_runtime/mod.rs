@@ -56,20 +56,16 @@ use state::{Checkpoint, unavailable};
 
 impl ProfileEngine {
     pub(super) fn sync_cohort(&self) -> VauchiResult<VauchiSyncOutcome> {
-        self.sync_cohort_with_options(false, false)
+        self.sync_cohort_with_options(false)
     }
 
-    pub(super) fn sync_cohort_for_self_removal(
-        &self,
-        allow_same_tick_replacement: bool,
-    ) -> VauchiResult<VauchiSyncOutcome> {
-        self.sync_cohort_with_options(true, allow_same_tick_replacement)
+    pub(super) fn sync_cohort_for_self_removal(&self) -> VauchiResult<VauchiSyncOutcome> {
+        self.sync_cohort_with_options(true)
     }
 
     fn sync_cohort_with_options(
         &self,
         urgent_self_removal: bool,
-        allow_same_tick_replacement: bool,
     ) -> VauchiResult<VauchiSyncOutcome> {
         let identity = self.identity.as_ref().ok_or_else(unavailable)?;
         let now = self.clock.unix_seconds();
@@ -109,16 +105,10 @@ impl ProfileEngine {
         // minute, without a second tick, once the tick's plan is sent
         // (vauchi/private#1489). Decided from the saved cursors, so a
         // restart does not stop a catch-up.
-        let replacing_same_tick = urgent_self_removal
-            && allow_same_tick_replacement
-            && saved.tick == Some(now / 60)
-            && saved.plan.is_none();
         let read_on = saved.plan.is_none() && saved.cursors.behind(now);
         let mut more = false;
         let result = (|| {
-            let window = if replacing_same_tick
-                || (saved.tick.is_some_and(|tick| tick >= now / 60) && !read_on)
-            {
+            let window = if saved.tick.is_some_and(|tick| tick >= now / 60) && !read_on {
                 fetch::BatchWindow::empty(saved.cursors.clone())
             } else {
                 let read_from = if saved.cursors.all_set() {
@@ -147,7 +137,6 @@ impl ProfileEngine {
                             &window,
                             guard.as_ref().map(guard::Guard::parent),
                             urgent_self_removal,
-                            allow_same_tick_replacement,
                         )
                     })?;
             let value = match prepared {

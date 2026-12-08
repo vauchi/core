@@ -64,7 +64,7 @@ impl StreamPending {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.entries.is_empty() && self.held.is_empty()
     }
 
     pub fn held_len(&self) -> usize {

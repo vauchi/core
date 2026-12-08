@@ -196,6 +196,12 @@ impl StreamOutbox {
         if plans.is_empty() {
             return Err(OutboxError::OutboxFull);
         }
+        if plans
+            .iter()
+            .any(|p| p.reuse_tail_seq.is_none() && p.preview_seq == u32::MAX)
+        {
+            return Err(OutboxError::OutboxFull);
+        }
 
         let mut slots: Vec<RecipientSlot> = plans
             .iter()
@@ -633,10 +639,13 @@ impl StreamOutbox {
         let Some(body) = self.shared_bodies.get_mut(&body_id) else {
             return;
         };
-        // Roll pub_week forward if > 1 week has elapsed since the shared body was published,
-        // so late siblings (e.g. exiting Rule E epoch 0) can fetch fresh relay records.
         let pub_week = match body.pub_week {
-            Some(w) if this_week <= w.saturating_add(1) => w,
+            Some(w)
+                if this_week <= w.saturating_add(1)
+                    && (this_week == w || body.next_transmission[0] < TRANSMISSIONS) =>
+            {
+                w
+            }
             _ => {
                 body.pub_week = Some(this_week);
                 body.acked_records.fill(false);
@@ -655,8 +664,12 @@ impl StreamOutbox {
             return;
         };
         let need_notice = !entry.notice_acked;
-        let need_record0 =
-            !body.acked_records[0] && body.record0_batch_pub_order != Some(batch_pub_order);
+        let late_republish = need_notice
+            && body.acked_records[0]
+            && body.record0_batch_pub_order != Some(batch_pub_order);
+        let need_record0 = (!body.acked_records[0]
+            && body.record0_batch_pub_order != Some(batch_pub_order))
+            || late_republish;
         if !need_notice && !need_record0 {
             return;
         }
@@ -667,6 +680,12 @@ impl StreamOutbox {
             return;
         }
 
+        if late_republish {
+            // Reset shared record acks so `is_entry_published` stays false until this
+            // batch's record 0 and any follow-ups are relay-accepted for the late sibling.
+            body.acked_records.fill(false);
+            body.notice_batch_pub_order = Some(batch_pub_order);
+        }
         if need_record0 {
             let tx = body.next_transmission[0];
             let record = seal_record(
@@ -680,8 +699,6 @@ impl StreamOutbox {
             .expect("enqueued format=2 body already sized within MAX_BODY_BYTES");
             body.next_transmission[0] = tx + 1;
             body.record0_batch_pub_order = Some(batch_pub_order);
-            // Restore E9 follow-up ordering when pub_week rolled over on a body
-            // whose recipient notices were already acknowledged (Review F5 / RT F5).
             if body.notice_batch_pub_order.is_none() {
                 body.notice_batch_pub_order = Some(batch_pub_order);
             }
@@ -693,10 +710,12 @@ impl StreamOutbox {
         let msg_key = body.message_key.clone();
         let comm = body.commitment;
         if need_notice {
-            body.notice_batch_pub_order = Some(
-                body.notice_batch_pub_order
-                    .map_or(batch_pub_order, |prev| prev.min(batch_pub_order)),
-            );
+            if !late_republish {
+                body.notice_batch_pub_order = Some(
+                    body.notice_batch_pub_order
+                        .map_or(batch_pub_order, |prev| prev.min(batch_pub_order)),
+                );
+            }
             if let Some(entry_mut) = self
                 .directions
                 .get_mut(&direction)

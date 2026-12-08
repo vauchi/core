@@ -21,8 +21,15 @@ use crate::sync::registry_activation::ActivationTracker;
 use std::sync::Arc;
 
 /// Raw `registry_activation` row: `(push_nonce, pushed_version,
-/// our_version_acked, peer_version_held, repush_allowed)`.
-type ActivationRow = (Option<Vec<u8>>, Option<i64>, Option<i64>, Option<i64>, bool);
+/// our_version_acked, peer_version_held, repush_allowed, updated_at)`.
+type ActivationRow = (
+    Option<Vec<u8>>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    bool,
+    i64,
+);
 
 /// Scoped persistence view for F4 registry-activation handshake state.
 pub struct RegistryActivationStore<'a> {
@@ -107,14 +114,33 @@ impl RegistryActivationStore<'_> {
         &self,
         contact_id: &str,
     ) -> Result<Option<ActivationTracker>, StorageError> {
+        Ok(self
+            .load_activation_with_updated_at(contact_id)?
+            .map(|(tracker, _)| tracker))
+    }
+
+    /// Rehydrate the tracker and its `updated_at` timestamp for `contact_id`.
+    pub fn load_activation_with_updated_at(
+        &self,
+        contact_id: &str,
+    ) -> Result<Option<(ActivationTracker, u64)>, StorageError> {
         let row: Option<ActivationRow> = self
             .conn
             .query_row(
                 "SELECT push_nonce, pushed_version, our_version_acked, peer_version_held,
-                        repush_allowed
+                        repush_allowed, updated_at
                      FROM registry_activation WHERE contact_id = ?1",
                 params![contact_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             )
             .optional()?;
         let Some((
@@ -123,6 +149,7 @@ impl RegistryActivationStore<'_> {
             our_version_acked,
             peer_version_held,
             repush_allowed,
+            updated_at,
         )) = row
         else {
             return Ok(None);
@@ -151,13 +178,12 @@ impl RegistryActivationStore<'_> {
                 ));
             }
         };
-        Ok(Some(
-            ActivationTracker::from_parts(
-                outstanding_push,
-                our_version_acked.map(checked_version).transpose()?,
-                peer_version_held.map(checked_version).transpose()?,
-            )
-            .with_repush_allowed(repush_allowed),
-        ))
+        let tracker = ActivationTracker::from_parts(
+            outstanding_push,
+            our_version_acked.map(checked_version).transpose()?,
+            peer_version_held.map(checked_version).transpose()?,
+        )
+        .with_repush_allowed(repush_allowed);
+        Ok(Some((tracker, u64::try_from(updated_at).unwrap_or(0))))
     }
 }

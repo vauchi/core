@@ -141,9 +141,7 @@ impl ProfileEngine {
             return self.finalize_accepted_self_removal(&state);
         }
 
-        let now = self.clock.unix_seconds();
-        let allow_same_tick_replacement = state.forced_tick != Some(now / 60);
-        let sync_ok = self.sync_once_outside_the_gate_for_removal(allow_same_tick_replacement);
+        let sync_ok = self.sync_once_outside_the_gate_for_removal();
 
         // A remote `WipeThisDevice` received during the sync's read phase must
         // wipe immediately even if the subsequent outbound write failed
@@ -438,10 +436,7 @@ impl ProfileEngine {
     }
 
     #[cfg(all(feature = "network-http", feature = "notice-core"))]
-    fn sync_once_outside_the_gate_for_removal(
-        &mut self,
-        allow_same_tick_replacement: bool,
-    ) -> bool {
+    fn sync_once_outside_the_gate_for_removal(&mut self) -> bool {
         if self.config.offline {
             return false;
         }
@@ -449,9 +444,7 @@ impl ProfileEngine {
             return false;
         }
         self.relay().next_sync_allowed = None;
-        let outcome = self.run_with_ohttp_key_retry(|engine| {
-            engine.sync_cohort_for_self_removal(allow_same_tick_replacement)
-        });
+        let outcome = self.run_with_ohttp_key_retry(|engine| engine.sync_cohort_for_self_removal());
         if matches!(
             outcome,
             Err(VauchiError::Storage(
@@ -467,10 +460,7 @@ impl ProfileEngine {
     }
 
     #[cfg(not(all(feature = "network-http", feature = "notice-core")))]
-    fn sync_once_outside_the_gate_for_removal(
-        &mut self,
-        _allow_same_tick_replacement: bool,
-    ) -> bool {
+    fn sync_once_outside_the_gate_for_removal(&mut self) -> bool {
         false
     }
 }

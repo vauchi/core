@@ -238,28 +238,47 @@ fn self_removal_state_survives_storage_rekey() {
 
 // @internal
 #[test]
-fn self_removal_in_already_used_tick_uses_single_replacement_and_wipes() {
+fn self_removal_in_already_used_tick_defers_without_overwriting_and_tells_next_tick() {
     let mut alice = phone_and_a_linked_tablet();
     let phone = this_device(&alice.phone);
 
     // Spend the current minute's normal cohort tick without advancing the clock.
     sync(&mut alice.phone);
-    let before = alice.relays.mark();
+    let before_same_min = alice.relays.mark();
 
-    // Urgent self-removal in the SAME minute replaces the slot once and wipes.
+    // MC-10 M12 (owner decision A2): self-removal in an already-used minute must
+    // NOT issue a second gateway-visible batch or overwrite Plan 1's relay slots.
+    let same_minute = alice
+        .phone
+        .remove_identity_from_this_device(false)
+        .expect("same-minute self-removal returns OtherDevicesNotTold");
+    assert_eq!(same_minute, DeviceRemoval::OtherDevicesNotTold);
+    assert!(
+        alice.phone.identity().is_some(),
+        "phone must not wipe before the relay accepts its revocation"
+    );
+    assert_eq!(
+        alice.relays.deliver_stored_since(before_same_min),
+        [0, 0],
+        "same-minute removal must emit zero extra cohort writes"
+    );
+
+    // Advancing to the next 60s tick tells the sibling and wipes cleanly.
+    alice.relays.clock.advance(Duration::from_secs(60));
+    let before_next_min = alice.relays.mark();
     let removal = alice
         .phone
         .remove_identity_from_this_device(false)
-        .expect("same-minute self-removal");
+        .expect("next-minute self-removal");
     assert_eq!(removal, DeviceRemoval::OtherDevicesTold);
     assert!(alice.phone.identity().is_none(), "phone must be wiped");
 
-    alice.relays.deliver_since(before);
+    alice.relays.deliver_since(before_next_min);
     sync(&mut alice.tablet);
     assert_eq!(
         listed_active(&alice.tablet, &phone),
         Some(false),
-        "tablet must learn of same-minute self-removal"
+        "tablet must learn of self-removal from the next minute's tick"
     );
 }
 

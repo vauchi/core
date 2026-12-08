@@ -419,6 +419,9 @@ impl StreamOutbox {
                 .get(&direction)
                 .map_or(1, |d| d.next_sequence)
         });
+        if reuse_tail_seq.is_none() && preview_seq == u32::MAX {
+            return Err(OutboxError::OutboxFull);
+        }
         let preview_low = self.compute_low_after_replace(&direction, coalesce_idx, preview_seq);
         let env = StreamEnvelopeV1 {
             direction_label_digest,
@@ -717,6 +720,18 @@ impl StreamOutbox {
             }
         }
         self.record_written_history(now, newly_written);
+    }
+
+    /// Returns `true` iff `direction` currently holds any active outbox entry of `kind`.
+    pub fn has_active_kind(&self, direction: &StreamDirectionId, kind: u8) -> bool {
+        self.directions
+            .get(direction)
+            .is_some_and(|dir| dir.entries.iter().any(|e| e.kind == kind))
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_next_sequence_for_testing(&mut self, dir: StreamDirectionId, seq: u32) {
+        self.directions.entry(dir).or_default().next_sequence = seq;
     }
 }
 

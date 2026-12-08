@@ -320,7 +320,7 @@ impl Receiver {
         // sender can leave epoch 0 on the next tick instead of waiting a week.
         // Strictly confined to `own_auth.is_some()` so contact refresh cadence
         // is untouched.
-        if own_auth.is_some() && prev_number == 0 && self.current_number() == 1 {
+        if own_auth.is_some() && prev_number == 0 && self.current_number() > 0 {
             let _ = self.make_refresh(now, false);
         }
         out

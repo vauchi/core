@@ -148,7 +148,26 @@ pub(super) fn apply_own_stream_receive(
                     _ => None,
                 };
                 if let Some(decoded) = decoded {
-                    apply_decoded_own_sync_item(engine, state, &peer_device, decoded, now, result)?;
+                    // MC-10 M2 (Claude A2 F1): isolate each own-device sync item in a
+                    // savepoint so one malformed or limit-rejected item settles as
+                    // skipped rather than rolling back the entire cohort transaction
+                    // and cursors for 119 days.
+                    let item_res = engine.storage.with_savepoint(|| {
+                        apply_decoded_own_sync_item(
+                            engine,
+                            state,
+                            &peer_device,
+                            decoded,
+                            now,
+                            result,
+                        )
+                    });
+                    if let Err(err) = item_res {
+                        tracing::warn!(
+                            error = %err,
+                            "skipping rejected own-device sync item to preserve cohort progress"
+                        );
+                    }
                 }
             }
             StreamDelivery::SettledNoOp
@@ -202,12 +221,16 @@ fn apply_decoded_own_sync_item(
         .map_err(|e| VauchiError::InvalidState(format!("order own sync item: {e}")))?;
 
     for item in accepted {
-        if let SyncItem::ContactUnblocked { ref contact_id, .. } = item {
-            // Mark passed-over pairs directly on the open Checkpoint without
-            // nesting `prepare_runtime` (consult F2).
-            super::heal::mark_blocked(state, contact_id);
-        }
+        let unblock_contact = match &item {
+            SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.clone()),
+            _ => None,
+        };
         let outcome = engine.apply_sync_item_in_cohort_tx(item)?;
+        if let Some(contact_id) = unblock_contact {
+            // Mark passed-over pairs directly on the open Checkpoint without
+            // nesting `prepare_runtime` (consult F2), only after apply succeeds.
+            super::heal::mark_blocked(state, &contact_id);
+        }
         if outcome.applied {
             result.received += 1;
             result.sync_events.extend(outcome.events);
@@ -317,10 +340,13 @@ pub(super) fn maintain_own_outbox(
     for ((pending_seq, conflict_key), (item, mut recips)) in grouped {
         recips.sort_unstable();
         recips.dedup();
+        // MC-10 M18b (Kimi A2 F3): preserve urgent admission parity for duress
+        // covers of DeviceRegistryChanged and WipeThisDevice.
         let is_urgent = matches!(
             item,
             SyncItem::WipeThisDevice { .. } | SyncItem::DeviceRegistryChanged { .. }
-        );
+        ) || conflict_key == "duress_cover:device_registry"
+            || conflict_key == "duress_cover:deletion:wipe_this_device";
         // Consult F5 (duress cover parity): classify `duress_cover:picture:*`
         // identically to real `PictureDelivered`.
         let is_picture = matches!(item, SyncItem::PictureDelivered { .. })

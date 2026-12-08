@@ -108,11 +108,18 @@ impl Context {
             bio: own_card.bio().map(str::to_owned),
             avatar: own_card.avatar().map(<[u8]>::to_vec),
         };
-        let mut contacts = engine.storage.contacts().list_contacts()?;
-        contacts.sort_by(|left, right| left.id().cmp(right.id()));
-        let ids = contacts
+        // MC-10 M5 (Codex A1 F5): read all non-deleted contacts in one query so
+        // `context.contacts` retains archived contacts' IDs across archive -> tick -> unarchive,
+        // while `views` still excludes archived contacts from active publishing.
+        let mut all_contacts = engine.storage.contacts().list_non_deleted_contacts()?;
+        all_contacts.sort_by(|left, right| left.id().cmp(right.id()));
+        let ids: std::collections::BTreeSet<String> = all_contacts
             .iter()
             .map(|contact| contact.id().to_owned())
+            .collect();
+        let contacts: Vec<_> = all_contacts
+            .into_iter()
+            .filter(|contact| !contact.is_archived())
             .collect();
         let blocked = contacts
             .iter()

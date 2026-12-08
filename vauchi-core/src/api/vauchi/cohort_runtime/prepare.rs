@@ -9,6 +9,7 @@ use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
+use crate::notice::direction::Sender;
 use crate::notice::groups::VisibleCard;
 use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::rollback_guard::StateId;
@@ -16,7 +17,8 @@ use crate::notice::session::{FAST, StreamSchedule};
 use crate::notice::session_plan::SessionPlan;
 use crate::notice::stream::StreamDirectionId;
 use crate::storage::{
-    NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot, OwnDeviceNoticeSnapshot,
+    NoticeRuntimeDraft, NoticeRuntimeSnapshot, NoticeSnapshot, NoticeStateKind,
+    OwnDeviceNoticeSnapshot,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortTier;
@@ -47,7 +49,6 @@ pub(super) fn draft(
     window: &BatchWindow,
     parent: Option<StateId>,
     urgent_self_removal: bool,
-    allow_same_tick_replacement: bool,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     if observed.state().is_none() && engine.storage.notices().holds_direction_state()? {
         return Err(crate::storage::StorageError::NoticeStateUntrusted.into());
@@ -58,73 +59,53 @@ pub(super) fn draft(
     state.scope = Some(context.scope);
     validate_plan(&state, &context)?;
     let tick = now / 60;
-    let mut replacing_same_tick = false;
     if state.tick.is_some_and(|previous| previous >= tick) {
-        if state.tick == Some(tick) && state.plan.is_none() {
-            if urgent_self_removal && allow_same_tick_replacement {
-                let already_wrote_revocation = engine
-                    .storage
-                    .stream()
-                    .load_outbox_snapshot()?
-                    .outbox
-                    .own_subject_written_at_order(
-                        super::own_sync::device_registry_subject_key(),
-                        tick,
-                    );
-                if already_wrote_revocation {
-                    return deferred(state, now);
-                }
-                replacing_same_tick = true;
-            } else if state.context == Some(context.digest) && window.read_from.is_some() {
-                return read_on(engine, state, &context, now, window);
-            } else {
-                return deferred(state, now);
-            }
-        } else if state.tick != Some(tick)
-            || state.plan.is_none()
-            || state.context != Some(context.digest)
+        if state.tick == Some(tick)
+            && state.plan.is_none()
+            && !urgent_self_removal
+            && state.context == Some(context.digest)
+            && window.read_from.is_some()
+        {
+            return read_on(engine, state, &context, now, window);
+        }
+        if state.tick != Some(tick) || state.plan.is_none() || state.context != Some(context.digest)
         {
             return deferred(state, now);
-        } else {
-            let pairs = load_pairs(engine, &state, &context, now)?;
-            if !roster_matches_pairs(&state.roster, &pairs) {
-                return deferred(state, now);
-            }
-            return finish_draft(state, pairs, &context, false, ReadResult::default());
         }
-    }
-    let (mut pairs, read) = if replacing_same_tick {
-        if let Some(mut removal_state) = engine.storage.self_removal().load()? {
-            removal_state.forced_tick = Some(tick);
-            engine.storage.self_removal().save(&removal_state, now)?;
+        let pairs = load_pairs(engine, &state, &context, now)?;
+        if !roster_matches_pairs(&state.roster, &pairs) {
+            return deferred(state, now);
         }
-        (
-            load_pairs(engine, &state, &context, now)?,
+        return finish_draft(
+            state,
+            pairs,
+            &context,
+            false,
             ReadResult::default(),
-        )
+            Vec::new(),
+        );
+    }
+    let read_from = if state.cursors.all_set() {
+        context.created_at
     } else {
-        let read_from = if state.cursors.all_set() {
-            context.created_at
-        } else {
-            context.read_from(now)
-        };
-        if window.read_from != Some(read_from) {
-            return Err(crate::storage::StorageError::NoticeMoved.into());
-        }
-        let mut pairs = load_pairs(engine, &state, &context, now)?;
-        let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
-        if read.registry_changed {
-            // Refresh context and peer directions before planning outbound writes
-            // so devices added/activated/removed on this tick take effect right
-            // away, while surviving pairs keep their read state and refresh their
-            // DB snapshots (including the updated `device_registry.version`).
-            context = Context::read(engine)?.ok_or_else(unavailable)?;
-            pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
-        }
-        (pairs, read)
+        context.read_from(now)
     };
+    if window.read_from != Some(read_from) {
+        return Err(crate::storage::StorageError::NoticeMoved.into());
+    }
+    let mut pairs = load_pairs(engine, &state, &context, now)?;
+    let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
+    if read.registry_changed {
+        // Refresh context and peer directions before planning outbound writes
+        // so devices added/activated/removed on this tick take effect right
+        // away, while surviving pairs keep their read state and refresh their
+        // DB snapshots (including the updated `device_registry.version`).
+        context = Context::read(engine)?.ok_or_else(unavailable)?;
+        pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
+    }
     heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
+    let scrubbed = scrub_blocked_senders(engine, &mut state, &context, now)?;
     heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
     let roster: Vec<_> = pairs
         .iter()
@@ -232,7 +213,7 @@ pub(super) fn draft(
     state.tick = Some(tick);
     state.context = Some(context.digest);
     super::guard::stamp(&mut state, parent);
-    finish_draft(state, pairs, &context, true, read)
+    finish_draft(state, pairs, &context, true, read, scrubbed)
 }
 
 /// A further step of a catch-up in a minute whose tick is already sent
@@ -510,14 +491,54 @@ fn save_into(
     Ok(pair.pair)
 }
 
+/// MC-10 M6 (Codex A1 F6): scrub any persisted `GroupUpdate` keys from blocked
+/// contacts' `Sender` rows so a later state copy of S cannot recover superseded
+/// group update keys. Runs once per blocked pair while `known.group.is_some()`.
+fn scrub_blocked_senders(
+    engine: &ProfileEngine,
+    state: &mut Checkpoint,
+    context: &Context,
+    now: u64,
+) -> VauchiResult<Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>> {
+    let mut writes = Vec::new();
+    if context.blocked.is_empty() {
+        return Ok(writes);
+    }
+    let notices = engine.storage.notices();
+    for known in &mut state.known {
+        if known.group.is_none() {
+            continue;
+        }
+        let PairTarget::Contact { contact, peer } = &known.id.target else {
+            continue;
+        };
+        if !context.blocked.contains(contact) {
+            continue;
+        }
+        let snap = notices.snapshot(contact, NoticeStateKind::Sender, peer)?;
+        if let Some(bytes) = snap.state() {
+            let mut sender = Sender::load(bytes, now).map_err(|_| unavailable())?;
+            let groups: Vec<_> = sender.groups().collect();
+            if !groups.is_empty() {
+                for g in groups {
+                    sender.leave_group(g);
+                }
+                writes.push((snap, sender.save().map_err(|_| unavailable())?));
+            }
+        }
+        known.group = None;
+    }
+    Ok(writes)
+}
+
 fn finish_draft(
     state: Checkpoint,
     pairs: Vec<ObservedPair>,
     context: &Context,
     write_directions: bool,
     read: ReadResult,
+    mut writes: Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
-    let mut writes = Vec::new();
     let mut own_writes = Vec::new();
     let mut ready = Vec::new();
     for pair in pairs {

@@ -839,7 +839,7 @@ impl VersionVector {
 // ============================================================
 
 /// Maximum allowed clock drift into the future (5 minutes in seconds).
-const MAX_FUTURE_DRIFT_SECS: u64 = 300;
+pub const MAX_FUTURE_DRIFT_SECS: u64 = 300;
 
 /// Validates that a timestamp is reasonable.
 ///

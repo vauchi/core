@@ -7,6 +7,8 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use zeroize::Zeroizing;
+
 use super::receiver::{OpeningRead, Receiver};
 use super::sender::{OpeningQueued, RefreshFound, Sender};
 use super::*;
@@ -67,7 +69,7 @@ pub(crate) struct PendingOwnOpening {
 struct WatchedSlot {
     at: Keyed,
     epoch_id: EpochId,
-    slot_key: [u8; 32],
+    slot_key: Zeroizing<[u8; 32]>,
     index: u32,
     attempt: u8,
 }
@@ -170,7 +172,7 @@ impl Sender {
         let mut watched: BTreeMap<[u8; TAG_BYTES], WatchedSlot> = BTreeMap::new();
         for epoch in &self.epochs {
             let from = this_week.saturating_sub(WEEKS_WATCHED_BACK);
-            let control_key = *epoch.keys.control_key();
+            let control_key = Zeroizing::new(*epoch.keys.control_key());
             for watched_week in from..=this_week.saturating_add(1) {
                 for attempt in 0..ATTEMPTS {
                     let at = refresh_address(&control_key, watched_week, attempt);
@@ -179,7 +181,7 @@ impl Sender {
                         WatchedSlot {
                             at,
                             epoch_id: epoch.keys.id(),
-                            slot_key: control_key,
+                            slot_key: control_key.clone(),
                             index: watched_week,
                             attempt,
                         },
@@ -258,7 +260,7 @@ impl Sender {
                 continue;
             };
             let (read_in, control_key, address_week, attempt) =
-                (slot.epoch_id, slot.slot_key, slot.index, slot.attempt);
+                (slot.epoch_id, &slot.slot_key, slot.index, slot.attempt);
             let rec_hash = record_hash(notice);
             if !checked_records.insert(rec_hash) {
                 continue;
@@ -276,7 +278,7 @@ impl Sender {
                 continue;
             };
             let sig_at =
-                own_refresh_signature_address(&control_key, address_week, attempt, &rec_hash);
+                own_refresh_signature_address(control_key, address_week, attempt, &rec_hash);
             let payload = OwnRefreshTranscript {
                 identity_public: &auth.identity_public,
                 sender_device_id: &auth.sender_device_id,
@@ -514,7 +516,7 @@ impl Receiver {
             if age(now, sealed_at) >= RETENTION_SECONDS {
                 continue;
             }
-            let opening_key = *epoch.keys.opening_key();
+            let opening_key = Zeroizing::new(*epoch.keys.opening_key());
             let epoch_id = epoch.keys.id();
             for number in &numbers {
                 for attempt in 0..ATTEMPTS {
@@ -524,7 +526,7 @@ impl Receiver {
                         WatchedSlot {
                             at,
                             epoch_id,
-                            slot_key: opening_key,
+                            slot_key: opening_key.clone(),
                             index: *number,
                             attempt,
                         },
@@ -595,7 +597,7 @@ impl Receiver {
                 continue;
             };
             let (base, opening_key, number, attempt) =
-                (slot.epoch_id, slot.slot_key, slot.index, slot.attempt);
+                (slot.epoch_id, &slot.slot_key, slot.index, slot.attempt);
             let rec_hash = record_hash(notice);
             if !checked_records.insert(rec_hash) {
                 continue;
@@ -623,7 +625,7 @@ impl Receiver {
             else {
                 continue;
             };
-            let sig_at = own_opening_signature_address(&opening_key, number, attempt, &rec_hash);
+            let sig_at = own_opening_signature_address(opening_key, number, attempt, &rec_hash);
             let payload = OwnOpeningTranscript {
                 identity_public: &auth.identity_public,
                 sender_device_id: &auth.sender_device_id,

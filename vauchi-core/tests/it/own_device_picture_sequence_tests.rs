@@ -49,6 +49,10 @@ fn deliver_all(fleet: &mut Fleet) {
         fleet.deliver(&delivery);
         carried += 1;
     }
+    assert!(
+        fleet.deliveries().is_empty(),
+        "items are still pending after {carried} deliveries"
+    );
 }
 
 fn stamp_of(

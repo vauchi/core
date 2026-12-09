@@ -11,6 +11,11 @@
 //! The link is the snapshot the host builds and the joiner applies, not the
 //! ceremony around it: the three devices are listed in one registry from
 //! the start, and a joiner takes part only once its snapshot is applied.
+//!
+//! A saved proptest seed replays the steps and the clocks, not the order of
+//! the device ids: those come from the identity, made from the OS's random
+//! source, so a counterexample that turns on which id is higher may not
+//! replay.
 
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -75,8 +80,10 @@ fn hash(bytes: &[u8]) -> [u8; 32] {
 impl Fleet {
     /// The host holds its own picture and a group picture, stamped or, as
     /// an install from before the stamps, unstamped; each device's clock
-    /// reads `base` plus its skew. `seed` makes the identity, and so the
-    /// device ids that break stamp ties, the same on every run.
+    /// reads `base` plus its skew. `seed` fixes what the installs draw from
+    /// the injected rng; the identity's master seed comes from the OS, so
+    /// the device ids, and the order in which they break stamp ties, differ
+    /// from run to run (vauchi/private#1486, gate-6 red team Codex F6).
     pub fn new(base: u64, skews: [i64; DEVICES], host_stamped: bool, seed: u64) -> Self {
         let clocks: Vec<Arc<FakeClock>> = (0..DEVICES)
             .map(|_| Arc::new(FakeClock::new(UNIX_EPOCH)))

@@ -628,9 +628,12 @@ proptest! {
             .map_or(first, |(_, _, hash)| Some(*hash));
         for device in (0..DEVICES).filter(|device| fleet.linked[*device]) {
             prop_assert_eq!(
-                fleet.held(device, Key::Own),
-                own,
-                "outcome 2: device {} holds the own picture of the highest stamp",
+                (
+                    fleet.held(device, Key::Own),
+                    fleet.owed(device, Key::Own).map(|reference| reference.hash)
+                ),
+                (own, None),
+                "outcome 2: device {} holds the own picture of the highest stamp and owes none",
                 device
             );
         }

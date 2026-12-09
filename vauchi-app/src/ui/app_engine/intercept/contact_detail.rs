@@ -27,13 +27,15 @@ fn picked_group(row_id: &str) -> Option<Option<u8>> {
 }
 
 /// The refusal of a designation the screen does not offer
-/// (vauchi/private#1509). Its message is never shown, so it needs no copy:
+/// (vauchi/private#1509). Its message is never shown, so it is empty:
 /// `ScreenModel::with_validation_error` marks only a text input, a PIN
 /// input or an editable text, and the toggle and the group list are none.
+/// English text here would count against the `audit-ui-literals` ratchet
+/// (vauchi/private#1549).
 fn designation_refused(component_id: &str) -> ActionResult {
     ActionResult::ValidationError {
         component_id: component_id.to_string(),
-        message: "guardians cannot be designated: guardian backups are not delivered yet".into(),
+        message: String::new(),
     }
 }
 

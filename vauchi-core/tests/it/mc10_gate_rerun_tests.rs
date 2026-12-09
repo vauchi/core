@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use sha2::{Digest, Sha256};
 use vauchi_core::api::{VauchiEvent, VauchiSyncOutcome};
 use vauchi_core::clock::Clock;
 use vauchi_core::crypto::SigningKeyPair;
@@ -17,10 +18,11 @@ use vauchi_core::notice::stream::{
     EnqueueRequest, KIND_REGISTRY_PUSH, PROFILE_OUTBOX_CAP, SMALL_BUDGET_PER_DIRECTION,
     StreamDirectionId, StreamOutbox, direction_label_digest,
 };
-use vauchi_core::sync::{FieldStamp, SyncItem};
+use vauchi_core::sync::{FieldStamp, PictureTarget, SyncItem};
 use vauchi_core::{ContactField, FieldType, Vauchi};
 use vauchi_core_testkit::relay_installs::Relays;
 
+use crate::common::avatars::valid_avatar;
 use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator};
 
 /// What one sync of a device reported.
@@ -666,5 +668,50 @@ fn mc10_r3_stored_far_future_stamp_does_not_reject_later_edits_for_good() {
     assert_eq!(
         second, 1,
         "the edit 301 s later must beat a stored stamp of u64::MAX - 1; the edit at now was accepted {first} time(s)"
+    );
+}
+
+/// R4 (Codex F4): the phone, its clock 600 s ahead, replaces its avatar and
+/// then removes it. Both stamps clamp to the receiver's `now + 300`, and the
+/// removal, no newer than the replacement, must still apply: it is the
+/// same device's later edit by sequence.
+// @internal
+#[test]
+fn mc10_r4_second_skewed_own_picture_edit_from_one_device_applies() {
+    let w = linked_then_met();
+    let phone_id = device_id(&w.phone);
+    let t = w.relays.clock.unix_seconds();
+    let avatar = valid_avatar();
+    let picture = |hash: [u8; 32], bytes: Vec<u8>, timestamp: u64| SyncItem::PictureDelivered {
+        target: PictureTarget::OwnCard,
+        hash,
+        stamp: FieldStamp {
+            timestamp,
+            device_id: phone_id,
+        },
+        bytes,
+        timestamp,
+    };
+    let replacement = picture(Sha256::digest(&avatar).into(), avatar, t + 600);
+    let removal = picture([0; 32], Vec::new(), t + 601);
+
+    let accepted = orchestrator(&w.tablet)
+        .process_ordered_items_for_testing(
+            vec![(replacement, Some(1)), (removal, Some(2))],
+            &phone_id,
+        )
+        .expect("ordered");
+    let applied = w.tablet.apply_sync_items(accepted).expect("applied");
+    let has_avatar = w
+        .tablet
+        .own_card()
+        .expect("card")
+        .expect("own card")
+        .avatar()
+        .is_some();
+    assert_eq!(
+        (applied, has_avatar),
+        (2, false),
+        "(items applied, avatar present) after a replacement then its removal"
     );
 }

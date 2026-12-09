@@ -230,12 +230,10 @@ fn receive_decoded_item(
         // error; the tick's earlier writes are gone and later ones would
         // commit one by one, so nothing may be settled or counted
         // (vauchi/private#1486, retry red team Codex F1).
-        Err(err) if engine.storage.connection().is_autocommit() => {
-            Err(VauchiError::from_device_sync(
-                "own sync item ended the transaction",
-                DeviceSyncError::StorageUnavailable(err.to_string()),
-            ))
-        }
+        Err(err) if !engine.storage.in_transaction() => Err(VauchiError::from_device_sync(
+            "own sync item ended the transaction",
+            DeviceSyncError::StorageUnavailable(err.to_string()),
+        )),
         Err(err) if is_permanent_item_rejection(&err) => {
             settle_rejected(&err);
             Ok(())

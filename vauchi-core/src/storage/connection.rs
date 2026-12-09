@@ -384,6 +384,12 @@ impl Storage {
         &self.mask_profile().conn
     }
 
+    /// Whether a transaction is open. SQLite ends one by itself on some
+    /// errors (full, out of memory, input or output).
+    pub(crate) fn in_transaction(&self) -> bool {
+        !self.conn.is_autocommit()
+    }
+
     /// Returns a reference to the underlying connection (testing only).
     #[cfg(any(test, feature = "testing"))]
     pub fn connection(&self) -> &Connection {

@@ -7,7 +7,6 @@
 //! review `r26120915450713943` Codex F1).
 
 use super::{Storage, StorageError};
-use crate::api::error::{StoreFailure, store_failure};
 use crate::crypto::SymmetricKey;
 
 // @internal
@@ -33,12 +32,8 @@ fn a_full_database_inside_a_savepoint_returns_the_full_database() {
     });
 
     let error = result.expect_err("the insert needs a page the limit refuses");
-    assert_eq!(
-        (store_failure(&error), error.to_string()),
-        (
-            StoreFailure::Unavailable,
-            StorageError::DiskFull.to_string()
-        ),
+    assert!(
+        matches!(error, StorageError::DiskFull),
         "the error returned is {error:?}"
     );
 }

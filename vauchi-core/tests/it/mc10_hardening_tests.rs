@@ -550,42 +550,42 @@ fn mc10_m7_expired_held_stream_plaintext_is_reported_and_persisted() {
     );
 }
 
-/// MC-10 M9 (Claude A2 F3): an incoming far-future LWW timestamp (e.g. `u64::MAX - 1`)
-/// must be clamped so it cannot permanently lock a conflict key against honest edits.
+/// MC-10 M9 (Claude A2 F3), under rule 1 of the monotonic stamps design
+/// (vauchi/private#1486, ADR-020 amendment of 2026-12-09): a far-future
+/// stamp cannot lock a conflict key, and no receiver cuts one. A stamp above
+/// `STAMP_CEILING` is refused, incoming or inside a picture; a stored one
+/// above it reads as none; within the ceiling the higher stamp wins, and the
+/// holder's next edit is stamped `F + 1`, which wins everywhere.
 // @internal
 #[test]
-fn mc10_m9_far_future_lww_timestamp_is_clamped() {
+fn mc10_m9_far_future_lww_timestamp_cannot_lock_a_key() {
     let w = linked_then_met();
     let phone_id = device_id(&w.phone);
+    let tablet_id = device_id(&w.tablet);
     let now = w.relays.clock.unix_seconds();
     let mut orch = orchestrator(&w.tablet);
-    let malicious = SyncItem::VisibilityChanged {
+    let visibility_key = format!("visibility:{}:Email", w.met.b_at_a);
+    let above_ceiling = SyncItem::VisibilityChanged {
         contact_id: w.met.b_at_a.clone(),
         field_id: "Email".into(),
         is_visible: false,
         timestamp: u64::MAX - 1,
     };
-    let accepted = orch
-        .process_ordered_items_for_testing(vec![(malicious, Some(1))], &phone_id)
-        .expect("process");
-    assert_eq!(accepted.len(), 1);
-    let stamps = w
-        .tablet
-        .storage()
-        .sync()
-        .load_field_timestamps()
-        .expect("stamps");
-    let key = format!("visibility:{}:Email", w.met.b_at_a);
-    let stored = stamps.get(&key).expect("stamp recorded");
-    assert!(
-        stored.timestamp <= now.saturating_add(300),
-        "far-future LWW timestamp must be clamped to <= now + 300s, got {}",
-        stored.timestamp
-    );
+    let refused = orch
+        .process_ordered_items_for_testing(vec![(above_ceiling, Some(1))], &phone_id)
+        .expect("process")
+        .len();
+    let stamps = || {
+        w.tablet
+            .storage()
+            .sync()
+            .load_field_timestamps()
+            .expect("stamps")
+    };
+    let recorded_for_refused = stamps().get(&visibility_key).copied();
 
-    // Claude F5: a pre-existing far-future stamp already stored in field_timestamps
-    // must also be clamped on compare so honest edits after the drift window win.
-    let mut poisoned = stamps.clone();
+    // Claude F5: a far-future stamp already stored reads as none.
+    let mut poisoned = stamps();
     poisoned.insert(
         "own:bio".into(),
         vauchi_core::sync::FieldStamp {
@@ -598,21 +598,35 @@ fn mc10_m9_far_future_lww_timestamp_is_clamped() {
         .sync()
         .save_field_timestamps(&poisoned)
         .expect("seed poisoned stamp");
-    let honest = SyncItem::OwnBioChanged {
-        bio: Some("honest-bio".into()),
-        timestamp: now.saturating_add(300),
+    let bio = |text: &str, timestamp: u64| SyncItem::OwnBioChanged {
+        bio: Some(text.into()),
+        timestamp,
     };
     let mut orch2 = orchestrator(&w.tablet);
-    let applied = orch2
-        .process_ordered_items_for_testing(vec![(honest, Some(2))], &[0xFF; 32])
-        .expect("process honest edit over poisoned stamp");
-    assert_eq!(
-        applied.len(),
-        1,
-        "honest edit must beat a pre-existing far-future local stamp"
-    );
+    let over_stored = orch2
+        .process_ordered_items_for_testing(vec![(bio("honest", now), Some(2))], &[0xFF; 32])
+        .expect("honest edit over a stored stamp above the ceiling")
+        .len();
 
-    // Kimi F3: PictureDelivered's originating stamp must also be clamped.
+    // Within the ceiling the higher stamp wins, an honest later clock included.
+    let f = now + 10_000;
+    let far = orch2
+        .process_ordered_items_for_testing(vec![(bio("far", f), Some(3))], &phone_id)
+        .expect("far edit")
+        .len();
+    let later_clock = orch2
+        .process_ordered_items_for_testing(
+            vec![(bio("later clock", now + 300), Some(4))],
+            &[0xFF; 32],
+        )
+        .expect("later clock")
+        .len();
+    let mut card = w.tablet.own_card().expect("card").expect("own card");
+    card.set_bio("the holder's next edit").expect("bio");
+    w.tablet.update_own_card(&card).expect("tablet edit");
+    let next_edit = stamps().get("own:bio").copied();
+
+    // Kimi F3: a picture whose own stamp is above the ceiling is refused.
     let far_pic = SyncItem::PictureDelivered {
         target: vauchi_core::sync::PictureTarget::OwnCard,
         hash: [0u8; 32],
@@ -621,19 +635,36 @@ fn mc10_m9_far_future_lww_timestamp_is_clamped() {
             timestamp: u64::MAX,
             device_id: [0xFF; 32],
         },
-        timestamp: u64::MAX,
+        timestamp: now,
     };
-    let pic_applied = orch2
-        .process_ordered_items_for_testing(vec![(far_pic, Some(3))], &phone_id)
-        .expect("process picture item");
-    assert_eq!(pic_applied.len(), 1);
-    let SyncItem::PictureDelivered { stamp, .. } = &pic_applied[0] else {
-        panic!("expected PictureDelivered");
-    };
-    assert!(
-        stamp.timestamp <= now.saturating_add(300),
-        "PictureDelivered stamp must be clamped to <= now + 300s, got {}",
-        stamp.timestamp
+    let picture = orch2
+        .process_ordered_items_for_testing(vec![(far_pic, Some(5))], &phone_id)
+        .expect("process picture item")
+        .len();
+    assert_eq!(
+        (
+            refused,
+            recorded_for_refused,
+            over_stored,
+            far,
+            later_clock,
+            next_edit,
+            picture
+        ),
+        (
+            0,
+            None,
+            1,
+            1,
+            0,
+            Some(vauchi_core::sync::FieldStamp {
+                timestamp: f + 1,
+                device_id: tablet_id
+            }),
+            0
+        ),
+        "(above-ceiling item applied, its stamp, edit over a stored stamp above the ceiling, \
+         far edit, later-clock edit, holder's next stamp, above-ceiling picture applied)"
     );
 }
 

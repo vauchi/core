@@ -98,6 +98,13 @@ impl DeviceSyncOrchestrator<'_> {
             if matches!(item, SyncItem::Cover { .. }) {
                 continue;
             }
+            // Rule 1 (ADR-020 amendment of 2026-12-09): a stamp above the
+            // ceiling is refused for good, before it can move the sender's
+            // sequence floor, so the refusal is the same in any arrival order.
+            // No receiver cuts a stamp to its clock.
+            if stamped_above_ceiling(&item) {
+                continue;
+            }
             let key = Self::conflict_key(&item);
             let floor = state.received_sequence(&key);
             if floor.is_some_and(|floor| sequence.is_none_or(|sequence| sequence <= floor)) {
@@ -112,14 +119,6 @@ impl DeviceSyncOrchestrator<'_> {
                 && !is_security_critical
             {
                 return Err(err);
-            }
-            // Rule 1 (ADR-020 amendment of 2026-12-09): a stamp above the
-            // ceiling is refused for good, a picture's own stamp included,
-            // and the stream moves on. No receiver cuts a stamp to its clock.
-            if let SyncItem::PictureDelivered { stamp, .. } = &item
-                && stamp.timestamp > crate::sync::STAMP_CEILING
-            {
-                continue;
             }
             // Versioned ContactCardUpdated items are ordered deterministically
             // by the contact's own signed (revision, source_device, card_hash)
@@ -144,9 +143,6 @@ impl DeviceSyncOrchestrator<'_> {
                 applied.push(item);
                 continue;
             }
-            if item.timestamp() > crate::sync::STAMP_CEILING {
-                continue;
-            }
             let incoming = FieldStamp {
                 timestamp: item.timestamp(),
                 device_id: *sender,
@@ -158,5 +154,23 @@ impl DeviceSyncOrchestrator<'_> {
             }
         }
         Ok(applied)
+    }
+}
+
+/// Whether `item` carries an ordering stamp above `STAMP_CEILING`: a
+/// picture's own stamp, or the timestamp of an item ordered by its stamp.
+/// Items ordered otherwise (a versioned contact card, a picture request, a
+/// registry change) carry none.
+fn stamped_above_ceiling(item: &SyncItem) -> bool {
+    match item {
+        SyncItem::PictureDelivered { stamp, .. } => stamp.timestamp > crate::sync::STAMP_CEILING,
+        SyncItem::ContactCardUpdated {
+            source_device: Some(_),
+            revision: Some(_),
+            ..
+        }
+        | SyncItem::PictureRequest { .. }
+        | SyncItem::DeviceRegistryChanged { .. } => false,
+        _ => item.timestamp() > crate::sync::STAMP_CEILING,
     }
 }

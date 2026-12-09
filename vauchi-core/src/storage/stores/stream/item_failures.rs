@@ -56,7 +56,10 @@ impl StreamStore<'_> {
     /// sequence that finds them all held takes the place of the highest. A
     /// `sequence` below `low_floor` is not counted, and false says so. The
     /// first failure's time stays, unless `now` reads earlier: a clock set
-    /// back moves it to `now`, so the wait is never cut short.
+    /// back moves it to `now`, so the wait is never cut short. A row that
+    /// cannot be read is deleted and the count written as a new row: an
+    /// upsert would keep a version that is not an integer, and the row would
+    /// stay unreadable (vauchi/private#1486, gate-3 red team Codex F5).
     pub fn count_own_item_failure(
         &self,
         peer: &[u8; 32],
@@ -64,7 +67,10 @@ impl StreamStore<'_> {
         low_floor: u64,
         now: u64,
     ) -> Result<bool, StorageError> {
-        let mut failures = self.load_failures_or_none(peer)?;
+        let (mut failures, damaged) = self.load_failures_noting_damage(peer)?;
+        if damaged {
+            self.save_failures(peer, &Failures::new())?;
+        }
         failures.retain(|&held, _| u64::from(held) >= low_floor);
         let counted = u64::from(sequence) >= low_floor;
         if counted {
@@ -99,12 +105,6 @@ impl StreamStore<'_> {
             return Ok(());
         }
         self.save_failures(peer, &failures)
-    }
-
-    /// The records, with a row that cannot be read as records read as none,
-    /// so the next write replaces it (rule 3: records never stop a receive).
-    fn load_failures_or_none(&self, peer: &[u8; 32]) -> Result<Failures, StorageError> {
-        Ok(self.load_failures_noting_damage(peer)?.0)
     }
 
     /// The records and whether their row is damaged: it does not decrypt,

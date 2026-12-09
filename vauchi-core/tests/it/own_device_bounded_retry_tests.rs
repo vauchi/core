@@ -461,8 +461,8 @@ fn a_lost_failure_table_starts_over_and_settles_nothing_early() {
     w.tablet
         .storage()
         .connection()
-        .execute_batch("DELETE FROM own_sync_item_failures;")
-        .expect("the failing-item rows are lost");
+        .execute_batch("DELETE FROM stream_states WHERE state_kind = 8;")
+        .expect("the failing-item records are lost");
     let restarted = receive_at(&mut w, Some(first + DAY), COUNTED);
     receive(&mut w, COUNTED);
     receive(&mut w, COUNTED);

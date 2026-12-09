@@ -937,24 +937,27 @@ const MIGRATIONS: [Migration; 130] = [
     },
     Migration {
         version: 130,
-        name: "own_sync_item_failures",
-        action: MigrationAction::Sql(MIGRATION_V130_OWN_SYNC_ITEM_FAILURES),
+        name: "stream_states_own_item_failures",
+        action: MigrationAction::Sql(MIGRATION_V130_STREAM_STATES_OWN_ITEM_FAILURES),
     },
 ];
 
-/// v130 (vauchi/private#1486, rule 3 of the own-device stamps design): per
-/// own-device receive direction, the items that failed for a counted cause,
-/// with the time of the first failure and the number of failures. Sequences,
-/// times and counts only; the peer is one of the identity's own devices,
-/// as in `stream_states.peer_id`.
-const MIGRATION_V130_OWN_SYNC_ITEM_FAILURES: &str = "
-CREATE TABLE IF NOT EXISTS own_sync_item_failures (
+/// v130 (vauchi/private#1486, rule 3 of the own-device stamps design):
+/// `state_kind` 8 holds an own-device direction's failing-item records, so
+/// that deleting a direction's stream state deletes them with it.
+const MIGRATION_V130_STREAM_STATES_OWN_ITEM_FAILURES: &str = "
+CREATE TABLE stream_states_v130 (
+    direction_kind INTEGER NOT NULL CHECK (direction_kind IN (0, 1, 2)),
     peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
-    sequence INTEGER NOT NULL CHECK (sequence > 0),
-    first_failed_at INTEGER NOT NULL CHECK (first_failed_at >= 0),
-    failures INTEGER NOT NULL CHECK (failures > 0),
-    PRIMARY KEY (peer_id, sequence)
+    state_kind INTEGER NOT NULL CHECK (state_kind BETWEEN 1 AND 8),
+    state_encrypted BLOB NOT NULL,
+    row_version INTEGER NOT NULL DEFAULT 0 CHECK (row_version >= 0),
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (direction_kind, peer_id, state_kind)
 );
+INSERT INTO stream_states_v130 SELECT * FROM stream_states;
+DROP TABLE stream_states;
+ALTER TABLE stream_states_v130 RENAME TO stream_states;
 ";
 
 /// v129 (vauchi/private#1486, slice 6): encrypted singleton durable state for

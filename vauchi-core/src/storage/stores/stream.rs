@@ -387,9 +387,6 @@ impl<'a> StreamStore<'a> {
             "DELETE FROM stream_states WHERE direction_kind = ?1 AND peer_id = ?2",
             params![i64::from(dir.kind_tag()), dir.peer_id().as_slice()],
         )?;
-        if let StreamDirectionId::OwnDevice(peer) = dir {
-            self.forget_own_item_failures_of(peer)?;
-        }
         Ok(())
     }
 
@@ -399,7 +396,7 @@ impl<'a> StreamStore<'a> {
     /// prior wipe flag (Review F6).
     pub fn clear_all(&self) -> Result<(), StorageError> {
         self.conn.execute("DELETE FROM stream_states", [])?;
-        self.forget_all_own_item_failures()
+        Ok(())
     }
 
     fn load_blob(

@@ -65,14 +65,16 @@ fn a_low_advanced_item_keeps_its_record_through_its_own_count() {
     );
 }
 
-/// One count at a floor that never goes down, of a sequence at or above it,
-/// as the receive gives them.
+/// Counts at a floor that never goes down and rarely moves, of sequences
+/// at or above it, as the receive gives them; enough distinct sequences
+/// that a direction often fills.
 fn counts() -> impl Strategy<Value = Vec<(u64, u32)>> {
-    prop::collection::vec((0u64..3, 0u32..600), 1..400)
+    let step = prop_oneof![9 => Just(0u64), 1 => Just(1u64)];
+    prop::collection::vec((step, 0u32..400), 300..500)
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+    #![proptest_config(ProptestConfig::with_cases(16))]
 
     /// After any count: at most 256 records, the counted sequence among
     /// them, none below the floor given, and every other record above it

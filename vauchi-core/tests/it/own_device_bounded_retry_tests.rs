@@ -449,7 +449,7 @@ fn a_clock_set_back_rewrites_the_first_failure_and_does_not_settle_early() {
 
 // @internal
 #[test]
-fn a_lost_failure_table_starts_over_and_settles_nothing_early() {
+fn lost_failure_records_start_over_and_settle_nothing_early() {
     let mut w = linked_then_met();
     fail(&w.tablet, is_stuck, COUNTED);
     edit(&w, "Stuck", STUCK);
@@ -481,6 +481,48 @@ fn a_lost_failure_table_starts_over_and_settles_nothing_early() {
         (true, true, false, Vec::<String>::new(), true),
         "(failed a day after the lost first failure, failed a day after the new first failure \
          less a minute, later edit held then, errors a day after it, later edit held then)"
+    );
+}
+
+/// `device`'s failing-item records no longer decrypt.
+fn damage_records(device: &Vauchi) {
+    device
+        .storage()
+        .connection()
+        .execute_batch(
+            "UPDATE stream_states SET state_encrypted = zeroblob(64) WHERE state_kind = 8;",
+        )
+        .expect("the failing-item records are damaged");
+}
+
+/// Review `r26120915450713943` Codex F6, red team F5: records that cannot
+/// be read are logged and treated as none; the failing item is retried and
+/// healthy items apply.
+// @internal
+#[test]
+fn damaged_failure_records_never_stop_a_receive() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    first_failure(&mut w, COUNTED);
+    damage_records(&w.tablet);
+    let retried = receive(&mut w, COUNTED).fired;
+    w.tablet.fail_own_sync_items_for_testing(None);
+    damage_records(&w.tablet);
+    let healthy = receive(&mut w, COUNTED);
+
+    assert_eq!(
+        (
+            retried,
+            healthy.errors.clone(),
+            holds(&w.tablet, STUCK),
+            holds(&w.tablet, LATER),
+        ),
+        (true, Vec::<String>::new(), true, true),
+        "(the failing item retried over damaged records, errors once it works, its edit held, \
+         later edit held)"
     );
 }
 

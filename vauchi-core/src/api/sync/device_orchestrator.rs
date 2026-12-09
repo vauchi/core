@@ -437,14 +437,14 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .storage
                 .sync()
                 .delete_pending_up_to(device_id, version)
-                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                .map_err(DeviceSyncError::from)?;
             if let Some(state) = current.device_states.get_mut(device_id) {
                 state.mark_synced(version);
                 current
                     .storage
                     .sync()
                     .save_device_sync_state(state)
-                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                    .map_err(DeviceSyncError::from)?;
             }
             Ok(())
         })
@@ -909,7 +909,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         self.storage
             .sync()
             .save_sync_checkpoint(target_device_id, items, sent_count)
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+            .map_err(DeviceSyncError::from)
     }
 
     /// Loads a sync checkpoint for a target device.
@@ -924,7 +924,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         self.storage
             .sync()
             .load_sync_checkpoint(target_device_id)
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))
+            .map_err(DeviceSyncError::from)
     }
 
     /// Clears a sync checkpoint after successful completion.
@@ -935,6 +935,6 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         self.storage
             .sync()
             .clear_sync_checkpoint(target_device_id)
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+            .map_err(DeviceSyncError::from)
     }
 }

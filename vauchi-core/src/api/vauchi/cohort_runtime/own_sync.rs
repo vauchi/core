@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::super::ProfileEngine;
+use super::super::item_rejection::is_permanent_item_rejection;
 use super::context::Context;
 use super::fetch::BatchWindow;
-use super::item_rejection::is_permanent_item_rejection;
 use super::pairs::ObservedPair;
 use super::receive::ReadResult;
 use super::state::{Checkpoint, unavailable};

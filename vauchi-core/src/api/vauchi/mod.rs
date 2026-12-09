@@ -35,6 +35,7 @@ mod full_backup;
 mod heirloom;
 mod identity;
 mod import;
+mod item_rejection;
 #[cfg(feature = "network-http")]
 mod link_exchange;
 mod loss_safeguards;

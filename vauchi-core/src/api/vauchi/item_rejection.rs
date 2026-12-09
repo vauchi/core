@@ -16,8 +16,8 @@ use crate::contact::ContactError;
 use crate::storage::StorageError;
 use crate::sync::device_sync::DeviceSyncError;
 
-/// `true` skips the item; `false` rolls the cohort transaction back so the
-/// item stays for a retry.
+/// `true` skips the item; `false` rolls the item's transaction back so it
+/// stays for a retry.
 pub(super) fn is_permanent_item_rejection(err: &VauchiError) -> bool {
     match err {
         VauchiError::Storage(error) => store_rejects(error),

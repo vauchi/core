@@ -883,12 +883,22 @@ impl ProfileEngine {
             {
                 continue;
             }
-            if let ApplyOutcome::Applied {
-                events: mut drained,
-                ..
-            } = self.apply_single_sync_item(entry.item, depth)?
+            // A parked item is settled on its own: its rejection is not the
+            // rejection of the item that drained it (vauchi/private#1486,
+            // Codex F1); a store failure still fails the whole item.
+            match self
+                .storage
+                .with_savepoint(|| self.apply_single_sync_item(entry.item, depth))
             {
-                events.append(&mut drained);
+                Ok(ApplyOutcome::Applied {
+                    events: mut drained,
+                    ..
+                }) => events.append(&mut drained),
+                Ok(_) => {}
+                Err(err) if super::item_rejection::is_permanent_item_rejection(&err) => {
+                    tracing::warn!(error = %err, "skipping rejected parked sync item");
+                }
+                Err(err) => return Err(err),
             }
         }
         Ok(events)

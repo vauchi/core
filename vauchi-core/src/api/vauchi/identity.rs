@@ -526,12 +526,6 @@ impl ProfileEngine {
             let old_avatar = old_card.as_ref().and_then(ContactCard::avatar);
             let new_avatar = card.avatar();
             if old_avatar != new_avatar {
-                if !self.in_duress_mode() {
-                    let _ = self
-                        .storage
-                        .owed_pictures()
-                        .remove_owed(&crate::sync::PictureTarget::OwnCard)?;
-                }
                 items.push(self.build_own_picture_sync_item(new_avatar)?);
             }
             // A visibility-only change also reaches contacts.

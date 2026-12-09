@@ -205,14 +205,19 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     }
 
     /// Strips the pictures from a link snapshot's `payload` and returns the
-    /// references it names in their place, in burst order.
+    /// references it names in their place, in burst order. The own picture,
+    /// held with no stamp, is named under one the snapshot mints, stored
+    /// first, so every later naming of the same bytes, by a second link, a
+    /// burst or a reply, names the same stamp (R1 and R3 of rule 4 of the
+    /// own-device stamps design, which covers the own picture only;
+    /// vauchi/private#1486, gate-5 red team Codex F2).
     pub fn snapshot_picture_references(
         storage: &'a Storage,
         payload: &mut DeviceSyncPayload,
         host_device_id: [u8; 32],
         now: u64,
     ) -> Result<Vec<OwedPictureRef>, DeviceLinkFinalizeError> {
-        let existing_stamps = storage
+        let mut stamps = storage
             .sync()
             .load_field_timestamps()
             .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
@@ -220,14 +225,28 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .owed_pictures()
             .list_owed()
             .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-        strip_payload_pictures_to_references(
+        let references = strip_payload_pictures_to_references(
             payload,
             host_device_id,
             now,
-            &existing_stamps,
+            &stamps,
             &inherited_owed,
         )
-        .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))
+        .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+        let own_named_here = references.iter().find(|reference| {
+            reference.target == PictureTarget::OwnCard && !inherited_owed.contains(reference)
+        });
+        if let Some(own) = own_named_here {
+            let key = own.target.conflict_key();
+            if stamps.get(&key) != Some(&own.stamp) {
+                stamps.insert(key, own.stamp);
+                storage
+                    .sync()
+                    .save_field_timestamps(&stamps)
+                    .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+            }
+        }
+        Ok(references)
     }
 
     /// Transitions a host ceremony record from `Prepared` to `Releasing`

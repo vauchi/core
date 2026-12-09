@@ -75,7 +75,18 @@ pub(crate) fn build_live_picture_item(
 
     if let Some(bytes) = load_current_picture_bytes(storage, &fallback_owed.target)? {
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
-        let stamp = if hash == fallback_owed.hash
+        let own = fallback_owed.target == PictureTarget::OwnCard;
+        let stamp = if own && hash == fallback_owed.hash {
+            stamp_for_asked_bytes(
+                storage,
+                &mut stamps,
+                key,
+                stored_stamp,
+                owed_stamp,
+                host_device_id,
+                now,
+            )?
+        } else if hash == fallback_owed.hash
             && let Some(s) = stored_stamp.or(owed_stamp)
         {
             s
@@ -129,6 +140,34 @@ fn stamp_anew(
     stamps.insert(key, stamp);
     storage.sync().save_field_timestamps(stamps)?;
     Ok(stamp)
+}
+
+/// The stamp the exact bytes of the own picture someone asked for go out
+/// under: the higher of the stamp stored for them and the usable stamp they
+/// were asked under, stored first when it is not the stored one, and minted
+/// and stored only when neither exists. The bytes keep the place the asker
+/// knows them by, and this device's next edit goes above it (R1 and R3 of
+/// rule 4 of the own-device stamps design; vauchi/private#1486, gate-4 red
+/// team Codex F1 and F4).
+fn stamp_for_asked_bytes(
+    storage: &Storage,
+    stamps: &mut std::collections::HashMap<String, FieldStamp>,
+    key: String,
+    stored: Option<FieldStamp>,
+    asked: Option<FieldStamp>,
+    own_device_id: [u8; 32],
+    now: u64,
+) -> Result<FieldStamp, StorageError> {
+    let stored = within_ceiling(stored);
+    match stored.max(asked) {
+        Some(known) if Some(known) == stored => Ok(known),
+        Some(known) => {
+            stamps.insert(key, known);
+            storage.sync().save_field_timestamps(stamps)?;
+            Ok(known)
+        }
+        None => stamp_anew(storage, stamps, key, None, own_device_id, now),
+    }
 }
 
 /// Drains every remaining `active = 1` row in `host_link_owed_pictures` for
@@ -272,15 +311,13 @@ impl ProfileEngine {
             let had_avatar = card.avatar().is_some();
             card.clear_avatar();
             self.storage.own_card().save(&card)?;
-            let cleared_owed = if self.in_duress_mode() {
-                false
-            } else {
-                self.storage
+            let owed = !self.in_duress_mode()
+                && self
+                    .storage
                     .owed_pictures()
-                    .remove_owed(&PictureTarget::OwnCard)?
-            };
+                    .is_owed(&PictureTarget::OwnCard)?;
             self.mark_own_card_repropagate()?;
-            let item = if had_avatar || cleared_owed {
+            let item = if had_avatar || owed {
                 Some(self.build_own_picture_sync_item(None)?)
             } else {
                 None
@@ -291,7 +328,11 @@ impl ProfileEngine {
 
     /// Builds a strictly monotonic `SyncItem::PictureDelivered { target: OwnCard }`
     /// for either a new normalized avatar (`Some(bytes)`) or explicit removal
-    /// (`None`), advancing `field_timestamps["picture:own"]` (Consult F1).
+    /// (`None`), advancing `field_timestamps["picture:own"]` above every
+    /// stamp this device stores or owes for it, and settling the owed row
+    /// (Consult F1; R2 of rule 4 of the own-device stamps design,
+    /// vauchi/private#1486, gate-5 red team Codex F3). Under duress the
+    /// stamp is computed and nothing is written.
     pub(super) fn build_own_picture_sync_item(
         &self,
         avatar_bytes: Option<&[u8]>,
@@ -305,11 +346,20 @@ impl ProfileEngine {
         let target = PictureTarget::OwnCard;
         let key = target.conflict_key();
         let mut stamps = self.storage.sync().load_field_timestamps()?;
-        let existing = stamps.get(&key).copied();
-        let stamp = next_monotonic_stamp(existing, own_device_id, now);
+        let owed = if self.in_duress_mode() {
+            None
+        } else {
+            self.storage
+                .owed_pictures()
+                .load_owed(&target)?
+                .map(|owed| owed.stamp)
+        };
+        let floor = within_ceiling(stamps.get(&key).copied()).max(within_ceiling(owed));
+        let stamp = next_monotonic_stamp(floor, own_device_id, now);
         if !self.in_duress_mode() {
             stamps.insert(key, stamp);
             self.storage.sync().save_field_timestamps(&stamps)?;
+            let _ = self.storage.owed_pictures().remove_owed(&target)?;
         }
         let (hash, bytes) = match avatar_bytes {
             Some(b) if !b.is_empty() => (Sha256::digest(b).into(), b.to_vec()),
@@ -577,16 +627,34 @@ impl ProfileEngine {
             // A reply sends what is held under the stamp stored for it: a
             // stamp minted here and not stored would be minted again by the
             // next local edit (ADR-020 amendment of 2026-12-09).
-            let stamp = match stored_stamp.or(requested) {
-                Some(stamp) => stamp,
-                None => stamp_anew(
-                    &self.storage,
-                    &mut stamps,
-                    req.target.conflict_key(),
-                    None,
-                    *identity.device_id(),
-                    now,
-                )?,
+            let stamp = if req.target == PictureTarget::OwnCard {
+                // Newer bytes than those asked for go out under the stamp
+                // stored for them, which `can_satisfy` found above the
+                // requested one.
+                match stored_stamp {
+                    Some(stamp) if hash != req.hash => stamp,
+                    _ => stamp_for_asked_bytes(
+                        &self.storage,
+                        &mut stamps,
+                        req.target.conflict_key(),
+                        stored_stamp,
+                        requested,
+                        *identity.device_id(),
+                        now,
+                    )?,
+                }
+            } else {
+                match stored_stamp.or(requested) {
+                    Some(stamp) => stamp,
+                    None => stamp_anew(
+                        &self.storage,
+                        &mut stamps,
+                        req.target.conflict_key(),
+                        None,
+                        *identity.device_id(),
+                        now,
+                    )?,
+                }
             };
             let item = SyncItem::PictureDelivered {
                 target: req.target.clone(),

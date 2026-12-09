@@ -364,15 +364,17 @@ impl Storage {
                     .map_err(StorageError::from)?;
                 Ok(value)
             }
-            Err(error) => {
-                self.conn
-                    .execute_batch(
-                        "ROLLBACK TO vauchi_atomic_operation;
-                         RELEASE vauchi_atomic_operation;",
-                    )
-                    .map_err(StorageError::from)?;
-                Err(error)
-            }
+            Err(error) => match self.conn.execute_batch(
+                "ROLLBACK TO vauchi_atomic_operation;
+                 RELEASE vauchi_atomic_operation;",
+            ) {
+                Ok(()) => Err(error),
+                // WHY: on a full disk or an I/O error SQLite rolls the whole
+                // transaction back, savepoint included, so the cleanup fails;
+                // the operation's own error is the cause (vauchi/private#1486).
+                Err(_) if self.conn.is_autocommit() => Err(error),
+                Err(cleanup) => Err(StorageError::from(cleanup).into()),
+            },
         }
     }
 

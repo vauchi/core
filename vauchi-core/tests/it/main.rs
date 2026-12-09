@@ -398,6 +398,7 @@ mod mask_profile_storage_tests;
 mod mask_public_values_tests;
 mod mc10_gate_rerun_tests;
 mod mc10_hardening_tests;
+mod mc10_review_tests;
 mod migration_backup_contract_tests;
 mod migration_backup_ownership_tests;
 mod migration_history_error_tests;

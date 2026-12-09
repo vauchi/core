@@ -223,6 +223,43 @@ impl Fault {
         }
     }
 
+    /// `column` of the rows of `table` that `filter` selects holds bytes that
+    /// do not decrypt; removing the fault puts the stored bytes back. `marker`
+    /// is the text of the decryption failure.
+    pub(crate) fn damaged(table: &str, column: &str, filter: &str, marker: &str) -> Self {
+        Fault {
+            name: format!("damaged {table}.{column}"),
+            arm: format!(
+                "CREATE TEMP TABLE saved_{table} AS \
+                 SELECT rowid AS saved_rowid, {column} AS saved FROM main.{table} WHERE {filter}; \
+                 UPDATE main.{table} SET {column} = zeroblob(64) WHERE {filter};"
+            ),
+            disarm: format!(
+                "UPDATE main.{table} SET {column} = \
+                 (SELECT saved FROM temp.saved_{table} WHERE saved_rowid = main.{table}.rowid) \
+                 WHERE rowid IN (SELECT saved_rowid FROM temp.saved_{table}); \
+                 DROP TABLE temp.saved_{table};"
+            ),
+            marker: marker.to_string(),
+        }
+    }
+
+    pub(crate) fn arm_on(&self, device: &Vauchi) {
+        device
+            .storage()
+            .connection()
+            .execute_batch(&self.arm)
+            .expect("arm fault");
+    }
+
+    pub(crate) fn disarm_on(&self, device: &Vauchi) {
+        device
+            .storage()
+            .connection()
+            .execute_batch(&self.disarm)
+            .expect("disarm fault");
+    }
+
     /// Inserts into a table nothing uses fail: a fault the receive never
     /// reaches.
     fn never_reached() -> Self {
@@ -269,11 +306,7 @@ fn phone_floor(w: &Linked) -> u32 {
 /// before returning.
 pub(crate) fn receive_under(w: &mut Linked, fault: &Fault) -> FaultedReceive {
     let floor_before = phone_floor(w);
-    w.tablet
-        .storage()
-        .connection()
-        .execute_batch(&fault.arm)
-        .expect("arm fault");
+    fault.arm_on(&w.tablet);
     let mut faulted = Tick {
         errors: Vec::new(),
         unreadable: false,
@@ -292,11 +325,7 @@ pub(crate) fn receive_under(w: &mut Linked, fault: &Fault) -> FaultedReceive {
     }
     // A wipe applied under the fault reopens the profile, and the temporary
     // objects go with the old connection; their removal statements tolerate it.
-    w.tablet
-        .storage()
-        .connection()
-        .execute_batch(&fault.disarm)
-        .expect("disarm fault");
+    fault.disarm_on(&w.tablet);
     FaultedReceive {
         errors: faulted.errors,
         fired,

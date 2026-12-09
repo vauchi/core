@@ -134,6 +134,13 @@ fn cache(engine: &ProfileEngine) -> MutexGuard<'_, OwnRuntimeCache> {
 
 #[cfg(feature = "testing")]
 pub(super) use injected::injected_failure;
+// An item, not a `cfg` on the call: the architecture check (VRS06) reads
+// the production build and cannot resolve a call whose target it dropped.
+#[cfg(not(feature = "testing"))]
+#[inline]
+pub(super) fn injected_failure(_engine: &ProfileEngine, _item: &SyncItem) -> VauchiResult<()> {
+    Ok(())
+}
 #[cfg(feature = "testing")]
 pub use injected::{InjectedStoreFailure, OwnItemFault};
 

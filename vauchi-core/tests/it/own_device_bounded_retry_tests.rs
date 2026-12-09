@@ -538,7 +538,7 @@ fn a_direction_holds_at_most_a_window_of_failure_records() {
         w.tablet
             .storage()
             .stream()
-            .count_own_item_failure(&phone, sequence, 0)
+            .count_own_item_failure(&phone, sequence, 10_000, 0)
             .expect("a record far above the window");
     }
     fail(&w.tablet, is_stuck, COUNTED);
@@ -616,7 +616,7 @@ fn failing_record_for(device: &Vauchi, peer: &[u8; 32]) {
         .save_window(&StreamDirectionId::OwnDevice(*peer), &StreamWindow::new())
         .expect("a window");
     stream
-        .count_own_item_failure(peer, 5, 1_000)
+        .count_own_item_failure(peer, 5, 1, 1_000)
         .expect("a failing-item record");
 }
 

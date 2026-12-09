@@ -27,7 +27,7 @@ use crate::notice::stream::{
     DecodedSyncItem, EnqueueRequest, InFlightTransfer, KIND_PICTURE_ITEM, KIND_PICTURE_ITEM_PART,
     KIND_SYNC_ITEM, KIND_SYNC_ITEM_PART, MAX_IN_FLIGHT_PARTS_PER_TRANSFER, MAX_OUTBOUND_TRANSFERS,
     MAX_SYNC_ITEM_BYTES, OwnSyncSenderState, RecipientTransferProgress, SYNC_ITEM_HEADER_BYTES,
-    StreamDelivery, StreamDirectionId, StreamEnvelopeV2, StreamOutbox, SyncItemPart,
+    StreamDelivery, StreamDirectionId, StreamEnvelopeV2, StreamOutbox, StreamWindow, SyncItemPart,
     build_sync_item_part, decode_sync_item, encode_sync_item, max_v2_payload_bytes,
     max_v2_small_payload_bytes, sync_item_part_count,
 };
@@ -120,6 +120,7 @@ pub(super) fn apply_own_stream_receive(
             continue;
         };
         let prev_floor = loaded.win.floor();
+        let seen_floor = floor_after_low(&loaded.win, opened.my_low);
         let decision = loaded.win.check_and_settle(
             opened.my_sequence,
             opened.my_low,
@@ -156,6 +157,7 @@ pub(super) fn apply_own_stream_receive(
                         &stream_store,
                         &peer_device,
                         opened.my_sequence,
+                        seen_floor,
                         decoded,
                         now,
                         result,
@@ -191,6 +193,7 @@ fn receive_decoded_item(
     stream_store: &crate::storage::StreamStore<'_>,
     peer_device: &[u8; 32],
     sequence: u32,
+    seen_floor: u64,
     decoded: DecodedSyncItem,
     now: u64,
     result: &mut ReadResult,
@@ -219,10 +222,18 @@ fn receive_decoded_item(
             Ok(())
         }
         Err(err) => {
-            failing_items::note_failure(engine, *peer_device, sequence);
+            failing_items::note_failure(engine, *peer_device, sequence, seen_floor);
             Err(err)
         }
     }
+}
+
+/// The floor `window` has once the frame's `low` is applied and before its
+/// item settles: the floor that made the item deliverable.
+fn floor_after_low(window: &StreamWindow, low: u32) -> u64 {
+    let mut seen = window.clone();
+    seen.apply_low(low);
+    seen.floor_u64()
 }
 
 fn settle_rejected(reason: &dyn std::fmt::Display) {

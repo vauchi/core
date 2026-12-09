@@ -28,11 +28,13 @@ const SETTLED_AFTER_FAILURES: u32 = 2;
 const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
 
 /// The item a receive stopped at for a counted cause: one direction's
-/// sequence, counted once the tick has rolled back.
+/// sequence and the floor the tick saw when it delivered it, counted once
+/// the tick has rolled back.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::api::vauchi) struct FailedOwnItem {
     peer: [u8; 32],
     sequence: u32,
+    seen_floor: u64,
 }
 
 /// Whether `decoded` is a `WipeThisDevice`, which is never settled: a
@@ -90,8 +92,12 @@ fn is_due(failure: OwnItemFailure, now: u64) -> bool {
 
 /// The receive stops at the item at `sequence` from `peer` for a counted
 /// cause; [`count_noted_failure`] counts it after the rollback.
-pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32) {
-    cache(engine).failed_item = Some(FailedOwnItem { peer, sequence });
+pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32, seen_floor: u64) {
+    cache(engine).failed_item = Some(FailedOwnItem {
+        peer,
+        sequence,
+        seen_floor,
+    });
 }
 
 pub(super) fn forget_noted_failure(engine: &ProfileEngine) {
@@ -105,11 +111,12 @@ pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
     let Some(item) = cache(engine).failed_item.take() else {
         return;
     };
-    match engine
-        .storage
-        .stream()
-        .count_own_item_failure(&item.peer, item.sequence, now)
-    {
+    match engine.storage.stream().count_own_item_failure(
+        &item.peer,
+        item.sequence,
+        item.seen_floor,
+        now,
+    ) {
         Ok(true) => {}
         Ok(false) => tracing::warn!("own-device sync item failure not counted: records full"),
         Err(error) => tracing::warn!(error = %error, "own-device sync item failure not counted"),

@@ -217,7 +217,7 @@ fn a_restored_mask_carries_no_failing_item_records() {
     let (source, _) = seeded();
     let mask = source.mask_profile();
     mask.stream()
-        .count_own_item_failure(&PEER, 5, 1_000)
+        .count_own_item_failure(&PEER, 5, 1, 1_000)
         .unwrap();
     let transfer = MaskTransfer {
         key: mask.encryption_key.clone(),

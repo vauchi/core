@@ -49,7 +49,7 @@ impl StreamStore<'_> {
     }
 
     /// Counts one more failure of the item at `sequence` from `peer` at
-    /// `now`. The first failure's time stays, unless `now` reads earlier: a
+    /// `now`, delivered when the direction's floor was `seen_floor`. The first failure's time stays, unless `now` reads earlier: a
     /// clock set back moves it to `now`, so the wait is never cut short. A
     /// direction holds at most [`STREAM_WINDOW_WIDTH`] records: past that a
     /// new item is not counted, and false says so.
@@ -57,6 +57,7 @@ impl StreamStore<'_> {
         &self,
         peer: &[u8; 32],
         sequence: u32,
+        _seen_floor: u64,
         now: u64,
     ) -> Result<bool, StorageError> {
         let mut failures = self.load_failures_or_none(peer)?;

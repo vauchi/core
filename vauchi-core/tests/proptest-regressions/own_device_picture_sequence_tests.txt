@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d1b0dd80d635bca4af768de90c7b4845aa45a57b3c517fd03b77f58a5e48685d # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
+cc 5f17830e9dc14d0b834300d75877c9129a1e0846d0c172a2082a5d7450d0f43c # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
+cc 9a88fa2e3de89cdfac6d39d24a58dfb11083be580c6cbd4cf062b46f1e46b0cf # shrinks to skews = [0, 0, -1], host_stamped = false, seed = 0, steps = [(Snapshot(2), 0), (Edit(2, Own), 0)]
+cc aa8444dde30fb58bae53488f49bc708543bc423959870cff43d97f9de70d37bd # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
+cc 78cdbc04419ad7b73c46d58bbf3d97e90e23bbfd8a5da9fef23e6f72e791cf86 # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(2), 0), (Edit(2, Own), 0), (Deliver(0), 0)]

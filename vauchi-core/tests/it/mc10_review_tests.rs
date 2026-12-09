@@ -9,6 +9,7 @@
 //! moves on.
 
 use vauchi_core::clock::Clock;
+use vauchi_core::sync::device_sync::DeviceSyncError;
 use vauchi_core::sync::{
     FieldStamp, GroupSyncData, ImportedContactSyncData, OwedPictureRef, PictureTarget, SyncItem,
 };
@@ -292,5 +293,41 @@ fn an_unparsable_stored_identity_keeps_a_display_name_change_for_retry() {
         ),
         (Err(true), Some(&1), Some("Alice Renamed")),
         "(apply under damage, retry, stored identity name); under damage {under_damage:?}"
+    );
+}
+
+/// Item 7: the device-sync bookkeeping off the receive path reports a
+/// failed store as a store failure too, not as a serialization error: no
+/// caller branches on the variant, and the receive path already does.
+// @internal
+#[test]
+fn device_sync_bookkeeping_reports_a_failed_store_as_a_store_failure() {
+    let w = linked_then_met();
+    let tablet = device_id(&w.tablet);
+    let item = SyncItem::WipeThisDevice {
+        timestamp: w.relays.clock.unix_seconds(),
+    };
+    let under = |fault: Fault, call: &dyn Fn() -> Result<(), DeviceSyncError>| {
+        fault.arm_on(&w.phone);
+        let result = call();
+        fault.disarm_on(&w.phone);
+        result.map_err(|error| matches!(error, DeviceSyncError::Storage(_)))
+    };
+    let save = under(Fault::failing_writes("device_sync_checkpoints"), &|| {
+        orchestrator(&w.phone).save_checkpoint(&tablet, std::slice::from_ref(&item), 0)
+    });
+    let load = under(Fault::failing_reads("device_sync_checkpoints"), &|| {
+        orchestrator(&w.phone).load_checkpoint(&tablet).map(|_| ())
+    });
+    let clear = under(Fault::failing_reads("device_sync_checkpoints"), &|| {
+        orchestrator(&w.phone).clear_checkpoint(&tablet)
+    });
+    let mark = under(Fault::failing_writes("device_sync_state"), &|| {
+        orchestrator(&w.phone).mark_synced(&tablet, 1)
+    });
+    assert_eq!(
+        (save, load, clear, mark),
+        (Err(true), Err(true), Err(true), Err(true)),
+        "(save_checkpoint, load_checkpoint, clear_checkpoint, mark_synced): Err(true) is a Storage error"
     );
 }

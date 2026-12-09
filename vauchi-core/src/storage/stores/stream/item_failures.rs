@@ -42,6 +42,38 @@ impl StreamStore<'_> {
             }))
     }
 
+    /// The counted failures of `peer`'s items, by sequence.
+    pub fn own_item_failures(
+        &self,
+        peer: &[u8; 32],
+    ) -> Result<Vec<(u32, OwnItemFailure)>, StorageError> {
+        let mut rows = self.conn.prepare(
+            "SELECT sequence, first_failed_at, failures FROM own_sync_item_failures
+             WHERE peer_id = ?1 ORDER BY sequence",
+        )?;
+        let failures = rows
+            .query_map(params![peer.as_slice()], |row| {
+                Ok((
+                    row.get::<_, u32>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .map(|row| {
+                row.map(|(sequence, first_failed_at, failures)| {
+                    (
+                        sequence,
+                        OwnItemFailure {
+                            first_failed_at: u64::try_from(first_failed_at).unwrap_or(0),
+                            failures: u32::try_from(failures).unwrap_or(u32::MAX),
+                        },
+                    )
+                })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(failures)
+    }
+
     /// Counts one more failure of the item at `sequence` from `peer` at
     /// `now`. The first failure's time stays, unless `now` reads earlier: a
     /// clock set back moves it to `now`, so the wait is never cut short.

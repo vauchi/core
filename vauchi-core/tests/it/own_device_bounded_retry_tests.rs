@@ -112,15 +112,15 @@ fn first_failure(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
     panic!("the injected failure never fired");
 }
 
-/// The sequences of the tablet's failing-item rows.
-fn failure_rows(device: &Vauchi) -> Vec<u32> {
-    let connection = device.storage().connection();
-    let mut rows = connection
-        .prepare("SELECT sequence FROM own_sync_item_failures ORDER BY sequence")
-        .expect("the failing-item rows are read");
-    rows.query_map([], |row| row.get::<_, u32>(0))
-        .expect("the failing-item rows are read")
-        .map(|row| row.expect("a failing-item row"))
+/// The sequences of the tablet's failing-item records for the phone.
+fn failure_rows(w: &Linked) -> Vec<u32> {
+    w.tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .expect("the failing-item records are read")
+        .into_iter()
+        .map(|(sequence, _)| sequence)
         .collect()
 }
 
@@ -139,7 +139,7 @@ fn phone_floor(w: &Linked) -> u32 {
 fn rows_in_window(w: &Linked) -> bool {
     let floor = phone_floor(w);
     let top = floor.saturating_add(STREAM_WINDOW_WIDTH);
-    failure_rows(&w.tablet)
+    failure_rows(w)
         .iter()
         .all(|&sequence| sequence >= floor && sequence < top)
 }
@@ -308,7 +308,7 @@ fn two_failing_items_in_a_row_each_take_their_own_day_across_a_restart() {
     receive(&mut w, COUNTED);
     // The first item is settled and the second fails for the first time.
     let second = receive_at(&mut w, Some(first + DAY), COUNTED);
-    let rows_while_second_fails = failure_rows(&w.tablet).len();
+    let rows_while_second_fails = failure_rows(&w).len();
 
     w.restart_tablet();
     fail(&w.tablet, is_either_stuck, COUNTED);
@@ -463,10 +463,10 @@ fn failing_item_rows_stay_in_the_receive_window_and_leave_with_the_floor() {
     edit(&w, "Later", LATER);
 
     let first = first_failure(&mut w, COUNTED).at;
-    let mut while_failing = vec![(failure_rows(&w.tablet).len(), rows_in_window(&w))];
+    let mut while_failing = vec![(failure_rows(&w).len(), rows_in_window(&w))];
     for _ in 0..2 {
         receive(&mut w, COUNTED);
-        while_failing.push((failure_rows(&w.tablet).len(), rows_in_window(&w)));
+        while_failing.push((failure_rows(&w).len(), rows_in_window(&w)));
     }
     let floor_before = phone_floor(&w);
     let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
@@ -476,7 +476,7 @@ fn failing_item_rows_stay_in_the_receive_window_and_leave_with_the_floor() {
             while_failing,
             a_day_on.errors.clone(),
             phone_floor(&w) > floor_before,
-            failure_rows(&w.tablet),
+            failure_rows(&w),
         ),
         (
             vec![(1, true); 3],

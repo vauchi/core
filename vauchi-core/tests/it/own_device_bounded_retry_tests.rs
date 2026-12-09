@@ -526,6 +526,54 @@ fn damaged_failure_records_never_stop_a_receive() {
     );
 }
 
+/// Red team `r26120915450713602` F5: a direction holds at most a window's
+/// width of records; past that a failing item gets none, so it is retried
+/// and never settled.
+// @internal
+#[test]
+fn a_direction_holds_at_most_a_window_of_failure_records() {
+    let mut w = linked_then_met();
+    let phone = device_id(&w.phone);
+    for sequence in 10_000..10_000 + STREAM_WINDOW_WIDTH {
+        w.tablet
+            .storage()
+            .stream()
+            .count_own_item_failure(&phone, sequence, 0)
+            .expect("a record far above the window");
+    }
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    receive(&mut w, COUNTED);
+    let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+    let records = failure_rows(&w);
+    w.tablet.fail_own_sync_items_for_testing(None);
+    let recovered = receive(&mut w, COUNTED);
+
+    assert_eq!(
+        (
+            a_day_on.fired,
+            holds(&w.tablet, LATER),
+            records.len(),
+            records.iter().all(|&sequence| sequence >= 10_000),
+            recovered.errors.clone(),
+            holds(&w.tablet, STUCK),
+        ),
+        (
+            true,
+            true,
+            usize::try_from(STREAM_WINDOW_WIDTH).expect("width"),
+            true,
+            Vec::<String>::new(),
+            true,
+        ),
+        "(third failure a day on retried, later edit held after recovery, records held, all of \
+         them the seeded ones, errors once the item works, its edit held)"
+    );
+}
+
 // @internal
 #[test]
 fn failing_item_rows_stay_in_the_receive_window_and_leave_with_the_floor() {

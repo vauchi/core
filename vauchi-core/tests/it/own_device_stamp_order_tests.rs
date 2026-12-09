@@ -22,7 +22,7 @@ use vauchi_core::sync::{
 };
 
 use crate::common::own_devices::{carry, device_id, linked_then_met, orchestrator, take_journal};
-use crate::device_link_pictures_tests::{distinct_avatar, sha256};
+use crate::device_link_pictures_tests::{PictureRig, distinct_avatar, sha256, sync_pair_rounds};
 
 const SEED: [u8; 32] = [0x5d; 32];
 const KEYS: u8 = 3;
@@ -541,5 +541,55 @@ fn an_item_refused_above_the_ceiling_does_not_move_the_sequence_floor() {
         ),
         ((1, 0), (0, 1), Some("valid"), Some("valid")),
         "(applied in order, applied reversed, value on each receiver)"
+    );
+}
+
+/// Round-6 review Codex F5, red team F2: an owed own picture whose stamp is
+/// above the ceiling reads as unstamped, so a valid replacement settles it
+/// and the owner's own-card edits are published again.
+// @internal
+#[test]
+fn an_owed_own_picture_stamped_above_the_ceiling_is_settled_by_a_replacement() {
+    let mut rig = PictureRig::new();
+    let now = rig.relays.clock.unix_seconds();
+    // The phone's own debt to the tablet would settle the owed row by its
+    // exact hash; cleared, only the replacement can settle it.
+    rig.phone
+        .storage()
+        .owed_pictures()
+        .clear_host_owed_for_device(&rig.tablet_id)
+        .expect("clear debt");
+    let mut owed = rig
+        .tablet
+        .storage()
+        .owed_pictures()
+        .load_owed(&PictureTarget::OwnCard)
+        .expect("owed rows")
+        .expect("the tablet owes its own picture");
+    owed.stamp.timestamp = STAMP_CEILING + 1;
+    rig.tablet
+        .storage()
+        .owed_pictures()
+        .save_owed(&owed, now)
+        .expect("owed stamp above the ceiling");
+    rig.phone
+        .set_own_avatar(&distinct_avatar([250, 200, 20]))
+        .expect("replacement");
+    sync_pair_rounds(&rig.relays, &mut rig.tablet, &mut rig.phone, 20);
+    let avatar = |device: &vauchi_core::Vauchi| {
+        device
+            .own_card()
+            .expect("card")
+            .expect("own card")
+            .avatar()
+            .map(<[u8]>::to_vec)
+    };
+    assert_eq!(
+        (
+            rig.tablet.is_own_picture_owed().expect("owed"),
+            avatar(&rig.tablet) == avatar(&rig.phone),
+        ),
+        (false, true),
+        "(tablet still owes its own picture, tablet holds the phone's picture)"
     );
 }

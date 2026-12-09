@@ -469,10 +469,6 @@ impl StreamOutbox {
                     newly_deferred.push(dev_id);
                     continue;
                 }
-                projected_total = projected_total.saturating_sub(dir_expired);
-                if coalesce_seq.is_none() {
-                    projected_total += 1;
-                }
                 let reuse_tail_seq = coalesce_seq.and_then(|seq| {
                     let d = self.directions.get(&dir_id)?;
                     (seq.saturating_add(1) == d.next_sequence).then_some(seq)
@@ -482,6 +478,10 @@ impl StreamOutbox {
                 if reuse_tail_seq.is_none() && preview_seq == u32::MAX {
                     newly_deferred.push(dev_id);
                     continue;
+                }
+                projected_total = projected_total.saturating_sub(dir_expired);
+                if coalesce_seq.is_none() {
+                    projected_total += 1;
                 }
                 let preview_low =
                     self.compute_low_after_dry_expiry(&dir_id, coalesce_seq, preview_seq, now);

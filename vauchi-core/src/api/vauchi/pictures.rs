@@ -85,18 +85,17 @@ pub(crate) fn build_live_picture_item(
 
     if let Some(bytes) = load_current_picture_bytes(storage, &fallback_owed.target)? {
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
-        let stamp = if hash == fallback_owed.hash {
-            stored_stamp.unwrap_or(fallback_owed.stamp)
+        let stamp = if hash == fallback_owed.hash
+            && let Some(s) = stored_stamp.or(owed_stamp)
+        {
+            s
         } else if let Some(s) = stored_stamp.filter(|s| owed_stamp.is_none_or(|owed| *s > owed)) {
             // Live bytes already have a recorded stamp strictly newer than the
             // snapshot reference: reuse it directly so a frozen clock does not
             // steal the next edit's monotonic stamp (Redteam F4).
             s
         } else {
-            let bumped = next_monotonic_stamp(floor_stamp, host_device_id, now);
-            stamps.insert(key, bumped);
-            storage.sync().save_field_timestamps(&stamps)?;
-            bumped
+            stamp_anew(storage, &mut stamps, key, floor_stamp, host_device_id, now)?
         };
         Ok(Some(BurstPictureItem {
             target: fallback_owed.target.clone(),
@@ -114,10 +113,7 @@ pub(crate) fn build_live_picture_item(
             if let Some(s) = stored_stamp.filter(|s| owed_stamp.is_none_or(|owed| *s > owed)) {
                 s
             } else {
-                let bumped = next_monotonic_stamp(floor_stamp, host_device_id, now);
-                stamps.insert(key, bumped);
-                storage.sync().save_field_timestamps(&stamps)?;
-                bumped
+                stamp_anew(storage, &mut stamps, key, floor_stamp, host_device_id, now)?
             };
         Ok(Some(BurstPictureItem {
             target: fallback_owed.target.clone(),
@@ -126,6 +122,23 @@ pub(crate) fn build_live_picture_item(
             bytes: Vec::new(),
         }))
     }
+}
+
+/// A stamp newer than `floor` for the picture under `key`, stored before it
+/// is sent: a stamp sent and not stored would be minted again by the next
+/// local edit (ADR-020 amendment of 2026-12-09).
+fn stamp_anew(
+    storage: &Storage,
+    stamps: &mut std::collections::HashMap<String, FieldStamp>,
+    key: String,
+    floor: Option<FieldStamp>,
+    own_device_id: [u8; 32],
+    now: u64,
+) -> Result<FieldStamp, StorageError> {
+    let stamp = next_monotonic_stamp(floor, own_device_id, now);
+    stamps.insert(key, stamp);
+    storage.sync().save_field_timestamps(stamps)?;
+    Ok(stamp)
 }
 
 /// Drains every remaining `active = 1` row in `host_link_owed_pictures` for
@@ -550,7 +563,7 @@ impl ProfileEngine {
         let mut orchestrator =
             DeviceSyncOrchestrator::load(&self.storage, identity.create_device_info(now), registry)
                 .map_err(|e| VauchiError::from_device_sync("load orchestrator", e))?;
-        let stamps = self.storage.sync().load_field_timestamps()?;
+        let mut stamps = self.storage.sync().load_field_timestamps()?;
         let mut answered = 0usize;
 
         for req in targets.iter().take(MAX_PICTURE_REQUEST_TARGETS) {
@@ -575,7 +588,17 @@ impl ProfileEngine {
             // A reply sends what is held under the stamp stored for it: a
             // stamp minted here and not stored would be minted again by the
             // next local edit (ADR-020 amendment of 2026-12-09).
-            let stamp = stored_stamp.unwrap_or(req.stamp);
+            let stamp = match stored_stamp.or(requested) {
+                Some(stamp) => stamp,
+                None => stamp_anew(
+                    &self.storage,
+                    &mut stamps,
+                    req.target.conflict_key(),
+                    None,
+                    *identity.device_id(),
+                    now,
+                )?,
+            };
             let item = SyncItem::PictureDelivered {
                 target: req.target.clone(),
                 hash,

@@ -591,3 +591,8 @@ impl ProfileEngine {
         Ok(answered)
     }
 }
+
+// INLINE_TEST_REQUIRED: build_live_picture_item is crate-private and reached in tests only through a full device link.
+#[cfg(test)]
+#[path = "pictures_tests.rs"]
+mod tests;

@@ -532,6 +532,73 @@ fn a_request_owed_above_the_ceiling_is_answered_with_the_held_picture() {
     );
 }
 
+/// Stamps red team `r26120917360533653` Codex F4, Kimi F5
+/// (vauchi/private#1486): a sibling with no stored stamp for the picture
+/// asked for never replies under a requested stamp above the ceiling; it
+/// replies under a stamp within it, and stores what it sent.
+// @internal
+#[test]
+fn a_reply_with_no_stored_stamp_stays_within_the_ceiling() {
+    let w = linked_then_met();
+    let phone = device_id(&w.phone);
+    w.tablet
+        .set_own_avatar(&distinct_avatar([90, 10, 200]))
+        .expect("tablet picture");
+    let key = PictureTarget::OwnCard.conflict_key();
+    let sync = w.tablet.storage().sync();
+    let mut stamps = sync.load_field_timestamps().expect("stamps");
+    stamps.remove(&key);
+    sync.save_field_timestamps(&stamps)
+        .expect("the stamp is gone");
+    let held = sha256(
+        w.tablet
+            .own_card()
+            .expect("card")
+            .expect("own card")
+            .avatar()
+            .expect("the tablet's picture"),
+    );
+    take_journal(&w.tablet, &w.phone);
+    carry(
+        &w.phone,
+        &w.tablet,
+        vec![SyncItem::PictureRequest {
+            requester_device_id: phone,
+            targets: vec![OwedPictureRef {
+                target: PictureTarget::OwnCard,
+                hash: held,
+                len: 100,
+                stamp: FieldStamp {
+                    timestamp: STAMP_CEILING + 1,
+                    device_id: phone,
+                },
+            }],
+            timestamp: w.relays.clock.unix_seconds(),
+        }],
+    );
+    let replied = orchestrator(&w.tablet)
+        .pending_for_device(&phone)
+        .iter()
+        .find_map(|item| match item {
+            SyncItem::PictureDelivered { stamp, .. } => Some(*stamp),
+            _ => None,
+        });
+    let stored = sync
+        .load_field_timestamps()
+        .expect("stamps")
+        .get(&key)
+        .copied();
+    assert_eq!(
+        (
+            replied.map(|stamp| stamp.timestamp <= STAMP_CEILING),
+            replied.is_some() && replied == stored,
+        ),
+        (Some(true), true),
+        "(the reply's stamp within the ceiling, the reply's stamp stored); replied {replied:?}, \
+         stored {stored:?}"
+    );
+}
+
 /// Round-6 review Codex F4: an item refused for a stamp above the ceiling
 /// leaves no trace in the ordering state, so a valid item of a lower
 /// sequence from the same sender applies whichever of the two arrives first.

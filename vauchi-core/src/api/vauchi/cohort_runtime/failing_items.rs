@@ -102,13 +102,14 @@ pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
     let Some(item) = cache(engine).failed_item.take() else {
         return;
     };
-    if let Err(error) =
-        engine
-            .storage
-            .stream()
-            .count_own_item_failure(&item.peer, item.sequence, now)
+    match engine
+        .storage
+        .stream()
+        .count_own_item_failure(&item.peer, item.sequence, now)
     {
-        tracing::warn!(error = %error, "own-device sync item failure not counted");
+        Ok(true) => {}
+        Ok(false) => tracing::warn!("own-device sync item failure not counted: records full"),
+        Err(error) => tracing::warn!(error = %error, "own-device sync item failure not counted"),
     }
 }
 

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::StreamStore;
-use crate::notice::stream::StreamDirectionId;
+use crate::notice::stream::{STREAM_WINDOW_WIDTH, StreamDirectionId};
 use crate::storage::StorageError;
 
 const STATE_KIND_OWN_ITEM_FAILURES: u8 = 8;
@@ -50,21 +50,28 @@ impl StreamStore<'_> {
 
     /// Counts one more failure of the item at `sequence` from `peer` at
     /// `now`. The first failure's time stays, unless `now` reads earlier: a
-    /// clock set back moves it to `now`, so the wait is never cut short.
+    /// clock set back moves it to `now`, so the wait is never cut short. A
+    /// direction holds at most [`STREAM_WINDOW_WIDTH`] records: past that a
+    /// new item is not counted, and false says so.
     pub fn count_own_item_failure(
         &self,
         peer: &[u8; 32],
         sequence: u32,
         now: u64,
-    ) -> Result<(), StorageError> {
+    ) -> Result<bool, StorageError> {
         let mut failures = self.load_failures_or_none(peer)?;
+        let full = failures.len() >= STREAM_WINDOW_WIDTH as usize;
+        if full && !failures.contains_key(&sequence) {
+            return Ok(false);
+        }
         let failure = failures.entry(sequence).or_insert(OwnItemFailure {
             first_failed_at: now,
             failures: 0,
         });
         failure.failures = failure.failures.saturating_add(1);
         failure.first_failed_at = failure.first_failed_at.min(now);
-        self.save_failures(peer, &failures)
+        self.save_failures(peer, &failures)?;
+        Ok(true)
     }
 
     /// Removes the records of `peer`'s items below `floor`, which the

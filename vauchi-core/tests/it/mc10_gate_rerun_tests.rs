@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use vauchi_core::api::VauchiSyncOutcome;
+use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock;
 use vauchi_core::crypto::SigningKeyPair;
 use vauchi_core::notice::stream::{
@@ -21,18 +21,22 @@ use vauchi_core_testkit::relay_installs::Relays;
 
 use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator};
 
-/// One sync of `device` whose errors are returned rather than failing the
-/// test, then the minute's delivery of whatever the relay stored.
-fn tick(relays: &Relays, device: &mut Vauchi) -> Vec<String> {
+/// One sync of `device`, then the minute's delivery of whatever the relay
+/// stored: the errors the sync reported, or the error it failed with.
+fn try_tick(relays: &Relays, device: &mut Vauchi) -> Result<Vec<String>, VauchiError> {
     let mark = relays.mark();
     device.set_next_sync_allowed(Instant::now());
-    let errors = match device.sync() {
-        Ok(VauchiSyncOutcome::Ok { errors, .. }) => errors,
-        Ok(other) => vec![format!("{other:?}")],
-        Err(error) => vec![error.to_string()],
-    };
+    let outcome = device.sync();
     relays.deliver_stored_since(mark);
-    errors
+    match outcome? {
+        VauchiSyncOutcome::Ok { errors, .. } => Ok(errors),
+        other => Ok(vec![format!("{other:?}")]),
+    }
+}
+
+/// As [`try_tick`], with a failed sync reported as its one error.
+fn tick(relays: &Relays, device: &mut Vauchi) -> Vec<String> {
+    try_tick(relays, device).unwrap_or_else(|error| vec![error.to_string()])
 }
 
 /// `n` rounds of a phone tick then a tablet tick; each side's errors per tick.
@@ -159,19 +163,53 @@ fn mc10_r1_oversized_card_value_does_not_stall_own_sync() {
     );
 }
 
-/// What one tablet tick did while the save of its field stamps failed:
-/// its errors, and its receive floor for the phone before and after.
+/// A failing store table on the tablet, as a full or failing disk would
+/// make it: its name, the SQL that arms it and the SQL that removes it.
+struct Fault {
+    name: String,
+    arm: String,
+    disarm: String,
+}
+
+impl Fault {
+    /// Every insert into `table` fails.
+    fn failing_writes(table: &str) -> Self {
+        Fault {
+            name: format!("writes of {table}"),
+            arm: format!(
+                "CREATE TEMP TRIGGER fault_{table} BEFORE INSERT ON {table} \
+                 BEGIN SELECT RAISE(ABORT, 'injected write failure'); END;"
+            ),
+            disarm: format!("DROP TRIGGER IF EXISTS fault_{table};"),
+        }
+    }
+
+    /// Every read and write of `table` fails: a temporary table of the same
+    /// name and none of its columns shadows it.
+    fn failing_reads(table: &str) -> Self {
+        Fault {
+            name: format!("reads of {table}"),
+            arm: format!("CREATE TEMP TABLE {table} (shadowed INTEGER);"),
+            disarm: format!("DROP TABLE IF EXISTS temp.{table};"),
+        }
+    }
+}
+
+/// What the tablet's tick under a fault did: its errors, whether its error
+/// claimed an unreadable store, and its receive floor for the phone before
+/// and after.
 struct FaultedReceive {
     errors: Vec<String>,
+    unreadable: bool,
     floor_before: u32,
     floor_after: u32,
 }
 
-/// The phone publishes what it staged while every write of the tablet's
-/// `sync_field_timestamps` fails, as a full or failing disk would, until the
-/// first tablet tick that fails or moves its receive floor for the phone:
-/// the tick that received the item. The fault is removed before returning.
-fn receive_with_failing_stamp_save(w: &mut Linked) -> FaultedReceive {
+/// The phone publishes what it staged while `fault` holds on the tablet,
+/// until the first tablet tick that fails or moves its receive floor for the
+/// phone: the tick that received the item. The fault is removed before
+/// returning.
+fn receive_under(w: &mut Linked, fault: &Fault) -> FaultedReceive {
     let phone_dir = StreamDirectionId::OwnDevice(device_id(&w.phone));
     let floor = |tablet: &Vauchi| {
         tablet
@@ -185,34 +223,40 @@ fn receive_with_failing_stamp_save(w: &mut Linked) -> FaultedReceive {
     w.tablet
         .storage()
         .connection()
-        .execute_batch(
-            "CREATE TEMP TRIGGER r2_stamp_save_fails BEFORE INSERT ON sync_field_timestamps \
-             BEGIN SELECT RAISE(ABORT, 'injected stamp save failure'); END;",
-        )
+        .execute_batch(&fault.arm)
         .expect("arm fault");
     let mut errors = Vec::new();
+    let mut unreadable = false;
     let mut floor_after = floor_before;
     for _ in 0..6 {
         let phone_errors = tick(&w.relays, &mut w.phone);
         assert_eq!(phone_errors, Vec::<String>::new(), "the phone publishes");
-        errors = tick(&w.relays, &mut w.tablet);
+        (errors, unreadable) = match try_tick(&w.relays, &mut w.tablet) {
+            Ok(errors) => (errors, false),
+            Err(error) => (vec![error.to_string()], error.is_unreadable_storage()),
+        };
         floor_after = floor(&w.tablet);
         if !errors.is_empty() || floor_after != floor_before {
             break;
         }
     }
     // IF EXISTS because a wipe applied under the fault reopens the profile,
-    // and the temporary trigger goes with the old connection.
+    // and the temporary objects go with the old connection.
     w.tablet
         .storage()
         .connection()
-        .execute_batch("DROP TRIGGER IF EXISTS r2_stamp_save_fails;")
+        .execute_batch(&fault.disarm)
         .expect("disarm fault");
     FaultedReceive {
         errors,
+        unreadable,
         floor_before,
         floor_after,
     }
+}
+
+fn receive_with_failing_stamp_save(w: &mut Linked) -> FaultedReceive {
+    receive_under(w, &Fault::failing_writes("sync_field_timestamps"))
 }
 
 /// R2 (Codex F1, Kimi F1): a storage failure while the receive records its
@@ -278,6 +322,124 @@ fn mc10_r2_failed_stamp_save_keeps_a_remote_wipe_for_retry() {
         faulted.floor_after
     );
 }
+
+/// An own-device item the phone stages for the tablet.
+#[derive(Clone, Copy, Debug)]
+enum Staged {
+    Edit,
+    Wipe,
+}
+
+const STAGED_EDIT: &str = "staged-edit@example.test";
+
+impl Staged {
+    fn stage(self, w: &Linked) {
+        let now = w.relays.clock.unix_seconds();
+        match self {
+            Staged::Edit => w
+                .phone
+                .add_own_field(ContactField::new(
+                    FieldType::Email,
+                    "Work",
+                    STAGED_EDIT,
+                    now,
+                ))
+                .expect("add field"),
+            Staged::Wipe => orchestrator(&w.phone)
+                .record_local_change(SyncItem::WipeThisDevice { timestamp: now })
+                .expect("stage wipe"),
+        }
+    }
+
+    /// How many times the tablet holds the item's effect.
+    fn applied(self, tablet: &Vauchi) -> usize {
+        match self {
+            Staged::Edit => own_values(tablet)
+                .iter()
+                .filter(|v| *v == STAGED_EDIT)
+                .count(),
+            Staged::Wipe => usize::from(tablet.was_wiped_by_another_device()),
+        }
+    }
+}
+
+/// Rule 1 of the own-device receive for one fault and one item, as
+/// (the faulted tick failed, its floor held, nothing applied under the
+/// fault, applied once after a healthy retry), with the faulted tick's errors.
+fn rule_one(fault: &Fault, staged: Staged) -> ((bool, bool, bool, bool), Vec<String>) {
+    let mut w = linked_then_met();
+    staged.stage(&w);
+    let faulted = receive_under(&mut w, fault);
+    let under_fault = staged.applied(&w.tablet);
+    rounds(&mut w, 4);
+    let observed = (
+        !faulted.errors.is_empty(),
+        faulted.floor_after == faulted.floor_before,
+        under_fault == 0,
+        staged.applied(&w.tablet) == 1,
+    );
+    (observed, faulted.errors)
+}
+
+/// Rule 1 (vauchi/private#1486, R2): a store failure anywhere the receive
+/// reads or writes its ordering state fails the tick, holds the stream
+/// window, and leaves the item for a healthy retry to apply once, for an
+/// ordinary edit as for `WipeThisDevice`. `device_registry` is read before
+/// the receive too, so its case fails the tick before the item is opened.
+// @internal
+#[test]
+fn own_device_receive_retries_every_store_failure() {
+    let faults = [
+        Fault::failing_writes("sync_field_timestamps"),
+        Fault::failing_writes("device_sync_state"),
+        Fault::failing_reads("sync_field_timestamps"),
+        Fault::failing_reads("device_sync_state"),
+        Fault::failing_reads("device_sync_pending"),
+        Fault::failing_reads("version_vector"),
+        Fault::failing_reads("device_registry"),
+    ];
+    let mut broken = Vec::new();
+    for fault in &faults {
+        for staged in [Staged::Edit, Staged::Wipe] {
+            let (observed, errors) = rule_one(fault, staged);
+            if observed != (true, true, true, true) {
+                broken.push(format!(
+                    "{}, {staged:?}: {observed:?} {errors:?}",
+                    fault.name
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        broken,
+        Vec::<String>::new(),
+        "cases breaking (failed, floor held, none under fault, once after retry)"
+    );
+}
+
+/// Codex F6: a failed read of the device-sync state is a store failure to
+/// retry, not an unreadable store; hosts offer a start-fresh reset only for
+/// the latter.
+// @internal
+#[test]
+fn a_failed_device_sync_read_is_retried_and_not_reported_unreadable() {
+    let mut w = linked_then_met();
+    Staged::Edit.stage(&w);
+    let faulted = receive_under(&mut w, &Fault::failing_reads("version_vector"));
+    rounds(&mut w, 4);
+    assert_eq!(
+        (
+            !faulted.errors.is_empty(),
+            faulted.unreadable,
+            faulted.floor_after == faulted.floor_before,
+            Staged::Edit.applied(&w.tablet)
+        ),
+        (true, false, true, 1),
+        "(tick failed, reported unreadable, floor held, copies after retry); errors {:?}",
+        faulted.errors
+    );
+}
+
 /// R5 (Codex F5, Kimi F5): with the outbox one entry below its cap, a
 /// sibling deferred for sequence exhaustion must not take that last slot
 /// from the healthy sibling after it. The other entries sit on contact

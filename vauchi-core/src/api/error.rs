@@ -294,7 +294,11 @@ mod tests {
             (sqlite_failure(rusqlite::ffi::SQLITE_LOCKED), true),
             (sqlite_failure(rusqlite::ffi::SQLITE_IOERR), true),
             (sqlite_failure(rusqlite::ffi::SQLITE_FULL), true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_READONLY), true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_CANTOPEN), true),
             (StorageError::DiskFull, true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_NOMEM), false),
+            (sqlite_failure(rusqlite::ffi::SQLITE_INTERRUPT), false),
             (sqlite_failure(rusqlite::ffi::SQLITE_CONSTRAINT), false),
             (sqlite_failure(rusqlite::ffi::SQLITE_NOTADB), false),
             (

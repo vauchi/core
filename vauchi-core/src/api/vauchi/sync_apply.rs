@@ -674,9 +674,14 @@ impl ProfileEngine {
                 self.storage.contacts().save_own_card(&card)?;
                 if !self.in_duress_mode()
                     && let Some(bytes) = self.storage.identity().load_identity()?
-                    && let Ok(mut id) =
-                        crate::identity::Identity::from_storage_bytes(&bytes, self.now_timestamp())
                 {
+                    let mut id =
+                        crate::identity::Identity::from_storage_bytes(&bytes, self.now_timestamp())
+                            .map_err(|e| {
+                                crate::storage::StorageError::InvalidData(format!(
+                                    "stored identity: {e}"
+                                ))
+                            })?;
                     id.set_display_name(display_name);
                     self.storage.identity().save(&id)?;
                 }
@@ -734,7 +739,8 @@ impl ProfileEngine {
                 // preserve the receiver's existing avatar override.
                 if incoming.avatar_override().is_none()
                     && group_data.avatar_owed_ref.is_some()
-                    && let Ok(existing) = self.storage.labels().load_group(incoming.id())
+                    && let Some(existing) =
+                        group_if_present(self.storage.labels().load_group(incoming.id()))?
                     && let Some(existing_avatar) = existing.avatar_override()
                 {
                     if let Err(err) = incoming.set_validated_avatar_override(
@@ -886,6 +892,21 @@ impl ProfileEngine {
             }
         }
         Ok(events)
+    }
+}
+
+/// The group a read returned, or `None` when no row has its id; any other
+/// failure of the read propagates, so the item waits for a read that works
+/// (vauchi/private#1486 review, item 4).
+fn group_if_present(
+    read: Result<crate::contact::Group, crate::storage::StorageError>,
+) -> Result<Option<crate::contact::Group>, crate::storage::StorageError> {
+    match read {
+        Ok(group) => Ok(Some(group)),
+        Err(crate::storage::StorageError::Database(rusqlite::Error::QueryReturnedNoRows)) => {
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 

@@ -16,8 +16,9 @@ use std::sync::MutexGuard;
 use super::super::ProfileEngine;
 use super::OwnRuntimeCache;
 use crate::api::VauchiResult;
+use crate::api::error::{StoreFailure, store_failure};
 use crate::notice::stream::DecodedSyncItem;
-use crate::storage::{OwnItemFailure, StreamStore};
+use crate::storage::{OwnItemFailure, StorageError, StreamStore};
 use crate::sync::device_sync::SyncItem;
 
 const SETTLED_AFTER_FAILURES: u32 = 2;
@@ -49,9 +50,32 @@ pub(super) fn settles_failure(
     sequence: u32,
     now: u64,
 ) -> VauchiResult<bool> {
-    Ok(store
-        .own_item_failure(peer, sequence)?
+    Ok(usable(store.own_item_failure(peer, sequence), None)?
         .is_some_and(|failure| is_due(failure, now)))
+}
+
+/// Removes the records of `peer`'s items below `floor`, which the direction
+/// has settled.
+pub(super) fn forget_settled(
+    store: &StreamStore<'_>,
+    peer: &[u8; 32],
+    floor: u64,
+) -> VauchiResult<()> {
+    usable(store.forget_own_item_failures_below(peer, floor), ())
+}
+
+/// A read or clear of the records that failed reads as `none`, with a
+/// warning: the records never stop a receive (rule 3). An unavailable
+/// database still does, as SQLite may have ended the tick's transaction.
+fn usable<T>(result: Result<T, StorageError>, none: T) -> VauchiResult<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) if store_failure(&error) == StoreFailure::Unavailable => Err(error.into()),
+        Err(error) => {
+            tracing::warn!(error = %error, "own-device item failure records read as none");
+            Ok(none)
+        }
+    }
 }
 
 fn is_due(failure: OwnItemFailure, now: u64) -> bool {

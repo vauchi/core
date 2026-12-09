@@ -57,7 +57,7 @@ impl StreamStore<'_> {
         sequence: u32,
         now: u64,
     ) -> Result<(), StorageError> {
-        let mut failures = self.load_failures(peer)?;
+        let mut failures = self.load_failures_or_none(peer)?;
         let failure = failures.entry(sequence).or_insert(OwnItemFailure {
             first_failed_at: now,
             failures: 0,
@@ -74,13 +74,25 @@ impl StreamStore<'_> {
         peer: &[u8; 32],
         floor: u64,
     ) -> Result<(), StorageError> {
-        let mut failures = self.load_failures(peer)?;
+        let mut failures = self.load_failures_or_none(peer)?;
         let before = failures.len();
         failures.retain(|&sequence, _| u64::from(sequence) >= floor);
         if failures.len() == before {
             return Ok(());
         }
         self.save_failures(peer, &failures)
+    }
+
+    /// The records, with a row that no longer decrypts or decodes read as
+    /// none, so the next write replaces it (rule 3: records never stop a
+    /// receive).
+    fn load_failures_or_none(&self, peer: &[u8; 32]) -> Result<Failures, StorageError> {
+        match self.load_failures(peer) {
+            Err(StorageError::Encryption(_) | StorageError::Serialization(_)) => {
+                Ok(Failures::new())
+            }
+            other => other,
+        }
     }
 
     fn load_failures(&self, peer: &[u8; 32]) -> Result<Failures, StorageError> {

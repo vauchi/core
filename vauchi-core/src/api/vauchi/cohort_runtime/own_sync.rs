@@ -173,7 +173,7 @@ pub(super) fn apply_own_stream_receive(
         dir_state.set_pending_transport_ack(floor, bitmap);
         dir_dirty = true;
     }
-    stream_store.forget_own_item_failures_below(&peer_device, loaded.win.floor_u64())?;
+    failing_items::forget_settled(&stream_store, &peer_device, loaded.win.floor_u64())?;
     if dir_dirty {
         stream_store.save_own_sync_direction(&stream_dir, &dir_state)?;
     }

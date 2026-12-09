@@ -7,8 +7,9 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
-cc d1b0dd80d635bca4af768de90c7b4845aa45a57b3c517fd03b77f58a5e48685d # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
-cc 5f17830e9dc14d0b834300d75877c9129a1e0846d0c172a2082a5d7450d0f43c # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
-cc 9a88fa2e3de89cdfac6d39d24a58dfb11083be580c6cbd4cf062b46f1e46b0cf # shrinks to skews = [0, 0, -1], host_stamped = false, seed = 0, steps = [(Snapshot(2), 0), (Edit(2, Own), 0)]
-cc aa8444dde30fb58bae53488f49bc708543bc423959870cff43d97f9de70d37bd # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0)]
-cc 78cdbc04419ad7b73c46d58bbf3d97e90e23bbfd8a5da9fef23e6f72e791cf86 # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(2), 0), (Edit(2, Own), 0), (Deliver(0), 0)]
+cc af81e1b450d2656b75c5da504f5e0966c440c08d0b8c422d716fcc20742e9ce2 # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0, Some(11553085696))]
+cc b745acf8dd5f780dbb3d48c42751ac84aa5cea6ff40cf4d39f8b2900cf8815ca # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0, None)]
+cc ca5efee623bcd51785dad5afda4cee39f445645cf7a6aae3d2c8adeb359c76d4 # shrinks to skews = [0, 0, -1], host_stamped = false, seed = 0, steps = [(Snapshot(2), 0, None), (Edit(2, Own), 0, None)]
+cc 60ebe6903aeba4b9a10f9fa8f5774e450fc9f46969555683ac2d3f1a9d845b89 # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0, None)]
+cc 78f6b2e3064da89446f88608e9854dc4a38355eca0c4e5d511587c81d0e6881a # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0, None), (Edit(0, Own), 0, None), (Edit(0, Own), 0, None)]
+cc de72f847c674825a89e05fec899c1db41cc4737291d0224aab7f2152b5268b67 # shrinks to skews = [0, 0, 0], host_stamped = false, seed = 0, steps = [(Snapshot(1), 0, None)]

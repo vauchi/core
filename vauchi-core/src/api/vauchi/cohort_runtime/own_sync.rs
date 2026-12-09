@@ -31,7 +31,7 @@ use crate::notice::stream::{
     build_sync_item_part, decode_sync_item, encode_sync_item, max_v2_payload_bytes,
     max_v2_small_payload_bytes, sync_item_part_count,
 };
-use crate::sync::device_sync::SyncItem;
+use crate::sync::device_sync::{DeviceSyncError, SyncItem};
 
 /// Processes received kind-3 `MessageKey` and kind-4 `StreamAck` notices plus
 /// matching content records for one own-device sibling pair inside
@@ -210,6 +210,16 @@ fn receive_decoded_item(
     });
     match item_res {
         Ok(()) => Ok(()),
+        // WHY: SQLite can end the transaction on out of memory or an I/O
+        // error; the tick's earlier writes are gone and later ones would
+        // commit one by one, so nothing may be settled or counted
+        // (vauchi/private#1486, retry red team Codex F1).
+        Err(err) if engine.storage.connection().is_autocommit() => {
+            Err(VauchiError::from_device_sync(
+                "own sync item ended the transaction",
+                DeviceSyncError::StorageUnavailable(err.to_string()),
+            ))
+        }
         Err(err) if is_permanent_item_rejection(&err) => {
             settle_rejected(&err);
             Ok(())

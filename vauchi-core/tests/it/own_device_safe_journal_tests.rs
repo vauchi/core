@@ -660,8 +660,9 @@ fn deleting_never_seen_group_is_idempotent_and_does_not_block_later_items() {
     assert_eq!(tags, vec!["after"]);
 }
 
-// Review F7: same sender's higher-sequence edit with a backward clock step must
-// replace the older parked item and win when the contact arrives.
+// Review F7: same sender's higher-sequence edit after a backward clock step,
+// stamped above the older one as its writer stamps it, must replace the older
+// parked item and win when the contact arrives.
 // @internal
 #[test]
 fn parked_same_sender_higher_sequence_with_lower_timestamp_wins_on_drain() {
@@ -695,10 +696,13 @@ fn parked_same_sender_higher_sequence_with_lower_timestamp_wins_on_drain() {
     let second = orchestrator(tablet)
         .process_ordered_items_for_testing(
             vec![(
+                // The writer's clock stepped back to 190; it stamps
+                // max(clock, stored + 1) (rule 1, ADR-020 amendment of
+                // 2026-12-09), so the edit carries 201, not its clock.
                 SyncItem::PersonalNoteChanged {
                     contact_id: bob_id.clone(),
                     note: "newer seq lower clock".into(),
-                    timestamp: 190,
+                    timestamp: 201,
                 },
                 Some(11),
             )],

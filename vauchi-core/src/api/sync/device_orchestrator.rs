@@ -348,7 +348,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     fn stage_local_change(
         &mut self,
-        item: SyncItem,
+        mut item: SyncItem,
         key: String,
     ) -> Result<(String, SyncItem, u64), DeviceSyncError> {
         let sequence = self
@@ -356,13 +356,25 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .get(self.current_device.device_id())
             .checked_add(1)
             .ok_or_else(|| DeviceSyncError::Serialization("device sequence exhausted".into()))?;
-        // Track the last-write stamp for conflict resolution: this device
-        // originated the change, so stamp it with our device id (ADR-020).
+        // The writer makes the stamp, max(clock, stored + 1) whoever wrote the
+        // stored one, and the item carries it (ADR-020 amendment of
+        // 2026-12-09). A picture item got its stamp from the same function
+        // when it was built, and that stamp is already the stored one; a
+        // registry change carries its signed version, which no stamp replaces.
         let stamp_key = Self::conflict_key(&item);
-        let stamp = FieldStamp {
-            timestamp: item.timestamp(),
-            device_id: *self.current_device.device_id(),
+        let stamp = match &item {
+            SyncItem::PictureDelivered { stamp, .. } => *stamp,
+            SyncItem::DeviceRegistryChanged { .. } => FieldStamp {
+                timestamp: item.timestamp(),
+                device_id: *self.current_device.device_id(),
+            },
+            _ => crate::sync::next_monotonic_stamp(
+                self.field_timestamps.get(&stamp_key).copied(),
+                *self.current_device.device_id(),
+                item.timestamp(),
+            ),
         };
+        item.set_timestamp(stamp.timestamp);
         self.field_timestamps.insert(stamp_key, stamp);
 
         // Increment our version

@@ -87,17 +87,12 @@ impl DeviceSyncOrchestrator<'_> {
         items: Vec<(SyncItem, Option<u64>)>,
         sender: &[u8; 32],
     ) -> Result<Vec<SyncItem>, DeviceSyncError> {
-        let max_allowed_ts = self
-            .storage
-            .clock()
-            .unix_seconds()
-            .saturating_add(crate::sync::MAX_FUTURE_DRIFT_SECS);
         let state = self
             .device_states
             .entry(*sender)
             .or_insert_with(|| InterDeviceSyncState::new(*sender));
         let mut applied = Vec::new();
-        for (mut item, sequence) in items {
+        for (item, sequence) in items {
             // MC-10 M3 (Claude A2 F2): duress cover items are no-ops and must
             // never consume `received_sequences` or `field_timestamps` slots.
             if matches!(item, SyncItem::Cover { .. }) {
@@ -118,10 +113,13 @@ impl DeviceSyncOrchestrator<'_> {
             {
                 return Err(err);
             }
-            // Clamp PictureDelivered's originating FieldStamp so a far-future
-            // picture stamp cannot permanently lock honest picture updates (Kimi F3).
-            if let SyncItem::PictureDelivered { ref mut stamp, .. } = item {
-                stamp.timestamp = stamp.timestamp.min(max_allowed_ts);
+            // Rule 1 (ADR-020 amendment of 2026-12-09): a stamp above the
+            // ceiling is refused for good, a picture's own stamp included,
+            // and the stream moves on. No receiver cuts a stamp to its clock.
+            if let SyncItem::PictureDelivered { stamp, .. } = &item
+                && stamp.timestamp > crate::sync::STAMP_CEILING
+            {
+                continue;
             }
             // Versioned ContactCardUpdated items are ordered deterministically
             // by the contact's own signed (revision, source_device, card_hash)
@@ -146,20 +144,15 @@ impl DeviceSyncOrchestrator<'_> {
                 applied.push(item);
                 continue;
             }
-            // MC-10 M9 (Claude A2 F3 + Claude F5): clamp both incoming and
-            // pre-existing local LWW timestamps so a far-future timestamp
-            // cannot permanently lock a conflict key.
+            if item.timestamp() > crate::sync::STAMP_CEILING {
+                continue;
+            }
             let incoming = FieldStamp {
-                timestamp: item.timestamp().min(max_allowed_ts),
+                timestamp: item.timestamp(),
                 device_id: *sender,
             };
-            let local = self.field_timestamps.get(&key).copied().map(|mut stamp| {
-                stamp.timestamp = stamp.timestamp.min(max_allowed_ts);
-                stamp
-            });
-            if local.is_none_or(|local| {
-                incoming >= local || (sequence.is_some() && local.device_id == *sender)
-            }) {
+            let local = crate::sync::within_ceiling(self.field_timestamps.get(&key).copied());
+            if local.is_none_or(|local| incoming >= local) {
                 self.field_timestamps.insert(key, incoming);
                 applied.push(item);
             }

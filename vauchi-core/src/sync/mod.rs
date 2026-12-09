@@ -24,6 +24,6 @@ pub use device_sync::{
     ImportedContactSyncData, InterDeviceSyncState, MAX_FUTURE_DRIFT_SECS,
     MAX_PICTURE_REQUEST_TARGETS, MAX_SNAPSHOT_OWED_PICTURES, OwedPictureRef, PictureTarget,
     STAMP_CEILING, SyncItem, VersionVector, decode_sync_items_tolerantly, next_monotonic_stamp,
-    strip_payload_pictures_to_references, validate_timestamp,
+    strip_payload_pictures_to_references, validate_timestamp, within_ceiling,
 };
 pub use state::{ReplayDetector, SyncState};

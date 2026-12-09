@@ -151,8 +151,8 @@ fn a_list_reordered_after_the_qr_keeps_every_stamp_on_its_device() {
 
 // Review F2: a tablet that inherits a sibling's sequenced write through the
 // link snapshot must also inherit that sender's receive sequence floor, so an
-// older sequenced write from that sibling is rejected on both phone and tablet
-// while a strictly newer sequence is accepted even with a lower clock.
+// older sequenced write from that sibling is rejected on both phone and tablet,
+// and inherits its stamp, so a newer sequence is decided by its stamp alike.
 // @internal
 #[test]
 fn a_tablet_rejects_an_older_sequenced_write_from_a_sibling_after_linking() {
@@ -198,12 +198,27 @@ fn a_tablet_rejects_an_older_sequenced_write_from_a_sibling_after_linking() {
         "both phone and tablet must keep the newer note against older sequences"
     );
 
-    // Strictly higher sequence from the same sender must be accepted even with a lower clock.
-    assert_eq!(deliver(&phone, "newest", 150, 11), 1);
-    assert_eq!(deliver(&tablet, "newest", 150, 11), 1);
+    // A newer sequence orders nothing by itself: its stamp does (rule 1,
+    // ADR-020 amendment of 2026-12-09). One below the stored stamp, which a
+    // writer stamping max(clock, stored + 1) never sends, is refused on both;
+    // one at or above it is applied on both.
+    let refused = (
+        deliver(&phone, "lower stamp", 150, 11),
+        deliver(&tablet, "lower stamp", 150, 11),
+    );
+    let applied = (
+        deliver(&phone, "newest", 201, 12),
+        deliver(&tablet, "newest", 201, 12),
+    );
     assert_eq!(
-        (note(&phone), note(&tablet)),
-        (Some("newest".to_string()), Some("newest".to_string())),
+        (refused, applied, note(&phone), note(&tablet)),
+        (
+            (0, 0),
+            (1, 1),
+            Some("newest".to_string()),
+            Some("newest".to_string())
+        ),
+        "(lower stamp applied, higher stamp applied, phone note, tablet note)"
     );
 }
 

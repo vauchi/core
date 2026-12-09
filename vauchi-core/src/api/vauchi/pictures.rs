@@ -330,7 +330,7 @@ impl ProfileEngine {
     ) -> VauchiResult<bool> {
         // T54: a device under duress never applies real picture deliveries to
         // what it shows or mutates real owed rows.
-        if self.in_duress_mode() {
+        if self.in_duress_mode() || stamp.timestamp > crate::sync::STAMP_CEILING {
             return Ok(false);
         }
         let is_removal = bytes.is_empty();
@@ -541,7 +541,6 @@ impl ProfileEngine {
         let mut orchestrator =
             DeviceSyncOrchestrator::load(&self.storage, identity.create_device_info(now), registry)
                 .map_err(|e| VauchiError::from_device_sync("load orchestrator", e))?;
-        let own_id = *identity.device_id();
         let stamps = self.storage.sync().load_field_timestamps()?;
         let mut answered = 0usize;
 
@@ -562,15 +561,10 @@ impl ProfileEngine {
             if !can_satisfy {
                 continue;
             }
-            let stamp = if hash == req.hash {
-                stored_stamp.unwrap_or(req.stamp)
-            } else {
-                next_monotonic_stamp(
-                    Some(stored_stamp.map_or(req.stamp, |s| s.max(req.stamp))),
-                    own_id,
-                    now,
-                )
-            };
+            // A reply sends what is held under the stamp stored for it: a
+            // stamp minted here and not stored would be minted again by the
+            // next local edit (ADR-020 amendment of 2026-12-09).
+            let stamp = stored_stamp.unwrap_or(req.stamp);
             let item = SyncItem::PictureDelivered {
                 target: req.target.clone(),
                 hash,

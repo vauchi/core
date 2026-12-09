@@ -336,8 +336,16 @@ impl SyncStore<'_> {
 
     /// Loads the conflict-resolution field timestamps (decrypted).
     ///
-    /// Returns an empty map if none have been persisted yet.
+    /// Returns an empty map if none have been persisted yet. A stamp above
+    /// `STAMP_CEILING`, from a version before rule 1 of the ADR-020
+    /// amendment of 2026-12-09 or from damage, reads as none.
     pub fn load_field_timestamps(&self) -> Result<HashMap<String, FieldStamp>, StorageError> {
+        let mut stamps = self.read_field_timestamps()?;
+        stamps.retain(|_, stamp| stamp.timestamp <= crate::sync::STAMP_CEILING);
+        Ok(stamps)
+    }
+
+    fn read_field_timestamps(&self) -> Result<HashMap<String, FieldStamp>, StorageError> {
         let result = self.conn.query_row(
             "SELECT timestamps_json_encrypted FROM sync_field_timestamps WHERE id = 1",
             [],

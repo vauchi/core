@@ -35,7 +35,7 @@ pub use pictures::{
     strip_payload_pictures_to_references,
 };
 mod stamping;
-pub use stamping::{CLOCK_CEILING, STAMP_CEILING, next_monotonic_stamp};
+pub use stamping::{CLOCK_CEILING, STAMP_CEILING, next_monotonic_stamp, within_ceiling};
 
 pub(crate) mod stamp_groups;
 

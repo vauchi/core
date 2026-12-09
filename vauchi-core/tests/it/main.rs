@@ -396,6 +396,7 @@ mod mailbox_token_tests;
 mod mask_profile_contents_tests;
 mod mask_profile_storage_tests;
 mod mask_public_values_tests;
+mod mc10_gate_rerun_tests;
 mod mc10_hardening_tests;
 mod migration_backup_contract_tests;
 mod migration_backup_ownership_tests;

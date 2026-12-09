@@ -272,6 +272,34 @@ fn a_sibling_that_learns_of_a_new_device_before_its_first_publication_reaches_it
     );
 }
 
+/// The phone links the laptop; in the first round only, the laptop
+/// publishes before the tablet, so the tablet reads the laptop's first
+/// refresh in the tick whose read gives it the registry that lists the
+/// laptop. Every later round runs in the order that works. Returns the
+/// laptop's bio after the tablet's edit and the tablet's rows for it.
+fn one_round_laptop_first_then_tablet_edits() -> (Option<String>, usize) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    rounds(&mut w, Order::LaptopBeforeTablet, 1);
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    set_bio(&w.tablet, "C");
+    rounds(&mut w, Order::TabletBeforeLaptop, 6);
+    (bio(&w.laptop), pending(&w.tablet, &w.laptop).len())
+}
+
+/// One tick decides it: a sibling that learns of a new device in the read
+/// that also carries the new device's first refresh never sends to it
+/// within the week, whatever the order afterwards (vauchi/private#1559).
+// @internal
+#[test]
+fn a_sibling_that_learns_of_a_new_device_in_the_read_of_its_first_refresh_reaches_it() {
+    assert_eq!(
+        one_round_laptop_first_then_tablet_edits(),
+        (Some("C".into()), 0),
+        "(the laptop's bio, the tablet's journal rows for the laptop)"
+    );
+}
+
 /// Round 18's first case with a working tablet-to-laptop direction: the
 /// tablet's B, set before the link, is still not sent to the laptop.
 // @internal

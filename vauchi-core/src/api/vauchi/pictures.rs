@@ -15,7 +15,7 @@ use crate::identity::Identity;
 use crate::storage::{Storage, StorageError};
 use crate::sync::{
     FieldStamp, MAX_PICTURE_REQUEST_TARGETS, OwedPictureRef, PictureTarget, SyncItem,
-    next_monotonic_stamp,
+    next_monotonic_stamp, within_ceiling,
 };
 
 use super::super::error::{VauchiError, VauchiResult};
@@ -74,21 +74,20 @@ pub(crate) fn build_live_picture_item(
     let mut stamps = storage.sync().load_field_timestamps()?;
     let key = fallback_owed.target.conflict_key();
     let stored_stamp = stamps.get(&key).copied();
-    let floor_stamp = stored_stamp
-        .map(|s| s.max(fallback_owed.stamp))
-        .unwrap_or(fallback_owed.stamp);
+    let owed_stamp = within_ceiling(Some(fallback_owed.stamp));
+    let floor_stamp = stored_stamp.max(owed_stamp);
 
     if let Some(bytes) = load_current_picture_bytes(storage, &fallback_owed.target)? {
         let hash: [u8; 32] = Sha256::digest(&bytes).into();
         let stamp = if hash == fallback_owed.hash {
             stored_stamp.unwrap_or(fallback_owed.stamp)
-        } else if let Some(s) = stored_stamp.filter(|s| *s > fallback_owed.stamp) {
+        } else if let Some(s) = stored_stamp.filter(|s| owed_stamp.is_none_or(|owed| *s > owed)) {
             // Live bytes already have a recorded stamp strictly newer than the
             // snapshot reference: reuse it directly so a frozen clock does not
             // steal the next edit's monotonic stamp (Redteam F4).
             s
         } else {
-            let bumped = next_monotonic_stamp(Some(floor_stamp), host_device_id, now);
+            let bumped = next_monotonic_stamp(floor_stamp, host_device_id, now);
             stamps.insert(key, bumped);
             storage.sync().save_field_timestamps(&stamps)?;
             bumped
@@ -105,14 +104,15 @@ pub(crate) fn build_live_picture_item(
         // removal (Redteam F3).
         Ok(None)
     } else {
-        let stamp = if let Some(s) = stored_stamp.filter(|s| *s > fallback_owed.stamp) {
-            s
-        } else {
-            let bumped = next_monotonic_stamp(Some(floor_stamp), host_device_id, now);
-            stamps.insert(key, bumped);
-            storage.sync().save_field_timestamps(&stamps)?;
-            bumped
-        };
+        let stamp =
+            if let Some(s) = stored_stamp.filter(|s| owed_stamp.is_none_or(|owed| *s > owed)) {
+                s
+            } else {
+                let bumped = next_monotonic_stamp(floor_stamp, host_device_id, now);
+                stamps.insert(key, bumped);
+                storage.sync().save_field_timestamps(&stamps)?;
+                bumped
+            };
         Ok(Some(BurstPictureItem {
             target: fallback_owed.target.clone(),
             hash: [0u8; 32],
@@ -363,8 +363,11 @@ impl ProfileEngine {
                 // Consult F1: settle owed picture when EITHER:
                 // - exact hash match (any sibling holding the exact owed A), OR
                 // - strictly newer stamp (B supersedes A, including explicit removal).
+                // An owed stamp above the ceiling reads as none (rule 1,
+                // ADR-020 amendment of 2026-12-09): any valid one supersedes it.
+                let owed_stamp = within_ceiling(Some(owed_ref.stamp));
                 let exact_match = !is_removal && hash == owed_ref.hash;
-                let strictly_newer = stamp > owed_ref.stamp;
+                let strictly_newer = owed_stamp.is_none_or(|owed| stamp > owed);
                 if !exact_match && !strictly_newer {
                     return Ok(false);
                 }
@@ -378,7 +381,7 @@ impl ProfileEngine {
                     return Ok(false);
                 }
                 let _ = self.storage.owed_pictures().remove_owed(target)?;
-                let winning = stamp.max(owed_ref.stamp);
+                let winning = owed_stamp.map_or(stamp, |owed| stamp.max(owed));
                 stamps.insert(key, winning);
                 self.storage.sync().save_field_timestamps(&stamps)?;
                 if matches!(target, PictureTarget::OwnCard) {
@@ -557,7 +560,9 @@ impl ProfileEngine {
             let hash: [u8; 32] = Sha256::digest(&bytes).into();
             let stored_stamp = stamps.get(&req.target.conflict_key()).copied();
             // Answer when we hold the exact requested hash OR a strictly newer revision.
-            let can_satisfy = hash == req.hash || stored_stamp.is_some_and(|s| s > req.stamp);
+            let requested = within_ceiling(Some(req.stamp));
+            let can_satisfy = hash == req.hash
+                || stored_stamp.is_some_and(|s| requested.is_none_or(|requested| s > requested));
             if !can_satisfy {
                 continue;
             }

@@ -125,6 +125,47 @@ fn a_record_row_of_another_storage_class_is_replaced_by_the_next_count() {
     );
 }
 
+/// Gate-3 red team `r26120918453947509` Codex F5: a record row whose
+/// version is not an integer reads as damaged, and an upsert keeps it so,
+/// as `1.5 + 1` is still not one. The next count replaces the row whole, so
+/// the counts that follow it are read.
+// @internal
+#[test]
+fn a_record_row_whose_version_is_not_an_integer_is_replaced_by_the_next_count() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+
+    first_failure(&mut w, COUNTED);
+    w.tablet
+        .storage()
+        .connection()
+        .execute_batch("UPDATE stream_states SET row_version = 1.5 WHERE state_kind = 8;")
+        .expect("the record row's version is damaged");
+    let retried = [
+        receive(&mut w, COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+    ];
+    let counted = w
+        .tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .map(|records| {
+            records
+                .into_iter()
+                .map(|(_, failure)| failure.failures)
+                .collect::<Vec<_>>()
+        })
+        .map_err(|error| error.to_string());
+
+    assert_eq!(
+        (retried, counted),
+        ([true, true], Ok(vec![2])),
+        "(the failing item retried twice, failures counted on the records then)"
+    );
+}
+
 /// Retry red team Codex F6: the floor's cleanup deletes a record row that
 /// does not decrypt instead of leaving it, so rekeying the store, which
 /// decrypts every stream state row, does not fail on it.

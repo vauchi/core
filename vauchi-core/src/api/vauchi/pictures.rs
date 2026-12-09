@@ -436,10 +436,9 @@ impl ProfileEngine {
                 Ok(true)
             }
             PictureTarget::Group(id) => {
-                let mut group = match self.storage.labels().load_group(id) {
-                    Ok(g) => g,
-                    Err(StorageError::NotFound(_)) => return Ok(false),
-                    Err(e) => return Err(e.into()),
+                let Some(mut group) = group_if_present(self.storage.labels().load_group(id))?
+                else {
+                    return Ok(false);
                 };
                 let avatar_opt = (!bytes.is_empty()).then(|| bytes.to_vec());
                 group

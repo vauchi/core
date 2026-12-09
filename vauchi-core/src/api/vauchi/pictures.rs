@@ -37,7 +37,13 @@ pub(crate) fn load_current_picture_bytes(
                 .avatar_override()
                 .map(<[u8]>::to_vec)
                 .filter(|b| !b.is_empty())),
-            Err(StorageError::NotFound(_)) => Ok(None),
+            // WHY: `load_group` reports a missing group as the query's
+            // missing row, not as `NotFound` (vauchi/private#1486, errors
+            // red team Codex F1).
+            Err(
+                StorageError::NotFound(_)
+                | StorageError::Database(rusqlite::Error::QueryReturnedNoRows),
+            ) => Ok(None),
             Err(e) => Err(e),
         },
         PictureTarget::Contact(id) | PictureTarget::ImportedContact(id) => Ok(storage

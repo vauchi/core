@@ -231,6 +231,41 @@ fn a_version_vector_that_does_not_parse_is_reported_unreadable() {
     );
 }
 
+/// Errors red team `r26120917284532885` Codex F6 and Kimi F1
+/// (vauchi/private#1486): stored ordering stamps that decrypt but do not
+/// parse are an unreadable store, as a version vector that does not parse.
+// @internal
+#[test]
+fn ordering_stamps_that_do_not_parse_are_reported_unreadable() {
+    let mut w = linked_then_met();
+    let applications = Applications::watch(&w.tablet);
+    Staged::Edit.stage(&w);
+    let unparsable = vauchi_core::crypto::encrypt(w.tablet.storage().key(), b"{")
+        .expect("seal unparsable bytes");
+    let faulted = receive_under(
+        &mut w,
+        &Fault::overwritten(
+            "sync_field_timestamps",
+            "timestamps_json_encrypted",
+            "id = 1",
+            &format!("X'{}'", hex::encode(unparsable)),
+            "EOF while parsing",
+        ),
+    );
+    rounds(&mut w, 4);
+    assert_eq!(
+        (
+            faulted.fired,
+            faulted.unreadable,
+            faulted.floor_held,
+            applications.of(Staged::Edit, &w.tablet)
+        ),
+        (true, true, true, 1),
+        "(fault fired, reported unreadable, floor held, applications); errors {:?}",
+        faulted.errors
+    );
+}
+
 /// Errors red team `r26120917284532885` Codex F1 (vauchi/private#1486): a
 /// picture request for a group the tablet deleted is answered with nothing,
 /// as for any missing picture; it does not stop the stream.

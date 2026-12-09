@@ -32,8 +32,10 @@ pub use compact_snapshot::COMPACT_SNAPSHOT_VERSION;
 pub use payload::{ContactCardRevisionSyncData, DeviceSyncPayload};
 pub use pictures::{
     MAX_PICTURE_REQUEST_TARGETS, MAX_SNAPSHOT_OWED_PICTURES, OwedPictureRef, PictureTarget,
-    next_monotonic_stamp, strip_payload_pictures_to_references,
+    strip_payload_pictures_to_references,
 };
+mod stamping;
+pub use stamping::{CLOCK_CEILING, STAMP_CEILING, next_monotonic_stamp};
 
 pub(crate) mod stamp_groups;
 

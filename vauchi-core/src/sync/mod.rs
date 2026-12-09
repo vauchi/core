@@ -19,11 +19,11 @@ pub mod state;
 
 pub use delta::{CardDelta, DeltaError, FieldChange, ValidationSummary};
 pub use device_sync::{
-    ContactDeviceRegistrySyncData, ContactSyncData, DecodedSyncItems, DeviceLinkIntent,
-    DeviceSyncError, DeviceSyncPayload, FieldStamp, GroupSyncData, ImportedContactSyncData,
-    InterDeviceSyncState, MAX_FUTURE_DRIFT_SECS, MAX_PICTURE_REQUEST_TARGETS,
-    MAX_SNAPSHOT_OWED_PICTURES, OwedPictureRef, PictureTarget, SyncItem, VersionVector,
-    decode_sync_items_tolerantly, next_monotonic_stamp, strip_payload_pictures_to_references,
-    validate_timestamp,
+    CLOCK_CEILING, ContactDeviceRegistrySyncData, ContactSyncData, DecodedSyncItems,
+    DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, FieldStamp, GroupSyncData,
+    ImportedContactSyncData, InterDeviceSyncState, MAX_FUTURE_DRIFT_SECS,
+    MAX_PICTURE_REQUEST_TARGETS, MAX_SNAPSHOT_OWED_PICTURES, OwedPictureRef, PictureTarget,
+    STAMP_CEILING, SyncItem, VersionVector, decode_sync_items_tolerantly, next_monotonic_stamp,
+    strip_payload_pictures_to_references, validate_timestamp,
 };
 pub use state::{ReplayDetector, SyncState};

@@ -111,24 +111,6 @@ impl OwedPictureRef {
     }
 }
 
-/// Computes the next strictly monotonic local `FieldStamp` for `key` on
-/// `own_device_id` (Consult F1: prevents same-second edits on one device from
-/// colliding at an equal `FieldStamp`).
-pub fn next_monotonic_stamp(
-    existing: Option<FieldStamp>,
-    own_device_id: [u8; 32],
-    now: u64,
-) -> FieldStamp {
-    let timestamp = match existing {
-        Some(prev) if prev.timestamp >= now => prev.timestamp.saturating_add(1),
-        _ => now,
-    };
-    FieldStamp {
-        timestamp,
-        device_id: own_device_id,
-    }
-}
-
 /// Strips inline picture bytes from `payload` (own card, groups, exchanged
 /// contacts, imported contacts) and records them as ordered [`OwedPictureRef`]
 /// entries in `payload.owed_pictures` (plan §10.1 "By reference").

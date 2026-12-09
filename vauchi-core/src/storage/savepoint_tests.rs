@@ -15,7 +15,7 @@ use crate::crypto::SymmetricKey;
 fn a_full_database_inside_a_savepoint_returns_the_full_database() {
     let dir = tempfile::tempdir().expect("tempdir");
     let storage =
-        Storage::open(&dir.path().join("full.db"), SymmetricKey::generate()).expect("storage");
+        Storage::open(dir.path().join("full.db"), SymmetricKey::generate()).expect("storage");
     let conn = storage.connection();
     conn.execute_batch("CREATE TABLE filler (bytes BLOB NOT NULL);")
         .expect("filler table");

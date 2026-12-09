@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use proptest::prelude::*;
-use vauchi_core::sync::{FieldStamp, STAMP_CEILING, SyncItem, within_ceiling};
+use vauchi_core::sync::{CLOCK_CEILING, FieldStamp, STAMP_CEILING, SyncItem, within_ceiling};
 
 use crate::common::own_devices::take_journal;
 use crate::common::picture_fleet::{DEVICES, Delivery, Fleet, HOST, KEYS, Key};
@@ -37,6 +37,17 @@ fn deliver_bursts(fleet: &mut Fleet, joiner: usize) {
         if matches!(delivery, Delivery::Burst { to, .. } if to == joiner) {
             fleet.deliver(&delivery);
         }
+    }
+}
+
+/// Every pending item is delivered, oldest first.
+fn deliver_all(fleet: &mut Fleet) {
+    let mut carried = 0;
+    while let Some(delivery) = fleet.deliveries().into_iter().next()
+        && carried < 50
+    {
+        fleet.deliver(&delivery);
+        carried += 1;
     }
 }
 
@@ -102,6 +113,49 @@ fn a_choice_behind_the_snapshot_clock_is_stamped_above_the_owed_picture() {
     );
 }
 
+/// Gate-6 red team `r26120922045264240` Codex F1: the host's clock reads
+/// `reading` for one snapshot of its unstamped own picture A, and the burst
+/// is delivered. Back at T the host replaces A with B. Returns whether the
+/// joiner holds B, and the time of the stamp it stores.
+fn edit_after_a_snapshot_at(reading: u64) -> (bool, Option<u64>) {
+    let mut fleet = Fleet::new(T, [0; DEVICES], false, 1);
+    fleet.glitch(reading);
+    fleet.snapshot(1);
+    fleet.burst(1);
+    deliver_bursts(&mut fleet, 1);
+    fleet.tick(0);
+    let chosen = fleet.edit(HOST, Key::Own);
+    deliver_all(&mut fleet);
+    (
+        fleet.held(1, Key::Own) == Some(chosen),
+        fleet.stored(1, Key::Own).map(|stamp| stamp.timestamp),
+    )
+}
+
+/// A clock beyond `CLOCK_CEILING` reads as none when a stamp is made, so one
+/// broken reading does not push every later stamp of the picture past it.
+// @internal
+#[test]
+fn a_snapshot_under_a_clock_beyond_the_ceiling_does_not_carry_it_into_the_next_edit() {
+    assert_eq!(
+        edit_after_a_snapshot_at(CLOCK_CEILING + 1),
+        (true, Some(T)),
+        "(the joiner holds B, under the stamp of the host's clock at T)"
+    );
+}
+
+/// At `STAMP_CEILING` an edit has no room above a stamp named there, so the
+/// joiner would refuse B as no newer than A.
+// @internal
+#[test]
+fn a_snapshot_with_the_clock_at_the_stamp_ceiling_does_not_block_the_next_edit() {
+    assert_eq!(
+        edit_after_a_snapshot_at(STAMP_CEILING),
+        (true, Some(T)),
+        "(the joiner holds B, under the stamp of the host's clock at T)"
+    );
+}
+
 /// Gate-5 red team Codex F4, for the group picture, which rule 4 does not
 /// cover: the host serves a burst for group picture A, then replaces it
 /// with B. Nothing is stored for the group picture, so the next snapshot
@@ -160,13 +214,7 @@ fn a_late_joiner_asking_a_sibling_with_an_older_group_picture_does_not_keep_it()
     take_journal(&fleet.devices[1], &fleet.devices[2]);
     fleet.snapshot(2);
     fleet.request(2, 1);
-    let mut carried = 0;
-    while let Some(delivery) = fleet.deliveries().into_iter().next()
-        && carried < 50
-    {
-        fleet.deliver(&delivery);
-        carried += 1;
-    }
+    deliver_all(&mut fleet);
 
     let late = fleet.held(2, Key::Group);
     assert_eq!(
@@ -200,6 +248,19 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (1..DEVICES).prop_map(Op::Burst),
         4 => any::<usize>().prop_map(Op::Deliver),
         1 => (1..DEVICES, 0..DEVICES).prop_map(|(joiner, replier)| Op::Request(joiner, replier)),
+    ]
+}
+
+/// Now and then every clock reads beyond `CLOCK_CEILING` for one step.
+fn glitch() -> impl Strategy<Value = Option<u64>> {
+    prop_oneof![
+        9 => Just(None),
+        1 => prop_oneof![
+            Just(CLOCK_CEILING + 1),
+            Just(STAMP_CEILING),
+            Just(STAMP_CEILING + 1),
+        ]
+        .prop_map(Some),
     ]
 }
 
@@ -533,25 +594,31 @@ fn settle(fleet: &mut Fleet, ledger: &mut Ledger) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
-    /// Real engines on their own clocks, a few seconds apart. Every stamp
-    /// stays far below `STAMP_CEILING - 16`: the clocks run near 2027, and
-    /// at the ceiling an edit has no room to go above (the accepted
-    /// ceiling limit), which this model does not cover.
+    /// Real engines on their own clocks, a few seconds apart, now and then
+    /// all reading beyond `CLOCK_CEILING` for one step. Every stamp stays
+    /// far below `STAMP_CEILING - 16`: the clocks run near 2027, a reading
+    /// beyond `CLOCK_CEILING` makes no stamp of its own, and at the ceiling
+    /// an edit has no room to go above (the accepted ceiling limit), which
+    /// this model does not cover.
     // @internal
     #[test]
     fn own_picture_stamps_keep_their_rules_over_any_sequence(
         skews in (0i64..=3, -3i64..=3, -3i64..=3).prop_map(|(h, a, b)| [h, a, b]),
         host_stamped in prop::bool::weighted(0.3),
         seed in any::<u64>(),
-        steps in prop::collection::vec((op(), seconds()), 1..=10),
+        steps in prop::collection::vec((op(), seconds(), glitch()), 1..=10),
     ) {
         let mut fleet = Fleet::new(T, skews, host_stamped, seed);
         let first = fleet.held(HOST, Key::Own);
         let mut ledger = Ledger::default();
-        for (op, seconds) in steps {
+        for (op, seconds, glitch) in steps {
             fleet.tick(seconds);
+            if let Some(reading) = glitch {
+                fleet.glitch(reading);
+            }
             step(&mut fleet, &mut ledger, op)?;
         }
+        fleet.tick(0);
         settle(&mut fleet, &mut ledger)?;
         let own = ledger
             .edits

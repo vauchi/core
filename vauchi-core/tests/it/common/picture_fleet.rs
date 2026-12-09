@@ -142,6 +142,14 @@ impl Fleet {
         }
     }
 
+    /// Every clock reads `reading` until the next [`Self::tick`]: one broken
+    /// clock reading, such as one beyond `CLOCK_CEILING`.
+    pub fn glitch(&mut self, reading: u64) {
+        for clock in &self.clocks {
+            clock.set(UNIX_EPOCH + Duration::from_secs(reading));
+        }
+    }
+
     /// Every clock moves on by `seconds`, each keeping its skew.
     pub fn tick(&mut self, seconds: u64) {
         self.base = self.base.saturating_add(seconds);

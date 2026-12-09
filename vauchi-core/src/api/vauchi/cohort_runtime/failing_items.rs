@@ -9,7 +9,10 @@
 //! already shows [`SETTLED_AFTER_FAILURES`] counted failures, the first of
 //! them [`SETTLE_AFTER_SECS`] or more ago, settles it as rejected instead:
 //! an item is settled at its third counted failure or the first one after
-//! 24 hours, whichever is later.
+//! 24 hours, whichever is later. A failure of the database rather than of
+//! the item (busy, locked, full, read-only, cannot open, input or output)
+//! is never counted, and an item with no record (records full, damaged or
+//! lost) is retried and never settled. A `WipeThisDevice` is never settled.
 
 use std::sync::MutexGuard;
 

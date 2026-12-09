@@ -360,7 +360,7 @@ impl SyncStore<'_> {
                 let decrypted = crate::crypto::decrypt(self.key, &encrypted)
                     .map_err(|e| StorageError::Encryption(e.to_string()))?;
                 let json = String::from_utf8(decrypted)
-                    .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                    .map_err(|e| StorageError::InvalidData(format!("field stamps: {e}")))?;
                 // Current shape: `{key: FieldStamp}`. Fall back to the
                 // pre-tie-break G3 shape `{key: u64}` so a device upgraded
                 // through G3 keeps its data (legacy device_id defaults to
@@ -369,7 +369,7 @@ impl SyncStore<'_> {
                     Ok(map)
                 } else {
                     let legacy: HashMap<String, u64> = serde_json::from_str(&json)
-                        .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                        .map_err(|e| StorageError::InvalidData(format!("field stamps: {e}")))?;
                     Ok(legacy
                         .into_iter()
                         .map(|(k, ts)| {

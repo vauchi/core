@@ -24,6 +24,10 @@ pub(crate) enum StoreFailure {
     InputLimit,
     /// The stored bytes cannot be read with the configured key.
     Unreadable,
+    /// The database call itself failed: busy, locked, full, or an input or
+    /// output error. Nothing else on the device works either, and a retry
+    /// can succeed.
+    Unavailable,
     /// The store failed this time; the same call may work later.
     Failed,
 }
@@ -45,8 +49,19 @@ pub(crate) fn store_failure(error: &StorageError) -> StoreFailure {
         {
             StoreFailure::Unreadable
         }
+        StorageError::Database(rusqlite::Error::SqliteFailure(ffi_err, _))
+            if matches!(
+                ffi_err.code,
+                rusqlite::ErrorCode::DatabaseBusy
+                    | rusqlite::ErrorCode::DatabaseLocked
+                    | rusqlite::ErrorCode::DiskFull
+                    | rusqlite::ErrorCode::SystemIoFailure
+            ) =>
+        {
+            StoreFailure::Unavailable
+        }
+        StorageError::DiskFull => StoreFailure::Unavailable,
         StorageError::Database(_)
-        | StorageError::DiskFull
         | StorageError::Serialization(_)
         | StorageError::NotFound(_)
         | StorageError::AlreadyExists(_)
@@ -180,9 +195,9 @@ impl VauchiError {
     /// failure is the input breaking a sync rule (vauchi/private#1486, R2).
     pub(crate) fn from_device_sync(context: &str, error: DeviceSyncError) -> Self {
         match error {
-            DeviceSyncError::Storage(_) | DeviceSyncError::UnreadableStorage(_) => {
-                Self::DeviceSync(error)
-            }
+            DeviceSyncError::Storage(_)
+            | DeviceSyncError::StorageUnavailable(_)
+            | DeviceSyncError::UnreadableStorage(_) => Self::DeviceSync(error),
             DeviceSyncError::Serialization(_)
             | DeviceSyncError::Deserialization(_)
             | DeviceSyncError::Encryption(_)
@@ -262,5 +277,64 @@ mod tests {
         for err in cases {
             assert!(!err.is_unreadable_storage(), "false positive for {err:?}");
         }
+    }
+
+    fn sqlite_failure(code: std::ffi::c_int) -> StorageError {
+        StorageError::Database(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(code),
+            None,
+        ))
+    }
+
+    // @internal
+    #[test]
+    fn only_a_failing_database_call_is_an_unavailable_store() {
+        let cases = [
+            (sqlite_failure(rusqlite::ffi::SQLITE_BUSY), true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_LOCKED), true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_IOERR), true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_FULL), true),
+            (StorageError::DiskFull, true),
+            (sqlite_failure(rusqlite::ffi::SQLITE_CONSTRAINT), false),
+            (sqlite_failure(rusqlite::ffi::SQLITE_NOTADB), false),
+            (
+                StorageError::Database(rusqlite::Error::QueryReturnedNoRows),
+                false,
+            ),
+            (StorageError::Encryption("does not decrypt".into()), false),
+            (StorageError::NotFound("key".into()), false),
+        ];
+        let classified: Vec<bool> = cases
+            .iter()
+            .map(|(error, _)| store_failure(error) == StoreFailure::Unavailable)
+            .collect();
+        let expected: Vec<bool> = cases.iter().map(|(_, unavailable)| *unavailable).collect();
+        assert_eq!(classified, expected);
+    }
+
+    // @internal
+    #[test]
+    fn an_unavailable_store_keeps_its_mark_through_device_sync() {
+        let busy = VauchiError::from_device_sync(
+            "order own sync item",
+            DeviceSyncError::from(sqlite_failure(rusqlite::ffi::SQLITE_BUSY)),
+        );
+        let refused = VauchiError::from_device_sync(
+            "order own sync item",
+            DeviceSyncError::from(sqlite_failure(rusqlite::ffi::SQLITE_CONSTRAINT)),
+        );
+        assert_eq!(
+            (
+                matches!(
+                    busy,
+                    VauchiError::DeviceSync(DeviceSyncError::StorageUnavailable(_))
+                ),
+                matches!(
+                    refused,
+                    VauchiError::DeviceSync(DeviceSyncError::Storage(_))
+                ),
+            ),
+            (true, true)
+        );
     }
 }

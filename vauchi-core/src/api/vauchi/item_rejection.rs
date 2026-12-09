@@ -51,7 +51,7 @@ pub(super) fn is_permanent_item_rejection(err: &VauchiError) -> bool {
 fn store_rejects(error: &StorageError) -> bool {
     match store_failure(error) {
         StoreFailure::InputLimit => true,
-        StoreFailure::Unreadable | StoreFailure::Failed => false,
+        StoreFailure::Unreadable | StoreFailure::Unavailable | StoreFailure::Failed => false,
     }
 }
 
@@ -64,6 +64,7 @@ fn device_sync_rejects(error: &DeviceSyncError) -> bool {
         | DeviceSyncError::Decryption(_)
         | DeviceSyncError::DhValidation(_) => true,
         DeviceSyncError::Storage(_)
+        | DeviceSyncError::StorageUnavailable(_)
         | DeviceSyncError::UnreadableStorage(_)
         | DeviceSyncError::Encryption(_)
         | DeviceSyncError::SendFailed(_) => false,

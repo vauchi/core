@@ -15,6 +15,7 @@ impl From<crate::storage::StorageError> for DeviceSyncError {
         match store_failure(&error) {
             StoreFailure::InputLimit => Self::Serialization(error.to_string()),
             StoreFailure::Unreadable => Self::UnreadableStorage(error.to_string()),
+            StoreFailure::Unavailable => Self::StorageUnavailable(error.to_string()),
             StoreFailure::Failed => Self::Storage(error.to_string()),
         }
     }

@@ -21,16 +21,16 @@ use vauchi_core::{ContactField, FieldType, Vauchi};
 use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator, own_devices};
 use crate::mc10_gate_rerun_tests::{own_values, sync_once, tick};
 
-const DAY: u64 = 86_400;
-const COUNTED: InjectedStoreFailure = InjectedStoreFailure::Unreadable;
+pub(crate) const DAY: u64 = 86_400;
+pub(crate) const COUNTED: InjectedStoreFailure = InjectedStoreFailure::Unreadable;
 const UNAVAILABLE: InjectedStoreFailure = InjectedStoreFailure::DatabaseBusy;
 
 const BEFORE: &str = "before-stuck@example.test";
-const STUCK: &str = "stuck@example.test";
+pub(crate) const STUCK: &str = "stuck@example.test";
 const STUCK_TOO: &str = "stuck-too@example.test";
-const LATER: &str = "later@example.test";
+pub(crate) const LATER: &str = "later@example.test";
 
-fn carries(item: &SyncItem, value: &str) -> bool {
+pub(crate) fn carries(item: &SyncItem, value: &str) -> bool {
     match item {
         SyncItem::CardFieldSynced { field, .. } => field.value() == value,
         SyncItem::CardUpdated { new_value, .. } => new_value == value,
@@ -38,7 +38,7 @@ fn carries(item: &SyncItem, value: &str) -> bool {
     }
 }
 
-fn is_stuck(item: &SyncItem) -> bool {
+pub(crate) fn is_stuck(item: &SyncItem) -> bool {
     carries(item, STUCK)
 }
 
@@ -54,33 +54,37 @@ fn is_wipe(item: &SyncItem) -> bool {
     matches!(item, SyncItem::WipeThisDevice { .. })
 }
 
-fn fail(device: &Vauchi, item: fn(&SyncItem) -> bool, failure: InjectedStoreFailure) {
+pub(crate) fn fail(device: &Vauchi, item: fn(&SyncItem) -> bool, failure: InjectedStoreFailure) {
     device.fail_own_sync_items_for_testing(Some(OwnItemFault { item, failure }));
 }
 
 /// The phone adds an email field holding `value`.
-fn edit(w: &Linked, label: &str, value: &str) {
+pub(crate) fn edit(w: &Linked, label: &str, value: &str) {
     let now = w.relays.clock.unix_seconds();
     w.phone
         .add_own_field(ContactField::new(FieldType::Email, label, value, now))
         .expect("the phone saves the edit");
 }
 
-fn holds(device: &Vauchi, value: &str) -> bool {
+pub(crate) fn holds(device: &Vauchi, value: &str) -> bool {
     own_values(device).iter().any(|v| v == value)
 }
 
 /// One tablet receive: when it started, its errors, and whether the
 /// injected failure it was run under fired.
-struct Receive {
-    at: u64,
-    errors: Vec<String>,
-    fired: bool,
+pub(crate) struct Receive {
+    pub(crate) at: u64,
+    pub(crate) errors: Vec<String>,
+    pub(crate) fired: bool,
 }
 
 /// The phone publishes, then the tablet receives, its clock at `at` when
 /// given.
-fn receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFailure) -> Receive {
+pub(crate) fn receive_at(
+    w: &mut Linked,
+    at: Option<u64>,
+    failure: InjectedStoreFailure,
+) -> Receive {
     assert_eq!(
         tick(&w.relays, &mut w.phone),
         Vec::<String>::new(),
@@ -90,7 +94,11 @@ fn receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFailure) ->
 }
 
 /// The tablet receives with its clock at `at` when given, the phone idle.
-fn tablet_receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFailure) -> Receive {
+pub(crate) fn tablet_receive_at(
+    w: &mut Linked,
+    at: Option<u64>,
+    failure: InjectedStoreFailure,
+) -> Receive {
     if let Some(at) = at {
         w.relays.clock.set(UNIX_EPOCH + Duration::from_secs(at));
     }
@@ -100,12 +108,12 @@ fn tablet_receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFail
     Receive { at, errors, fired }
 }
 
-fn receive(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
+pub(crate) fn receive(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
     receive_at(w, None, failure)
 }
 
 /// Receives until the injected failure first fires; that receive.
-fn first_failure(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
+pub(crate) fn first_failure(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
     for _ in 0..8 {
         let receive = receive(w, failure);
         if receive.fired {
@@ -117,7 +125,7 @@ fn first_failure(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
 }
 
 /// The sequences of the tablet's failing-item records for the phone.
-fn failure_rows(w: &Linked) -> Vec<u32> {
+pub(crate) fn failure_rows(w: &Linked) -> Vec<u32> {
     w.tablet
         .storage()
         .stream()

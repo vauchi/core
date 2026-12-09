@@ -1,0 +1,490 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Rule 3 of the own-device monotonic stamps design (vauchi/private#1486,
+//! decision D3): an own-device item that keeps failing on receive for a
+//! counted cause is settled as rejected once it failed at least three times
+//! and its first failure is a day old, so it blocks the stream for less than
+//! a day and no longer. A database that is unavailable never counts, and a
+//! `WipeThisDevice` is never settled. The tablet's store failure is injected
+//! into the apply of chosen items; the clock is the relays' fake clock.
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use vauchi_core::api::{InjectedStoreFailure, OwnItemFault};
+use vauchi_core::clock::Clock as _;
+use vauchi_core::notice::stream::{STREAM_WINDOW_WIDTH, StreamDirectionId};
+use vauchi_core::sync::SyncItem;
+use vauchi_core::{ContactField, FieldType, Vauchi};
+
+use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator};
+use crate::mc10_gate_rerun_tests::{own_values, sync_once, tick};
+
+const DAY: u64 = 86_400;
+const COUNTED: InjectedStoreFailure = InjectedStoreFailure::Unreadable;
+const UNAVAILABLE: InjectedStoreFailure = InjectedStoreFailure::DatabaseBusy;
+
+const BEFORE: &str = "before-stuck@example.test";
+const STUCK: &str = "stuck@example.test";
+const STUCK_TOO: &str = "stuck-too@example.test";
+const LATER: &str = "later@example.test";
+
+fn carries(item: &SyncItem, value: &str) -> bool {
+    match item {
+        SyncItem::CardFieldSynced { field, .. } => field.value() == value,
+        SyncItem::CardUpdated { new_value, .. } => new_value == value,
+        _ => false,
+    }
+}
+
+fn is_stuck(item: &SyncItem) -> bool {
+    carries(item, STUCK)
+}
+
+fn is_either_stuck(item: &SyncItem) -> bool {
+    carries(item, STUCK) || carries(item, STUCK_TOO)
+}
+
+fn is_wipe(item: &SyncItem) -> bool {
+    matches!(item, SyncItem::WipeThisDevice { .. })
+}
+
+fn fail(device: &Vauchi, item: fn(&SyncItem) -> bool, failure: InjectedStoreFailure) {
+    device.fail_own_sync_items_for_testing(Some(OwnItemFault { item, failure }));
+}
+
+/// The phone adds an email field holding `value`.
+fn edit(w: &Linked, label: &str, value: &str) {
+    let now = w.relays.clock.unix_seconds();
+    w.phone
+        .add_own_field(ContactField::new(FieldType::Email, label, value, now))
+        .expect("the phone saves the edit");
+}
+
+fn holds(device: &Vauchi, value: &str) -> bool {
+    own_values(device).iter().any(|v| v == value)
+}
+
+/// One tablet receive: when it started, its errors, and whether the
+/// injected failure it was run under fired.
+struct Receive {
+    at: u64,
+    errors: Vec<String>,
+    fired: bool,
+}
+
+/// The phone publishes, then the tablet receives, its clock at `at` when
+/// given.
+fn receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFailure) -> Receive {
+    assert_eq!(
+        tick(&w.relays, &mut w.phone),
+        Vec::<String>::new(),
+        "the phone publishes"
+    );
+    tablet_receive_at(w, at, failure)
+}
+
+/// The tablet receives with its clock at `at` when given, the phone idle.
+fn tablet_receive_at(w: &mut Linked, at: Option<u64>, failure: InjectedStoreFailure) -> Receive {
+    if let Some(at) = at {
+        w.relays.clock.set(UNIX_EPOCH + Duration::from_secs(at));
+    }
+    let at = w.relays.clock.unix_seconds();
+    let errors = sync_once(&w.relays, &mut w.tablet).errors;
+    let fired = errors.iter().any(|e| e.contains(failure.marker()));
+    Receive { at, errors, fired }
+}
+
+fn receive(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
+    receive_at(w, None, failure)
+}
+
+/// Receives until the injected failure first fires; that receive.
+fn first_failure(w: &mut Linked, failure: InjectedStoreFailure) -> Receive {
+    for _ in 0..8 {
+        let receive = receive(w, failure);
+        if receive.fired {
+            return receive;
+        }
+        assert_eq!(receive.errors, Vec::<String>::new(), "a receive before it");
+    }
+    panic!("the injected failure never fired");
+}
+
+/// The sequences of the tablet's failing-item rows.
+fn failure_rows(device: &Vauchi) -> Vec<u32> {
+    let connection = device.storage().connection();
+    let mut rows = connection
+        .prepare("SELECT sequence FROM own_sync_item_failures ORDER BY sequence")
+        .expect("the failing-item rows are read");
+    rows.query_map([], |row| row.get::<_, u32>(0))
+        .expect("the failing-item rows are read")
+        .map(|row| row.expect("a failing-item row"))
+        .collect()
+}
+
+/// The tablet's receive floor for the phone's stream.
+fn phone_floor(w: &Linked) -> u32 {
+    w.tablet
+        .storage()
+        .stream()
+        .load_window(&StreamDirectionId::OwnDevice(device_id(&w.phone)))
+        .expect("window")
+        .floor()
+}
+
+/// Every row lies in the receive window: at or above the floor, and below
+/// the floor plus the window's width.
+fn rows_in_window(w: &Linked) -> bool {
+    let floor = phone_floor(w);
+    let top = floor.saturating_add(STREAM_WINDOW_WIDTH);
+    failure_rows(&w.tablet)
+        .iter()
+        .all(|&sequence| sequence >= floor && sequence < top)
+}
+
+// @internal
+#[test]
+fn an_item_failing_for_a_counted_cause_blocks_a_later_edit_for_less_than_a_day() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    let again = [
+        receive(&mut w, COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+    ];
+    let last_minute = receive_at(&mut w, Some(first + DAY - 60), COUNTED);
+    let held_in_last_minute = holds(&w.tablet, LATER);
+    let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            again,
+            last_minute.fired,
+            held_in_last_minute,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, LATER),
+            holds(&w.tablet, STUCK),
+        ),
+        ([true, true], true, false, Vec::<String>::new(), true, false),
+        "(failed again twice, failed in the day's last minute, later edit held then, errors a \
+         day on, later edit held a day on, stuck edit held)"
+    );
+}
+
+// @internal
+#[test]
+fn fewer_than_three_counted_failures_never_settle_whatever_the_clock_says() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    let second = receive_at(&mut w, Some(first + 2 * DAY), COUNTED);
+    let third = receive_at(&mut w, Some(first + 4 * DAY), COUNTED);
+    let held_after_three = holds(&w.tablet, LATER);
+    let fourth = receive(&mut w, COUNTED);
+
+    assert_eq!(
+        (
+            second.fired,
+            third.fired,
+            held_after_three,
+            fourth.errors.clone(),
+            holds(&w.tablet, LATER),
+        ),
+        (true, true, false, Vec::<String>::new(), true),
+        "(second failure two days on, third failure four days on, later edit held after three, \
+         errors of the receive after the third, later edit held then)"
+    );
+}
+
+// @internal
+#[test]
+fn a_failing_database_never_counts_and_never_settles() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, UNAVAILABLE);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, UNAVAILABLE).at;
+    let unavailable: Vec<bool> = [
+        first + DAY,
+        first + 2 * DAY,
+        first + 3 * DAY,
+        first + 4 * DAY,
+    ]
+    .into_iter()
+    .map(|at| receive_at(&mut w, Some(at), UNAVAILABLE).fired)
+    .collect();
+    let held_after_unavailable_days = holds(&w.tablet, LATER);
+
+    // One counted failure, then 25 hours of unavailable database: the next
+    // counted failure is the item's second, and settles nothing by itself.
+    fail(&w.tablet, is_stuck, COUNTED);
+    let counted = receive(&mut w, COUNTED);
+    fail(&w.tablet, is_stuck, UNAVAILABLE);
+    let unavailable_day = [
+        receive_at(&mut w, Some(counted.at + 3_600), UNAVAILABLE).fired,
+        receive_at(&mut w, Some(counted.at + 25 * 3_600), UNAVAILABLE).fired,
+    ];
+    fail(&w.tablet, is_stuck, COUNTED);
+    let next_counted = [
+        receive(&mut w, COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+    ];
+    let held_before_settling = holds(&w.tablet, LATER);
+    let settling = receive(&mut w, COUNTED);
+
+    assert_eq!(
+        (
+            unavailable,
+            held_after_unavailable_days,
+            counted.fired,
+            unavailable_day,
+            next_counted,
+            held_before_settling,
+            settling.errors.clone(),
+            holds(&w.tablet, LATER),
+        ),
+        (
+            vec![true; 4],
+            false,
+            true,
+            [true, true],
+            [true, true],
+            false,
+            Vec::<String>::new(),
+            true,
+        ),
+        "(unavailable on four later days, later edit held after them, a counted failure, \
+         unavailable for 25 hours, the next two counted failures, later edit held then, errors \
+         of the receive after the third counted failure, later edit held then)"
+    );
+}
+
+// @internal
+#[test]
+fn a_wipe_this_device_that_keeps_failing_is_never_settled() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_wipe, COUNTED);
+    let now = w.relays.clock.unix_seconds();
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::WipeThisDevice { timestamp: now })
+        .expect("the phone stages a wipe");
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    let later = [
+        receive(&mut w, COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+        receive_at(&mut w, Some(first + 2 * DAY), COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+    ];
+
+    assert_eq!(
+        (later, holds(&w.tablet, LATER)),
+        ([true; 4], false),
+        "(the wipe failed again on each receive, two days on included; later edit held)"
+    );
+}
+
+// @internal
+#[test]
+fn two_failing_items_in_a_row_each_take_their_own_day_across_a_restart() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_either_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Stuck too", STUCK_TOO);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    receive(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    // The first item is settled and the second fails for the first time.
+    let second = receive_at(&mut w, Some(first + DAY), COUNTED);
+    let rows_while_second_fails = failure_rows(&w.tablet).len();
+
+    w.restart_tablet();
+    fail(&w.tablet, is_either_stuck, COUNTED);
+    let again = [
+        receive(&mut w, COUNTED).fired,
+        receive(&mut w, COUNTED).fired,
+    ];
+    let last_minute = receive_at(&mut w, Some(second.at + DAY - 60), COUNTED);
+    let held_in_last_minute = holds(&w.tablet, LATER);
+    let a_day_on = receive_at(&mut w, Some(second.at + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            second.fired,
+            rows_while_second_fails,
+            again,
+            last_minute.fired,
+            held_in_last_minute,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, LATER),
+            holds(&w.tablet, STUCK) || holds(&w.tablet, STUCK_TOO),
+        ),
+        (
+            true,
+            2,
+            [true, true],
+            true,
+            false,
+            Vec::<String>::new(),
+            true,
+            false
+        ),
+        "(second item failed, rows while it fails, failed again after the restart, failed in its \
+         day's last minute, later edit held then, errors a day after its first failure, later \
+         edit held then, a stuck edit held)"
+    );
+}
+
+// @internal
+#[test]
+fn an_item_applied_before_the_failing_one_in_its_tick_is_not_the_one_settled() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Before", BEFORE);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    let rolled_back_with_it = !holds(&w.tablet, BEFORE);
+    receive(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            rolled_back_with_it,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, BEFORE),
+            holds(&w.tablet, LATER),
+            holds(&w.tablet, STUCK),
+        ),
+        (true, Vec::<String>::new(), true, true, false),
+        "(earlier edit rolled back with the failing one, errors a day on, earlier edit held, \
+         later edit held, stuck edit held)"
+    );
+}
+
+/// The item first fails with the database unavailable, which commits
+/// nothing; its first counted failure comes with the clock ten minutes
+/// ahead, and the clock then reads five minutes earlier: still after the
+/// tablet's last committed receive, so the item is read again. The phone
+/// stays idle from then on, as its own saved tick is later.
+// @internal
+#[test]
+fn a_clock_set_back_rewrites_the_first_failure_and_does_not_settle_early() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, UNAVAILABLE);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+    let reached = first_failure(&mut w, UNAVAILABLE).at;
+
+    fail(&w.tablet, is_stuck, COUNTED);
+    let ahead = tablet_receive_at(&mut w, Some(reached + 600), COUNTED).fired;
+    let back = reached + 300;
+    let failed_back = [
+        tablet_receive_at(&mut w, Some(back), COUNTED).fired,
+        tablet_receive_at(&mut w, None, COUNTED).fired,
+    ];
+    let last_minute = tablet_receive_at(&mut w, Some(back + DAY - 60), COUNTED);
+    let held_in_last_minute = holds(&w.tablet, LATER);
+    let a_day_on = tablet_receive_at(&mut w, Some(back + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            ahead,
+            failed_back,
+            last_minute.fired,
+            held_in_last_minute,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, LATER),
+        ),
+        (true, [true, true], true, false, Vec::<String>::new(), true),
+        "(first counted failure ten minutes ahead, failed twice five minutes back, failed a day \
+         after that less a minute, later edit held then, errors a day after it, later edit held \
+         then)"
+    );
+}
+
+// @internal
+#[test]
+fn a_lost_failure_table_starts_over_and_settles_nothing_early() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    receive(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    w.tablet
+        .storage()
+        .connection()
+        .execute_batch("DELETE FROM own_sync_item_failures;")
+        .expect("the failing-item rows are lost");
+    let restarted = receive_at(&mut w, Some(first + DAY), COUNTED);
+    receive(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    let last_minute = receive_at(&mut w, Some(restarted.at + DAY - 60), COUNTED);
+    let held_in_last_minute = holds(&w.tablet, LATER);
+    let a_day_on = receive_at(&mut w, Some(restarted.at + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            restarted.fired,
+            last_minute.fired,
+            held_in_last_minute,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, LATER),
+        ),
+        (true, true, false, Vec::<String>::new(), true),
+        "(failed a day after the lost first failure, failed a day after the new first failure \
+         less a minute, later edit held then, errors a day after it, later edit held then)"
+    );
+}
+
+// @internal
+#[test]
+fn failing_item_rows_stay_in_the_receive_window_and_leave_with_the_floor() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    let mut while_failing = vec![(failure_rows(&w.tablet).len(), rows_in_window(&w))];
+    for _ in 0..2 {
+        receive(&mut w, COUNTED);
+        while_failing.push((failure_rows(&w.tablet).len(), rows_in_window(&w)));
+    }
+    let floor_before = phone_floor(&w);
+    let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            while_failing,
+            a_day_on.errors.clone(),
+            phone_floor(&w) > floor_before,
+            failure_rows(&w.tablet),
+        ),
+        (
+            vec![(1, true); 3],
+            Vec::<String>::new(),
+            true,
+            Vec::<u32>::new()
+        ),
+        "(rows and whether they lie in the window after each failure, errors a day on, floor \
+         moved, rows left)"
+    );
+}

@@ -56,7 +56,9 @@ pub(super) fn settles_failure(
 
 fn is_due(failure: OwnItemFailure, now: u64) -> bool {
     failure.failures >= SETTLED_AFTER_FAILURES
-        && now >= failure.first_failed_at.saturating_add(SETTLE_AFTER_SECS)
+        && now
+            .checked_sub(failure.first_failed_at)
+            .is_some_and(|age| age >= SETTLE_AFTER_SECS)
 }
 
 /// The receive stops at the item at `sequence` from `peer` for a counted

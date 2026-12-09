@@ -11,12 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use vauchi_core::clock::FakeClock;
+use vauchi_core::notice::stream::StreamDirectionId;
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{Storage, SymmetricKey, Vauchi};
 
 use crate::common::own_devices::{Linked, device_id, linked_then_met};
+use crate::mc10_gate_rerun_tests::{rounds, sync_once};
 use crate::own_device_bounded_retry_tests::{
-    COUNTED, DAY, LATER, STUCK, edit, fail, first_failure, is_stuck, receive,
+    COUNTED, DAY, LATER, STUCK, edit, fail, first_failure, holds, is_stuck, receive,
 };
 
 const PEER: [u8; 32] = [7; 32];
@@ -156,5 +158,60 @@ fn the_floor_s_cleanup_deletes_a_damaged_record_row() {
         (rows, rekeyed),
         (0, Ok(())),
         "(record rows after the cleanup, the store rekeyed)"
+    );
+}
+
+const CLEANUP_ROLLED_BACK: &str = "injected rollback of the record cleanup";
+
+/// The tablet's receive floor for the phone's stream: what it acknowledged.
+fn phone_floor(w: &Linked) -> u32 {
+    w.tablet
+        .storage()
+        .stream()
+        .load_window(&StreamDirectionId::OwnDevice(device_id(&w.phone)))
+        .expect("window")
+        .floor()
+}
+
+/// Gate-3 red team `r26120918453947509` Codex F2: the floor's cleanup of
+/// the records swallows its failure. When SQLite rolls the tick's
+/// transaction back during it, the tick fails, instead of acknowledging an
+/// edit whose apply was rolled back.
+// @internal
+#[test]
+fn a_record_cleanup_that_ends_the_transaction_fails_the_tick() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    first_failure(&mut w, COUNTED);
+    w.tablet.fail_own_sync_items_for_testing(None);
+    damage_records(&w.tablet, "zeroblob(64)");
+    let floor_before = phone_floor(&w);
+    let connection = w.tablet.storage().connection();
+    connection
+        .execute_batch(&format!(
+            "CREATE TEMP TRIGGER rollback_record_cleanup BEFORE DELETE ON main.stream_states \
+             WHEN old.state_kind = 8 BEGIN SELECT RAISE(ROLLBACK, '{CLEANUP_ROLLED_BACK}'); END;"
+        ))
+        .expect("arm the rollback");
+    let under = sync_once(&w.relays, &mut w.tablet);
+    let after_tick = (
+        under.errors.iter().any(|e| e.contains(CLEANUP_ROLLED_BACK)),
+        holds(&w.tablet, STUCK),
+        phone_floor(&w) == floor_before,
+    );
+    w.tablet
+        .storage()
+        .connection()
+        .execute_batch("DROP TRIGGER temp.rollback_record_cleanup;")
+        .expect("disarm the rollback");
+    rounds(&mut w, 2);
+
+    assert_eq!(
+        (after_tick, holds(&w.tablet, STUCK)),
+        ((true, false, true), true),
+        "((tick failed naming the rollback, edit held, floor held), edit held once repaired); \
+         errors {:?}",
+        under.errors
     );
 }

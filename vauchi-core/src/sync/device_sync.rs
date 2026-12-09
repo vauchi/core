@@ -118,10 +118,10 @@ pub enum DeviceSyncError {
     #[error("Storage failed: {0}")]
     Storage(String),
 
-    /// The database call itself failed (busy, locked, full, input or
-    /// output). Retried like [`Self::Storage`], and never counted against
-    /// the item being applied (rule 3 of the own-device stamps design,
-    /// vauchi/private#1486).
+    /// The database, not the input, failed (busy, locked, full, read-only,
+    /// cannot open, input or output). Retried like [`Self::Storage`], and
+    /// never counted against the item being applied (rule 3 of the
+    /// own-device stamps design, vauchi/private#1486).
     #[error("Storage unavailable: {0}")]
     StorageUnavailable(String),
 

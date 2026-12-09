@@ -24,9 +24,8 @@ pub(crate) enum StoreFailure {
     InputLimit,
     /// The stored bytes cannot be read with the configured key.
     Unreadable,
-    /// The database call itself failed: busy, locked, full, or an input or
-    /// output error. Nothing else on the device works either, and a retry
-    /// can succeed.
+    /// The database, not the input, failed: busy, locked, full, read-only,
+    /// cannot open, or an input or output error. A retry can succeed.
     Unavailable,
     /// The store failed this time; the same call may work later.
     Failed,
@@ -56,6 +55,8 @@ pub(crate) fn store_failure(error: &StorageError) -> StoreFailure {
                     | rusqlite::ErrorCode::DatabaseLocked
                     | rusqlite::ErrorCode::DiskFull
                     | rusqlite::ErrorCode::SystemIoFailure
+                    | rusqlite::ErrorCode::ReadOnly
+                    | rusqlite::ErrorCode::CannotOpen
             ) =>
         {
             StoreFailure::Unavailable

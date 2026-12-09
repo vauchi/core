@@ -452,12 +452,13 @@ fn an_own_picture_edit_after_receiving_f_is_stamped_f_plus_one() {
     );
 }
 
-/// Rule 1, the picture reply path: a reply to a sibling's request carries
-/// the stamp stored for the picture it sends, never one it minted and did
-/// not store, which a local edit in the same second would reuse.
-// @internal
-#[test]
-fn a_picture_reply_carries_the_stored_stamp() {
+/// The tablet holds its own picture under a stamp; the phone asks it for
+/// another picture it owes, under the stamp `requested` makes of the held
+/// one. Returns (the stamp of the tablet's reply, the stamp stored after
+/// it, the held stamp).
+fn reply_to_a_request(
+    requested: impl Fn(FieldStamp) -> u64,
+) -> (Option<FieldStamp>, Option<FieldStamp>, FieldStamp) {
     let w = linked_then_met();
     let phone = device_id(&w.phone);
     w.tablet
@@ -477,10 +478,6 @@ fn a_picture_reply_carries_the_stored_stamp() {
     // The edit's own item is carried, so the only picture left for the
     // phone is the reply.
     take_journal(&w.tablet, &w.phone);
-    let older = FieldStamp {
-        timestamp: held.timestamp - 1,
-        device_id: phone,
-    };
     carry(
         &w.phone,
         &w.tablet,
@@ -490,7 +487,10 @@ fn a_picture_reply_carries_the_stored_stamp() {
                 target: PictureTarget::OwnCard,
                 hash: [1; 32],
                 len: 100,
-                stamp: older,
+                stamp: FieldStamp {
+                    timestamp: requested(held),
+                    device_id: phone,
+                },
             }],
             timestamp: w.relays.clock.unix_seconds(),
         }],
@@ -502,8 +502,31 @@ fn a_picture_reply_carries_the_stored_stamp() {
             SyncItem::PictureDelivered { stamp, .. } => Some(*stamp),
             _ => None,
         });
+    (replied, stored(&w.tablet), held)
+}
+
+/// Rule 1, the picture reply path: a reply to a sibling's request carries
+/// the stamp stored for the picture it sends, never one it minted and did
+/// not store, which a local edit in the same second would reuse.
+// @internal
+#[test]
+fn a_picture_reply_carries_the_stored_stamp() {
+    let (replied, stored, held) = reply_to_a_request(|held| held.timestamp - 1);
     assert_eq!(
-        (replied, stored(&w.tablet)),
+        (replied, stored),
+        (Some(held), Some(held)),
+        "(stamp of the reply, stamp stored after it)"
+    );
+}
+
+/// Round-6 review Codex F5: a request whose owed stamp is above the ceiling
+/// reads it as none, so a sibling holding any stamped picture answers it.
+// @internal
+#[test]
+fn a_request_owed_above_the_ceiling_is_answered_with_the_held_picture() {
+    let (replied, stored, held) = reply_to_a_request(|_| STAMP_CEILING + 1);
+    assert_eq!(
+        (replied, stored),
         (Some(held), Some(held)),
         "(stamp of the reply, stamp stored after it)"
     );

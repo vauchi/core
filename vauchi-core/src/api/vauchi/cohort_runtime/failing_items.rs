@@ -165,3 +165,8 @@ mod injected {
         }
     }
 }
+
+// INLINE_TEST_REQUIRED: the deadline decision is private to the receive, and stored times are clamped to i64, so the end of the range is reachable only here.
+#[cfg(test)]
+#[path = "failing_items_tests.rs"]
+mod tests;

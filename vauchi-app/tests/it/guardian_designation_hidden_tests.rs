@@ -111,7 +111,8 @@ fn turning_on_recovery_trust_is_refused_and_stores_nothing() {
     });
 
     assert!(
-        matches!(&result, ActionResult::ValidationError { component_id, .. } if component_id == "recovery_permissions"),
+        matches!(&result, ActionResult::ValidationError { component_id, message }
+            if component_id == "recovery_permissions" && message.is_empty()),
         "{result:?}"
     );
     let bob = engine.vauchi().get_contact(&ids[0]).unwrap().unwrap();
@@ -139,7 +140,8 @@ fn picking_a_guardian_group_is_refused_and_stores_nothing() {
     });
 
     assert!(
-        matches!(&result, ActionResult::ValidationError { component_id, .. } if component_id == "guardian_group"),
+        matches!(&result, ActionResult::ValidationError { component_id, message }
+            if component_id == "guardian_group" && message.is_empty()),
         "{result:?}"
     );
     let carol = engine.vauchi().get_contact(&ids[1]).unwrap().unwrap();

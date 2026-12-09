@@ -8,12 +8,14 @@ use super::*;
 
 impl From<crate::storage::StorageError> for DeviceSyncError {
     /// A limit the input broke stays a rejection of that input; every other
-    /// store error is a store failure to retry.
+    /// store error is a store failure to retry, unreadable when the stored
+    /// bytes cannot be read.
     fn from(error: crate::storage::StorageError) -> Self {
-        if crate::api::error::is_input_limit(&error) {
-            Self::Serialization(error.to_string())
-        } else {
-            Self::Storage(error.to_string())
+        use crate::api::error::{StoreFailure, store_failure};
+        match store_failure(&error) {
+            StoreFailure::InputLimit => Self::Serialization(error.to_string()),
+            StoreFailure::Unreadable => Self::UnreadableStorage(error.to_string()),
+            StoreFailure::Failed => Self::Storage(error.to_string()),
         }
     }
 }

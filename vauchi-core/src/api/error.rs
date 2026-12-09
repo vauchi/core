@@ -16,34 +16,49 @@ use crate::network::NetworkError;
 use crate::storage::StorageError;
 use crate::sync::device_sync::DeviceSyncError;
 
-/// Whether a store error is a limit the input broke, which fails the same way
-/// on every retry, rather than a store failure to retry (vauchi/private#1486).
-/// Every variant is named, so a new one does not compile until it is
-/// classified.
-pub(crate) fn is_input_limit(error: &StorageError) -> bool {
+/// What a store error says about its cause (vauchi/private#1486). Every
+/// variant is named, so a new one does not compile until it is classified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StoreFailure {
+    /// A limit the input broke; the same input fails the same way again.
+    InputLimit,
+    /// The stored bytes cannot be read with the configured key.
+    Unreadable,
+    /// The store failed this time; the same call may work later.
+    Failed,
+}
+
+pub(crate) fn store_failure(error: &StorageError) -> StoreFailure {
     match error {
         StorageError::TextTooLong(_)
         | StorageError::NotText(_)
-        | StorageError::ParkedLimitExceeded { .. } => true,
+        | StorageError::ParkedLimitExceeded { .. } => StoreFailure::InputLimit,
+        StorageError::Encryption(_)
+        | StorageError::InvalidData(_)
+        | StorageError::WrongKey
+        | StorageError::SecureStorageKeyInvalidated
+        | StorageError::NoticeStateUntrusted => StoreFailure::Unreadable,
+        // rusqlite's error is another crate's non-exhaustive enum; of its
+        // causes only "not a database" says the file cannot be read.
+        StorageError::Database(rusqlite::Error::SqliteFailure(ffi_err, _))
+            if ffi_err.code == rusqlite::ErrorCode::NotADatabase =>
+        {
+            StoreFailure::Unreadable
+        }
         StorageError::Database(_)
         | StorageError::DiskFull
         | StorageError::Serialization(_)
-        | StorageError::Encryption(_)
         | StorageError::NotFound(_)
         | StorageError::AlreadyExists(_)
-        | StorageError::InvalidData(_)
         | StorageError::Migration(_)
         | StorageError::QueueFull(_)
-        | StorageError::WrongKey
         | StorageError::RatchetMoved
         | StorageError::NoticeMoved
         | StorageError::ReceiveKeyUnavailable
         | StorageError::StorageKeyUnavailable
         | StorageError::ReceiveInboxFull
         | StorageError::SecureStorageLocked
-        | StorageError::SecureStorageKeyInvalidated
-        | StorageError::SecureStorageUnavailable
-        | StorageError::NoticeStateUntrusted => false,
+        | StorageError::SecureStorageUnavailable => StoreFailure::Failed,
     }
 }
 
@@ -152,29 +167,22 @@ impl VauchiError {
     /// Hosts branch on this — never on error text — to offer their native
     /// start-fresh recovery hint (ADR-045 Amendment 1).
     pub fn is_unreadable_storage(&self) -> bool {
-        let Self::Storage(storage_err) = self else {
-            return false;
-        };
-        match storage_err {
-            StorageError::Encryption(_)
-            | StorageError::InvalidData(_)
-            | StorageError::WrongKey
-            | StorageError::SecureStorageKeyInvalidated
-            | StorageError::NoticeStateUntrusted => true,
-            StorageError::Database(rusqlite::Error::SqliteFailure(ffi_err, _)) => {
-                ffi_err.code == rusqlite::ErrorCode::NotADatabase
-            }
+        match self {
+            Self::Storage(error) => store_failure(error) == StoreFailure::Unreadable,
+            Self::DeviceSync(DeviceSyncError::UnreadableStorage(_)) => true,
             _ => false,
         }
     }
 
     /// A device-sync failure as the API reports it. A store failure keeps its
-    /// own variant so the caller retries it, and never reads as an unreadable
-    /// store (Codex F6); any other failure is the input breaking a sync rule
-    /// (vauchi/private#1486, R2).
+    /// own variant so the caller retries it, and reads as an unreadable store
+    /// exactly when its store error did (Codex F6, review item 1); any other
+    /// failure is the input breaking a sync rule (vauchi/private#1486, R2).
     pub(crate) fn from_device_sync(context: &str, error: DeviceSyncError) -> Self {
         match error {
-            DeviceSyncError::Storage(_) => Self::DeviceSync(error),
+            DeviceSyncError::Storage(_) | DeviceSyncError::UnreadableStorage(_) => {
+                Self::DeviceSync(error)
+            }
             DeviceSyncError::Serialization(_)
             | DeviceSyncError::Deserialization(_)
             | DeviceSyncError::Encryption(_)

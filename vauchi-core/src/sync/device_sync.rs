@@ -115,6 +115,13 @@ pub enum DeviceSyncError {
     /// so the operation can run again (vauchi/private#1486, R2).
     #[error("Storage failed: {0}")]
     Storage(String),
+
+    /// A stored record cannot be read with the configured key: it does not
+    /// decrypt or parse, or the file is not a database. Retried like
+    /// [`Self::Storage`], and reported as an unreadable store
+    /// (vauchi/private#1486 review, item 1).
+    #[error("Storage unreadable: {0}")]
+    UnreadableStorage(String),
 }
 
 // ============================================================

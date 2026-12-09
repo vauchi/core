@@ -2,26 +2,37 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The failing-item records of an own-device direction are bounded by the
-//! window of the tick that counted the last failure (vauchi/private#1486,
-//! rule 3, round 9): a count drops every record its tick could not deliver.
+//! The failing-item records of an own-device direction (vauchi/private#1486,
+//! rule 3, "Records leave with the floor and with the direction"): a count
+//! drops the records below the floor its frame's `low` gives, and a
+//! direction holds at most 256, a new item taking the highest one's place.
+
+use std::collections::BTreeMap;
 
 use proptest::prelude::*;
-use vauchi_core::notice::stream::STREAM_WINDOW_WIDTH;
 use vauchi_core::storage::OwnItemFailure;
 use vauchi_core::{Storage, SymmetricKey};
 
 const PEER: [u8; 32] = [7; 32];
-const OTHER: [u8; 32] = [8; 32];
+const RECORDS_PER_DIRECTION: usize = 256;
 
 fn storage() -> Storage {
     Storage::in_memory(SymmetricKey::generate()).expect("in-memory storage")
 }
 
+fn records(storage: &Storage) -> BTreeMap<u32, OwnItemFailure> {
+    storage
+        .stream()
+        .own_item_failures(&PEER)
+        .expect("the records are read")
+        .into_iter()
+        .collect()
+}
+
 /// An item at sequence 65 delivered once the frame's `low` moved the floor
 /// from 1 to 65 (the receive does that in `notice/stream/window.rs:121-131`;
-/// driven here at the store) keeps its record through its own counts; the
-/// same item counted against the floor of 1 is outside that window.
+/// driven here at the store) keeps its record through its own counts, and
+/// the records below 65, which the sender no longer holds, go.
 // @internal
 #[test]
 fn a_low_advanced_item_keeps_its_record_through_its_own_count() {
@@ -29,23 +40,19 @@ fn a_low_advanced_item_keeps_its_record_through_its_own_count() {
     let stream = storage.stream();
     let counted = [
         stream
+            .count_own_item_failure(&PEER, 2, 1, 50)
+            .expect("count"),
+        stream
             .count_own_item_failure(&PEER, 65, 65, 100)
             .expect("count"),
         stream
             .count_own_item_failure(&PEER, 65, 65, 200)
             .expect("count"),
-        stream
-            .count_own_item_failure(&OTHER, 65, 1, 100)
-            .expect("count"),
     ];
     assert_eq!(
+        (counted, records(&storage).into_iter().collect::<Vec<_>>()),
         (
-            counted,
-            stream.own_item_failures(&PEER).expect("read"),
-            stream.own_item_failures(&OTHER).expect("read"),
-        ),
-        (
-            [true, true, false],
+            [true, true, true],
             vec![(
                 65,
                 OwnItemFailure {
@@ -53,38 +60,59 @@ fn a_low_advanced_item_keeps_its_record_through_its_own_count() {
                     failures: 2,
                 }
             )],
-            vec![],
         ),
-        "(counted at floor 65 twice and at floor 1, records at floor 65, records at floor 1)"
+        "(counted, records after the counts at floor 65)"
     );
 }
 
+/// One count at a floor that never goes down, of a sequence at or above it,
+/// as the receive gives them.
+fn counts() -> impl Strategy<Value = Vec<(u64, u32)>> {
+    prop::collection::vec((0u64..3, 0u32..600), 1..400)
+}
+
 proptest! {
-    /// After any count, the direction holds only records its tick could
-    /// deliver, the counted one among them, and so at most a window of them.
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// After any count: at most 256 records, the counted sequence among
+    /// them, none below the floor given, and every other record above it
+    /// untouched but the highest one when a new sequence found it full.
     // @internal
     #[test]
-    fn a_count_keeps_only_records_its_tick_could_deliver(
-        counts in prop::collection::vec((1u32..400, 0u32..STREAM_WINDOW_WIDTH), 1..40)
-    ) {
+    fn a_count_drops_only_what_is_below_the_floor_or_highest_when_full(counts in counts()) {
         let storage = storage();
-        let stream = storage.stream();
-        for (now, (floor, offset)) in (0u64..).zip(counts) {
-            let sequence = floor + offset;
-            stream
-                .count_own_item_failure(&PEER, sequence, u64::from(floor), now)
+        let mut floor = 1u64;
+        for (now, (step, offset)) in (0u64..).zip(counts) {
+            floor += step;
+            let sequence = u32::try_from(floor).expect("floor") + offset;
+            let mut before = records(&storage);
+            before.retain(|&held, _| u64::from(held) >= floor);
+            let given_up = (!before.contains_key(&sequence)
+                && before.len() >= RECORDS_PER_DIRECTION)
+                .then(|| before.keys().next_back().copied())
+                .flatten();
+
+            storage
+                .stream()
+                .count_own_item_failure(&PEER, sequence, floor, now)
                 .expect("count");
-            let held: Vec<u32> = stream
-                .own_item_failures(&PEER)
-                .expect("read")
-                .into_iter()
-                .map(|(held, _)| held)
-                .collect();
-            prop_assert!(held.contains(&sequence), "{held:?} lacks {sequence}");
+            let after = records(&storage);
+
+            prop_assert!(after.len() <= RECORDS_PER_DIRECTION, "{} records", after.len());
+            prop_assert!(after.contains_key(&sequence), "no record for {sequence}");
             prop_assert!(
-                held.iter().all(|&s| s >= floor && s < floor + STREAM_WINDOW_WIDTH),
-                "{held:?} outside [{floor}, {floor} + window)"
+                after.keys().all(|&held| u64::from(held) >= floor),
+                "a record below {floor}"
             );
+            for (held, failure) in before {
+                if held == sequence || Some(held) == given_up {
+                    continue;
+                }
+                prop_assert_eq!(after.get(&held), Some(&failure), "record {} changed", held);
+            }
+            if let Some(highest) = given_up {
+                prop_assert!(!after.contains_key(&highest), "{highest} kept when full");
+            }
         }
     }
 }

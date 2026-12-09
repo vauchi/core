@@ -526,18 +526,21 @@ fn damaged_failure_records_never_stop_a_receive() {
     );
 }
 
-/// Red team `r26120915450713602` F5, round 9: records above the window
-/// stay until the next count drops them, so they never hold a failing item.
-// @internal
-#[test]
-fn stale_failure_records_are_dropped_by_the_next_count() {
+/// The first stale record's sequence, far above any window.
+const STALE: u32 = 10_000;
+
+/// The tablet holds `stale` failure records for the phone from [`STALE`] up,
+/// as a rolled-back `low` can leave them, while an item below them fails
+/// from day 0: its records after the first failure, the receive a day on,
+/// and whether the later and the failing edit are held then.
+fn fail_beside_stale_records(stale: u32) -> (Vec<u32>, Receive, bool, bool, Vec<u32>) {
     let mut w = linked_then_met();
     let phone = device_id(&w.phone);
-    for sequence in 10_000..10_000 + STREAM_WINDOW_WIDTH {
+    for sequence in STALE..STALE + stale {
         w.tablet
             .storage()
             .stream()
-            .count_own_item_failure(&phone, sequence, 10_000, 0)
+            .count_own_item_failure(&phone, sequence, 1, 0)
             .expect("a record far above the window");
     }
     fail(&w.tablet, is_stuck, COUNTED);
@@ -548,58 +551,55 @@ fn stale_failure_records_are_dropped_by_the_next_count() {
     let after_first = failure_rows(&w);
     receive(&mut w, COUNTED);
     let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+    let (later, stuck) = (holds(&w.tablet, LATER), holds(&w.tablet, STUCK));
+    (after_first, a_day_on, later, stuck, failure_rows(&w))
+}
+
+/// Red team `r26120915450713602` F5, round 10: stale records far above the
+/// window never keep a failing item from being counted and settled.
+// @internal
+#[test]
+fn stale_failure_records_never_hold_a_failing_item() {
+    let (after_first, a_day_on, later, stuck, _) = fail_beside_stale_records(STREAM_WINDOW_WIDTH);
 
     assert_eq!(
         (
             after_first.len(),
-            after_first.iter().all(|&sequence| sequence < 10_000),
+            after_first.iter().filter(|&&s| s < STALE).count(),
             a_day_on.errors.clone(),
-            holds(&w.tablet, LATER),
-            holds(&w.tablet, STUCK),
-            failure_rows(&w),
+            later,
+            stuck,
         ),
-        (
-            1,
-            true,
-            Vec::<String>::new(),
-            true,
-            false,
-            Vec::<u32>::new()
-        ),
-        "(records after the first failure, none of them seeded, errors of the third failure a \
-         day on, later edit held, failing edit held, records then)"
+        (65, 1, Vec::<String>::new(), true, false),
+        "(records after the first failure, the failing item's among them, errors of its third \
+         failure a day on, later edit held, failing edit held)"
     );
 }
 
-/// Round 9: a count drops the records of items its tick delivered below
-/// the floor it saw, here an item that worked again in the failing tick.
+/// Round 10: with 256 records held, a new failing item below them takes
+/// the highest one's place and settles when due; its later counts drop
+/// nothing more.
 // @internal
 #[test]
-fn an_item_that_applies_in_a_failing_tick_loses_its_record() {
-    let mut w = linked_then_met();
-    fail(&w.tablet, is_stuck, COUNTED);
-    edit(&w, "Stuck", STUCK);
-    edit(&w, "Later", LATER);
-
-    first_failure(&mut w, COUNTED);
-    receive(&mut w, COUNTED);
-    let stuck_records = failure_rows(&w);
-    fail(&w.tablet, is_later, COUNTED);
-    let later_failed = receive(&mut w, COUNTED).fired;
-    let records = failure_rows(&w);
+fn a_full_direction_gives_up_its_highest_record_for_a_failing_item() {
+    const RECORDS_PER_DIRECTION: u32 = 256;
+    let (after_first, a_day_on, later, stuck, settled) =
+        fail_beside_stale_records(RECORDS_PER_DIRECTION);
 
     assert_eq!(
         (
-            stuck_records.len(),
-            later_failed,
-            records.len(),
-            records
-                .iter()
-                .any(|sequence| stuck_records.contains(sequence)),
+            after_first.len(),
+            after_first.iter().filter(|&&s| s < STALE).count(),
+            after_first.contains(&(STALE + RECORDS_PER_DIRECTION - 1)),
+            a_day_on.errors.clone(),
+            later,
+            stuck,
+            settled.len(),
         ),
-        (1, true, 1, false),
-        "(records while the first edit fails, the later edit failed once the first worked, \
-         records then, the first edit's record among them)"
+        (256, 1, false, Vec::<String>::new(), true, false, 255),
+        "(records after the first failure, the failing item's among them, highest stale record \
+         kept, errors of its third failure a day on, later edit held, failing edit held, records \
+         once it settled)"
     );
 }
 

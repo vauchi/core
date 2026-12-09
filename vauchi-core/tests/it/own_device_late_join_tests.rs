@@ -405,3 +405,73 @@ fn a_sibling_away_during_a_link_reaches_the_new_device_when_its_refresh_came_fir
         "(the laptop's bio, the tablet's journal rows for the laptop)"
     );
 }
+
+/// The tablet sets C and six rounds run in the order that works; then the
+/// laptop sets D and six more. Returns, after the first six, the laptop's
+/// bio and the tablet's rows for the laptop, and at the end the tablet's
+/// bio and the laptop's rows for the tablet: both directions between the
+/// two.
+fn edits_both_ways(w: &mut Three) -> (Option<String>, usize, Option<String>, usize) {
+    set_bio(&w.tablet, "C");
+    rounds(w, Order::TabletBeforeLaptop, 6);
+    let toward_laptop = (bio(&w.laptop), pending(&w.tablet, &w.laptop).len());
+    set_bio(&w.laptop, "D");
+    rounds(w, Order::TabletBeforeLaptop, 6);
+    (
+        toward_laptop.0,
+        toward_laptop.1,
+        bio(&w.tablet),
+        pending(&w.laptop, &w.tablet).len(),
+    )
+}
+
+/// Round 20's case in both directions: one round in which the laptop
+/// publishes before the tablet, then the order that works.
+// @internal
+#[test]
+fn a_sibling_that_learns_of_a_new_device_in_the_read_of_its_first_refresh_edits_both_ways() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    rounds(&mut w, Order::LaptopBeforeTablet, 1);
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    assert_eq!(
+        edits_both_ways(&mut w),
+        (Some("C".into()), 0, Some("D".into()), 0),
+        "(laptop's bio, tablet's rows for it; tablet's bio, laptop's rows for it)"
+    );
+}
+
+/// The tablet reads the laptop's first refresh a tick before the phone
+/// publishes the registry change that lists the laptop: in the first round
+/// after the link the laptop publishes, then the tablet, then the phone.
+/// The phone sends the change on its next tick: the ceremony ack only
+/// journals it (`DeviceSyncOrchestrator::persist_device_registry_change`).
+// @internal
+#[test]
+fn a_sibling_that_reads_a_new_device_s_refresh_before_the_registry_change_edits_both_ways() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    publish(&w.relays, &mut w.phone);
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    assert_eq!(
+        edits_both_ways(&mut w),
+        (Some("C".into()), 0, Some("D".into()), 0),
+        "(laptop's bio, tablet's rows for it; tablet's bio, laptop's rows for it)"
+    );
+}
+
+/// Control: the tablet lists the laptop before the laptop first publishes.
+// @internal
+#[test]
+fn a_sibling_that_learns_of_a_new_device_before_its_first_refresh_edits_both_ways() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    rounds(&mut w, Order::TabletBeforeLaptop, 6);
+    assert_eq!(
+        edits_both_ways(&mut w),
+        (Some("C".into()), 0, Some("D".into()), 0),
+        "(laptop's bio, tablet's rows for it; tablet's bio, laptop's rows for it)"
+    );
+}

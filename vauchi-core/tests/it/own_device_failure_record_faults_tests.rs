@@ -18,7 +18,7 @@ use vauchi_core::{Storage, SymmetricKey, Vauchi};
 use crate::common::own_devices::{Linked, device_id, linked_then_met};
 use crate::mc10_gate_rerun_tests::{rounds, sync_once};
 use crate::own_device_bounded_retry_tests::{
-    COUNTED, DAY, LATER, STUCK, edit, fail, first_failure, holds, is_stuck, receive,
+    COUNTED, DAY, LATER, STUCK, edit, fail, first_failure, holds, is_stuck, receive, receive_at,
 };
 
 const PEER: [u8; 32] = [7; 32];
@@ -50,20 +50,32 @@ thread_local! {
     // WHY: a fault predicate is a plain `fn`, so it reaches its test's clock
     // through state of the test's own thread; tests sharing one process run on
     // separate threads and never see each other's clock.
-    static SUSPENDED_CLOCK: RefCell<Option<Arc<FakeClock>>> = const { RefCell::new(None) };
+    static SUSPENSION: RefCell<Option<(Arc<FakeClock>, u64)>> = const { RefCell::new(None) };
 }
 
-/// The failing item, whose apply finds the process was suspended for a day.
-fn is_stuck_after_a_day_suspended(item: &SyncItem) -> bool {
+/// The failing item, whose apply finds the process was suspended for the
+/// seconds its test set.
+fn is_stuck_after_a_suspension(item: &SyncItem) -> bool {
     let stuck = is_stuck(item);
     if stuck {
-        SUSPENDED_CLOCK.with_borrow(|clock| {
-            if let Some(clock) = clock {
-                clock.advance(Duration::from_secs(DAY));
+        SUSPENSION.with_borrow(|suspension| {
+            if let Some((clock, seconds)) = suspension {
+                clock.advance(Duration::from_secs(*seconds));
             }
         });
     }
     stuck
+}
+
+/// When the tablet first failed the item, by its record.
+fn first_failed_at(w: &Linked) -> Option<u64> {
+    w.tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .expect("the records are read")
+        .first()
+        .map(|(_, failure)| failure.first_failed_at)
 }
 
 /// Retry red team Codex F3: a first failure is dated by the clock when it
@@ -73,19 +85,12 @@ fn is_stuck_after_a_day_suspended(item: &SyncItem) -> bool {
 #[test]
 fn a_first_failure_is_dated_when_it_is_counted() {
     let mut w = linked_then_met();
-    SUSPENDED_CLOCK.set(Some(w.relays.clock.clone()));
-    fail(&w.tablet, is_stuck_after_a_day_suspended, COUNTED);
+    SUSPENSION.set(Some((w.relays.clock.clone(), DAY)));
+    fail(&w.tablet, is_stuck_after_a_suspension, COUNTED);
     edit(&w, "Stuck", STUCK);
 
     let failed = first_failure(&mut w, COUNTED);
-    let first_failed_at = w
-        .tablet
-        .storage()
-        .stream()
-        .own_item_failures(&device_id(&w.phone))
-        .expect("the records are read")
-        .first()
-        .map(|(_, failure)| failure.first_failed_at);
+    let first_failed_at = first_failed_at(&w);
 
     assert_eq!(
         (
@@ -213,5 +218,38 @@ fn a_record_cleanup_that_ends_the_transaction_fails_the_tick() {
         "((tick failed naming the rollback, edit held, floor held), edit held once repaired); \
          errors {:?}",
         under.errors
+    );
+}
+
+/// Gate-3 red team `r26120918453947509` Codex F3: whether a counted failure
+/// settles the item is decided by the clock reading taken when the item
+/// fails, the reading its count is dated by, not by the tick's start. An
+/// item whose third failure comes a day after its first, after the tick
+/// started less than a day after it, settles in that tick.
+// @internal
+#[test]
+fn a_failure_due_when_the_item_fails_settles_in_that_tick() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck_after_a_suspension, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+    first_failure(&mut w, COUNTED);
+    let second = receive(&mut w, COUNTED).fired;
+    let first = first_failed_at(&w).expect("a first failure");
+    SUSPENSION.set(Some((w.relays.clock.clone(), 120)));
+
+    let third = receive_at(&mut w, Some(first + DAY - 60), COUNTED);
+
+    assert_eq!(
+        (
+            second,
+            third.errors.clone(),
+            holds(&w.tablet, LATER),
+            holds(&w.tablet, STUCK)
+        ),
+        (true, Vec::<String>::new(), true, false),
+        "(second failure, errors of the third, later edit held, stuck edit held); first failure \
+         {first}, third tick started {}",
+        third.at
     );
 }

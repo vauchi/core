@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Faults of the failing-item records of an own-device direction
+//! (vauchi/private#1486, retry red team `r26120917431734185`): when a
+//! first failure is dated, and what a damaged record row becomes.
+
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use vauchi_core::clock::FakeClock;
+use vauchi_core::sync::SyncItem;
+use vauchi_core::{Storage, SymmetricKey, Vauchi};
+
+use crate::common::own_devices::{Linked, device_id, linked_then_met};
+use crate::own_device_bounded_retry_tests::{
+    COUNTED, DAY, LATER, STUCK, edit, fail, first_failure, is_stuck, receive,
+};
+
+const PEER: [u8; 32] = [7; 32];
+
+/// The failures counted on each of the tablet's records for the phone.
+fn counted_failures(w: &Linked) -> Vec<u32> {
+    w.tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .expect("the records are read")
+        .into_iter()
+        .map(|(_, failure)| failure.failures)
+        .collect()
+}
+
+/// `device`'s record rows hold the SQL value `value`.
+fn damage_records(device: &Vauchi, value: &str) {
+    device
+        .storage()
+        .connection()
+        .execute_batch(&format!(
+            "UPDATE stream_states SET state_encrypted = {value} WHERE state_kind = 8;"
+        ))
+        .expect("the record rows are damaged");
+}
+
+static SUSPENDED_CLOCK: OnceLock<Arc<FakeClock>> = OnceLock::new();
+
+/// The failing item, whose apply finds the process was suspended for a day.
+fn is_stuck_after_a_day_suspended(item: &SyncItem) -> bool {
+    let stuck = is_stuck(item);
+    if stuck && let Some(clock) = SUSPENDED_CLOCK.get() {
+        clock.advance(Duration::from_secs(DAY));
+    }
+    stuck
+}
+
+/// Retry red team Codex F3: a first failure is dated by the clock when it
+/// is counted, not when its tick started, so a process suspended mid-tick
+/// does not date it a day early and settle it a day too soon.
+// @internal
+#[test]
+fn a_first_failure_is_dated_when_it_is_counted() {
+    let mut w = linked_then_met();
+    SUSPENDED_CLOCK
+        .set(w.relays.clock.clone())
+        .map_err(|_| "set twice")
+        .expect("one clock for this test");
+    fail(&w.tablet, is_stuck_after_a_day_suspended, COUNTED);
+    edit(&w, "Stuck", STUCK);
+
+    let failed = first_failure(&mut w, COUNTED);
+    let first_failed_at = w
+        .tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .expect("the records are read")
+        .first()
+        .map(|(_, failure)| failure.first_failed_at);
+
+    assert_eq!(
+        (
+            failed.fired,
+            first_failed_at.map(|first| first >= failed.at + DAY)
+        ),
+        (true, Some(true)),
+        "(the failure fired, dated after the suspension); tick started {}, first failure {:?}",
+        failed.at,
+        first_failed_at
+    );
+}
+
+/// Retry red team Codex F2: a record row holding a value of another
+/// storage class reads as no record, and the next count replaces it.
+// @internal
+#[test]
+fn a_record_row_of_another_storage_class_is_replaced_by_the_next_count() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    first_failure(&mut w, COUNTED);
+    damage_records(&w.tablet, "'damaged'");
+    let retried = receive(&mut w, COUNTED).fired;
+
+    assert_eq!(
+        (retried, counted_failures(&w)),
+        (true, vec![1]),
+        "(the failing item retried, failures counted on the records then)"
+    );
+}
+
+/// Retry red team Codex F6: the floor's cleanup deletes a record row that
+/// does not decrypt instead of leaving it, so rekeying the store, which
+/// decrypts every stream state row, does not fail on it.
+// @internal
+#[test]
+fn the_floor_s_cleanup_deletes_a_damaged_record_row() {
+    let mut storage = Storage::in_memory(SymmetricKey::generate()).expect("storage");
+    storage
+        .stream()
+        .count_own_item_failure(&PEER, 5, 1, 100)
+        .expect("a record");
+    storage
+        .connection()
+        .execute_batch(
+            "UPDATE stream_states SET state_encrypted = zeroblob(64) WHERE state_kind = 8;",
+        )
+        .expect("the record row is damaged");
+
+    storage
+        .stream()
+        .forget_own_item_failures_below(&PEER, 6)
+        .expect("the floor's cleanup");
+    let rows: i64 = storage
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM stream_states WHERE state_kind = 8",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count the record rows");
+    let rekeyed = storage
+        .rekey(SymmetricKey::generate())
+        .map_err(|error| error.to_string());
+
+    assert_eq!(
+        (rows, rekeyed),
+        (0, Ok(())),
+        "(record rows after the cleanup, the store rekeyed)"
+    );
+}

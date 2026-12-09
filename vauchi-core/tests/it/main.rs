@@ -521,6 +521,7 @@ mod own_device_cohort_e2e_tests;
 mod own_device_contact_routing_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_direction_tests;
+mod own_device_failure_record_faults_tests;
 mod own_device_item_size_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_notice_state_tests;

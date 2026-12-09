@@ -17,7 +17,7 @@ use crate::exchange::{
 use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
 use crate::storage::{HostLinkCeremonyRecord, HostLinkCeremonyState, Storage, StorageError};
 use crate::sync::{
-    DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, PictureTarget,
+    DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, OwedPictureRef, PictureTarget,
     strip_payload_pictures_to_references,
 };
 
@@ -163,22 +163,12 @@ impl<'a> DeviceSyncOrchestrator<'a> {
     ) -> Result<FinalizedDeviceLinkChannel, DeviceLinkFinalizeError> {
         storage.with_transaction(|| {
             let (identity, mut payload) = Self::load_identity_and_full_sync_payload(storage, now)?;
-            let existing_stamps = storage
-                .sync()
-                .load_field_timestamps()
-                .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-            let inherited_owed = storage
-                .owed_pictures()
-                .list_owed()
-                .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-            let owed_pictures = strip_payload_pictures_to_references(
+            let owed_pictures = Self::snapshot_picture_references(
+                storage,
                 &mut payload,
                 *identity.device_id(),
                 now,
-                &existing_stamps,
-                &inherited_owed,
-            )
-            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+            )?;
             let prepared_parts = PreparedSnapshotParts::from_payload(&payload, initial_pull_code)
                 .and_then(|parts| parts.with_completion_code(completion_code))
                 .map_err(map_confirm_error)?;
@@ -212,6 +202,32 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 device_signing_public_key: request.device_signing_public_key,
             })
         })
+    }
+
+    /// Strips the pictures from a link snapshot's `payload` and returns the
+    /// references it names in their place, in burst order.
+    pub fn snapshot_picture_references(
+        storage: &'a Storage,
+        payload: &mut DeviceSyncPayload,
+        host_device_id: [u8; 32],
+        now: u64,
+    ) -> Result<Vec<OwedPictureRef>, DeviceLinkFinalizeError> {
+        let existing_stamps = storage
+            .sync()
+            .load_field_timestamps()
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+        let inherited_owed = storage
+            .owed_pictures()
+            .list_owed()
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+        strip_payload_pictures_to_references(
+            payload,
+            host_device_id,
+            now,
+            &existing_stamps,
+            &inherited_owed,
+        )
+        .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))
     }
 
     /// Transitions a host ceremony record from `Prepared` to `Releasing`

@@ -206,3 +206,92 @@ fn a_laptop_linked_after_the_tablet_s_bio_edit_reached_the_phone_ends_on_it() {
         "(phone before the link, (phone, tablet, laptop) bio)"
     );
 }
+
+/// Who publishes first in each round after the laptop's link.
+#[derive(Clone, Copy)]
+enum Order {
+    /// Phone, laptop, tablet: the laptop's first publication is out before
+    /// the tablet holds the registry that lists it, as when the new device
+    /// syncs right after its link.
+    LaptopBeforeTablet,
+    /// Phone, tablet, laptop: the tablet holds the 3-device registry before
+    /// the laptop first publishes.
+    TabletBeforeLaptop,
+}
+
+fn rounds(w: &mut Three, order: Order, count: usize) {
+    for _ in 0..count {
+        publish(&w.relays, &mut w.phone);
+        match order {
+            Order::LaptopBeforeTablet => {
+                publish(&w.relays, &mut w.laptop);
+                publish(&w.relays, &mut w.tablet);
+            }
+            Order::TabletBeforeLaptop => {
+                publish(&w.relays, &mut w.tablet);
+                publish(&w.relays, &mut w.laptop);
+            }
+        }
+    }
+}
+
+/// The phone links the laptop and every device publishes in `order` for
+/// six rounds; then the tablet, which by then lists the laptop, sets bio C
+/// and twelve more rounds run. Returns the laptop's bio and what the tablet
+/// still journals for it.
+fn tablet_edit_after_the_link(order: Order) -> (Option<String>, usize) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    rounds(&mut w, order, 6);
+    set_bio(&w.tablet, "C");
+    rounds(&mut w, order, 12);
+    (bio(&w.laptop), pending(&w.tablet, &w.laptop).len())
+}
+
+/// The tablet learns of the laptop in the same tick as, or after, it reads
+/// the laptop's first publication: the tablet-to-laptop direction never
+/// carries anything (vauchi/private#1558 round 19).
+// @internal
+#[test]
+fn a_sibling_that_learns_of_a_new_device_after_its_first_publication_reaches_it() {
+    assert_eq!(
+        tablet_edit_after_the_link(Order::LaptopBeforeTablet),
+        (Some("C".into()), 0),
+        "(the laptop's bio, the tablet's journal rows for the laptop)"
+    );
+}
+
+/// Control: the tablet lists the laptop before the laptop first publishes.
+// @internal
+#[test]
+fn a_sibling_that_learns_of_a_new_device_before_its_first_publication_reaches_it() {
+    assert_eq!(
+        tablet_edit_after_the_link(Order::TabletBeforeLaptop),
+        (Some("C".into()), 0),
+        "(the laptop's bio, the tablet's journal rows for the laptop)"
+    );
+}
+
+/// Round 18's first case with a working tablet-to-laptop direction: the
+/// tablet's B, set before the link, is still not sent to the laptop.
+// @internal
+#[test]
+fn with_the_channel_up_a_laptop_linked_while_the_tablet_s_edit_is_undelivered_ends_on_it() {
+    let mut w = phone_and_tablet_on_a();
+    set_bio(&w.tablet, "B");
+    link_laptop(&mut w);
+    rounds(&mut w, Order::TabletBeforeLaptop, 18);
+    let late = pending(&w.tablet, &w.laptop).len();
+    let laptop_to_tablet = pending(&w.laptop, &w.tablet).len();
+    assert_eq!(
+        (
+            bio(&w.phone),
+            bio(&w.tablet),
+            bio(&w.laptop),
+            late,
+            laptop_to_tablet
+        ),
+        (Some("B".into()), Some("B".into()), Some("B".into()), 0, 0),
+        "(phone, tablet, laptop bio, tablet's rows for the laptop, laptop's rows for the tablet)"
+    );
+}

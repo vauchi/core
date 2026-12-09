@@ -48,7 +48,7 @@ fn signing_key(v: &Vauchi) -> [u8; 32] {
 
 /// Completes a Link exchange both ways and returns
 /// `(initiator, responder, responder_id_on_initiator, initiator_id_on_responder)`.
-fn linked_pair() -> (Vauchi, Vauchi, String, String) {
+pub(crate) fn linked_pair() -> (Vauchi, Vauchi, String, String) {
     let a = vauchi_with_identity("Alice");
     let b = vauchi_with_identity("Bob");
     let (a_payload, a_exchange_keypair) = link_payload(&a);
@@ -160,7 +160,12 @@ fn visible_field_added_after_link_exchange_queues_a_delta_for_the_peer() {
     );
 }
 
-fn deliver_all(from: &Vauchi, to: &Vauchi, to_id_at_from: &str, from_id_at_to: &str) -> usize {
+pub(crate) fn deliver_all(
+    from: &Vauchi,
+    to: &Vauchi,
+    to_id_at_from: &str,
+    from_id_at_to: &str,
+) -> usize {
     let pending = from
         .storage()
         .pending()

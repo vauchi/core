@@ -81,6 +81,7 @@ mod backup_format_versioning_tests;
 mod backup_password_reuse_tests;
 mod backup_reminder_tests;
 mod backup_version_8_tests;
+mod birthday_replacement_contact_tests;
 mod ble_attempt_token_tests;
 mod ble_chunking_tests;
 mod ble_exchange_tests;

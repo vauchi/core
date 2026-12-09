@@ -186,7 +186,10 @@ pub(super) fn apply_own_stream_receive(
 /// Tries one delivered item and settles it as rejected when its rejection
 /// is permanent, or when this counted failure is due (rule 3). Any other
 /// failure stops the receive and rolls the tick back; unless the database
-/// itself was unavailable, it counts against the item afterwards.
+/// itself was unavailable, it counts against the item afterwards. A failure
+/// to read the state every item of the direction needs is not the item's:
+/// it stops the receive before the item is looked at, and counts against
+/// nothing.
 #[allow(clippy::too_many_arguments)]
 fn receive_decoded_item(
     engine: &ProfileEngine,
@@ -200,13 +203,26 @@ fn receive_decoded_item(
     result: &mut ReadResult,
 ) -> VauchiResult<()> {
     let is_wipe = failing_items::is_wipe(&decoded);
+    // WHY: what fails before the item is looked at is not counted against
+    // it, whatever its class, so a damaged version vector or stamp store
+    // cannot settle every item it holds back (vauchi/private#1486, round 12).
+    let Some(mut orchestrator) = load_direction_state(engine, now)? else {
+        return Ok(());
+    };
     // MC-10 M2 (Claude A2 F1 + Claude/Codex/Kimi F1): isolate each
     // own-device sync item in a savepoint. Settle deterministic item
     // rejections as skipped so one bad item cannot stall cohort sync
     // for 119 days, while propagating transient storage/I/O errors so
     // valid items remain retryable.
     let item_res = engine.storage.with_savepoint(|| {
-        apply_decoded_own_sync_item(engine, state, peer_device, decoded, now, result)
+        apply_decoded_own_sync_item(
+            engine,
+            &mut orchestrator,
+            state,
+            peer_device,
+            decoded,
+            result,
+        )
     });
     match item_res {
         Ok(()) => Ok(()),
@@ -255,12 +271,29 @@ fn settle_rejected(reason: &dyn std::fmt::Display) {
     );
 }
 
+/// The state every item of an own-device direction needs: the identity,
+/// the own-device registry, and the device-sync orchestrator with its
+/// version vector and ordering stamps. None when there is no registry, and
+/// then no item is applied.
+fn load_direction_state(
+    engine: &ProfileEngine,
+    now: u64,
+) -> VauchiResult<Option<DeviceSyncOrchestrator<'_>>> {
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let Some(registry) = engine.storage.device().load_own_device_registry(identity)? else {
+        return Ok(None);
+    };
+    DeviceSyncOrchestrator::load(&engine.storage, identity.create_device_info(now), registry)
+        .map(Some)
+        .map_err(|e| VauchiError::from_device_sync("load device sync orchestrator", e))
+}
+
 fn apply_decoded_own_sync_item(
     engine: &ProfileEngine,
+    orchestrator: &mut DeviceSyncOrchestrator<'_>,
     state: &mut Checkpoint,
     peer_device: &[u8; 32],
     decoded: DecodedSyncItem,
-    now: u64,
     result: &mut ReadResult,
 ) -> VauchiResult<()> {
     let Ok(item) = SyncItem::decode_from_stream(&decoded.payload_json) else {
@@ -277,14 +310,6 @@ fn apply_decoded_own_sync_item(
         return Ok(());
     }
     super::failing_items::injected_failure(engine, &item)?;
-    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
-    let Some(registry) = engine.storage.device().load_own_device_registry(identity)? else {
-        return Ok(());
-    };
-    let mut orchestrator =
-        DeviceSyncOrchestrator::load(&engine.storage, identity.create_device_info(now), registry)
-            .map_err(|e| VauchiError::from_device_sync("load device sync orchestrator", e))?;
-
     let accepted = orchestrator
         .process_ordered_items(vec![(item, Some(decoded.origin_seq))], peer_device)
         .map_err(|e| VauchiError::from_device_sync("order own sync item", e))?;

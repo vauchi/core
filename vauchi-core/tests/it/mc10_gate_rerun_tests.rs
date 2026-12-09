@@ -10,7 +10,11 @@ use std::time::Instant;
 
 use vauchi_core::api::VauchiSyncOutcome;
 use vauchi_core::clock::Clock;
-use vauchi_core::notice::stream::StreamDirectionId;
+use vauchi_core::crypto::SigningKeyPair;
+use vauchi_core::notice::stream::{
+    EnqueueRequest, KIND_REGISTRY_PUSH, PROFILE_OUTBOX_CAP, SMALL_BUDGET_PER_DIRECTION,
+    StreamDirectionId, StreamOutbox, direction_label_digest,
+};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 use vauchi_core_testkit::relay_installs::Relays;
@@ -273,4 +277,52 @@ fn mc10_r2_failed_stamp_save_keeps_a_remote_wipe_for_retry() {
         faulted.floor_before,
         faulted.floor_after
     );
+}
+/// R5 (Codex F5, Kimi F5): with the outbox one entry below its cap, a
+/// sibling deferred for sequence exhaustion must not take that last slot
+/// from the healthy sibling after it. The other entries sit on contact
+/// directions, 32 small entries each, the per-direction small budget.
+// @internal
+#[test]
+fn mc10_r5_sequence_exhausted_sibling_takes_no_outbox_slot() {
+    const AT: u64 = 1_780_000_000;
+    let signer = SigningKeyPair::generate();
+    let request = |payload: Vec<u8>| EnqueueRequest {
+        kind: KIND_REGISTRY_PUSH,
+        subject_key: [7; 16],
+        barrier_key: [0; 16],
+        payload,
+        coalesce: false,
+        bypass_admission: true,
+    };
+    let mut outbox = StreamOutbox::new();
+    let digest = direction_label_digest(&[0x44; 32], &[0x55; 32]);
+    for n in 0..(PROFILE_OUTBOX_CAP - 1) {
+        let contact = StreamDirectionId::Contact([(n / SMALL_BUDGET_PER_DIRECTION) as u8; 32]);
+        outbox
+            .enqueue_v1(
+                contact,
+                digest,
+                &signer,
+                request(n.to_be_bytes().to_vec()),
+                AT,
+            )
+            .expect("fill the outbox");
+    }
+    assert_eq!(outbox.total_entries(), PROFILE_OUTBOX_CAP - 1);
+
+    let exhausted = [0xA1; 32];
+    let healthy = [0xB2; 32];
+    outbox.set_next_sequence_for_testing(StreamDirectionId::OwnDevice(exhausted), u32::MAX);
+    let outcome = outbox
+        .enqueue_v2(
+            &[exhausted, healthy],
+            &[0x11; 32],
+            &[0x01; 32],
+            &signer,
+            request(b"last-slot".to_vec()),
+            AT,
+        )
+        .map(|o| (o.accepted, o.deferred));
+    assert_eq!(outcome, Ok((vec![(healthy, 1)], vec![exhausted])));
 }

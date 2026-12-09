@@ -604,6 +604,13 @@ impl ProfileEngine {
                     .load_own_card()?
                     .ok_or(VauchiError::IdentityNotInitialized)?;
                 let mut synced_field = field.clone();
+                if synced_field.field_type().one_per_card_slot().is_some() {
+                    clear_slot(
+                        &mut card,
+                        &synced_field.field_type(),
+                        Some(synced_field.id()),
+                    )?;
+                }
                 if let Some(existing) = card
                     .fields()
                     .iter()
@@ -634,6 +641,21 @@ impl ProfileEngine {
                 }
                 self.storage.contacts().save_own_card(&card)?;
                 self.mark_own_card_repropagate()?;
+                Ok(ApplyOutcome::applied(event.into_iter().collect()))
+            }
+            SyncItem::CardFieldRemoved {
+                field_type: Some(ref field_type),
+                ..
+            } if field_type.one_per_card_slot().is_some() => {
+                let mut card = self
+                    .storage
+                    .contacts()
+                    .load_own_card()?
+                    .ok_or(VauchiError::IdentityNotInitialized)?;
+                if clear_slot(&mut card, field_type, None)? {
+                    self.storage.contacts().save_own_card(&card)?;
+                    self.mark_own_card_repropagate()?;
+                }
                 Ok(ApplyOutcome::applied(event.into_iter().collect()))
             }
             SyncItem::CardFieldRemoved {
@@ -949,4 +971,23 @@ fn contact_scoped_id(item: &SyncItem) -> Option<&str> {
         | SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.as_str()),
         _ => None,
     }
+}
+
+/// Removes the fields of a type the card holds once, but the one with
+/// `keep`'s id; whether any was removed (rule 2, vauchi/private#1486).
+fn clear_slot(
+    card: &mut crate::card::ContactCard,
+    field_type: &crate::card::FieldType,
+    keep: Option<&str>,
+) -> VauchiResult<bool> {
+    let held: Vec<String> = card
+        .fields()
+        .iter()
+        .filter(|field| field.field_type() == *field_type && Some(field.id()) != keep)
+        .map(|field| field.id().to_string())
+        .collect();
+    for id in &held {
+        card.remove_field(id).map_err(VauchiError::from)?;
+    }
+    Ok(!held.is_empty())
 }

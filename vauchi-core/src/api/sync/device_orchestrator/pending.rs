@@ -77,6 +77,12 @@ impl DevicePending {
     }
 }
 
+fn slot_key(field_type: &crate::card::FieldType) -> Option<String> {
+    field_type
+        .one_per_card_slot()
+        .map(|slot| format!("field_type:{slot}"))
+}
+
 /// Generates the conflict key for a [`SyncItem`].
 ///
 /// Items with the same key conflict (only the latest wins and pending entries
@@ -108,12 +114,20 @@ pub(crate) fn conflict_key(item: &SyncItem) -> String {
         // their label key, so during a mixed-version rollout they are not
         // ordered against id-keyed writes; accepted, as no current
         // version sends them.
-        SyncItem::CardFieldSynced { field, .. } => format!("field:{}", field.id()),
+        // A type a card holds once is one register whatever the field's id
+        // (rule 2, ADR-020 amendment of 2026-12-09).
+        SyncItem::CardFieldSynced { field, .. } => {
+            slot_key(&field.field_type()).unwrap_or_else(|| format!("field:{}", field.id()))
+        }
         SyncItem::CardFieldRemoved {
-            field_id: Some(field_id),
+            field_label,
+            field_id,
+            field_type,
             ..
-        } => format!("field:{}", field_id),
-        SyncItem::CardFieldRemoved { field_label, .. } => format!("field:{}", field_label),
+        } => field_type
+            .as_ref()
+            .and_then(slot_key)
+            .unwrap_or_else(|| format!("field:{}", field_id.as_deref().unwrap_or(field_label))),
         SyncItem::VisibilityChanged {
             contact_id,
             field_id,

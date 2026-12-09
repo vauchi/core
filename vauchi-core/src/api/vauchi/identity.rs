@@ -480,14 +480,25 @@ impl ProfileEngine {
                 }
             }
             for old_field in old_fields {
-                if !card
+                let slot = old_field.field_type().one_per_card_slot();
+                let gone = !card
                     .fields()
                     .iter()
-                    .any(|field| field.id() == old_field.id())
-                {
+                    .any(|field| field.id() == old_field.id());
+                // A save stages one operation per slot, from the slot's state
+                // after it: a field it still holds is staged above, and a
+                // removal staged after it would empty the slot on the other
+                // devices (rule 2, ADR-020 amendment of 2026-12-09).
+                let slot_still_held = slot.is_some()
+                    && card
+                        .fields()
+                        .iter()
+                        .any(|field| field.field_type() == old_field.field_type());
+                if gone && !slot_still_held {
                     items.push(crate::sync::SyncItem::CardFieldRemoved {
                         field_label: old_field.label().to_string(),
                         field_id: Some(old_field.id().to_string()),
+                        field_type: slot.map(|_| old_field.field_type()),
                         timestamp: ts,
                     });
                 }
@@ -588,6 +599,13 @@ impl ProfileEngine {
     /// Removes a field from the user's own card by field ID.
     pub fn remove_own_field_by_id(&self, field_id: &str) -> VauchiResult<bool> {
         self.run_with_staged_sync(|| {
+            let field_type = self.storage.own_card().load()?.and_then(|card| {
+                card.fields()
+                    .iter()
+                    .find(|field| field.id() == field_id)
+                    .map(ContactField::field_type)
+                    .filter(|field_type| field_type.one_per_card_slot().is_some())
+            });
             let manager = ContactManager::new(&self.storage, self.events.clone())
                 .with_own_card(self.storage.own_card());
             let Some(label) = manager.remove_field_by_id_from_own_card(field_id)? else {
@@ -597,6 +615,7 @@ impl ProfileEngine {
             let item = crate::sync::SyncItem::CardFieldRemoved {
                 field_label: label,
                 field_id: Some(field_id.to_string()),
+                field_type,
                 timestamp: self.now_timestamp(),
             };
             Ok((true, Some(item)))

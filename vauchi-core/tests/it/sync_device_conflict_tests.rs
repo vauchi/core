@@ -647,6 +647,7 @@ fn test_card_field_removed_without_id_round_trips_in_the_old_format() {
         SyncItem::CardFieldRemoved {
             field_label: "Phone".to_string(),
             field_id: None,
+            field_type: None,
             timestamp: 7,
         }
     );

@@ -757,6 +757,7 @@ fn apply_sync_card_field_removed_removes_field_and_dispatches_event() {
     wb.apply_sync_items(vec![SyncItem::CardFieldRemoved {
         field_label: "status".to_string(),
         field_id: None,
+        field_type: None,
         timestamp: now(),
     }])
     .unwrap();
@@ -1066,6 +1067,7 @@ fn a_removal_with_an_id_removes_that_entry_only() {
     wb.apply_sync_items(vec![SyncItem::CardFieldRemoved {
         field_label: "Phone".to_string(),
         field_id: Some(second_id),
+        field_type: None,
         timestamp: now() + 1,
     }])
     .unwrap();

@@ -261,6 +261,11 @@ pub enum SyncItem {
         /// which ignore this key (private#649).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field_id: Option<String>,
+        /// Type of the removed field, written when the card holds that type
+        /// once: the removal then clears the slot, whatever id it holds, and
+        /// is ordered under the slot's key (vauchi/private#1486).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        field_type: Option<crate::card::FieldType>,
         /// Timestamp of removal.
         timestamp: u64,
     },

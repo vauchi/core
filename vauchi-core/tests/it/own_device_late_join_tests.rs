@@ -16,7 +16,7 @@ use vauchi_core::Vauchi;
 use vauchi_core::clock::Clock as _;
 
 use crate::common::own_devices::{device_id, orchestrator, publish, warm_own_device_channel};
-use crate::common::relay_installs::{Install, Relays};
+use crate::common::relay_installs::{Install, Relays, sync};
 use crate::device_link_pictures_tests::link_via_channel_without_pictures;
 
 struct Three {
@@ -321,5 +321,87 @@ fn with_the_channel_up_a_laptop_linked_while_the_tablet_s_edit_is_undelivered_en
         ),
         (Some("B".into()), Some("B".into()), Some("B".into()), 0, 0),
         "(phone, tablet, laptop bio, tablet's rows for the laptop, laptop's rows for the tablet)"
+    );
+}
+
+/// Which reaches the relay first while the tablet is away.
+#[derive(Clone, Copy)]
+enum FirstOnRelay {
+    /// The phone's tick with the registry change, then the laptop's first.
+    RegistryChange,
+    /// The laptop's first tick, with its refresh toward the tablet, then
+    /// the phone's.
+    Refresh,
+}
+
+/// The tablet syncs as the app does after being away: at once again while
+/// its read is still behind, all in one minute.
+fn catch_up(w: &mut Three) {
+    let mark = w.relays.mark();
+    for _ in 0..64 {
+        sync(&mut w.tablet);
+        let due = w.tablet.time_until_sync_due().unwrap_or_default();
+        if due > std::time::Duration::from_secs(1) {
+            break;
+        }
+    }
+    w.relays.deliver_since(mark);
+}
+
+/// The tablet is away while the phone links the laptop and for `away`
+/// rounds of the phone and the laptop; it catches up, every device
+/// publishes for five rounds, the tablet sets C and six more rounds run.
+/// Returns the laptop's bio and the tablet's rows for the laptop.
+fn tablet_away_while_the_laptop_is_linked(
+    first: FirstOnRelay,
+    away: usize,
+) -> (Option<String>, usize) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    for _ in 0..away {
+        match first {
+            FirstOnRelay::RegistryChange => {
+                publish(&w.relays, &mut w.phone);
+                publish(&w.relays, &mut w.laptop);
+            }
+            FirstOnRelay::Refresh => {
+                publish(&w.relays, &mut w.laptop);
+                publish(&w.relays, &mut w.phone);
+            }
+        }
+    }
+    catch_up(&mut w);
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    set_bio(&w.tablet, "C");
+    rounds(&mut w, Order::TabletBeforeLaptop, 6);
+    (bio(&w.laptop), pending(&w.tablet, &w.laptop).len())
+}
+
+/// Forty rounds away: the catch-up takes a tick and two further reads, and
+/// the tick's read holds both the registry change and the laptop's first
+/// refresh (vauchi/private#1559 round 21).
+const AWAY: usize = 40;
+
+/// The tablet comes back to the phone's registry change and, a minute
+/// later on the relay, the laptop's first refresh.
+// @internal
+#[test]
+fn a_sibling_away_during_a_link_reaches_the_new_device_when_the_registry_change_came_first() {
+    assert_eq!(
+        tablet_away_while_the_laptop_is_linked(FirstOnRelay::RegistryChange, AWAY),
+        (Some("C".into()), 0),
+        "(the laptop's bio, the tablet's journal rows for the laptop)"
+    );
+}
+
+/// The tablet comes back to the laptop's first refresh and, a minute later
+/// on the relay, the phone's registry change.
+// @internal
+#[test]
+fn a_sibling_away_during_a_link_reaches_the_new_device_when_its_refresh_came_first() {
+    assert_eq!(
+        tablet_away_while_the_laptop_is_linked(FirstOnRelay::Refresh, AWAY),
+        (Some("C".into()), 0),
+        "(the laptop's bio, the tablet's journal rows for the laptop)"
     );
 }

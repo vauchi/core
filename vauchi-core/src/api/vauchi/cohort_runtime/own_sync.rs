@@ -180,8 +180,8 @@ pub(super) fn apply_own_stream_receive(
     Ok(())
 }
 
-/// Applies one delivered item, or settles it as rejected: when its own
-/// rejection is permanent, or when it failed for a day (rule 3). Any other
+/// Tries one delivered item and settles it as rejected when its rejection
+/// is permanent, or when this counted failure is due (rule 3). Any other
 /// failure stops the receive and rolls the tick back; unless the database
 /// itself was unavailable, it counts against the item afterwards.
 #[allow(clippy::too_many_arguments)]
@@ -195,10 +195,7 @@ fn receive_decoded_item(
     now: u64,
     result: &mut ReadResult,
 ) -> VauchiResult<()> {
-    if failing_items::settles_unapplied(stream_store, peer_device, sequence, &decoded, now)? {
-        settle_rejected(&"it failed on every receive for a day");
-        return Ok(());
-    }
+    let is_wipe = failing_items::is_wipe(&decoded);
     // MC-10 M2 (Claude A2 F1 + Claude/Codex/Kimi F1): isolate each
     // own-device sync item in a savepoint. Settle deterministic item
     // rejections as skipped so one bad item cannot stall cohort sync
@@ -213,10 +210,16 @@ fn receive_decoded_item(
             settle_rejected(&err);
             Ok(())
         }
+        Err(err) if is_database_unavailable(&err) => Err(err),
+        Err(err)
+            if !is_wipe
+                && failing_items::settles_failure(stream_store, peer_device, sequence, now)? =>
+        {
+            settle_rejected(&err);
+            Ok(())
+        }
         Err(err) => {
-            if !is_database_unavailable(&err) {
-                failing_items::note_failure(engine, *peer_device, sequence);
-            }
+            failing_items::note_failure(engine, *peer_device, sequence);
             Err(err)
         }
     }

@@ -4,11 +4,12 @@
 
 //! Own-device items that keep failing on receive (vauchi/private#1486,
 //! rule 3 of the own-device monotonic stamps design, decision D3). The
-//! receive of a direction stops at the first item that fails and the tick
-//! rolls back; an item that failed for a counted cause at least
-//! [`SETTLE_AFTER_FAILURES`] times, the first of them
-//! [`SETTLE_AFTER_SECS`] or more ago, is settled as rejected when the
-//! receive next reaches it, so no item blocks the stream for more than a day.
+//! receive of a direction tries every item, stops at the first that fails
+//! and rolls the tick back. A counted failure of an item whose record
+//! already shows [`SETTLED_AFTER_FAILURES`] counted failures, the first of
+//! them [`SETTLE_AFTER_SECS`] or more ago, settles it as rejected instead:
+//! an item is settled at its third counted failure or the first one after
+//! 24 hours, whichever is later.
 
 use std::sync::MutexGuard;
 
@@ -19,7 +20,7 @@ use crate::notice::stream::DecodedSyncItem;
 use crate::storage::{OwnItemFailure, StreamStore};
 use crate::sync::device_sync::SyncItem;
 
-const SETTLE_AFTER_FAILURES: u32 = 3;
+const SETTLED_AFTER_FAILURES: u32 = 2;
 const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
 
 /// The item a receive stopped at for a counted cause: one direction's
@@ -30,31 +31,31 @@ pub(in crate::api::vauchi) struct FailedOwnItem {
     sequence: u32,
 }
 
-/// Whether the item at `sequence` from `peer` is settled as rejected instead
-/// of applied: decided from its failures each time the receive reaches it,
-/// so it holds again after a rollback a later item caused.
-pub(super) fn settles_unapplied(
+/// Whether `decoded` is a `WipeThisDevice`, which is never settled: a
+/// device that cannot apply its own wipe moves on to nothing else (D3).
+pub(super) fn is_wipe(decoded: &DecodedSyncItem) -> bool {
+    matches!(
+        SyncItem::decode_from_stream(&decoded.payload_json),
+        Ok(SyncItem::WipeThisDevice { .. })
+    )
+}
+
+/// Whether this counted failure of the item at `sequence` from `peer`
+/// settles it as rejected: decided from its record each time it fails, so
+/// it holds again after a rollback a later item caused.
+pub(super) fn settles_failure(
     store: &StreamStore<'_>,
     peer: &[u8; 32],
     sequence: u32,
-    decoded: &DecodedSyncItem,
     now: u64,
 ) -> VauchiResult<bool> {
-    let Some(failure) = store.own_item_failure(peer, sequence)? else {
-        return Ok(false);
-    };
-    // WHY: a device that cannot apply its own wipe moves on to nothing
-    // else; a stream that stays behind a wipe loses nothing a wiped device
-    // would have kept (D3).
-    let is_wipe = matches!(
-        SyncItem::decode_from_stream(&decoded.payload_json),
-        Ok(SyncItem::WipeThisDevice { .. })
-    );
-    Ok(has_failed_for_a_day(failure, now) && !is_wipe)
+    Ok(store
+        .own_item_failure(peer, sequence)?
+        .is_some_and(|failure| is_due(failure, now)))
 }
 
-fn has_failed_for_a_day(failure: OwnItemFailure, now: u64) -> bool {
-    failure.failures >= SETTLE_AFTER_FAILURES
+fn is_due(failure: OwnItemFailure, now: u64) -> bool {
+    failure.failures >= SETTLED_AFTER_FAILURES
         && now >= failure.first_failed_at.saturating_add(SETTLE_AFTER_SECS)
 }
 

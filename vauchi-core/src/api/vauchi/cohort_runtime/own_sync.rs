@@ -219,15 +219,11 @@ fn apply_decoded_own_sync_item(
     };
     let mut orchestrator =
         DeviceSyncOrchestrator::load(&engine.storage, identity.create_device_info(now), registry)
-            .map_err(|e| {
-            VauchiError::Storage(crate::storage::StorageError::InvalidData(format!(
-                "load device sync orchestrator: {e}"
-            )))
-        })?;
+            .map_err(|e| VauchiError::from_device_sync("load device sync orchestrator", e))?;
 
     let accepted = orchestrator
         .process_ordered_items(vec![(item, Some(decoded.origin_seq))], peer_device)
-        .map_err(|e| VauchiError::InvalidState(format!("order own sync item: {e}")))?;
+        .map_err(|e| VauchiError::from_device_sync("order own sync item", e))?;
 
     for item in accepted {
         let unblock_contact = match &item {

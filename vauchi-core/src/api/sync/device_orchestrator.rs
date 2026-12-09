@@ -92,7 +92,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .storage
             .device()
             .load_device_registry()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+            .map_err(DeviceSyncError::from)?
             && latest.version() > self.registry.version()
         {
             self.registry = latest;
@@ -131,7 +131,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .storage
             .sync()
             .list_device_sync_states()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            .map_err(DeviceSyncError::from)?;
 
         for state in stored_states {
             let id = state.device_id();
@@ -149,7 +149,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .storage
             .sync()
             .load_all_pending_items()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            .map_err(DeviceSyncError::from)?;
         self.pending = stored_pending
             .into_iter()
             .filter(|(id, _)| {
@@ -165,7 +165,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .storage
             .sync()
             .load_version_vector()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+            .map_err(DeviceSyncError::from)?
         {
             self.version_vector = vector;
         }
@@ -178,7 +178,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             .storage
             .sync()
             .load_field_timestamps()
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+            .map_err(DeviceSyncError::from)?;
         // Earlier builds stamped schedule and cancellation separately even
         // though they overwrite one state. Preserve both floors on upgrade.
         for legacy in ["deletion:scheduled", "deletion:cancelled"] {
@@ -248,12 +248,12 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 .storage
                 .sync()
                 .upsert_pending_item(device_id, &key, sequence, &item)
-                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                .map_err(DeviceSyncError::from)?;
             current
                 .storage
                 .sync()
                 .save_version_vector(&current.version_vector)
-                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+                .map_err(DeviceSyncError::from)
         })
     }
 
@@ -315,7 +315,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
         if let Some(current) = storage
             .device()
             .load_device_registry_if_own(identity)
-            .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+            .map_err(DeviceSyncError::from)?
             && registry.version() <= current.version()
         {
             return Err(DeviceSyncError::Deserialization(format!(
@@ -339,7 +339,7 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             storage
                 .device()
                 .save_device_registry(registry)
-                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                .map_err(DeviceSyncError::from)?;
             let key = Self::conflict_key(&item);
             let (key, item, sequence) = current.stage_local_change(item, key)?;
             current.persist_pending_change(&key, &item, sequence)
@@ -389,16 +389,16 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             self.storage
                 .sync()
                 .upsert_pending_item(device_id, conflict_key, sequence, item)
-                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                .map_err(DeviceSyncError::from)?;
         }
         self.storage
             .sync()
             .save_version_vector(&self.version_vector)
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            .map_err(DeviceSyncError::from)?;
         self.storage
             .sync()
             .save_field_timestamps(&self.field_timestamps)
-            .map_err(|e| DeviceSyncError::Serialization(e.to_string()))
+            .map_err(DeviceSyncError::from)
     }
 
     /// Returns pending sync items for a specific device.

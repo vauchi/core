@@ -540,7 +540,7 @@ impl ProfileEngine {
         let now = self.now_timestamp();
         let mut orchestrator =
             DeviceSyncOrchestrator::load(&self.storage, identity.create_device_info(now), registry)
-                .map_err(|e| VauchiError::InvalidState(format!("load orchestrator: {e}")))?;
+                .map_err(|e| VauchiError::from_device_sync("load orchestrator", e))?;
         let own_id = *identity.device_id();
         let stamps = self.storage.sync().load_field_timestamps()?;
         let mut answered = 0usize;
@@ -580,7 +580,7 @@ impl ProfileEngine {
             };
             orchestrator
                 .enqueue_pending_item_for_device(requester_device_id, item)
-                .map_err(|e| VauchiError::InvalidState(format!("queue picture response: {e}")))?;
+                .map_err(|e| VauchiError::from_device_sync("queue picture response", e))?;
             answered = answered.saturating_add(1);
         }
         Ok(answered)

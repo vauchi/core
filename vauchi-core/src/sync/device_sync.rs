@@ -110,6 +110,11 @@ pub enum DeviceSyncError {
 
     #[error("DH validation failed: {0}")]
     DhValidation(#[from] crate::crypto::DhError),
+
+    /// A store read or write failed. Nothing was decided about the input,
+    /// so the operation can run again (vauchi/private#1486, R2).
+    #[error("Storage failed: {0}")]
+    Storage(String),
 }
 
 // ============================================================

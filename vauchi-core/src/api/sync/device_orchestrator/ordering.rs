@@ -7,8 +7,35 @@
 use super::*;
 
 impl From<crate::storage::StorageError> for DeviceSyncError {
+    /// A limit the input broke stays a rejection of that input; every other
+    /// store error is a store failure to retry. Each variant is named so a
+    /// new one does not compile until it is classified.
     fn from(error: crate::storage::StorageError) -> Self {
-        Self::Serialization(error.to_string())
+        use crate::storage::StorageError;
+        match error {
+            StorageError::TextTooLong(_)
+            | StorageError::NotText(_)
+            | StorageError::ParkedLimitExceeded { .. } => Self::Serialization(error.to_string()),
+            StorageError::Database(_)
+            | StorageError::DiskFull
+            | StorageError::Serialization(_)
+            | StorageError::Encryption(_)
+            | StorageError::NotFound(_)
+            | StorageError::AlreadyExists(_)
+            | StorageError::InvalidData(_)
+            | StorageError::Migration(_)
+            | StorageError::QueueFull(_)
+            | StorageError::WrongKey
+            | StorageError::RatchetMoved
+            | StorageError::NoticeMoved
+            | StorageError::ReceiveKeyUnavailable
+            | StorageError::StorageKeyUnavailable
+            | StorageError::ReceiveInboxFull
+            | StorageError::SecureStorageLocked
+            | StorageError::SecureStorageKeyInvalidated
+            | StorageError::SecureStorageUnavailable
+            | StorageError::NoticeStateUntrusted => Self::Storage(error.to_string()),
+        }
     }
 }
 
@@ -41,17 +68,12 @@ impl DeviceSyncOrchestrator<'_> {
         self.state_transaction(|current| {
             let accepted = current.filter_ordered_items(items, sender)?;
             if let Some(state) = current.device_states.get(sender) {
-                current
-                    .storage
-                    .sync()
-                    .save_device_sync_state(state)
-                    .map_err(|error| DeviceSyncError::Serialization(error.to_string()))?;
+                current.storage.sync().save_device_sync_state(state)?;
             }
             current
                 .storage
                 .sync()
-                .save_field_timestamps(&current.field_timestamps)
-                .map_err(|error| DeviceSyncError::Serialization(error.to_string()))?;
+                .save_field_timestamps(&current.field_timestamps)?;
             apply(accepted)
         })
     }

@@ -856,15 +856,14 @@ impl ProfileEngine {
             identity.create_device_info(self.clock.unix_seconds()),
             registry,
         )
-        .map_err(|error| VauchiError::InvalidState(format!("device sync load: {error}")))?;
+        .map_err(|error| VauchiError::from_device_sync("device sync load", error))?;
 
         let queues = orchestrator.device_count_for_sync();
         let record = match pending_key {
             Some(key) => orchestrator.record_local_change_under_key(item, key),
             None => orchestrator.record_local_change(item),
         };
-        record
-            .map_err(|error| VauchiError::InvalidState(format!("device sync journal: {error}")))?;
+        record.map_err(|error| VauchiError::from_device_sync("device sync journal", error))?;
         tracing::info!(queues, "[DeviceSync] journaled a change");
         Ok(())
     }

@@ -71,7 +71,7 @@ impl ProfileEngine {
                     &merged,
                     self.clock.unix_seconds(),
                 )
-                .map_err(|error| VauchiError::InvalidState(error.to_string()))
+                .map_err(|error| VauchiError::from_device_sync("persist device registry", error))
             }
         }
     }

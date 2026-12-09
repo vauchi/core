@@ -137,6 +137,22 @@ impl VauchiError {
         }
     }
 
+    /// A device-sync failure as the API reports it. A store failure keeps its
+    /// own variant so the caller retries it, and never reads as an unreadable
+    /// store (Codex F6); any other failure is the input breaking a sync rule
+    /// (vauchi/private#1486, R2).
+    pub(crate) fn from_device_sync(context: &str, error: DeviceSyncError) -> Self {
+        match error {
+            DeviceSyncError::Storage(_) => Self::DeviceSync(error),
+            DeviceSyncError::Serialization(_)
+            | DeviceSyncError::Deserialization(_)
+            | DeviceSyncError::Encryption(_)
+            | DeviceSyncError::Decryption(_)
+            | DeviceSyncError::SendFailed(_)
+            | DeviceSyncError::DhValidation(_) => Self::InvalidState(format!("{context}: {error}")),
+        }
+    }
+
     /// The kind of owner text a write refused as too long, if that is why
     /// it failed; the app shows that kind's prepared sentence.
     pub fn owner_text_too_long(&self) -> Option<crate::limits::OwnerText> {

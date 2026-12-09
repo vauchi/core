@@ -188,7 +188,7 @@ fn three_devices_agree_on_a_block_made_on_a_device_that_heard_of_the_contact_sec
 
     assert_eq!(
         (
-            matches!(failed, Err(DeviceSyncError::Serialization(_))),
+            matches!(failed, Err(DeviceSyncError::Storage(_))),
             held_after_the_failure,
             [a, b, &c].map(|device| Change::Block.shown_on(device, &bob))
         ),

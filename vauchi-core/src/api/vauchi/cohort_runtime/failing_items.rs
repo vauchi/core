@@ -105,9 +105,11 @@ pub(super) fn forget_noted_failure(engine: &ProfileEngine) {
 }
 
 /// Counts the noted failure, after the tick that stopped at it rolled back,
-/// in a write of its own. A database that refuses the write leaves no count:
-/// the item is retried and nothing is settled, as when it is unavailable.
-pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
+/// in a write of its own, dated by the clock as it is written: a process
+/// suspended mid-tick must not date it from the tick's start. A database
+/// that refuses the write leaves no count: the item is retried and nothing
+/// is settled, as when it is unavailable.
+pub(super) fn count_noted_failure(engine: &ProfileEngine) {
     let Some(item) = cache(engine).failed_item.take() else {
         return;
     };
@@ -115,7 +117,7 @@ pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
         &item.peer,
         item.sequence,
         item.low_floor,
-        now,
+        engine.now_timestamp(),
     ) {
         Ok(true) => {}
         Ok(false) => {

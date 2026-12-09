@@ -228,7 +228,7 @@ impl ProfileEngine {
             })
         })();
         if result.is_err() {
-            failing_items::count_noted_failure(self, now);
+            failing_items::count_noted_failure(self);
         }
         self.relay().cohort_reads_pending = more && result.is_ok();
         self.keep_delay_window_advert(transport.delay_window_advert());

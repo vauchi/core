@@ -274,13 +274,14 @@ impl ContactCard {
             return Err(ContactCardError::MaxFieldsReached);
         }
 
-        // Enforce single birthday constraint (Phase 3) — only on a genuinely
-        // new field; the same-id replace above never changes the birthday count.
-        if field.field_type() == FieldType::Birthday
+        // A type a card holds once (Phase 3: birthday) refuses a second,
+        // only on a genuinely new field; the same-id replace above never
+        // changes the count.
+        if field.field_type().one_per_card_slot().is_some()
             && self
                 .fields
                 .iter()
-                .any(|f| f.field_type() == FieldType::Birthday)
+                .any(|f| f.field_type() == field.field_type())
         {
             return Err(ContactCardError::MaxFieldsReached);
         }

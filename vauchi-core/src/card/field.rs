@@ -60,6 +60,16 @@ pub enum FieldType {
 }
 
 impl FieldType {
+    /// The slot a card holds a field of this type in, for a type a card
+    /// holds once: a later field of the type replaces the held one, and
+    /// own devices order writes to it under the slot (vauchi/private#1486).
+    pub fn one_per_card_slot(&self) -> Option<&'static str> {
+        match self {
+            FieldType::Birthday => Some("birthday"),
+            _ => None,
+        }
+    }
+
     /// Returns `true` if this is a social network field type.
     pub fn is_social(&self) -> bool {
         matches!(self, FieldType::Social)

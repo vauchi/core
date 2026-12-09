@@ -211,6 +211,19 @@ impl Fault {
         }
     }
 
+    /// Every update of `column` in `table` fails.
+    pub(crate) fn failing_updates(table: &str, column: &str) -> Self {
+        Fault {
+            name: format!("updates of {table}.{column}"),
+            arm: format!(
+                "CREATE TEMP TRIGGER fault_{table}_{column} BEFORE UPDATE OF {column} ON {table} \
+                 BEGIN SELECT RAISE(ABORT, 'injected update failure on {table}.{column}'); END;"
+            ),
+            disarm: format!("DROP TRIGGER IF EXISTS fault_{table}_{column};"),
+            marker: format!("injected update failure on {table}.{column}"),
+        }
+    }
+
     /// Every read and write of `table` fails: a temporary table of the same
     /// name and none of its columns shadows it, and the failing statement,
     /// which names the table, is quoted in the error.
@@ -319,6 +332,17 @@ fn phone_floor(w: &Linked) -> u32 {
 /// before returning.
 pub(crate) fn receive_under(w: &mut Linked, fault: &Fault) -> FaultedReceive {
     let floor_before = phone_floor(w);
+    receive_until(w, fault, |w| phone_floor(w) != floor_before)
+}
+
+/// As [`receive_under`], but the wait ends when the fault fired or `done`
+/// holds, for an item that other items of the stream may precede.
+pub(crate) fn receive_until(
+    w: &mut Linked,
+    fault: &Fault,
+    done: impl Fn(&Linked) -> bool,
+) -> FaultedReceive {
+    let floor_before = phone_floor(w);
     fault.arm_on(&w.tablet);
     let mut faulted = Tick {
         errors: Vec::new(),
@@ -332,7 +356,7 @@ pub(crate) fn receive_under(w: &mut Linked, fault: &Fault) -> FaultedReceive {
         faulted = sync_once(&w.relays, &mut w.tablet);
         fired = faulted.errors.iter().any(|e| e.contains(&fault.marker));
         floor_after = phone_floor(w);
-        if fired || floor_after != floor_before {
+        if fired || done(w) {
             break;
         }
     }

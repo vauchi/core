@@ -13,7 +13,7 @@ use vauchi_core::sync::{GroupSyncData, ImportedContactSyncData, SyncItem};
 
 use crate::common::own_devices::{Linked, linked_then_met, orchestrator};
 use crate::mc10_gate_rerun_tests::{
-    Applications, Fault, Staged, failed_ticks, own_values, receive_under, rounds,
+    Applications, Fault, Staged, failed_ticks, own_values, receive_under, receive_until, rounds,
 };
 
 const LATER_EDIT: &str = "later-edit@example.test";
@@ -47,15 +47,8 @@ fn parked_on_tablet(w: &Linked, contact_id: &str) -> usize {
         .len()
 }
 
-/// Claim 1 (Codex F1): a trust change that arrives before its imported
-/// contact is parked. When the import arrives, the parked change is drained
-/// and refused, because only an exchanged contact can be trusted. That
-/// refusal settles the parked change alone: the import is kept and the
-/// parked queue is empty.
-// @internal
-#[test]
-fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
-    let mut w = linked_then_met();
+/// An imported contact on the phone that the tablet does not have yet.
+fn imported_ivy(w: &Linked) -> (vauchi_core::Contact, String) {
     w.phone
         .import_contacts_from_vcf(b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Ivy\r\nEND:VCARD\r\n")
         .expect("import");
@@ -67,6 +60,30 @@ fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
         .find(|contact| contact.display_name() == "Imported Ivy")
         .expect("the imported contact");
     let contact_id = imported.id().to_string();
+    (imported, contact_id)
+}
+
+/// Recorded directly: the import's own staged item did not reach the tablet
+/// in these worlds within the rounds run here.
+fn stage_import(w: &Linked, imported: &vauchi_core::Contact) {
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::ImportedContactAdded {
+            contact_data: ImportedContactSyncData::from_contact(imported).expect("imported data"),
+            timestamp: w.relays.clock.unix_seconds(),
+        })
+        .expect("stage the import");
+}
+
+/// Claim 1 (Codex F1): a trust change that arrives before its imported
+/// contact is parked. When the import arrives, the parked change is drained
+/// and refused, because only an exchanged contact can be trusted. That
+/// refusal settles the parked change alone: the import is kept and the
+/// parked queue is empty.
+// @internal
+#[test]
+fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
+    let mut w = linked_then_met();
+    let (imported, contact_id) = imported_ivy(&w);
     orchestrator(&w.phone)
         .record_local_change(SyncItem::ContactTrustChanged {
             contact_id: contact_id.clone(),
@@ -76,12 +93,7 @@ fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
         .expect("stage the trust change");
     rounds(&mut w, 4);
     let parked_before = parked_on_tablet(&w, &contact_id);
-    orchestrator(&w.phone)
-        .record_local_change(SyncItem::ImportedContactAdded {
-            contact_data: ImportedContactSyncData::from_contact(&imported).expect("imported data"),
-            timestamp: w.relays.clock.unix_seconds(),
-        })
-        .expect("stage the import");
+    stage_import(&w, &imported);
     let (_, tablet_errors) = rounds(&mut w, 6);
     assert_eq!(
         (
@@ -93,6 +105,51 @@ fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
         (1, true, 0, 0),
         "(parked before the import, contact on the tablet, parked after, failed tablet ticks); \
          tablet errors {tablet_errors:?}"
+    );
+}
+
+/// Claim 1, the other half: a store failure while a parked item is drained
+/// fails the item that drained it, so both wait for a retry; once the store
+/// works, the import and the parked note both arrive.
+// @internal
+#[test]
+fn a_store_failure_while_draining_a_parked_item_keeps_both_for_retry() {
+    let mut w = linked_then_met();
+    let (imported, contact_id) = imported_ivy(&w);
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::PersonalNoteChanged {
+            contact_id: contact_id.clone(),
+            note: "parked note".to_string(),
+            timestamp: w.relays.clock.unix_seconds(),
+        })
+        .expect("stage the note");
+    rounds(&mut w, 4);
+    let parked_before = parked_on_tablet(&w, &contact_id);
+    stage_import(&w, &imported);
+    let faulted = receive_until(
+        &mut w,
+        &Fault::failing_updates("contacts", "personal_notes_encrypted"),
+        |w| parked_on_tablet(w, &contact_id) == 0,
+    );
+    let held_under_fault = w.tablet.get_contact(&contact_id).expect("lookup").is_none();
+    rounds(&mut w, 4);
+    let note = w
+        .tablet
+        .load_personal_notes(&contact_id)
+        .expect("read note")
+        .map(|bytes| String::from_utf8(bytes).expect("note text"));
+    assert_eq!(
+        (
+            parked_before,
+            faulted.fired,
+            held_under_fault,
+            note.as_deref(),
+            parked_on_tablet(&w, &contact_id)
+        ),
+        (1, true, true, Some("parked note"), 0),
+        "(parked before, fault fired, import held under fault, note after, parked after); \
+         errors {:?}",
+        faulted.errors
     );
 }
 

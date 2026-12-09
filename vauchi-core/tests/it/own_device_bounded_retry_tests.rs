@@ -526,12 +526,11 @@ fn damaged_failure_records_never_stop_a_receive() {
     );
 }
 
-/// Red team `r26120915450713602` F5: a direction holds at most a window's
-/// width of records; past that a failing item gets none, so it is retried
-/// and never settled.
+/// Red team `r26120915450713602` F5, round 9: records above the window
+/// stay until the next count drops them, so they never hold a failing item.
 // @internal
 #[test]
-fn a_direction_holds_at_most_a_window_of_failure_records() {
+fn stale_failure_records_are_dropped_by_the_next_count() {
     let mut w = linked_then_met();
     let phone = device_id(&w.phone);
     for sequence in 10_000..10_000 + STREAM_WINDOW_WIDTH {
@@ -546,31 +545,61 @@ fn a_direction_holds_at_most_a_window_of_failure_records() {
     edit(&w, "Later", LATER);
 
     let first = first_failure(&mut w, COUNTED).at;
+    let after_first = failure_rows(&w);
     receive(&mut w, COUNTED);
     let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
-    let records = failure_rows(&w);
-    w.tablet.fail_own_sync_items_for_testing(None);
-    let recovered = receive(&mut w, COUNTED);
 
     assert_eq!(
         (
-            a_day_on.fired,
+            after_first.len(),
+            after_first.iter().all(|&sequence| sequence < 10_000),
+            a_day_on.errors.clone(),
             holds(&w.tablet, LATER),
-            records.len(),
-            records.iter().all(|&sequence| sequence >= 10_000),
-            recovered.errors.clone(),
             holds(&w.tablet, STUCK),
+            failure_rows(&w),
         ),
         (
-            true,
-            true,
-            usize::try_from(STREAM_WINDOW_WIDTH).expect("width"),
+            1,
             true,
             Vec::<String>::new(),
             true,
+            false,
+            Vec::<u32>::new()
         ),
-        "(third failure a day on retried, later edit held after recovery, records held, all of \
-         them the seeded ones, errors once the item works, its edit held)"
+        "(records after the first failure, none of them seeded, errors of the third failure a \
+         day on, later edit held, failing edit held, records then)"
+    );
+}
+
+/// Round 9: a count drops the records of items its tick delivered below
+/// the floor it saw, here an item that worked again in the failing tick.
+// @internal
+#[test]
+fn an_item_that_applies_in_a_failing_tick_loses_its_record() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    first_failure(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    let stuck_records = failure_rows(&w);
+    fail(&w.tablet, is_later, COUNTED);
+    let later_failed = receive(&mut w, COUNTED).fired;
+    let records = failure_rows(&w);
+
+    assert_eq!(
+        (
+            stuck_records.len(),
+            later_failed,
+            records.len(),
+            records
+                .iter()
+                .any(|sequence| stuck_records.contains(sequence)),
+        ),
+        (1, true, 1, false),
+        "(records while the first edit fails, the later edit failed once the first worked, \
+         records then, the first edit's record among them)"
     );
 }
 

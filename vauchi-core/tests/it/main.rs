@@ -533,6 +533,7 @@ mod own_device_stamp_order_tests;
 mod own_device_stream_regressions_tests;
 mod own_device_stream_sync_tests;
 mod own_field_label_resolution_tests;
+mod own_item_failure_records_tests;
 mod own_registry_broadcast_tests;
 mod own_registry_read_tests;
 mod owner_text_limits_tests;

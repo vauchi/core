@@ -14,10 +14,11 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::StreamStore;
-use crate::notice::stream::{STREAM_WINDOW_WIDTH, StreamDirectionId};
+use crate::notice::stream::StreamDirectionId;
 use crate::storage::StorageError;
 
 const STATE_KIND_OWN_ITEM_FAILURES: u8 = 8;
+const RECORDS_PER_DIRECTION: usize = 256;
 
 /// How an own-device item at one sequence of a direction has failed so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,30 +50,39 @@ impl StreamStore<'_> {
     }
 
     /// Counts one more failure of the item at `sequence` from `peer` at
-    /// `now`, delivered when the direction's floor was `seen_floor`. The first failure's time stays, unless `now` reads earlier: a
-    /// clock set back moves it to `now`, so the wait is never cut short. A
-    /// direction holds at most [`STREAM_WINDOW_WIDTH`] records: past that a
-    /// new item is not counted, and false says so.
+    /// `now`. The same write drops the records below `low_floor`, the floor
+    /// the failing frame's `low` gives: the sender holds those items no
+    /// more. A direction holds at most [`RECORDS_PER_DIRECTION`]; a new
+    /// sequence that finds them all held takes the place of the highest. A
+    /// `sequence` below `low_floor` is not counted, and false says so. The
+    /// first failure's time stays, unless `now` reads earlier: a clock set
+    /// back moves it to `now`, so the wait is never cut short.
     pub fn count_own_item_failure(
         &self,
         peer: &[u8; 32],
         sequence: u32,
-        _seen_floor: u64,
+        low_floor: u64,
         now: u64,
     ) -> Result<bool, StorageError> {
         let mut failures = self.load_failures_or_none(peer)?;
-        let full = failures.len() >= STREAM_WINDOW_WIDTH as usize;
-        if full && !failures.contains_key(&sequence) {
-            return Ok(false);
+        failures.retain(|&held, _| u64::from(held) >= low_floor);
+        let counted = u64::from(sequence) >= low_floor;
+        if counted {
+            if !failures.contains_key(&sequence) && failures.len() >= RECORDS_PER_DIRECTION {
+                // WHY: the lowest records are the items holding the stream;
+                // the highest are the likeliest left by a `low` a failed
+                // tick rolled back (vauchi/private#1486, rule 3).
+                failures.pop_last();
+            }
+            let failure = failures.entry(sequence).or_insert(OwnItemFailure {
+                first_failed_at: now,
+                failures: 0,
+            });
+            failure.failures = failure.failures.saturating_add(1);
+            failure.first_failed_at = failure.first_failed_at.min(now);
         }
-        let failure = failures.entry(sequence).or_insert(OwnItemFailure {
-            first_failed_at: now,
-            failures: 0,
-        });
-        failure.failures = failure.failures.saturating_add(1);
-        failure.first_failed_at = failure.first_failed_at.min(now);
         self.save_failures(peer, &failures)?;
-        Ok(true)
+        Ok(counted)
     }
 
     /// Removes the records of `peer`'s items below `floor`, which the

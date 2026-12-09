@@ -109,6 +109,7 @@ pub(super) fn apply_own_stream_receive(
     let mut dir_state = stream_store.load_own_sync_direction(&stream_dir)?;
     let mut dir_dirty = dir_state.assembler.expire(now);
 
+    let durable = loaded.win.clone();
     while let Some(body) = loaded.work.pop() {
         let Ok(opened) = StreamEnvelopeV2::decode_and_verify(
             &body,
@@ -120,7 +121,7 @@ pub(super) fn apply_own_stream_receive(
             continue;
         };
         let prev_floor = loaded.win.floor();
-        let seen_floor = floor_after_low(&loaded.win, opened.my_low);
+        let low_floor = floor_after_low(&durable, opened.my_low);
         let decision = loaded.win.check_and_settle(
             opened.my_sequence,
             opened.my_low,
@@ -157,7 +158,7 @@ pub(super) fn apply_own_stream_receive(
                         &stream_store,
                         &peer_device,
                         opened.my_sequence,
-                        seen_floor,
+                        low_floor,
                         decoded,
                         now,
                         result,
@@ -193,7 +194,7 @@ fn receive_decoded_item(
     stream_store: &crate::storage::StreamStore<'_>,
     peer_device: &[u8; 32],
     sequence: u32,
-    seen_floor: u64,
+    low_floor: u64,
     decoded: DecodedSyncItem,
     now: u64,
     result: &mut ReadResult,
@@ -222,14 +223,15 @@ fn receive_decoded_item(
             Ok(())
         }
         Err(err) => {
-            failing_items::note_failure(engine, *peer_device, sequence, seen_floor);
+            failing_items::note_failure(engine, *peer_device, sequence, low_floor);
             Err(err)
         }
     }
 }
 
-/// The floor `window` has once the frame's `low` is applied and before its
-/// item settles: the floor that made the item deliverable.
+/// The floor the direction's durable `window` has once a frame's `low` is
+/// applied: the sender holds nothing below it. Items settled earlier in the
+/// tick do not move it, since the tick that fails rolls them back.
 fn floor_after_low(window: &StreamWindow, low: u32) -> u64 {
     let mut seen = window.clone();
     seen.apply_low(low);

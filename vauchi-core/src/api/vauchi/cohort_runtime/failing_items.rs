@@ -11,8 +11,8 @@
 //! an item is settled at its third counted failure or the first one after
 //! 24 hours, whichever is later. A failure of the database rather than of
 //! the item (busy, locked, full, read-only, cannot open, input or output)
-//! is never counted, and an item with no record (records full, damaged or
-//! lost) is retried and never settled. A `WipeThisDevice` is never settled.
+//! is never counted, and an item whose record is damaged or lost starts
+//! over. A `WipeThisDevice` is never settled.
 
 use std::sync::MutexGuard;
 
@@ -28,13 +28,13 @@ const SETTLED_AFTER_FAILURES: u32 = 2;
 const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
 
 /// The item a receive stopped at for a counted cause: one direction's
-/// sequence and the floor the tick saw when it delivered it, counted once
-/// the tick has rolled back.
+/// sequence and the floor its frame's `low` gives, counted once the tick
+/// has rolled back.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::api::vauchi) struct FailedOwnItem {
     peer: [u8; 32],
     sequence: u32,
-    seen_floor: u64,
+    low_floor: u64,
 }
 
 /// Whether `decoded` is a `WipeThisDevice`, which is never settled: a
@@ -92,11 +92,11 @@ fn is_due(failure: OwnItemFailure, now: u64) -> bool {
 
 /// The receive stops at the item at `sequence` from `peer` for a counted
 /// cause; [`count_noted_failure`] counts it after the rollback.
-pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32, seen_floor: u64) {
+pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32, low_floor: u64) {
     cache(engine).failed_item = Some(FailedOwnItem {
         peer,
         sequence,
-        seen_floor,
+        low_floor,
     });
 }
 
@@ -114,11 +114,13 @@ pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
     match engine.storage.stream().count_own_item_failure(
         &item.peer,
         item.sequence,
-        item.seen_floor,
+        item.low_floor,
         now,
     ) {
         Ok(true) => {}
-        Ok(false) => tracing::warn!("own-device sync item failure not counted: records full"),
+        Ok(false) => {
+            tracing::warn!("own-device sync item failure not counted: below its frame's floor");
+        }
         Err(error) => tracing::warn!(error = %error, "own-device sync item failure not counted"),
     }
 }

@@ -930,7 +930,9 @@ impl ProfileEngine {
 /// The group a read returned, or `None` when no row has its id; any other
 /// failure of the read propagates, so the item waits for a read that works
 /// (vauchi/private#1486 review, item 4).
-fn group_if_present(
+/// The group `read` found, or none when its row is gone: `load_group`
+/// reports a missing group as the query's missing row, not as `NotFound`.
+pub(super) fn group_if_present(
     read: Result<crate::contact::Group, crate::storage::StorageError>,
 ) -> Result<Option<crate::contact::Group>, crate::storage::StorageError> {
     match read {

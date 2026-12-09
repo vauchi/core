@@ -20,6 +20,7 @@ use crate::sync::{
 
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
+use super::sync_apply::group_if_present;
 
 /// Looks up the current stored picture bytes (if any) for `target`.
 pub(crate) fn load_current_picture_bytes(
@@ -32,20 +33,9 @@ pub(crate) fn load_current_picture_bytes(
             .load_own_card()?
             .and_then(|c| c.avatar().map(<[u8]>::to_vec))
             .filter(|b| !b.is_empty())),
-        PictureTarget::Group(id) => match storage.labels().load_group(id) {
-            Ok(group) => Ok(group
-                .avatar_override()
-                .map(<[u8]>::to_vec)
-                .filter(|b| !b.is_empty())),
-            // WHY: `load_group` reports a missing group as the query's
-            // missing row, not as `NotFound` (vauchi/private#1486, errors
-            // red team Codex F1).
-            Err(
-                StorageError::NotFound(_)
-                | StorageError::Database(rusqlite::Error::QueryReturnedNoRows),
-            ) => Ok(None),
-            Err(e) => Err(e),
-        },
+        PictureTarget::Group(id) => Ok(group_if_present(storage.labels().load_group(id))?
+            .and_then(|group| group.avatar_override().map(<[u8]>::to_vec))
+            .filter(|b| !b.is_empty())),
         PictureTarget::Contact(id) | PictureTarget::ImportedContact(id) => Ok(storage
             .contacts()
             .load_contact(id)?

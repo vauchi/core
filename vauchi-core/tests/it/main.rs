@@ -512,6 +512,7 @@ mod own_card_device_sync_tests;
 mod own_card_field_tests;
 mod own_card_repropagate_tests;
 mod own_device_arrival_order_tests;
+mod own_device_birthday_slot_tests;
 mod own_device_carriage_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_cohort_e2e_tests;

@@ -126,15 +126,33 @@ fn mc10_r1_offline_birthdays_on_two_siblings_do_not_stall_own_sync() {
     let arrived = own_values(&w.tablet)
         .iter()
         .any(|v| v == "after-birthdays@example.test");
+    let (phone_birthdays, tablet_birthdays) = (birthdays(&w.phone), birthdays(&w.tablet));
     assert_eq!(
         (
             arrived,
             failed_ticks(&phone_errors),
-            failed_ticks(&tablet_errors)
+            failed_ticks(&tablet_errors),
+            phone_birthdays.len(),
+            tablet_birthdays == phone_birthdays,
         ),
-        (true, 0, 0),
-        "(email arrived, failed phone ticks, failed tablet ticks); phone errors {phone_errors:?}, tablet errors {tablet_errors:?}"
+        (true, 0, 0, 1, true),
+        "(email arrived, failed phone ticks, failed tablet ticks, phone birthdays, both hold the \
+         same); phone {phone_birthdays:?}, tablet {tablet_birthdays:?}, phone errors \
+         {phone_errors:?}, tablet errors {tablet_errors:?}"
     );
+}
+
+/// The birthdays `device` holds, as (field id, value).
+fn birthdays(device: &vauchi_core::Vauchi) -> Vec<(String, String)> {
+    device
+        .own_card()
+        .expect("card")
+        .expect("own card")
+        .fields()
+        .iter()
+        .filter(|field| field.field_type() == FieldType::Birthday)
+        .map(|field| (field.id().to_string(), field.value().to_string()))
+        .collect()
 }
 
 /// R1 (Codex F2, Kimi F3): an own-card edit whose value is one byte over

@@ -155,7 +155,6 @@ pub(super) fn apply_own_stream_receive(
                     receive_decoded_item(
                         engine,
                         state,
-                        &stream_store,
                         &peer_device,
                         opened.my_sequence,
                         low_floor,
@@ -176,7 +175,7 @@ pub(super) fn apply_own_stream_receive(
         dir_state.set_pending_transport_ack(floor, bitmap);
         dir_dirty = true;
     }
-    failing_items::forget_settled(&stream_store, &peer_device, loaded.win.floor_u64())?;
+    failing_items::forget_settled(&engine.storage, &peer_device, loaded.win.floor_u64())?;
     if dir_dirty {
         stream_store.save_own_sync_direction(&stream_dir, &dir_state)?;
     }
@@ -194,7 +193,6 @@ pub(super) fn apply_own_stream_receive(
 fn receive_decoded_item(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
-    stream_store: &crate::storage::StreamStore<'_>,
     peer_device: &[u8; 32],
     sequence: u32,
     low_floor: u64,
@@ -241,7 +239,7 @@ fn receive_decoded_item(
         Err(err) if is_database_unavailable(&err) => Err(err),
         Err(err)
             if !is_wipe
-                && failing_items::settles_failure(stream_store, peer_device, sequence, now)? =>
+                && failing_items::settles_failure(&engine.storage, peer_device, sequence, now)? =>
         {
             settle_rejected(&err);
             Ok(())

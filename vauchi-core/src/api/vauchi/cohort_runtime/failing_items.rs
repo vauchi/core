@@ -18,11 +18,11 @@ use std::sync::MutexGuard;
 
 use super::super::ProfileEngine;
 use super::OwnRuntimeCache;
-use crate::api::VauchiResult;
 use crate::api::error::{StoreFailure, store_failure};
+use crate::api::{VauchiError, VauchiResult};
 use crate::notice::stream::DecodedSyncItem;
-use crate::storage::{OwnItemFailure, StorageError, StreamStore};
-use crate::sync::device_sync::SyncItem;
+use crate::storage::{OwnItemFailure, Storage, StorageError};
+use crate::sync::device_sync::{DeviceSyncError, SyncItem};
 
 const SETTLED_AFTER_FAILURES: u32 = 2;
 const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
@@ -50,32 +50,36 @@ pub(super) fn is_wipe(decoded: &DecodedSyncItem) -> bool {
 /// settles it as rejected: decided from its record each time it fails, so
 /// it holds again after a rollback a later item caused.
 pub(super) fn settles_failure(
-    store: &StreamStore<'_>,
+    storage: &Storage,
     peer: &[u8; 32],
     sequence: u32,
     now: u64,
 ) -> VauchiResult<bool> {
-    Ok(usable(store.own_item_failure(peer, sequence), None)?
-        .is_some_and(|failure| is_due(failure, now)))
+    let record = storage.stream().own_item_failure(peer, sequence);
+    Ok(usable(storage, record, None)?.is_some_and(|failure| is_due(failure, now)))
 }
 
 /// Removes the records of `peer`'s items below `floor`, which the direction
 /// has settled.
-pub(super) fn forget_settled(
-    store: &StreamStore<'_>,
-    peer: &[u8; 32],
-    floor: u64,
-) -> VauchiResult<()> {
-    usable(store.forget_own_item_failures_below(peer, floor), ())
+pub(super) fn forget_settled(storage: &Storage, peer: &[u8; 32], floor: u64) -> VauchiResult<()> {
+    let cleared = storage.stream().forget_own_item_failures_below(peer, floor);
+    usable(storage, cleared, ())
 }
 
 /// A read or clear of the records that failed reads as `none`, with a
 /// warning: the records never stop a receive (rule 3). An unavailable
-/// database still does, as SQLite may have ended the tick's transaction.
-fn usable<T>(result: Result<T, StorageError>, none: T) -> VauchiResult<T> {
+/// database still does, and so does any failure after which the tick's
+/// transaction is gone: SQLite or a trigger may have rolled it back, and the
+/// tick's later writes would commit one by one (vauchi/private#1486, gate-3
+/// red team Codex F2).
+fn usable<T>(storage: &Storage, result: Result<T, StorageError>, none: T) -> VauchiResult<T> {
     match result {
         Ok(value) => Ok(value),
         Err(error) if store_failure(&error) == StoreFailure::Unavailable => Err(error.into()),
+        Err(error) if !storage.in_transaction() => Err(VauchiError::from_device_sync(
+            "own-device item failure records ended the transaction",
+            DeviceSyncError::StorageUnavailable(error.to_string()),
+        )),
         Err(error) => {
             tracing::warn!(error = %error, "own-device item failure records read as none");
             Ok(none)

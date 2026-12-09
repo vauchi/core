@@ -92,24 +92,39 @@ impl StreamStore<'_> {
         peer: &[u8; 32],
         floor: u64,
     ) -> Result<(), StorageError> {
-        let mut failures = self.load_failures_or_none(peer)?;
+        let (mut failures, damaged) = self.load_failures_noting_damage(peer)?;
         let before = failures.len();
         failures.retain(|&sequence, _| u64::from(sequence) >= floor);
-        if failures.len() == before {
+        if failures.len() == before && !damaged {
             return Ok(());
         }
         self.save_failures(peer, &failures)
     }
 
-    /// The records, with a row that no longer decrypts or decodes read as
-    /// none, so the next write replaces it (rule 3: records never stop a
-    /// receive).
+    /// The records, with a row that cannot be read as records read as none,
+    /// so the next write replaces it (rule 3: records never stop a receive).
     fn load_failures_or_none(&self, peer: &[u8; 32]) -> Result<Failures, StorageError> {
+        Ok(self.load_failures_noting_damage(peer)?.0)
+    }
+
+    /// The records and whether their row is damaged: it does not decrypt,
+    /// does not decode, or holds a value of another storage class
+    /// (vauchi/private#1486, retry red team Codex F2).
+    fn load_failures_noting_damage(
+        &self,
+        peer: &[u8; 32],
+    ) -> Result<(Failures, bool), StorageError> {
         match self.load_failures(peer) {
-            Err(StorageError::Encryption(_) | StorageError::Serialization(_)) => {
-                Ok(Failures::new())
-            }
-            other => other,
+            Ok(failures) => Ok((failures, false)),
+            Err(
+                StorageError::Encryption(_)
+                | StorageError::Serialization(_)
+                | StorageError::Database(
+                    rusqlite::Error::InvalidColumnType(..)
+                    | rusqlite::Error::FromSqlConversionFailure(..),
+                ),
+            ) => Ok((Failures::new(), true)),
+            Err(error) => Err(error),
         }
     }
 

@@ -18,7 +18,7 @@ use crate::identity::{DeviceInfo, DeviceRegistry, Identity};
 use crate::storage::{HostLinkCeremonyRecord, HostLinkCeremonyState, Storage, StorageError};
 use crate::sync::{
     DeviceLinkIntent, DeviceSyncError, DeviceSyncPayload, OwedPictureRef, PictureTarget,
-    strip_payload_pictures_to_references,
+    next_monotonic_stamp, strip_payload_pictures_to_references, within_ceiling,
 };
 
 use super::DeviceSyncOrchestrator;
@@ -206,47 +206,45 @@ impl<'a> DeviceSyncOrchestrator<'a> {
 
     /// Strips the pictures from a link snapshot's `payload` and returns the
     /// references it names in their place, in burst order. The own picture,
-    /// held with no stamp, is named under one the snapshot mints, stored
-    /// first, so every later naming of the same bytes, by a second link, a
-    /// burst or a reply, names the same stamp (R1 and R3 of rule 4 of the
-    /// own-device stamps design, which covers the own picture only;
-    /// vauchi/private#1486, gate-5 red team Codex F2).
+    /// held with no usable stamp, is first given one the way an edit stamps
+    /// it, stored, so it is named under that stamp and every later naming of
+    /// the same bytes, by a second link, a burst or a reply, names the same
+    /// one (R1 and R3 of rule 4 of the own-device stamps design, which covers
+    /// the own picture only; vauchi/private#1486, gate-5 red team Codex F2,
+    /// gate-6 red team Codex F1). The one production caller,
+    /// [`Self::finalize_device_link_channel`], builds `payload` in the same
+    /// `BEGIN IMMEDIATE` transaction directly before this call, so no edit
+    /// lands between the bytes hashed here and the stamps read here.
     pub fn snapshot_picture_references(
         storage: &'a Storage,
         payload: &mut DeviceSyncPayload,
         host_device_id: [u8; 32],
         now: u64,
     ) -> Result<Vec<OwedPictureRef>, DeviceLinkFinalizeError> {
+        let snapshot_error = |e: StorageError| DeviceLinkFinalizeError::SyncPayload(e.to_string());
         let mut stamps = storage
             .sync()
             .load_field_timestamps()
-            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
+            .map_err(snapshot_error)?;
+        let own_key = PictureTarget::OwnCard.conflict_key();
+        let own_held = storage
+            .contacts()
+            .load_own_card()
+            .map_err(snapshot_error)?
+            .is_some_and(|card| card.avatar().is_some());
+        if own_held && within_ceiling(stamps.get(&own_key).copied()).is_none() {
+            stamps.insert(own_key, next_monotonic_stamp(None, host_device_id, now));
+            storage
+                .sync()
+                .save_field_timestamps(&stamps)
+                .map_err(snapshot_error)?;
+        }
         let inherited_owed = storage
             .owed_pictures()
             .list_owed()
-            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-        let references = strip_payload_pictures_to_references(
-            payload,
-            host_device_id,
-            now,
-            &stamps,
-            &inherited_owed,
-        )
-        .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-        let own_named_here = references.iter().find(|reference| {
-            reference.target == PictureTarget::OwnCard && !inherited_owed.contains(reference)
-        });
-        if let Some(own) = own_named_here {
-            let key = own.target.conflict_key();
-            if stamps.get(&key) != Some(&own.stamp) {
-                stamps.insert(key, own.stamp);
-                storage
-                    .sync()
-                    .save_field_timestamps(&stamps)
-                    .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))?;
-            }
-        }
-        Ok(references)
+            .map_err(snapshot_error)?;
+        strip_payload_pictures_to_references(payload, host_device_id, now, &stamps, &inherited_owed)
+            .map_err(|e| DeviceLinkFinalizeError::SyncPayload(e.to_string()))
     }
 
     /// Transitions a host ceremony record from `Prepared` to `Releasing`

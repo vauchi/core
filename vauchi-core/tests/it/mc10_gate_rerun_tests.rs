@@ -227,12 +227,25 @@ impl Fault {
     /// do not decrypt; removing the fault puts the stored bytes back. `marker`
     /// is the text of the decryption failure.
     pub(crate) fn damaged(table: &str, column: &str, filter: &str, marker: &str) -> Self {
+        Self::overwritten(table, column, filter, "zeroblob(64)", marker)
+    }
+
+    /// `column` of the rows of `table` that `filter` selects holds the value
+    /// of the SQL expression `value`; removing the fault puts the stored
+    /// bytes back. `marker` is the text of the failure it causes.
+    pub(crate) fn overwritten(
+        table: &str,
+        column: &str,
+        filter: &str,
+        value: &str,
+        marker: &str,
+    ) -> Self {
         Fault {
-            name: format!("damaged {table}.{column}"),
+            name: format!("overwritten {table}.{column}"),
             arm: format!(
                 "CREATE TEMP TABLE saved_{table} AS \
                  SELECT rowid AS saved_rowid, {column} AS saved FROM main.{table} WHERE {filter}; \
-                 UPDATE main.{table} SET {column} = zeroblob(64) WHERE {filter};"
+                 UPDATE main.{table} SET {column} = {value} WHERE {filter};"
             ),
             disarm: format!(
                 "UPDATE main.{table} SET {column} = \

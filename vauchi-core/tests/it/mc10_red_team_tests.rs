@@ -1,0 +1,173 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Reproductions of the red-team claims against vauchi/private#1486 round 3
+//! (run `r26120910514333472`, Codex and Kimi). The own-device receive retries
+//! an item only when the local store or the engine failed; a rejection that
+//! depends on the item and on domain state skips that item, and the stream
+//! moves on.
+
+use vauchi_core::clock::Clock;
+use vauchi_core::sync::{GroupSyncData, ImportedContactSyncData, SyncItem};
+
+use crate::common::own_devices::{Linked, linked_then_met, orchestrator};
+use crate::mc10_gate_rerun_tests::{
+    Applications, Fault, Staged, failed_ticks, own_values, receive_under, rounds,
+};
+
+const LATER_EDIT: &str = "later-edit@example.test";
+
+/// The phone adds an email after what it staged, then `n` rounds run.
+/// Returns whether the email arrived on the tablet, the failed tablet ticks,
+/// and the tablet's errors per tick.
+fn later_edit(w: &mut Linked, n: usize) -> (bool, usize, Vec<Vec<String>>) {
+    w.phone
+        .add_own_field(vauchi_core::ContactField::new(
+            vauchi_core::FieldType::Email,
+            "Later",
+            LATER_EDIT,
+            w.relays.clock.unix_seconds(),
+        ))
+        .expect("add the later field");
+    let (_, tablet_errors) = rounds(w, n);
+    (
+        own_values(&w.tablet).iter().any(|v| v == LATER_EDIT),
+        failed_ticks(&tablet_errors),
+        tablet_errors,
+    )
+}
+
+fn parked_on_tablet(w: &Linked, contact_id: &str) -> usize {
+    w.tablet
+        .storage()
+        .sync()
+        .list_parked_items_for_contact(contact_id)
+        .expect("read parked items")
+        .len()
+}
+
+/// Claim 1 (Codex F1): a trust change that arrives before its imported
+/// contact is parked. When the import arrives, the parked change is drained
+/// and refused, because only an exchanged contact can be trusted. That
+/// refusal settles the parked change alone: the import is kept and the
+/// parked queue is empty.
+// @internal
+#[test]
+fn a_parked_item_refused_on_drain_does_not_discard_the_item_that_drained_it() {
+    let mut w = linked_then_met();
+    w.phone
+        .import_contacts_from_vcf(b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Ivy\r\nEND:VCARD\r\n")
+        .expect("import");
+    let imported = w
+        .phone
+        .list_contacts()
+        .expect("contacts")
+        .into_iter()
+        .find(|contact| contact.display_name() == "Imported Ivy")
+        .expect("the imported contact");
+    let contact_id = imported.id().to_string();
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::ContactTrustChanged {
+            contact_id: contact_id.clone(),
+            recovery_trusted: true,
+            timestamp: w.relays.clock.unix_seconds(),
+        })
+        .expect("stage the trust change");
+    rounds(&mut w, 4);
+    let parked_before = parked_on_tablet(&w, &contact_id);
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::ImportedContactAdded {
+            contact_data: ImportedContactSyncData::from_contact(&imported).expect("imported data"),
+            timestamp: w.relays.clock.unix_seconds(),
+        })
+        .expect("stage the import");
+    let (_, tablet_errors) = rounds(&mut w, 6);
+    assert_eq!(
+        (
+            parked_before,
+            w.tablet.get_contact(&contact_id).expect("lookup").is_some(),
+            parked_on_tablet(&w, &contact_id),
+            failed_ticks(&tablet_errors)
+        ),
+        (1, true, 0, 0),
+        "(parked before the import, contact on the tablet, parked after, failed tablet ticks); \
+         tablet errors {tablet_errors:?}"
+    );
+}
+
+/// Claim 2 (Kimi F1), not reproduced: a group change whose picture is not
+/// an image never reaches the group store through the own-device stream.
+/// The receiver's decoder validates the picture and refuses the item, which
+/// is skipped, so an edit the phone makes after it still arrives.
+// @internal
+#[test]
+fn a_group_change_with_a_malformed_picture_is_refused_on_decode_and_skipped() {
+    let mut w = linked_then_met();
+    let group = w.phone.create_group("Family").expect("group");
+    let mut group_data = GroupSyncData::from_group(&group);
+    group_data.avatar_override = Some(vec![0]);
+    let now = w.relays.clock.unix_seconds();
+    group_data.modified_at = now;
+    let item = SyncItem::GroupChanged {
+        group_data,
+        timestamp: now,
+    };
+    let decoded = SyncItem::decode_from_stream(&item.encode_for_stream().expect("encode"))
+        .map(|_| ())
+        .map_err(|error| {
+            error
+                .to_string()
+                .contains("Unsupported avatar image format")
+        });
+    orchestrator(&w.phone)
+        .record_local_change(item)
+        .expect("stage the group change");
+    let (arrived, failed, errors) = later_edit(&mut w, 6);
+    assert_eq!(
+        (
+            decoded,
+            w.tablet.get_group(group.id()).is_ok(),
+            arrived,
+            failed
+        ),
+        (Err(true), false, true, 0),
+        "(decoder refuses the picture, group on the tablet, later edit arrived, failed tablet \
+         ticks); tablet errors {errors:?}"
+    );
+}
+
+/// Claim 3 (Codex F2): a device-sync version vector that decrypts but does
+/// not parse is an unreadable store, as one that does not decrypt is; the
+/// item waits for the store to read again and is applied once.
+// @internal
+#[test]
+fn a_version_vector_that_does_not_parse_is_reported_unreadable() {
+    let mut w = linked_then_met();
+    let applications = Applications::watch(&w.tablet);
+    Staged::Edit.stage(&w);
+    let unparsable = vauchi_core::crypto::encrypt(w.tablet.storage().key(), b"{")
+        .expect("seal unparsable bytes");
+    let faulted = receive_under(
+        &mut w,
+        &Fault::overwritten(
+            "version_vector",
+            "vector_json_encrypted",
+            "id = 1",
+            &format!("X'{}'", hex::encode(unparsable)),
+            "EOF while parsing",
+        ),
+    );
+    rounds(&mut w, 4);
+    assert_eq!(
+        (
+            faulted.fired,
+            faulted.unreadable,
+            faulted.floor_held,
+            applications.of(Staged::Edit, &w.tablet)
+        ),
+        (true, true, true, 1),
+        "(fault fired, reported unreadable, floor held, applications); errors {:?}",
+        faulted.errors
+    );
+}

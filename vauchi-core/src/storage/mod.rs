@@ -26,6 +26,10 @@ mod mask_profile_tests;
 #[cfg(test)]
 #[path = "read_transaction_tests.rs"]
 mod read_transaction_tests;
+// INLINE_TEST_REQUIRED: exercises crate-private Storage::with_savepoint inside with_transaction
+#[cfg(test)]
+#[path = "savepoint_tests.rs"]
+mod savepoint_tests;
 mod sealing;
 pub(crate) use mask_transfer::MaskTransfer;
 pub use sealing::Sealed;

@@ -174,6 +174,13 @@ pub struct Linked {
     _installs: [Install; 3],
 }
 
+impl Linked {
+    /// The tablet's app restarts: a new engine opens its install's files.
+    pub fn restart_tablet(&mut self) {
+        self.tablet = self._installs[1].open(&self.relays);
+    }
+}
+
 /// The phone meets Bob, then links the tablet with `link`: Bob does not
 /// know the tablet.
 pub fn met_then_linked(link: fn(&Vauchi, &mut Vauchi)) -> Linked {

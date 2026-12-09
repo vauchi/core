@@ -214,6 +214,8 @@ fn apply_decoded_own_sync_item(
     {
         return Ok(());
     }
+    #[cfg(feature = "testing")]
+    super::failing_items::injected_failure(engine, &item)?;
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
     let Some(registry) = engine.storage.device().load_own_device_registry(identity)? else {
         return Ok(());

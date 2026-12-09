@@ -12,6 +12,8 @@ mod builder;
 mod cohort_exchange;
 #[cfg(all(feature = "notice-core", feature = "network-http"))]
 pub(in crate::api) mod cohort_runtime;
+#[cfg(all(feature = "testing", feature = "network-http"))]
+pub use cohort_runtime::{InjectedStoreFailure, OwnItemFault};
 mod contact_annotations;
 mod contacts;
 mod deletion_sync;

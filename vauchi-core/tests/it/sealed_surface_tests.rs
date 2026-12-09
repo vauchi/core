@@ -208,6 +208,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::export_guardian_backup_with_shards, StandIn),
         row!(ProfileEngine::export_personal_data, read),
         row!(ProfileEngine::export_personal_data_encrypted, StandIn),
+        row!(ProfileEngine::fail_own_sync_items_for_testing, StandIn),
         row!(ProfileEngine::feed_link_exchange_event, StandIn),
         row!(ProfileEngine::fetch_path, read),
         row!(ProfileEngine::find_contact_fuzzy, StandIn),

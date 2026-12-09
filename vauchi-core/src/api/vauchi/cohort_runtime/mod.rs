@@ -4,6 +4,7 @@
 //! The cohort sync writer: owned preparation, fixed traffic and durable receipts.
 
 mod context;
+mod failing_items;
 mod fetch;
 mod guard;
 mod heal;
@@ -22,6 +23,9 @@ pub(in crate::api) use locked::receive as receive_locked;
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "testing")]
+pub use failing_items::{InjectedStoreFailure, OwnItemFault};
+
 use crate::notice::direction::{PendingOwnOpening, PendingOwnRefresh};
 
 /// In-memory per-engine cache for own-device split-window half-pairs and
@@ -31,6 +35,8 @@ pub(super) struct OwnRuntimeCache {
     pub(super) pending_refreshes: BTreeMap<[u8; 32], Vec<PendingOwnRefresh>>,
     pub(super) pending_openings: BTreeMap<[u8; 32], Vec<PendingOwnOpening>>,
     pub(super) moves_back: u64,
+    #[cfg(feature = "testing")]
+    pub(super) item_fault: Option<OwnItemFault>,
 }
 
 #[cfg(feature = "testing")]
@@ -42,6 +48,15 @@ impl ProfileEngine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .moves_back
+    }
+
+    /// Makes the apply of the own-device items `fault` selects fail with its
+    /// store failure on every receive, until called again with `None`.
+    pub fn fail_own_sync_items_for_testing(&self, fault: Option<OwnItemFault>) {
+        self.own_runtime_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .item_fault = fault;
     }
 }
 

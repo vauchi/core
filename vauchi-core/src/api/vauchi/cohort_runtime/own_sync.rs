@@ -250,25 +250,60 @@ fn apply_decoded_own_sync_item(
     Ok(())
 }
 
-/// Returns `true` for deterministic per-item validation/domain/limit rejections
-/// that would fail identically on every retry, and `false` for transient or
-/// database-level storage errors (SQLITE_BUSY, I/O, trigger/commit faults) that
-/// must roll back the cohort transaction so the item remains retryable.
+/// Returns `true` for a rejection the item itself causes, which would fail
+/// identically on every retry, and `false` for every store failure, which must
+/// roll back the cohort transaction so the item stays retryable. Every variant
+/// is named, so a new one does not compile until it is classified.
 fn is_permanent_item_rejection(err: &crate::api::VauchiError) -> bool {
     use crate::api::VauchiError;
     use crate::storage::StorageError;
-    matches!(
-        err,
+    match err {
         VauchiError::InvalidState(_)
-            | VauchiError::Serialization(_)
-            | VauchiError::ContactNotFound(_)
-            | VauchiError::Storage(
-                StorageError::ParkedLimitExceeded { .. }
-                    | StorageError::TextTooLong(_)
-                    | StorageError::NotText(_)
-                    | StorageError::Serialization(_),
-            )
-    )
+        | VauchiError::Serialization(_)
+        | VauchiError::ContactNotFound(_)
+        | VauchiError::Validation(_)
+        | VauchiError::ContactCard(_) => true,
+        VauchiError::Storage(storage) => match storage {
+            StorageError::ParkedLimitExceeded { .. }
+            | StorageError::TextTooLong(_)
+            | StorageError::NotText(_) => true,
+            StorageError::Database(_)
+            | StorageError::DiskFull
+            | StorageError::Serialization(_)
+            | StorageError::Encryption(_)
+            | StorageError::NotFound(_)
+            | StorageError::AlreadyExists(_)
+            | StorageError::InvalidData(_)
+            | StorageError::Migration(_)
+            | StorageError::QueueFull(_)
+            | StorageError::WrongKey
+            | StorageError::RatchetMoved
+            | StorageError::NoticeMoved
+            | StorageError::ReceiveKeyUnavailable
+            | StorageError::StorageKeyUnavailable
+            | StorageError::ReceiveInboxFull
+            | StorageError::SecureStorageLocked
+            | StorageError::SecureStorageKeyInvalidated
+            | StorageError::SecureStorageUnavailable
+            | StorageError::NoticeStateUntrusted => false,
+        },
+        VauchiError::Contact(_)
+        | VauchiError::Exchange(_)
+        | VauchiError::Sync(_)
+        | VauchiError::DeviceSync(_)
+        | VauchiError::Network(_)
+        | VauchiError::IdentityNotInitialized
+        | VauchiError::AlreadyInitialized
+        | VauchiError::Configuration(_)
+        | VauchiError::Crypto(_)
+        | VauchiError::NotFound(_)
+        | VauchiError::SignatureInvalid
+        | VauchiError::ReplayDetected
+        | VauchiError::ContactBlocked(_)
+        | VauchiError::SendDeferred
+        | VauchiError::ContactLimitReached(_)
+        | VauchiError::WeakCredential(_) => false,
+    }
 }
 
 /// Runs V2 21-day expiry, low-advance maintenance, and prioritized seal-once

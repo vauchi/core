@@ -298,9 +298,9 @@ impl SyncStore<'_> {
                 let decrypted = crate::crypto::decrypt(self.key, &encrypted)
                     .map_err(|e| StorageError::Encryption(e.to_string()))?;
                 let json = String::from_utf8(decrypted)
-                    .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                    .map_err(|e| StorageError::InvalidData(format!("version vector: {e}")))?;
                 let vector = VersionVector::from_json(&json)
-                    .map_err(|e| StorageError::Serialization(e.to_string()))?;
+                    .map_err(|e| StorageError::InvalidData(format!("version vector: {e}")))?;
                 Ok(Some(vector))
             }
             Ok(_) => Ok(None),

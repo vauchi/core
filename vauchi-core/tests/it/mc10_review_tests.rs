@@ -231,3 +231,66 @@ fn a_failed_group_read_keeps_a_group_change_for_retry() {
         "(apply under damage, retry, renamed, picture kept); under damage {under_damage:?}"
     );
 }
+
+/// Item 4, sweep: a display-name change also renames the stored identity.
+/// When the stored identity bytes decrypt but do not parse, the apply must
+/// fail, so the change waits for a store that reads, rather than rename the
+/// card and leave the identity behind. Applied through `apply_sync_items`
+/// as above.
+// @internal
+#[test]
+fn an_unparsable_stored_identity_keeps_a_display_name_change_for_retry() {
+    let w = linked_then_met();
+    let stored = w
+        .tablet
+        .storage()
+        .identity()
+        .load_identity()
+        .expect("read identity")
+        .expect("stored identity");
+    w.relays.clock.advance(std::time::Duration::from_secs(60));
+    let now = w.relays.clock.unix_seconds();
+    let accepted = accept(
+        &w.phone,
+        &w.tablet,
+        vec![SyncItem::OwnDisplayNameChanged {
+            display_name: "Alice Renamed".to_string(),
+            timestamp: now,
+        }],
+    );
+    w.tablet
+        .storage()
+        .identity()
+        .save_identity(b"not an identity")
+        .expect("store unparsable identity bytes");
+    let under_damage = w.tablet.apply_sync_items(accepted.clone());
+    w.tablet
+        .storage()
+        .identity()
+        .save_identity(&stored)
+        .expect("restore the identity");
+    let retried = w.tablet.apply_sync_items(accepted);
+    let identity_name = w
+        .tablet
+        .storage()
+        .identity()
+        .load_identity()
+        .expect("read identity")
+        .map(|bytes| {
+            vauchi_core::identity::Identity::from_storage_bytes(&bytes, now)
+                .expect("identity parses")
+                .display_name()
+                .to_string()
+        });
+    assert_eq!(
+        (
+            under_damage
+                .as_ref()
+                .map_err(|error| error.is_unreadable_storage()),
+            retried.as_ref().ok(),
+            identity_name.as_deref()
+        ),
+        (Err(true), Some(&1), Some("Alice Renamed")),
+        "(apply under damage, retry, stored identity name); under damage {under_damage:?}"
+    );
+}

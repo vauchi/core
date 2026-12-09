@@ -6,7 +6,8 @@
 //! (vauchi/private#1486, retry red team `r26120917431734185`): when a
 //! first failure is dated, and what a damaged record row becomes.
 
-use std::sync::{Arc, OnceLock};
+use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::Duration;
 
 use vauchi_core::clock::FakeClock;
@@ -43,13 +44,22 @@ fn damage_records(device: &Vauchi, value: &str) {
         .expect("the record rows are damaged");
 }
 
-static SUSPENDED_CLOCK: OnceLock<Arc<FakeClock>> = OnceLock::new();
+thread_local! {
+    // WHY: a fault predicate is a plain `fn`, so it reaches its test's clock
+    // through state of the test's own thread; tests sharing one process run on
+    // separate threads and never see each other's clock.
+    static SUSPENDED_CLOCK: RefCell<Option<Arc<FakeClock>>> = const { RefCell::new(None) };
+}
 
 /// The failing item, whose apply finds the process was suspended for a day.
 fn is_stuck_after_a_day_suspended(item: &SyncItem) -> bool {
     let stuck = is_stuck(item);
-    if stuck && let Some(clock) = SUSPENDED_CLOCK.get() {
-        clock.advance(Duration::from_secs(DAY));
+    if stuck {
+        SUSPENDED_CLOCK.with_borrow(|clock| {
+            if let Some(clock) = clock {
+                clock.advance(Duration::from_secs(DAY));
+            }
+        });
     }
     stuck
 }
@@ -61,10 +71,7 @@ fn is_stuck_after_a_day_suspended(item: &SyncItem) -> bool {
 #[test]
 fn a_first_failure_is_dated_when_it_is_counted() {
     let mut w = linked_then_met();
-    SUSPENDED_CLOCK
-        .set(w.relays.clock.clone())
-        .map_err(|_| "set twice")
-        .expect("one clock for this test");
+    SUSPENDED_CLOCK.set(Some(w.relays.clock.clone()));
     fail(&w.tablet, is_stuck_after_a_day_suspended, COUNTED);
     edit(&w, "Stuck", STUCK);
 

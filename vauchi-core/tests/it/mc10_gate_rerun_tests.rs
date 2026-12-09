@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use vauchi_core::api::{VauchiEvent, VauchiSyncOutcome};
 use vauchi_core::clock::Clock;
@@ -17,7 +17,7 @@ use vauchi_core::notice::stream::{
     EnqueueRequest, KIND_REGISTRY_PUSH, PROFILE_OUTBOX_CAP, SMALL_BUDGET_PER_DIRECTION,
     StreamDirectionId, StreamOutbox, direction_label_digest,
 };
-use vauchi_core::sync::SyncItem;
+use vauchi_core::sync::{FieldStamp, SyncItem};
 use vauchi_core::{ContactField, FieldType, Vauchi};
 use vauchi_core_testkit::relay_installs::Relays;
 
@@ -620,4 +620,51 @@ fn mc10_r5_sequence_exhausted_sibling_takes_no_outbox_slot() {
         )
         .map(|o| (o.accepted, o.deferred));
     assert_eq!(outcome, Ok((vec![(healthy, 1)], vec![exhausted])));
+}
+
+/// R3 (Codex F3, Kimi F2): a far-future stamp already stored for a field is
+/// clamped to `now + 300` on each comparison and never replaced, so it stays
+/// ahead of every edit another device stamps with its own clock. An edit
+/// made 301 s later, with a higher sequence, must win.
+// @internal
+#[test]
+fn mc10_r3_stored_far_future_stamp_does_not_reject_later_edits_for_good() {
+    let w = linked_then_met();
+    let mut stamps = w
+        .tablet
+        .storage()
+        .sync()
+        .load_field_timestamps()
+        .expect("stamps");
+    stamps.insert(
+        "own:bio".into(),
+        FieldStamp {
+            timestamp: u64::MAX - 1,
+            device_id: device_id(&w.phone),
+        },
+    );
+    w.tablet
+        .storage()
+        .sync()
+        .save_field_timestamps(&stamps)
+        .expect("seed far-future stamp");
+    let other_device = [0xFF; 32];
+    let bio_at = |bio: &str, timestamp: u64, sequence: u64| {
+        let item = SyncItem::OwnBioChanged {
+            bio: Some(bio.into()),
+            timestamp,
+        };
+        orchestrator(&w.tablet)
+            .process_ordered_items_for_testing(vec![(item, Some(sequence))], &other_device)
+            .expect("ordered")
+            .len()
+    };
+
+    let first = bio_at("honest-now", w.relays.clock.unix_seconds(), 1);
+    w.relays.clock.advance(Duration::from_secs(301));
+    let second = bio_at("honest-later", w.relays.clock.unix_seconds(), 2);
+    assert_eq!(
+        second, 1,
+        "the edit 301 s later must beat a stored stamp of u64::MAX - 1; the edit at now was accepted {first} time(s)"
+    );
 }

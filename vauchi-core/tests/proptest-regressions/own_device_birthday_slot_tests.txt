@@ -7,3 +7,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc e3dbd6e1d0142f9140bdf693e145ad17f958904c03509c058214ab6c7acffcb5 # shrinks to (devices, ops) = (2, [Set { device: 0, date: 0 }, Set { device: 0, date: 0 }, Set { device: 1, date: 0 }])
+cc e81ba75e74d1369a6750b6ebbde7e3d11d5b59a12016567f1f0d0d19e61d02d9 # shrinks to (devices, ops) = (2, [Replace { device: 1, date: 0 }, Remove { device: 1 }, Set { device: 0, date: 0 }])

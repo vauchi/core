@@ -167,6 +167,10 @@ mod injected {
         DatabaseBusy,
         /// A stored record does not decrypt.
         Unreadable,
+        /// SQLite ends the tick's transaction and answers out of memory, a
+        /// failure counted against the item (vauchi/private#1486, retry
+        /// red team Codex F1).
+        EndsTransaction,
     }
 
     impl InjectedStoreFailure {
@@ -175,6 +179,7 @@ mod injected {
             match self {
                 Self::DatabaseBusy => "injected busy database",
                 Self::Unreadable => "injected unreadable record",
+                Self::EndsTransaction => "injected out of memory, transaction ended",
             }
         }
 
@@ -185,6 +190,10 @@ mod injected {
                     Some(self.marker().into()),
                 )),
                 Self::Unreadable => StorageError::Encryption(self.marker().into()),
+                Self::EndsTransaction => StorageError::Database(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOMEM),
+                    Some(self.marker().into()),
+                )),
             }
         }
     }
@@ -200,13 +209,22 @@ mod injected {
             .unwrap_or_else(|e| e.into_inner())
             .item_fault;
         match fault {
-            Some(fault) if (fault.item)(item) => Err(VauchiError::from_device_sync(
-                "order own sync item",
-                // WHY: the orchestrator's store reads reach the receive loop
-                // through this conversion, so the injected error keeps or
-                // loses its type exactly as a real one would.
-                DeviceSyncError::from(fault.failure.store_error()),
-            )),
+            Some(fault) if (fault.item)(item) => {
+                if fault.failure == InjectedStoreFailure::EndsTransaction {
+                    engine
+                        .storage
+                        .connection()
+                        .execute_batch("ROLLBACK")
+                        .map_err(StorageError::from)?;
+                }
+                Err(VauchiError::from_device_sync(
+                    "order own sync item",
+                    // WHY: the orchestrator's store reads reach the receive loop
+                    // through this conversion, so the injected error keeps or
+                    // loses its type exactly as a real one would.
+                    DeviceSyncError::from(fault.failure.store_error()),
+                ))
+            }
             _ => Ok(()),
         }
     }

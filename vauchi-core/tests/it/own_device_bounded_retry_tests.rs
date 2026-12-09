@@ -526,6 +526,60 @@ fn damaged_failure_records_never_stop_a_receive() {
     );
 }
 
+/// Retry red team `r26120917431734185` Codex F1: an item whose failure
+/// ends the tick's transaction fails the tick as an unavailable database,
+/// even when it is due; nothing is counted or settled, and nothing of the
+/// tick commits.
+// @internal
+#[test]
+fn a_failure_that_ends_the_transaction_fails_the_tick_even_when_due() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Before", BEFORE);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    receive(&mut w, COUNTED);
+    let stuck_sequence = failure_rows(&w);
+    fail(&w.tablet, is_stuck, InjectedStoreFailure::EndsTransaction);
+    let ended = receive_at(
+        &mut w,
+        Some(first + DAY),
+        InjectedStoreFailure::EndsTransaction,
+    );
+    let held_then = [BEFORE, STUCK, LATER].map(|value| holds(&w.tablet, value));
+    let failures_then = first_failure_count(&w);
+    w.tablet.fail_own_sync_items_for_testing(None);
+    let healthy = receive(&mut w, COUNTED);
+
+    assert_eq!(
+        (
+            stuck_sequence.len(),
+            ended.fired,
+            failures_then,
+            held_then,
+            healthy.errors.clone(),
+            [BEFORE, STUCK, LATER].map(|value| holds(&w.tablet, value)),
+        ),
+        (1, true, 2, [false; 3], Vec::<String>::new(), [true; 3]),
+        "(records after two failures, the tick failed when the transaction ended, the record's \
+         failures then, the earlier, failing and later edits held then, errors once healthy, the \
+         three held then)"
+    );
+}
+
+/// The failures counted on the tablet's only record for the phone.
+fn first_failure_count(w: &Linked) -> u32 {
+    w.tablet
+        .storage()
+        .stream()
+        .own_item_failures(&device_id(&w.phone))
+        .expect("the records are read")
+        .first()
+        .map_or(0, |(_, failure)| failure.failures)
+}
+
 /// The first stale record's sequence, far above any window.
 const STALE: u32 = 10_000;
 

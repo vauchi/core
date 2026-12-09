@@ -28,13 +28,14 @@ const SETTLED_AFTER_FAILURES: u32 = 2;
 const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
 
 /// The item a receive stopped at for a counted cause: one direction's
-/// sequence and the floor its frame's `low` gives, counted once the tick
-/// has rolled back.
+/// sequence, the floor its frame's `low` gives and when it failed, counted
+/// once the tick has rolled back.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::api::vauchi) struct FailedOwnItem {
     peer: [u8; 32],
     sequence: u32,
     low_floor: u64,
+    failed_at: u64,
 }
 
 /// Whether `decoded` is a `WipeThisDevice`, which is never settled: a
@@ -95,12 +96,20 @@ fn is_due(failure: OwnItemFailure, now: u64) -> bool {
 }
 
 /// The receive stops at the item at `sequence` from `peer` for a counted
-/// cause; [`count_noted_failure`] counts it after the rollback.
-pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32, low_floor: u64) {
+/// cause, at `failed_at`; [`count_noted_failure`] counts it after the
+/// rollback.
+pub(super) fn note_failure(
+    engine: &ProfileEngine,
+    peer: [u8; 32],
+    sequence: u32,
+    low_floor: u64,
+    failed_at: u64,
+) {
     cache(engine).failed_item = Some(FailedOwnItem {
         peer,
         sequence,
         low_floor,
+        failed_at,
     });
 }
 
@@ -109,8 +118,9 @@ pub(super) fn forget_noted_failure(engine: &ProfileEngine) {
 }
 
 /// Counts the noted failure, after the tick that stopped at it rolled back,
-/// in a write of its own, dated by the clock as it is written: a process
-/// suspended mid-tick must not date it from the tick's start. A database
+/// in a write of its own, dated by the clock reading taken when the item
+/// failed, which also decided that it did not settle: a process suspended
+/// mid-tick must not date it from the tick's start. A database
 /// that refuses the write leaves no count: the item is retried and nothing
 /// is settled, as when it is unavailable.
 pub(super) fn count_noted_failure(engine: &ProfileEngine) {
@@ -121,7 +131,7 @@ pub(super) fn count_noted_failure(engine: &ProfileEngine) {
         &item.peer,
         item.sequence,
         item.low_floor,
-        engine.now_timestamp(),
+        item.failed_at,
     ) {
         Ok(true) => {}
         Ok(false) => {

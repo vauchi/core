@@ -222,30 +222,40 @@ fn receive_decoded_item(
             result,
         )
     });
-    match item_res {
-        Ok(()) => Ok(()),
+    let Err(err) = item_res else {
+        return Ok(());
+    };
+    // WHY: one clock reading, taken when the item fails, decides whether it
+    // settles and dates its count, so the two never disagree about a day
+    // that passed mid-tick (vauchi/private#1486, gate-3 red team Codex F3).
+    let failed_at = engine.now_timestamp();
+    match err {
         // WHY: SQLite can end the transaction on out of memory or an I/O
         // error; the tick's earlier writes are gone and later ones would
         // commit one by one, so nothing may be settled or counted
         // (vauchi/private#1486, retry red team Codex F1).
-        Err(err) if !engine.storage.in_transaction() => Err(VauchiError::from_device_sync(
+        err if !engine.storage.in_transaction() => Err(VauchiError::from_device_sync(
             "own sync item ended the transaction",
             DeviceSyncError::StorageUnavailable(err.to_string()),
         )),
-        Err(err) if is_permanent_item_rejection(&err) => {
+        err if is_permanent_item_rejection(&err) => {
             settle_rejected(&err);
             Ok(())
         }
-        Err(err) if is_database_unavailable(&err) => Err(err),
-        Err(err)
-            if !is_wipe
-                && failing_items::settles_failure(&engine.storage, peer_device, sequence, now)? =>
+        err if is_database_unavailable(&err) => Err(err),
+        err if !is_wipe
+            && failing_items::settles_failure(
+                &engine.storage,
+                peer_device,
+                sequence,
+                failed_at,
+            )? =>
         {
             settle_rejected(&err);
             Ok(())
         }
-        Err(err) => {
-            failing_items::note_failure(engine, *peer_device, sequence, low_floor);
+        err => {
+            failing_items::note_failure(engine, *peer_device, sequence, low_floor, failed_at);
             Err(err)
         }
     }

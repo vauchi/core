@@ -9,9 +9,11 @@
 //! moves on.
 
 use vauchi_core::clock::Clock;
-use vauchi_core::sync::{GroupSyncData, ImportedContactSyncData, SyncItem};
+use vauchi_core::sync::{
+    FieldStamp, GroupSyncData, ImportedContactSyncData, OwedPictureRef, PictureTarget, SyncItem,
+};
 
-use crate::common::own_devices::{Linked, linked_then_met, orchestrator};
+use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator};
 use crate::mc10_gate_rerun_tests::{
     Applications, Fault, Staged, failed_ticks, own_values, receive_under, receive_until, rounds,
 };
@@ -226,5 +228,44 @@ fn a_version_vector_that_does_not_parse_is_reported_unreadable() {
         (true, true, true, 1),
         "(fault fired, reported unreadable, floor held, applications); errors {:?}",
         faulted.errors
+    );
+}
+
+/// Errors red team `r26120917284532885` Codex F1 (vauchi/private#1486): a
+/// picture request for a group the tablet deleted is answered with nothing,
+/// as for any missing picture; it does not stop the stream.
+// @internal
+#[test]
+fn a_picture_request_for_a_deleted_group_does_not_stall_the_stream() {
+    let mut w = linked_then_met();
+    let group = w.phone.create_group("Gone").expect("create the group");
+    rounds(&mut w, 4);
+    let on_tablet_before = w.tablet.get_group(group.id()).is_ok();
+    w.tablet
+        .delete_group(group.id())
+        .expect("the tablet deletes the group");
+    let phone = device_id(&w.phone);
+    let now = w.relays.clock.unix_seconds();
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::PictureRequest {
+            requester_device_id: phone,
+            targets: vec![OwedPictureRef {
+                target: PictureTarget::Group(group.id().to_string()),
+                hash: [1; 32],
+                len: 100,
+                stamp: FieldStamp {
+                    timestamp: now,
+                    device_id: phone,
+                },
+            }],
+            timestamp: now,
+        })
+        .expect("stage the picture request");
+    let (arrived, failed, errors) = later_edit(&mut w, 6);
+    assert_eq!(
+        (on_tablet_before, arrived, failed),
+        (true, true, 0),
+        "(group on the tablet before it deleted it, later edit arrived, failed tablet ticks); \
+         tablet errors {errors:?}"
     );
 }

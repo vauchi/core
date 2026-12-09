@@ -304,3 +304,65 @@ fn a_picture_request_for_a_deleted_group_does_not_stall_the_stream() {
          tablet errors {errors:?}"
     );
 }
+
+/// Gate-3 red team `r26120918453947509` Codex F6 and Kimi F2
+/// (vauchi/private#1486): a valid picture delivered for a group the tablet
+/// owed a picture for and then deleted clears the owed row, as for any
+/// missing target; it does not stop the stream.
+// @internal
+#[test]
+fn a_picture_delivered_for_a_deleted_group_does_not_stall_the_stream() {
+    use sha2::{Digest, Sha256};
+
+    let mut w = linked_then_met();
+    let group = w.phone.create_group("Gone").expect("create the group");
+    rounds(&mut w, 4);
+    let target = PictureTarget::Group(group.id().to_string());
+    let picture = crate::device_link_pictures_tests::distinct_avatar([60, 180, 75]);
+    let hash: [u8; 32] = Sha256::digest(&picture).into();
+    let stamp = FieldStamp {
+        timestamp: w.relays.clock.unix_seconds(),
+        device_id: device_id(&w.phone),
+    };
+    let owed = OwedPictureRef {
+        target: target.clone(),
+        hash,
+        len: u32::try_from(picture.len()).expect("a picture length"),
+        stamp,
+    };
+    let owed_rows = || w.tablet.storage().owed_pictures().is_owed(&target);
+    w.tablet
+        .storage()
+        .owed_pictures()
+        .save_owed(&owed, stamp.timestamp)
+        .expect("the tablet owes the group's picture");
+    w.tablet
+        .delete_group(group.id())
+        .expect("the tablet deletes the group");
+    let owed_after_delete = owed_rows().expect("owed rows read");
+    orchestrator(&w.phone)
+        .record_local_change(SyncItem::PictureDelivered {
+            target: target.clone(),
+            hash,
+            stamp,
+            bytes: picture,
+            timestamp: stamp.timestamp,
+        })
+        .expect("stage the delivery");
+    let (arrived, failed, errors) = later_edit(&mut w, 6);
+    assert_eq!(
+        (
+            owed_after_delete,
+            arrived,
+            failed,
+            w.tablet
+                .storage()
+                .owed_pictures()
+                .is_owed(&target)
+                .expect("owed rows read")
+        ),
+        (true, true, 0, false),
+        "(owed after the delete, later edit arrived, failed tablet ticks, owed after); tablet \
+         errors {errors:?}"
+    );
+}

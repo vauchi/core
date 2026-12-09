@@ -46,6 +46,10 @@ fn is_either_stuck(item: &SyncItem) -> bool {
     carries(item, STUCK) || carries(item, STUCK_TOO)
 }
 
+fn is_later(item: &SyncItem) -> bool {
+    carries(item, LATER)
+}
+
 fn is_wipe(item: &SyncItem) -> bool {
     matches!(item, SyncItem::WipeThisDevice { .. })
 }
@@ -186,21 +190,50 @@ fn fewer_than_three_counted_failures_never_settle_whatever_the_clock_says() {
 
     let first = first_failure(&mut w, COUNTED).at;
     let second = receive_at(&mut w, Some(first + 2 * DAY), COUNTED);
+    let held_after_two = holds(&w.tablet, LATER);
     let third = receive_at(&mut w, Some(first + 4 * DAY), COUNTED);
-    let held_after_three = holds(&w.tablet, LATER);
-    let fourth = receive(&mut w, COUNTED);
 
     assert_eq!(
         (
             second.fired,
-            third.fired,
-            held_after_three,
-            fourth.errors.clone(),
+            held_after_two,
+            third.errors.clone(),
             holds(&w.tablet, LATER),
         ),
-        (true, true, false, Vec::<String>::new(), true),
-        "(second failure two days on, third failure four days on, later edit held after three, \
-         errors of the receive after the third, later edit held then)"
+        (true, false, Vec::<String>::new(), true),
+        "(second failure two days on, later edit held after two, errors of the third failure \
+         four days on, later edit held then)"
+    );
+}
+
+/// Review `r26120915450713943` Codex F2: an item that failed for a day and
+/// then works applies, whatever its record says.
+// @internal
+#[test]
+fn an_item_that_recovers_applies_whatever_its_record_says() {
+    let mut w = linked_then_met();
+    fail(&w.tablet, is_stuck, COUNTED);
+    edit(&w, "Stuck", STUCK);
+    edit(&w, "Later", LATER);
+
+    let first = first_failure(&mut w, COUNTED).at;
+    receive(&mut w, COUNTED);
+    receive(&mut w, COUNTED);
+    fail(&w.tablet, is_later, COUNTED);
+    let later_failed = receive(&mut w, COUNTED).fired;
+    w.tablet.fail_own_sync_items_for_testing(None);
+    let a_day_on = receive_at(&mut w, Some(first + DAY), COUNTED);
+
+    assert_eq!(
+        (
+            later_failed,
+            a_day_on.errors.clone(),
+            holds(&w.tablet, STUCK),
+            holds(&w.tablet, LATER),
+        ),
+        (true, Vec::<String>::new(), true, true),
+        "(the later edit failed once the first worked, errors a day on, first edit held, later \
+         edit held)"
     );
 }
 
@@ -234,10 +267,7 @@ fn a_failing_database_never_counts_and_never_settles() {
         receive_at(&mut w, Some(counted.at + 25 * 3_600), UNAVAILABLE).fired,
     ];
     fail(&w.tablet, is_stuck, COUNTED);
-    let next_counted = [
-        receive(&mut w, COUNTED).fired,
-        receive(&mut w, COUNTED).fired,
-    ];
+    let next_counted = receive(&mut w, COUNTED).fired;
     let held_before_settling = holds(&w.tablet, LATER);
     let settling = receive(&mut w, COUNTED);
 
@@ -257,14 +287,14 @@ fn a_failing_database_never_counts_and_never_settles() {
             false,
             true,
             [true, true],
-            [true, true],
+            true,
             false,
             Vec::<String>::new(),
             true,
         ),
         "(unavailable on four later days, later edit held after them, a counted failure, \
-         unavailable for 25 hours, the next two counted failures, later edit held then, errors \
-         of the receive after the third counted failure, later edit held then)"
+         unavailable for 25 hours, the next counted failure, later edit held then, errors of the \
+         third counted failure, later edit held then)"
     );
 }
 

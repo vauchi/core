@@ -207,3 +207,34 @@ fn a_mask_refuses_a_saved_device_identity_from_another_seed() {
     let refused = storage.mask_seed().identity("Mask", 0);
     assert!(matches!(refused, Err(StorageError::InvalidData(_))));
 }
+
+/// Review `r26120915450713943` red team F4: a restored mask is a new device
+/// and carries none of the old one's failing-item records.
+// @internal
+#[cfg(feature = "notice-core")]
+#[test]
+fn a_restored_mask_carries_no_failing_item_records() {
+    let (source, _) = seeded();
+    let mask = source.mask_profile();
+    mask.stream()
+        .count_own_item_failure(&PEER, 5, 1_000)
+        .unwrap();
+    let transfer = MaskTransfer {
+        key: mask.encryption_key.clone(),
+        body: mask.sealed_body().unwrap(),
+    };
+    let target = Storage::in_memory(SymmetricKey::generate()).unwrap();
+    target.restore_mask_from_backup(&transfer).unwrap();
+    assert_eq!(
+        (
+            mask.stream().own_item_failures(&PEER).unwrap().len(),
+            target
+                .mask_profile()
+                .stream()
+                .own_item_failures(&PEER)
+                .unwrap()
+                .len()
+        ),
+        (1, 0)
+    );
+}

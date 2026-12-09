@@ -14,11 +14,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use vauchi_core::api::{InjectedStoreFailure, OwnItemFault};
 use vauchi_core::clock::Clock as _;
-use vauchi_core::notice::stream::{STREAM_WINDOW_WIDTH, StreamDirectionId};
+use vauchi_core::notice::stream::{STREAM_WINDOW_WIDTH, StreamDirectionId, StreamWindow};
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
-use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator};
+use crate::common::own_devices::{Linked, device_id, linked_then_met, orchestrator, own_devices};
 use crate::mc10_gate_rerun_tests::{own_values, sync_once, tick};
 
 const DAY: u64 = 86_400;
@@ -516,5 +516,68 @@ fn failing_item_rows_stay_in_the_receive_window_and_leave_with_the_floor() {
         ),
         "(rows and whether they lie in the window after each failure, errors a day on, floor \
          moved, rows left)"
+    );
+}
+
+/// `device` holds a receive window and one failing-item record for `peer`.
+fn failing_record_for(device: &Vauchi, peer: &[u8; 32]) {
+    let stream = device.storage().stream();
+    stream
+        .save_window(&StreamDirectionId::OwnDevice(*peer), &StreamWindow::new())
+        .expect("a window");
+    stream
+        .count_own_item_failure(peer, 5, 1_000)
+        .expect("a failing-item record");
+}
+
+fn records_for(device: &Vauchi, peer: &[u8; 32]) -> usize {
+    device
+        .storage()
+        .stream()
+        .own_item_failures(peer)
+        .expect("the failing-item records are read")
+        .len()
+}
+
+/// Review `r26120915450713943` Codex F3, red team F6: a direction's
+/// stream state is deleted when its sibling is revoked and when the
+/// registry is cleared; its failing-item records go with it.
+// @internal
+#[test]
+fn failing_item_records_leave_with_their_direction() {
+    let devices = own_devices(1);
+    let (phone, tablet) = (&devices[0], &devices[1]);
+    let tablet_id = device_id(tablet);
+    let identity = phone.identity().expect("identity");
+
+    failing_record_for(phone, &tablet_id);
+    let before = records_for(phone, &tablet_id);
+    let mut registry = phone
+        .storage()
+        .device()
+        .load_own_device_registry(identity)
+        .expect("registry read")
+        .expect("registry");
+    registry
+        .revoke_device(&tablet_id, identity.signing_keypair(), 2_000)
+        .expect("the tablet is revoked");
+    phone
+        .storage()
+        .device()
+        .save_device_registry(&registry)
+        .expect("the registry is saved");
+    let after_revoking = records_for(phone, &tablet_id);
+
+    failing_record_for(phone, &tablet_id);
+    phone
+        .storage()
+        .device()
+        .clear_device_registry()
+        .expect("the registry is cleared");
+
+    assert_eq!(
+        (before, after_revoking, records_for(phone, &tablet_id)),
+        (1, 0, 0),
+        "(records before, after the tablet is revoked, after the registry is cleared)"
     );
 }

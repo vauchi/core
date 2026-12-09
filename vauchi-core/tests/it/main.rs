@@ -526,6 +526,8 @@ mod own_device_failure_record_faults_tests;
 mod own_device_item_size_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_notice_state_tests;
+mod own_device_picture_sequence_tests;
+mod own_device_picture_stamp_tests;
 mod own_device_queue_tests;
 mod own_device_received_card_tests;
 mod own_device_removal_told_tests;

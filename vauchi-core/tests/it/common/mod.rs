@@ -23,3 +23,4 @@ pub mod cohort_peer;
 pub mod direct_engine;
 pub mod notice_pair;
 pub mod own_devices;
+pub mod picture_fleet;

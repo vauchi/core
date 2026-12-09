@@ -253,40 +253,17 @@ fn apply_decoded_own_sync_item(
 /// Returns `true` for a rejection the item itself causes, which would fail
 /// identically on every retry, and `false` for every store failure, which must
 /// roll back the cohort transaction so the item stays retryable. Every variant
-/// is named, so a new one does not compile until it is classified.
+/// is named here and in [`crate::api::error::is_input_limit`], so a new one
+/// does not compile until it is classified.
 fn is_permanent_item_rejection(err: &crate::api::VauchiError) -> bool {
     use crate::api::VauchiError;
-    use crate::storage::StorageError;
     match err {
         VauchiError::InvalidState(_)
         | VauchiError::Serialization(_)
         | VauchiError::ContactNotFound(_)
         | VauchiError::Validation(_)
         | VauchiError::ContactCard(_) => true,
-        VauchiError::Storage(storage) => match storage {
-            StorageError::ParkedLimitExceeded { .. }
-            | StorageError::TextTooLong(_)
-            | StorageError::NotText(_) => true,
-            StorageError::Database(_)
-            | StorageError::DiskFull
-            | StorageError::Serialization(_)
-            | StorageError::Encryption(_)
-            | StorageError::NotFound(_)
-            | StorageError::AlreadyExists(_)
-            | StorageError::InvalidData(_)
-            | StorageError::Migration(_)
-            | StorageError::QueueFull(_)
-            | StorageError::WrongKey
-            | StorageError::RatchetMoved
-            | StorageError::NoticeMoved
-            | StorageError::ReceiveKeyUnavailable
-            | StorageError::StorageKeyUnavailable
-            | StorageError::ReceiveInboxFull
-            | StorageError::SecureStorageLocked
-            | StorageError::SecureStorageKeyInvalidated
-            | StorageError::SecureStorageUnavailable
-            | StorageError::NoticeStateUntrusted => false,
-        },
+        VauchiError::Storage(storage) => crate::api::error::is_input_limit(storage),
         VauchiError::Contact(_)
         | VauchiError::Exchange(_)
         | VauchiError::Sync(_)

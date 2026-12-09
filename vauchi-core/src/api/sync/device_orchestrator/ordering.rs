@@ -8,33 +8,12 @@ use super::*;
 
 impl From<crate::storage::StorageError> for DeviceSyncError {
     /// A limit the input broke stays a rejection of that input; every other
-    /// store error is a store failure to retry. Each variant is named so a
-    /// new one does not compile until it is classified.
+    /// store error is a store failure to retry.
     fn from(error: crate::storage::StorageError) -> Self {
-        use crate::storage::StorageError;
-        match error {
-            StorageError::TextTooLong(_)
-            | StorageError::NotText(_)
-            | StorageError::ParkedLimitExceeded { .. } => Self::Serialization(error.to_string()),
-            StorageError::Database(_)
-            | StorageError::DiskFull
-            | StorageError::Serialization(_)
-            | StorageError::Encryption(_)
-            | StorageError::NotFound(_)
-            | StorageError::AlreadyExists(_)
-            | StorageError::InvalidData(_)
-            | StorageError::Migration(_)
-            | StorageError::QueueFull(_)
-            | StorageError::WrongKey
-            | StorageError::RatchetMoved
-            | StorageError::NoticeMoved
-            | StorageError::ReceiveKeyUnavailable
-            | StorageError::StorageKeyUnavailable
-            | StorageError::ReceiveInboxFull
-            | StorageError::SecureStorageLocked
-            | StorageError::SecureStorageKeyInvalidated
-            | StorageError::SecureStorageUnavailable
-            | StorageError::NoticeStateUntrusted => Self::Storage(error.to_string()),
+        if crate::api::error::is_input_limit(&error) {
+            Self::Serialization(error.to_string())
+        } else {
+            Self::Storage(error.to_string())
         }
     }
 }

@@ -16,6 +16,37 @@ use crate::network::NetworkError;
 use crate::storage::StorageError;
 use crate::sync::device_sync::DeviceSyncError;
 
+/// Whether a store error is a limit the input broke, which fails the same way
+/// on every retry, rather than a store failure to retry (vauchi/private#1486).
+/// Every variant is named, so a new one does not compile until it is
+/// classified.
+pub(crate) fn is_input_limit(error: &StorageError) -> bool {
+    match error {
+        StorageError::TextTooLong(_)
+        | StorageError::NotText(_)
+        | StorageError::ParkedLimitExceeded { .. } => true,
+        StorageError::Database(_)
+        | StorageError::DiskFull
+        | StorageError::Serialization(_)
+        | StorageError::Encryption(_)
+        | StorageError::NotFound(_)
+        | StorageError::AlreadyExists(_)
+        | StorageError::InvalidData(_)
+        | StorageError::Migration(_)
+        | StorageError::QueueFull(_)
+        | StorageError::WrongKey
+        | StorageError::RatchetMoved
+        | StorageError::NoticeMoved
+        | StorageError::ReceiveKeyUnavailable
+        | StorageError::StorageKeyUnavailable
+        | StorageError::ReceiveInboxFull
+        | StorageError::SecureStorageLocked
+        | StorageError::SecureStorageKeyInvalidated
+        | StorageError::SecureStorageUnavailable
+        | StorageError::NoticeStateUntrusted => false,
+    }
+}
+
 /// Unified error type for Vauchi operations.
 #[derive(Error, Debug)]
 #[non_exhaustive]

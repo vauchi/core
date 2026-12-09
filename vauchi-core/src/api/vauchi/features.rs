@@ -698,18 +698,21 @@ impl ProfileEngine {
         // the contact last saw but may no longer see get an explicit `Removed`
         // change so the peer drops them. `None` baseline (first send) → no
         // removals (we have no record of what was previously shared).
+        // Removals go first: a receiver applies the changes in order, and a
+        // field a card holds once (a birthday) replaced under a new id is
+        // refused while the old one is still on its card (vauchi/private#1486,
+        // round-6 review Codex F7). A revoked id is never also added here.
         if let Some(prev) = self
             .storage
             .contacts()
             .load_last_sent_visible_fields(contact_id)?
         {
-            for revoked in prev.difference(&new_visible) {
-                delta
-                    .changes
-                    .push(crate::sync::delta::FieldChange::Removed {
-                        field_id: revoked.clone(),
-                    });
-            }
+            let removals = prev.difference(&new_visible).map(|revoked| {
+                crate::sync::delta::FieldChange::Removed {
+                    field_id: revoked.clone(),
+                }
+            });
+            delta.changes.splice(0..0, removals);
         }
 
         Ok(Some(OwedCardDelta { delta, new_visible }))

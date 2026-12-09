@@ -48,6 +48,22 @@ pub(super) fn is_permanent_item_rejection(err: &VauchiError) -> bool {
     }
 }
 
+/// `true` when the failure is the database itself being unavailable, as the
+/// store reported it: such a failure never counts against the item (rule 3
+/// of the own-device stamps design). Any other failure counts, an
+/// unreadable store included.
+pub(super) fn is_database_unavailable(err: &VauchiError) -> bool {
+    match err {
+        VauchiError::Storage(error) | VauchiError::Sync(SyncError::Storage(error)) => {
+            store_failure(error) == StoreFailure::Unavailable
+        }
+        VauchiError::DeviceSync(error) => {
+            matches!(error, DeviceSyncError::StorageUnavailable(_))
+        }
+        _ => false,
+    }
+}
+
 fn store_rejects(error: &StorageError) -> bool {
     match store_failure(error) {
         StoreFailure::InputLimit => true,

@@ -3,7 +3,94 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Own-device items that keep failing on receive (vauchi/private#1486,
-//! rule 3 of the own-device monotonic stamps design).
+//! rule 3 of the own-device monotonic stamps design, decision D3). The
+//! receive of a direction stops at the first item that fails and the tick
+//! rolls back; an item that failed for a counted cause at least
+//! [`SETTLE_AFTER_FAILURES`] times, the first of them
+//! [`SETTLE_AFTER_SECS`] or more ago, is settled as rejected when the
+//! receive next reaches it, so no item blocks the stream for more than a day.
+
+use std::sync::MutexGuard;
+
+use super::super::ProfileEngine;
+use super::OwnRuntimeCache;
+use crate::api::VauchiResult;
+use crate::notice::stream::DecodedSyncItem;
+use crate::storage::{OwnItemFailure, StreamStore};
+use crate::sync::device_sync::SyncItem;
+
+const SETTLE_AFTER_FAILURES: u32 = 3;
+const SETTLE_AFTER_SECS: u64 = 24 * 60 * 60;
+
+/// The item a receive stopped at for a counted cause: one direction's
+/// sequence, counted once the tick has rolled back.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::api::vauchi) struct FailedOwnItem {
+    peer: [u8; 32],
+    sequence: u32,
+}
+
+/// Whether the item at `sequence` from `peer` is settled as rejected instead
+/// of applied: decided from its failures each time the receive reaches it,
+/// so it holds again after a rollback a later item caused.
+pub(super) fn settles_unapplied(
+    store: &StreamStore<'_>,
+    peer: &[u8; 32],
+    sequence: u32,
+    decoded: &DecodedSyncItem,
+    now: u64,
+) -> VauchiResult<bool> {
+    let Some(failure) = store.own_item_failure(peer, sequence)? else {
+        return Ok(false);
+    };
+    // WHY: a device that cannot apply its own wipe moves on to nothing
+    // else; a stream that stays behind a wipe loses nothing a wiped device
+    // would have kept (D3).
+    let is_wipe = matches!(
+        SyncItem::decode_from_stream(&decoded.payload_json),
+        Ok(SyncItem::WipeThisDevice { .. })
+    );
+    Ok(has_failed_for_a_day(failure, now) && !is_wipe)
+}
+
+fn has_failed_for_a_day(failure: OwnItemFailure, now: u64) -> bool {
+    failure.failures >= SETTLE_AFTER_FAILURES
+        && now >= failure.first_failed_at.saturating_add(SETTLE_AFTER_SECS)
+}
+
+/// The receive stops at the item at `sequence` from `peer` for a counted
+/// cause; [`count_noted_failure`] counts it after the rollback.
+pub(super) fn note_failure(engine: &ProfileEngine, peer: [u8; 32], sequence: u32) {
+    cache(engine).failed_item = Some(FailedOwnItem { peer, sequence });
+}
+
+pub(super) fn forget_noted_failure(engine: &ProfileEngine) {
+    cache(engine).failed_item = None;
+}
+
+/// Counts the noted failure, after the tick that stopped at it rolled back,
+/// in a write of its own. A database that refuses the write leaves no count:
+/// the item is retried and nothing is settled, as when it is unavailable.
+pub(super) fn count_noted_failure(engine: &ProfileEngine, now: u64) {
+    let Some(item) = cache(engine).failed_item.take() else {
+        return;
+    };
+    if let Err(error) =
+        engine
+            .storage
+            .stream()
+            .count_own_item_failure(&item.peer, item.sequence, now)
+    {
+        tracing::warn!(error = %error, "own-device sync item failure not counted");
+    }
+}
+
+fn cache(engine: &ProfileEngine) -> MutexGuard<'_, OwnRuntimeCache> {
+    engine
+        .own_runtime_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
 
 #[cfg(feature = "testing")]
 pub(super) use injected::injected_failure;

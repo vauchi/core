@@ -23,6 +23,11 @@ use crate::notice::stream::{
     StreamDirectionId, StreamOutbox, StreamPending, StreamSessionReceipt, StreamWindow,
 };
 
+#[cfg(feature = "notice-core")]
+mod item_failures;
+#[cfg(feature = "notice-core")]
+pub use item_failures::OwnItemFailure;
+
 const STREAM_KEY_DOMAIN: &[u8] = b"vauchi-stream-state-v1|";
 #[cfg(feature = "notice-core")]
 const DIR_KIND_PROFILE: u8 = 0;
@@ -382,6 +387,9 @@ impl<'a> StreamStore<'a> {
             "DELETE FROM stream_states WHERE direction_kind = ?1 AND peer_id = ?2",
             params![i64::from(dir.kind_tag()), dir.peer_id().as_slice()],
         )?;
+        if let StreamDirectionId::OwnDevice(peer) = dir {
+            self.forget_own_item_failures_of(peer)?;
+        }
         Ok(())
     }
 
@@ -391,7 +399,7 @@ impl<'a> StreamStore<'a> {
     /// prior wipe flag (Review F6).
     pub fn clear_all(&self) -> Result<(), StorageError> {
         self.conn.execute("DELETE FROM stream_states", [])?;
-        Ok(())
+        self.forget_all_own_item_failures()
     }
 
     fn load_blob(

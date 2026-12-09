@@ -12,8 +12,9 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use super::super::ProfileEngine;
-use super::super::item_rejection::is_permanent_item_rejection;
+use super::super::item_rejection::{is_database_unavailable, is_permanent_item_rejection};
 use super::context::Context;
+use super::failing_items;
 use super::fetch::BatchWindow;
 use super::pairs::ObservedPair;
 use super::receive::ReadResult;
@@ -149,31 +150,16 @@ pub(super) fn apply_own_stream_receive(
                     _ => None,
                 };
                 if let Some(decoded) = decoded {
-                    // MC-10 M2 (Claude A2 F1 + Claude/Codex/Kimi F1): isolate each
-                    // own-device sync item in a savepoint. Settle deterministic item
-                    // rejections as skipped so one bad item cannot stall cohort sync
-                    // for 119 days, while propagating transient storage/I/O errors so
-                    // valid items remain retryable.
-                    let item_res = engine.storage.with_savepoint(|| {
-                        apply_decoded_own_sync_item(
-                            engine,
-                            state,
-                            &peer_device,
-                            decoded,
-                            now,
-                            result,
-                        )
-                    });
-                    if let Err(err) = item_res {
-                        if is_permanent_item_rejection(&err) {
-                            tracing::warn!(
-                                error = %err,
-                                "skipping rejected own-device sync item to preserve cohort progress"
-                            );
-                        } else {
-                            return Err(err);
-                        }
-                    }
+                    receive_decoded_item(
+                        engine,
+                        state,
+                        &stream_store,
+                        &peer_device,
+                        opened.my_sequence,
+                        decoded,
+                        now,
+                        result,
+                    )?;
                 }
             }
             StreamDelivery::SettledNoOp
@@ -187,10 +173,60 @@ pub(super) fn apply_own_stream_receive(
         dir_state.set_pending_transport_ack(floor, bitmap);
         dir_dirty = true;
     }
+    stream_store.forget_own_item_failures_below(&peer_device, loaded.win.floor_u64())?;
     if dir_dirty {
         stream_store.save_own_sync_direction(&stream_dir, &dir_state)?;
     }
     Ok(())
+}
+
+/// Applies one delivered item, or settles it as rejected: when its own
+/// rejection is permanent, or when it failed for a day (rule 3). Any other
+/// failure stops the receive and rolls the tick back; unless the database
+/// itself was unavailable, it counts against the item afterwards.
+#[allow(clippy::too_many_arguments)]
+fn receive_decoded_item(
+    engine: &ProfileEngine,
+    state: &mut Checkpoint,
+    stream_store: &crate::storage::StreamStore<'_>,
+    peer_device: &[u8; 32],
+    sequence: u32,
+    decoded: DecodedSyncItem,
+    now: u64,
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    if failing_items::settles_unapplied(stream_store, peer_device, sequence, &decoded, now)? {
+        settle_rejected(&"it failed on every receive for a day");
+        return Ok(());
+    }
+    // MC-10 M2 (Claude A2 F1 + Claude/Codex/Kimi F1): isolate each
+    // own-device sync item in a savepoint. Settle deterministic item
+    // rejections as skipped so one bad item cannot stall cohort sync
+    // for 119 days, while propagating transient storage/I/O errors so
+    // valid items remain retryable.
+    let item_res = engine.storage.with_savepoint(|| {
+        apply_decoded_own_sync_item(engine, state, peer_device, decoded, now, result)
+    });
+    match item_res {
+        Ok(()) => Ok(()),
+        Err(err) if is_permanent_item_rejection(&err) => {
+            settle_rejected(&err);
+            Ok(())
+        }
+        Err(err) => {
+            if !is_database_unavailable(&err) {
+                failing_items::note_failure(engine, *peer_device, sequence);
+            }
+            Err(err)
+        }
+    }
+}
+
+fn settle_rejected(reason: &dyn std::fmt::Display) {
+    tracing::warn!(
+        error = %reason,
+        "skipping rejected own-device sync item to preserve cohort progress"
+    );
 }
 
 fn apply_decoded_own_sync_item(

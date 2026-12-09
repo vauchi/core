@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 129] = [
+const MIGRATIONS: [Migration; 130] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -935,7 +935,27 @@ const MIGRATIONS: [Migration; 129] = [
         name: "self_removal_state",
         action: MigrationAction::Sql(MIGRATION_V129_SELF_REMOVAL_STATE),
     },
+    Migration {
+        version: 130,
+        name: "own_sync_item_failures",
+        action: MigrationAction::Sql(MIGRATION_V130_OWN_SYNC_ITEM_FAILURES),
+    },
 ];
+
+/// v130 (vauchi/private#1486, rule 3 of the own-device stamps design): per
+/// own-device receive direction, the items that failed for a counted cause,
+/// with the time of the first failure and the number of failures. Sequences,
+/// times and counts only; the peer is one of the identity's own devices,
+/// as in `stream_states.peer_id`.
+const MIGRATION_V130_OWN_SYNC_ITEM_FAILURES: &str = "
+CREATE TABLE IF NOT EXISTS own_sync_item_failures (
+    peer_id BLOB NOT NULL CHECK (length(peer_id) = 32),
+    sequence INTEGER NOT NULL CHECK (sequence > 0),
+    first_failed_at INTEGER NOT NULL CHECK (first_failed_at >= 0),
+    failures INTEGER NOT NULL CHECK (failures > 0),
+    PRIMARY KEY (peer_id, sequence)
+);
+";
 
 /// v129 (vauchi/private#1486, slice 6): encrypted singleton durable state for
 /// tell-first own-device removal crash recovery.

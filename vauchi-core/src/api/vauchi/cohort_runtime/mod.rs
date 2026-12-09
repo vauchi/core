@@ -35,6 +35,7 @@ pub(super) struct OwnRuntimeCache {
     pub(super) pending_refreshes: BTreeMap<[u8; 32], Vec<PendingOwnRefresh>>,
     pub(super) pending_openings: BTreeMap<[u8; 32], Vec<PendingOwnOpening>>,
     pub(super) moves_back: u64,
+    pub(super) failed_item: Option<failing_items::FailedOwnItem>,
     #[cfg(feature = "testing")]
     pub(super) item_fault: Option<OwnItemFault>,
 }
@@ -84,6 +85,7 @@ impl ProfileEngine {
     ) -> VauchiResult<VauchiSyncOutcome> {
         let identity = self.identity.as_ref().ok_or_else(unavailable)?;
         let now = self.clock.unix_seconds();
+        failing_items::forget_noted_failure(self);
         let Some(writer) = self.storage.try_notice_writer()? else {
             return Ok(VauchiSyncOutcome::TooSoon {
                 retry_after_secs: 1,
@@ -225,6 +227,9 @@ impl ProfileEngine {
                 aha_moments: Vec::new(),
             })
         })();
+        if result.is_err() {
+            failing_items::count_noted_failure(self, now);
+        }
         self.relay().cohort_reads_pending = more && result.is_ok();
         self.keep_delay_window_advert(transport.delay_window_advert());
         result

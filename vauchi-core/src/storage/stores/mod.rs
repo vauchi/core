@@ -102,7 +102,7 @@ pub use retry::RetryStore;
 pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlertFact};
 pub use self_removal::{SelfRemovalState, SelfRemovalStore};
 #[cfg(feature = "notice-core")]
-pub use stream::{StreamOutboxSnapshot, StreamStore};
+pub use stream::{OwnItemFailure, StreamOutboxSnapshot, StreamStore};
 pub use sync::{ReceiveCheckpoint, ReceiveScope, SyncStore};
 pub use sync_journal::{
     ContactCardRevisionRow, MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE,

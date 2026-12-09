@@ -642,10 +642,11 @@ fn mc10_r5_sequence_exhausted_sibling_takes_no_outbox_slot() {
     assert_eq!(outcome, Ok((vec![(healthy, 1)], vec![exhausted])));
 }
 
-/// R3 (Codex F3, Kimi F2): a far-future stamp already stored for a field is
-/// clamped to `now + 300` on each comparison and never replaced, so it stays
-/// ahead of every edit another device stamps with its own clock. An edit
-/// made 301 s later, with a higher sequence, must win.
+/// R3 (Codex F3, Kimi F2): a far-future stamp already stored for a field,
+/// `u64::MAX - 1`, must not reject every later edit. Under rule 1 (ADR-020
+/// amendment of 2026-12-09) a stored stamp above `STAMP_CEILING` reads as
+/// none, so an edit from another device made 301 s later applies; no
+/// receiver cuts a stamp to its clock.
 // @internal
 #[test]
 fn mc10_r3_stored_far_future_stamp_does_not_reject_later_edits_for_good() {
@@ -690,9 +691,10 @@ fn mc10_r3_stored_far_future_stamp_does_not_reject_later_edits_for_good() {
 }
 
 /// R4 (Codex F4): the phone, its clock 600 s ahead, replaces its avatar and
-/// then removes it. Both stamps clamp to the receiver's `now + 300`, and the
-/// removal, no newer than the replacement, must still apply: it is the
-/// same device's later edit by sequence.
+/// then removes it, stamped `t + 600` and `t + 601`. The receiver keeps both
+/// stamps as sent, uncut by its own clock, and the removal applies because
+/// its stamp is higher, not because of its sequence (rule 1, ADR-020
+/// amendment of 2026-12-09).
 // @internal
 #[test]
 fn mc10_r4_second_skewed_own_picture_edit_from_one_device_applies() {

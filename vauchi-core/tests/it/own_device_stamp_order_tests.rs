@@ -508,3 +508,38 @@ fn a_picture_reply_carries_the_stored_stamp() {
         "(stamp of the reply, stamp stored after it)"
     );
 }
+
+/// Round-6 review Codex F4: an item refused for a stamp above the ceiling
+/// leaves no trace in the ordering state, so a valid item of a lower
+/// sequence from the same sender applies whichever of the two arrives first.
+// @internal
+#[test]
+fn an_item_refused_above_the_ceiling_does_not_move_the_sequence_floor() {
+    let stores = [
+        Storage::in_memory(SymmetricKey::generate()).expect("store"),
+        Storage::in_memory(SymmetricKey::generate()).expect("store"),
+        Storage::in_memory(SymmetricKey::generate()).expect("store"),
+    ];
+    let mut cohort = Cohort::new(&stores);
+    let sender = cohort.ids[0];
+    let valid = || edit(0, "valid", 100);
+    let rogue = || edit(0, "rogue", STAMP_CEILING + 1);
+    let in_order = (
+        cohort.deliver(sender, valid(), 1, 1),
+        cohort.deliver(sender, rogue(), 2, 1),
+    );
+    let reversed = (
+        cohort.deliver(sender, rogue(), 2, 2),
+        cohort.deliver(sender, valid(), 1, 2),
+    );
+    assert_eq!(
+        (
+            in_order,
+            reversed,
+            cohort.values[1].get(&label(0)).map(String::as_str),
+            cohort.values[2].get(&label(0)).map(String::as_str),
+        ),
+        ((1, 0), (0, 1), Some("valid"), Some("valid")),
+        "(applied in order, applied reversed, value on each receiver)"
+    );
+}

@@ -13,13 +13,16 @@ description = "C ABI bindings for vauchi-core workflow engines"
 crate-type = ["cdylib", "staticlib"]
 
 [features]
-default = []
+# The release CABI is built with default features (ci/package.yml), and a
+# build without notice-core refuses every sync (vauchi/private#1568).
+default = ["notice-core"]
 secure-storage = ["vauchi-core/secure-storage-linux"]
 # Dev/debug-only stderr tracing subscriber. OFF in release: a shipped
 # desktop binary installs no subscriber, so vauchi-app `tracing::` events
 # are dropped. The C host enables this only in its debug build config.
 dev-logging = ["dep:tracing-subscriber", "vauchi-app/dev-build"]
-# The notice core, dev-only (vauchi/private#1375), as vauchi-platform's.
+# The notice core of mailbox cohorts (vauchi/private#1375), as
+# vauchi-platform's.
 notice-core = ["vauchi-app/notice-core"]
 
 [dependencies]

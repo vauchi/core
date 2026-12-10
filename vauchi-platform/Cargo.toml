@@ -14,7 +14,10 @@ crate-type = ["cdylib", "staticlib", "lib"]
 name = "vauchi_platform"
 
 [features]
-default = ["content-updates"]
+# notice-core is on by default as well: release bindings are built with
+# default features (scripts/build-bindings.sh), and a build without it
+# refuses every sync (vauchi/private#1568).
+default = ["content-updates", "notice-core"]
 # Enable remote content updates (networks, locales, themes).
 # Default-on so mobile bindings expose check_content_updates() / apply_content_updates()
 # instead of silently returning Disabled. Gate 2 of frontend architecture audit (2026-03-18).
@@ -25,7 +28,7 @@ content-updates = ["vauchi-app/content-updates"]
 # relay (ADR-037). Dev bindings only (build-bindings.sh --dev-local-content,
 # vauchi/private#733).
 dev-local-content = ["vauchi-app/dev-local-content"]
-# The notice core, dev-only (vauchi/private#1375).
+# The notice core of mailbox cohorts (vauchi/private#1375).
 notice-core = ["vauchi-app/notice-core"]
 # Diagnostic QR preprocessing pipeline (imageproc, fast_image_resize, CLAHE,
 # adaptive threshold, unsharp mask). Gates the `diagnostic_scan_qr_with_config`

@@ -880,9 +880,10 @@ build:tests:
     - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing --archive-file "$ARCHIVE_DIR/app.tar.zst"
     - cargo nextest archive -p vauchi-app --features vauchi-app/test-support --test reachability --archive-file "$ARCHIVE_DIR/app-reachability.tar.zst"
     - cargo nextest archive -p vauchi-platform --features test-kdf --archive-file "$ARCHIVE_DIR/platform.tar.zst"
-    # The dev-logging legs also build the dev-only notice core, so the
-    # hosts' reset for a profile it refuses is tested (vauchi/private#1492);
-    # this job runs in no tag pipeline (ci/tests/notice-core-hosts.test.sh).
+    # The dev-logging legs also build the notice core, so the hosts' reset
+    # for a profile it refuses is tested (vauchi/private#1492); dev-logging
+    # implies dev-build, so this job runs in no tag pipeline
+    # (ci/tests/notice-core-hosts.test.sh).
     - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
     - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
     # The app's cohort arms build only with notice-core (vauchi/private#1375):
@@ -1588,12 +1589,12 @@ test:app:
       junit: target/nextest/ci/junit.xml
     expire_in: 1 week
 
-# test:app's suite with the dev-only notice-core on, so the cohort arms of
-# the multi-stage exchange and reconnect are tested (vauchi/private#1375,
+# test:app's suite with notice-core on, so the cohort arms of the
+# multi-stage exchange and reconnect are tested (vauchi/private#1375,
 # #1473). Like test:app it runs in merge train cars only: not on main,
-# where build:tests still builds its archive, and in no tag pipeline,
-# whose dev-build guard refuses the feature (ci/tests/train-lane-once.test.sh
-# pins where it runs, ci/tests/notice-core-hosts.test.sh its archive).
+# where build:tests still builds its archive, and in no tag pipeline, where
+# build:tests does not run (ci/tests/train-lane-once.test.sh pins where it
+# runs, ci/tests/notice-core-hosts.test.sh its archive).
 test:app-notice-core:
   extends: [.run-archive, .validation-rust]
   rules:

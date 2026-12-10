@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_core::Vauchi;
+use vauchi_core::api::VauchiSyncOutcome;
 use vauchi_core::api::{InjectedStoreFailure, OwnItemFault};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::direction::Sender;
@@ -90,6 +91,7 @@ enum Step {
     TabletFailsOnItems,
     RestartTablet,
     TabletCatchesUp,
+    TabletCatchesUpAcrossMinutes,
 }
 
 use Step::*;
@@ -114,10 +116,11 @@ fn tablet_asks(steps: &[Step], linked: bool) -> Vec<String> {
             Phone => publish(&w.relays, &mut w.phone),
             PhoneSetsP => set_bio(&w.phone, "P"),
             RestartTablet => w.restart_tablet(),
-            Tablet | TabletFailsOnItems | TabletCatchesUp => {
+            Tablet | TabletFailsOnItems | TabletCatchesUp | TabletCatchesUpAcrossMinutes => {
                 match step {
                     TabletFailsOnItems => fail_a_tick_on_items(&mut w.tablet),
                     TabletCatchesUp => catch_up(&mut w),
+                    TabletCatchesUpAcrossMinutes => catch_up_across_minutes(&mut w),
                     _ => {
                         sync(&mut w.tablet);
                     }
@@ -134,6 +137,31 @@ fn tablet_asks(steps: &[Step], linked: bool) -> Vec<String> {
         }
     }
     asked
+}
+
+/// The tablet syncs as the app does after being away, at once again while
+/// its read is behind; a sync that answers `TooSoon` waits for the next
+/// minute, which the relay then publishes.
+fn catch_up_across_minutes(w: &mut Three) {
+    let mut mark = w.relays.mark();
+    for _ in 0..256 {
+        w.tablet.set_next_sync_allowed(Instant::now());
+        let outcome = w.tablet.sync().expect("sync");
+        match &outcome {
+            VauchiSyncOutcome::TooSoon { .. } => {}
+            VauchiSyncOutcome::Ok { errors, .. } if errors.is_empty() => {
+                if w.tablet.time_until_sync_due().unwrap_or_default() <= Duration::from_secs(1) {
+                    continue;
+                }
+                w.relays.deliver_stored_since(mark);
+                return;
+            }
+            _ => panic!("{outcome:?}"),
+        }
+        w.relays.deliver_stored_since(mark);
+        mark = w.relays.mark();
+    }
+    panic!("caught up within 256 syncs");
 }
 
 /// ADR-081 decision 11, the floor the look-back keeps: `None` when the
@@ -215,6 +243,19 @@ fn the_tablet_asks_the_same_in_a_catch_up_over_several_steps() {
     steps.push(Link);
     steps.extend(repeat(&[Phone, Laptop], 3));
     steps.push(TabletCatchesUp);
+    steps.extend(repeat(&[Phone, Tablet, Laptop], 3));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+/// The registry change comes in a middle step of the catch-up, with many
+/// windows after it in the same minute.
+// @internal
+#[test]
+fn the_tablet_asks_the_same_when_the_change_comes_in_a_middle_step_of_a_catch_up() {
+    let mut steps = repeat(&[Phone], PHONE_ALONE_MINUTES);
+    steps.push(Link);
+    steps.extend(repeat(&[Phone, Laptop], 40));
+    steps.push(TabletCatchesUpAcrossMinutes);
     steps.extend(repeat(&[Phone, Tablet, Laptop], 3));
     assert_eq!(where_the_tablet_asks_differently(&steps), None);
 }

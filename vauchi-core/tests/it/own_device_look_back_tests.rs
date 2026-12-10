@@ -573,6 +573,51 @@ fn the_registry_change_comes_after(minutes: u64) -> (bool, bool, bool) {
     (opened, both_ways, sync_until_still(&mut w) < 24)
 }
 
+/// As [`the_registry_change_comes_after`] up to the tablet's tick that
+/// reads the change: whether the tablet kept the minute of the laptop's
+/// refresh before that tick, whether the tick opened the pair, and whether
+/// the minute is still kept after it.
+fn at_the_week_s_end(minutes: u64) -> (bool, bool, bool) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    let refresh_minute = w.relays.clock.unix_seconds() / 60;
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    w.relays.clock.advance(Duration::from_secs(minutes * 60));
+    for device in [&mut w.tablet, &mut w.phone] {
+        let mark = w.relays.mark();
+        read_up_to_now(device);
+        w.relays.deliver_since(mark);
+    }
+    let kept_before = kept_rows(&w).contains(&refresh_minute);
+    publish(&w.relays, &mut w.tablet);
+    let opened = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
+    (kept_before, opened, kept_rows(&w).contains(&refresh_minute))
+}
+
+/// A tick opens the pair from a kept refresh only if the refresh is within
+/// the week the tick keeps: at the minute the tick drops, the pair waits
+/// for the weekly refresh.
+// @internal
+#[test]
+fn a_refresh_the_tick_drops_at_the_week_s_end_does_not_open_the_pair() {
+    let ends: Vec<(u64, (bool, bool, bool))> = (WEEK_MINUTES - 4..=WEEK_MINUTES - 1)
+        .map(|minutes| (minutes, at_the_week_s_end(minutes)))
+        .collect();
+    assert_eq!(
+        (
+            ends.iter()
+                .any(|(_, (before, _, after))| *before && !*after),
+            ends.iter()
+                .filter(|(_, (_, opened, after))| opened != after)
+                .count()
+        ),
+        (true, 0),
+        "(a case the tick drops the kept refresh, cases opened differs from still kept); \
+         (minutes, (kept before, opened, kept after)) {ends:?}"
+    );
+}
+
 /// The refresh was kept less than a week before the change: the
 /// look-back opens the pair.
 // @internal

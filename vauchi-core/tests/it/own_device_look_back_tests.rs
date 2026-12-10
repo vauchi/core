@@ -549,3 +549,182 @@ fn a_refresh_dropped_just_outside_the_week_heals_at_the_weekly_refresh() {
         "(opened at the registry change, both ways after, every journal empties)"
     );
 }
+
+/// The periods of the tablet's kept rows, as its database file holds them.
+fn kept_rows(w: &Three) -> Vec<u64> {
+    let conn = rusqlite::Connection::open_with_flags(
+        w.tablet_directory().join("vauchi.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("profile");
+    conn.prepare("SELECT period FROM notice_look_back ORDER BY period")
+        .expect("query")
+        .query_map([], |row| row.get(0))
+        .expect("rows")
+        .collect::<Result<_, _>>()
+        .expect("periods")
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Damage {
+    /// The row's seal no longer opens.
+    Unreadable,
+    /// The row holds the sealed notices of another period.
+    Moved,
+}
+
+/// Damages the kept row of period `target` in the profile at `directory`,
+/// with the row of period `other` as the one moved into it.
+fn damage(directory: &std::path::Path, damage: Damage, target: u64, other: u64) {
+    let conn = rusqlite::Connection::open(directory.join("vauchi.db")).expect("profile");
+    let source = match damage {
+        Damage::Unreadable => target,
+        Damage::Moved => other,
+    };
+    let mut sealed: Vec<u8> = conn
+        .query_row(
+            "SELECT records_encrypted FROM notice_look_back WHERE period = ?1",
+            [source],
+            |row| row.get(0),
+        )
+        .expect("kept row");
+    if let Damage::Unreadable = damage {
+        *sealed.last_mut().expect("sealed bytes") ^= 0x01;
+    }
+    let changed = conn
+        .execute(
+            "UPDATE notice_look_back SET records_encrypted = ?1 WHERE period = ?2",
+            rusqlite::params![sealed, target],
+        )
+        .expect("damage");
+    assert_eq!(changed, 1, "damaged row {target}");
+}
+
+/// One tick of `device`: its error, if it failed.
+fn tick(device: &mut Vauchi) -> Result<(), String> {
+    device.set_next_sync_allowed(Instant::now());
+    match device.sync() {
+        Ok(vauchi_core::api::VauchiSyncOutcome::Ok { errors, .. }) if errors.is_empty() => Ok(()),
+        outcome => Err(format!("{outcome:?}")),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct AtTheChange {
+    kept_the_refresh: bool,
+    tick: Result<(), String>,
+    opened: bool,
+    only_the_damaged_row_gone: bool,
+    read_on_from_the_next_minute: bool,
+}
+
+/// The tablet keeps the minute of the laptop's first refresh; then one of
+/// its kept rows is damaged, the one of that minute when `refresh_row`,
+/// another one otherwise, and the tablet reads the phone's registry change.
+fn a_damaged_row_before_the_change(kind: Damage, refresh_row: bool) -> (Three, AtTheChange) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    let refresh_minute = w.relays.clock.unix_seconds() / 60;
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    // The tablet's first open after it joined re-seals every column under
+    // its storage master key, and a re-seal refuses a row that does not
+    // open (vauchi/private#286); this test is about the tick, not that.
+    w.restart_tablet();
+    let before = kept_rows(&w);
+    let other = *before
+        .iter()
+        .find(|period| **period != refresh_minute)
+        .expect("another kept period");
+    let (target, source) = if refresh_row {
+        (refresh_minute, other)
+    } else {
+        (other, refresh_minute)
+    };
+    w.with_tablet_closed(|directory| damage(directory, kind, target, source));
+    publish(&w.relays, &mut w.phone);
+    let mark = w.relays.mark();
+    let tick_at_the_change = tick(&mut w.tablet);
+    let read = minutes_read(&w.relays, mark);
+    w.relays.deliver_stored_since(mark);
+    let opened = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
+    let after = kept_rows(&w);
+    let mark = w.relays.mark();
+    let next_tick = tick(&mut w.tablet);
+    let read_next = minutes_read(&w.relays, mark);
+    w.relays.deliver_stored_since(mark);
+    let at = AtTheChange {
+        kept_the_refresh: before.contains(&refresh_minute),
+        tick: tick_at_the_change.and(next_tick),
+        opened,
+        only_the_damaged_row_gone: !after.contains(&target)
+            && before
+                .iter()
+                .all(|period| *period == target || after.contains(period)),
+        read_on_from_the_next_minute: read_next.first().copied()
+            == read.last().map(|last| last + 1),
+    };
+    (w, at)
+}
+
+const DAMAGES: [Damage; 2] = [Damage::Unreadable, Damage::Moved];
+
+/// A damaged kept row is dropped in the tick that reads the change, which
+/// opens the pair from the readable ones.
+// @internal
+#[test]
+fn a_damaged_kept_row_is_dropped_and_the_readable_ones_open_the_pair() {
+    for kind in DAMAGES {
+        let (mut w, at) = a_damaged_row_before_the_change(kind, false);
+        assert_eq!(
+            at,
+            AtTheChange {
+                kept_the_refresh: true,
+                tick: Ok(()),
+                opened: true,
+                only_the_damaged_row_gone: true,
+                read_on_from_the_next_minute: true,
+            },
+            "{kind:?}"
+        );
+        rounds(&mut w, Order::TabletBeforeLaptop, 5);
+        assert!(healed(&mut w), "both ways after, {kind:?}");
+    }
+}
+
+/// The damaged row held the refresh: it is dropped, the tick goes on, and
+/// the pair waits for the laptop's weekly refresh.
+// @internal
+#[test]
+fn a_damaged_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh() {
+    for kind in DAMAGES {
+        let (mut w, at) = a_damaged_row_before_the_change(kind, true);
+        assert_eq!(
+            at,
+            AtTheChange {
+                kept_the_refresh: true,
+                tick: Ok(()),
+                opened: false,
+                only_the_damaged_row_gone: true,
+                read_on_from_the_next_minute: true,
+            },
+            "{kind:?}"
+        );
+        rounds(&mut w, Order::TabletBeforeLaptop, 3);
+        let within_the_week = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
+        w.relays
+            .clock
+            .advance(Duration::from_secs(WEEK_MINUTES * 60));
+        for device in [&mut w.tablet, &mut w.phone, &mut w.laptop] {
+            let mark = w.relays.mark();
+            read_up_to_now(device);
+            w.relays.deliver_since(mark);
+        }
+        rounds(&mut w, Order::TabletBeforeLaptop, 6);
+        assert_eq!(
+            (within_the_week, healed(&mut w)),
+            (false, true),
+            "(opened within the week, both ways after the weekly refresh), {kind:?}"
+        );
+    }
+}

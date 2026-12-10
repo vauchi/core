@@ -107,20 +107,35 @@ fn past_the_byte_limit_the_oldest_periods_go_first() {
     assert_eq!(kept(&storage), vec![3, 4]);
 }
 
-// @internal
-#[test]
-fn a_kept_row_moved_to_another_period_is_refused() {
-    let directory = tempfile::tempdir().unwrap();
-    let storage = open(&directory, &SymmetricKey::generate());
+fn kept_rows(storage: &Storage) -> Vec<i64> {
+    storage
+        .notices()
+        .conn
+        .prepare("SELECT period FROM notice_look_back ORDER BY period")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// Periods 7, 8 and 9 kept, then row 8 damaged by `damage`.
+fn three_kept_and_eight(directory: &tempfile::TempDir, damage: fn(&Storage)) -> Storage {
+    let storage = open(directory, &SymmetricKey::generate());
     storage
         .notices()
         .keep_notices(
             &OWN_DEVICE,
-            &[(7, &[notice(7)]), (8, &[notice(8)])],
+            &[(7, &[notice(7)]), (8, &[notice(8)]), (9, &[notice(9)])],
             0,
             NO_LIMIT,
         )
         .unwrap();
+    damage(&storage);
+    storage
+}
+
+fn moved_from_seven(storage: &Storage) {
     storage
         .notices()
         .conn
@@ -131,10 +146,66 @@ fn a_kept_row_moved_to_another_period_is_refused() {
             [],
         )
         .unwrap();
-    let refused = storage.notices().kept_notices(&OWN_DEVICE);
-    assert!(
-        matches!(&refused, Err(StorageError::InvalidData(message)) if message.contains("period")),
-        "{refused:?}"
+}
+
+fn unreadable(storage: &Storage) {
+    let conn = &storage.notices().conn;
+    let mut sealed: Vec<u8> = conn
+        .query_row(
+            "SELECT records_encrypted FROM notice_look_back WHERE period = 8",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    *sealed.last_mut().unwrap() ^= 0x01;
+    conn.execute(
+        "UPDATE notice_look_back SET records_encrypted = ?1 WHERE period = 8",
+        rusqlite::params![sealed],
+    )
+    .unwrap();
+}
+
+// @internal
+#[test]
+fn a_kept_row_moved_to_another_period_is_dropped_and_the_others_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = three_kept_and_eight(&directory, moved_from_seven);
+    assert_eq!(
+        (kept(&storage), kept_rows(&storage)),
+        (vec![7, 9], vec![7, 9])
+    );
+}
+
+// @internal
+#[test]
+fn a_kept_row_that_does_not_open_is_dropped_and_the_others_read() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = three_kept_and_eight(&directory, unreadable);
+    assert_eq!(
+        (kept(&storage), kept_rows(&storage)),
+        (vec![7, 9], vec![7, 9])
+    );
+}
+
+/// The runtime reads the kept notices inside its draft's transaction: a
+/// later failure in it puts the dropped row back with the rest.
+// @internal
+#[test]
+fn a_row_dropped_in_a_transaction_that_fails_after_is_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = three_kept_and_eight(&directory, unreadable);
+    let mut inside = None;
+    let failed: Result<(), StorageError> = storage.notices().with_notice_transaction(|| {
+        inside = Some((kept(&storage), kept_rows(&storage)));
+        Err(StorageError::InvalidData("a later step".into()))
+    });
+    assert_eq!(
+        (
+            matches!(&failed, Err(StorageError::InvalidData(step)) if step == "a later step"),
+            inside,
+            kept_rows(&storage)
+        ),
+        (true, Some((vec![7, 9], vec![7, 9])), vec![7, 8, 9])
     );
 }
 

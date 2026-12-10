@@ -42,6 +42,19 @@ impl Three {
         drop(std::mem::replace(&mut self.tablet, stand_in));
         self._installs[1].copy_with_keychain()
     }
+
+    /// Closes the tablet, runs `change` on its profile directory while
+    /// nothing holds it open, then opens it again.
+    pub(crate) fn with_tablet_closed(&mut self, change: impl FnOnce(&std::path::Path)) {
+        let stand_in = Vauchi::in_memory().expect("stand-in");
+        drop(std::mem::replace(&mut self.tablet, stand_in));
+        change(self._installs[1].dir.path());
+        self.restart_tablet();
+    }
+
+    pub(crate) fn tablet_directory(&self) -> &std::path::Path {
+        self._installs[1].dir.path()
+    }
 }
 
 pub(crate) fn bio(device: &Vauchi) -> Option<String> {

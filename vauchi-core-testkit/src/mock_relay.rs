@@ -559,11 +559,17 @@ impl MockRelay {
     /// The cohort writes from the `start`th inner request on that the
     /// gateway answered as stored, in arrival order.
     pub fn stored_cohort_writes_since(&self, start: usize) -> Vec<serde_json::Value> {
+        self.stored_cohort_writes_between(start, usize::MAX)
+    }
+
+    /// The stored cohort writes among inner requests `start..end`, read in
+    /// one snapshot, so a write that comes while it reads is not counted.
+    pub fn stored_cohort_writes_between(&self, start: usize, end: usize) -> Vec<serde_json::Value> {
         self.with_gateway(|gateway| {
             gateway
                 .stored_writes
                 .iter()
-                .filter(|index| **index >= start)
+                .filter(|index| (start..end).contains(*index))
                 .map(|index| serde_json::from_slice(&gateway.inner_requests[*index]).unwrap())
                 .collect()
         })

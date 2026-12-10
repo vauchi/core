@@ -88,9 +88,7 @@ impl Relays {
     /// the order they came; marks out of order fail the test.
     pub fn stored_between(&self, start: usize, end: usize) -> Vec<serde_json::Value> {
         assert!(start <= end, "marks out of order: {start} after {end}");
-        let mut writes = self.outer.stored_cohort_writes_since(start);
-        writes.truncate(writes.len() - self.outer.stored_cohort_writes_since(end).len());
-        writes
+        self.outer.stored_cohort_writes_between(start, end)
     }
 
     /// Serves `writes` as this minute's batches, then moves the clock to

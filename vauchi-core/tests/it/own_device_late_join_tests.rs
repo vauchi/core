@@ -16,6 +16,7 @@
 use vauchi_core::Vauchi;
 use vauchi_core::clock::Clock as _;
 
+use crate::common::keychain::Keychain;
 use crate::common::own_devices::{device_id, orchestrator, publish, warm_own_device_channel};
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::device_link_pictures_tests::link_via_channel_without_pictures;
@@ -61,6 +62,11 @@ impl Three {
     /// it while the first runs.
     pub(crate) fn open_phone_again(&self) -> Vauchi {
         self._installs[0].open(&self.relays)
+    }
+
+    /// The phone's keychain, to act from inside one of its rounds.
+    pub(crate) fn phone_keychain(&self) -> std::sync::Arc<Keychain> {
+        self._installs[0].keychain().expect("a keychain").clone()
     }
 
     pub(crate) fn tablet_install(&self) -> &Install {

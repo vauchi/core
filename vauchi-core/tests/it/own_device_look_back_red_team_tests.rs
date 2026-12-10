@@ -135,7 +135,14 @@ enum Between {
     /// the first request of the phone's first step, the one that writes
     /// its tick.
     TabletRevokedDuringTheTick,
+    /// Links the laptop, then revokes the tablet through a second engine
+    /// during the download, and the laptop through a third when the phone
+    /// next reads its notice anchor: when it tries the commit again.
+    BothSiblingsRevokedInOneSync,
 }
+
+/// The keychain entry the rollback guard reads in each attempt of a sync.
+const NOTICE_ANCHOR: &str = "notice_anchor";
 
 /// The index of the first other device `device` lists as active.
 fn active_sibling(device: &Vauchi) -> Option<usize> {
@@ -241,6 +248,22 @@ fn the_phone_s_catch_up_from_its_tick(between: Between) -> (Three, Vec<String>, 
     if between == Between::TabletRevokedDuringTheDownload {
         revoke_the_tablet_at_the_next_read(&w);
     }
+    if between == Between::BothSiblingsRevokedInOneSync {
+        link_laptop(&mut w);
+        let second = w.open_phone_again();
+        let third = w.open_phone_again();
+        let keychain = w.phone_keychain();
+        w.relays
+            .outer
+            .before_next_ohttp_reply("cohort_batch", move || {
+                let tablet = active_sibling(&second).expect("a sibling listed");
+                second.revoke_device(tablet).expect("the first revoked");
+                keychain.before_next_access_to(NOTICE_ANCHOR, move || {
+                    let laptop = active_sibling(&third).expect("another sibling listed");
+                    third.revoke_device(laptop).expect("the second revoked");
+                });
+            });
+    }
     let mut syncs = Vec::new();
     for _ in 0..256 {
         let asked_from = w.relays.mark();
@@ -334,6 +357,17 @@ fn after_a_catch_up_a_link_interrupted_the_new_device_gets_the_host_s_edit() {
     );
 }
 
+/// A catch-up through `between`, from the step that writes the tick: every
+/// batch asked again, how many ticks that first step wrote, and the world
+/// after it.
+fn from_the_tick_on(between: Between) -> (Vec<(&'static str, &'static str, u64)>, usize, Three) {
+    let (w, first, rest) = the_phone_s_catch_up_from_its_tick(between);
+    let ticks = ticks_written(&first);
+    let mut syncs = vec![(false, first)];
+    syncs.extend(rest);
+    (batches_asked_again(&syncs), ticks, w)
+}
+
 /// The limit core!2573 left (gate round 9, Codex F1 and Kimi F4): a change
 /// other than a link that a second engine commits while a step's window is
 /// being downloaded. The phone asks no minute twice, and still owes the
@@ -341,14 +375,11 @@ fn after_a_catch_up_a_link_interrupted_the_new_device_gets_the_host_s_edit() {
 // @internal
 #[test]
 fn a_change_during_a_step_s_download_asks_no_minute_twice() {
-    let (w, changed) = the_phone_s_catch_up(Between::OwnPictureOwedDuringTheDownload);
+    let (again, ticks, w) = from_the_tick_on(Between::OwnPictureOwedDuringTheDownload);
     assert_eq!(
-        (
-            asked_again(&changed),
-            w.phone.is_own_picture_owed().expect("owed")
-        ),
-        (Vec::new(), true),
-        "(minutes asked again, the own picture owed); each sync: {changed:?}"
+        (again, ticks, w.phone.is_own_picture_owed().expect("owed")),
+        (Vec::new(), 1, true),
+        "(batches asked again, ticks the first step wrote, the own picture owed)"
     );
 }
 
@@ -359,11 +390,11 @@ fn a_change_during_a_step_s_download_asks_no_minute_twice() {
 // @internal
 #[test]
 fn a_revocation_during_a_step_s_download_asks_no_minute_twice() {
-    let (w, changed) = the_phone_s_catch_up(Between::TabletRevokedDuringTheDownload);
+    let (again, ticks, w) = from_the_tick_on(Between::TabletRevokedDuringTheDownload);
     assert_eq!(
-        (asked_again(&changed), active_sibling(&w.phone)),
-        (Vec::new(), None),
-        "(minutes asked again, the phone's active sibling); each sync: {changed:?}"
+        (again, ticks, active_sibling(&w.phone)),
+        (Vec::new(), 1, None),
+        "(batches asked again, ticks the first step wrote, the phone's active sibling)"
     );
 }
 
@@ -373,43 +404,123 @@ fn a_revocation_during_a_step_s_download_asks_no_minute_twice() {
 // @internal
 #[test]
 fn a_revocation_during_a_tick_s_download_asks_no_minute_twice() {
-    let (w, first, rest) = the_phone_s_catch_up_from_its_tick(Between::TabletRevokedDuringTheTick);
-    let mut syncs = vec![(false, first)];
-    syncs.extend(rest);
+    let (again, ticks, w) = from_the_tick_on(Between::TabletRevokedDuringTheTick);
     assert_eq!(
-        (asked_again(&syncs), active_sibling(&w.phone)),
-        (Vec::new(), None),
-        "(minutes asked again, the phone's active sibling); each sync: {syncs:?}"
+        (again, ticks, active_sibling(&w.phone)),
+        (Vec::new(), 1, None),
+        "(batches asked again, ticks the first step wrote, the phone's active sibling)"
     );
 }
 
-/// The fast notice minutes `asked` holds.
-fn minutes(asked: &[String]) -> Vec<u64> {
+/// Two changes that each move the notice state's row within one sync, the
+/// second while the sync tries its commit again (red team
+/// r26121021474190098, Codex F2 and Kimi F3): the sync still commits what
+/// it downloaded.
+// @internal
+#[test]
+#[ignore = "red until the fix in the next commit"]
+fn two_revocations_in_one_sync_ask_no_minute_twice() {
+    let (again, ticks, w) = from_the_tick_on(Between::BothSiblingsRevokedInOneSync);
+    assert_eq!(
+        (again, ticks, active_sibling(&w.phone)),
+        (Vec::new(), 1, None),
+        "(batches asked again, ticks the first step wrote, the phone's active sibling)"
+    );
+}
+
+/// A first sync, whose start no cursor fixes, with the only sibling revoked
+/// through a second engine during its download: the start moves from the
+/// phone's creation to now, and the sync commits what it downloaded from
+/// the earlier start (review r26121021425387685, Codex F3).
+// @internal
+#[test]
+#[ignore = "red until the fix in the next commit"]
+fn a_revocation_during_a_first_sync_s_download_asks_no_minute_twice() {
+    let mut w = phone_and_tablet_linked();
+    w.relays.clock.advance(Duration::from_secs(180));
+    revoke_the_tablet_at_the_next_read(&w);
+    let mark = w.relays.mark();
+    let first = tick(&mut w.phone);
+    let asked = asked_since(&w, mark);
+    assert_eq!(
+        (
+            first,
+            batches_asked_again(&[(false, asked.clone())]),
+            ticks_written(&asked),
+            active_sibling(&w.phone)
+        ),
+        (Ok(()), Vec::new(), 1, None),
+        "(the first sync, batches asked again, ticks it wrote, the phone's active sibling); \
+         asked: {asked:?}"
+    );
+}
+
+/// Where the periods start that `asked` asks a batch of `tier` and `class`
+/// for.
+fn batches(asked: &[String], tier: &str, class: &str) -> Vec<u64> {
+    let kind = format!("\"cohort_batch\" \"{tier}\" \"{class}\"");
     asked
         .iter()
-        .filter(|request| request.starts_with("\"cohort_batch\" \"fast\" \"notice\""))
+        .filter(|request| request.starts_with(&kind))
         .map(|request| {
             request
                 .split(' ')
                 .nth(3)
                 .expect("at")
                 .parse::<u64>()
-                .expect("minute")
-                / 60
+                .expect("seconds")
         })
         .collect()
+}
+
+/// The fast notice minutes `asked` holds.
+fn minutes(asked: &[String]) -> Vec<u64> {
+    batches(asked, "fast", "notice")
+        .into_iter()
+        .map(|at| at / 60)
+        .collect()
+}
+
+/// How many ticks `asked` writes: each registers once before its writes.
+fn ticks_written(asked: &[String]) -> usize {
+    asked
+        .iter()
+        .filter(|request| request.starts_with("\"cohort_register\""))
+        .count()
 }
 
 /// The minutes a sync asks twice, or asks again after an earlier sync
 /// asked them, but the last minute of the sync before it, where each step
 /// starts.
 fn asked_again(syncs: &[Asked]) -> Vec<u64> {
+    asked_again_of(syncs, minutes)
+}
+
+/// [`asked_again`] for every tier and class: each batch asked again, as its
+/// tier, its class and where its period starts.
+fn batches_asked_again(syncs: &[Asked]) -> Vec<(&'static str, &'static str, u64)> {
+    [
+        ("fast", "notice"),
+        ("fast", "content"),
+        ("background", "notice"),
+        ("background", "content"),
+    ]
+    .into_iter()
+    .flat_map(|(tier, class)| {
+        asked_again_of(syncs, |asked| batches(asked, tier, class))
+            .into_iter()
+            .map(move |at| (tier, class, at))
+    })
+    .collect()
+}
+
+fn asked_again_of(syncs: &[Asked], periods: impl Fn(&[String]) -> Vec<u64>) -> Vec<u64> {
     let mut before: Vec<u64> = Vec::new();
     let mut again = Vec::new();
     for (_, asked) in syncs {
         let boundary = before.last().copied();
         let mut in_this_sync = Vec::new();
-        for minute in minutes(asked) {
+        for minute in periods(asked) {
             let in_an_earlier = before.contains(&minute) && Some(minute) != boundary;
             if in_an_earlier || in_this_sync.contains(&minute) {
                 again.push(minute);

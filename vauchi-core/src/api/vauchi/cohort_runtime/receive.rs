@@ -184,6 +184,20 @@ pub(super) fn apply(
     window: &BatchWindow,
     now: u64,
 ) -> VauchiResult<ReadResult> {
+    let result = apply_to(engine, state, context, pairs.iter_mut(), window, now)?;
+    state.cursors = window.cursors.clone();
+    Ok(result)
+}
+
+/// Reads `window` for each of `pairs`; the cursors stay where they are.
+pub(super) fn apply_to<'a>(
+    engine: &ProfileEngine,
+    state: &mut Checkpoint,
+    context: &Context,
+    pairs: impl Iterator<Item = &'a mut ObservedPair>,
+    window: &BatchWindow,
+    now: u64,
+) -> VauchiResult<ReadResult> {
     let mut result = ReadResult {
         fetched: window.notices.len() + window.contents.len(),
         ..ReadResult::default()
@@ -308,7 +322,6 @@ pub(super) fn apply(
             )?;
         }
     }
-    state.cursors = window.cursors.clone();
     Ok(result)
 }
 

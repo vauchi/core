@@ -119,9 +119,15 @@ fn kept_rows(storage: &Storage) -> Vec<i64> {
         .unwrap()
 }
 
-/// Periods 7, 8 and 9 kept, then row 8 damaged by `damage`.
+/// Periods 7, 8 and 9 kept beside a runtime checkpoint, then row 8
+/// damaged by `damage`.
 fn three_kept_and_eight(directory: &tempfile::TempDir, damage: fn(&Storage)) -> Storage {
     let storage = open(directory, &SymmetricKey::generate());
+    let observed = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
+    storage
+        .notices()
+        .save_runtime_many(&observed, b"checkpoint", &[])
+        .unwrap();
     storage
         .notices()
         .keep_notices(
@@ -243,5 +249,79 @@ fn a_rekey_keeps_the_kept_notices_and_without_a_checkpoint_drops_them() {
         (kept(&reopened), row_bytes(&without).len()),
         (vec![9], 0),
         "(kept after a rekey with a checkpoint, rows after one without)"
+    );
+}
+
+/// The rows as the table holds them: period and sealed bytes.
+fn sealed_rows(storage: &Storage) -> Vec<(i64, Vec<u8>)> {
+    storage
+        .notices()
+        .conn
+        .prepare("SELECT period, records_encrypted FROM notice_look_back ORDER BY period")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A rekey drops a kept row that does not open, as a read does, and
+/// re-seals the rest under the new key.
+// @internal
+#[test]
+fn a_rekey_drops_a_kept_row_that_does_not_open_and_reseals_the_rest() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut storage = three_kept_and_eight(&directory, unreadable);
+    let replacement = SymmetricKey::generate();
+    let rekeyed = storage.rekey(replacement.clone());
+    drop(storage);
+    let after = rekeyed.as_ref().ok().map(|()| {
+        let reopened = open(&directory, &replacement);
+        (kept_rows(&reopened), kept(&reopened))
+    });
+    assert_eq!(
+        (format!("{rekeyed:?}"), after),
+        ("Ok(())".to_owned(), Some((vec![7, 9], vec![7, 9]))),
+        "(rekey, then rows and what reads under the new key)"
+    );
+}
+
+/// A rekey that fails on a later table leaves the kept rows as they were,
+/// the damaged one too.
+// @internal
+#[test]
+fn a_rekey_that_fails_after_the_kept_rows_leaves_them_as_they_were() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut storage = three_kept_and_eight(&directory, unreadable);
+    storage
+        .contacts()
+        .save_own_card(&crate::ContactCard::new("Own"))
+        .unwrap();
+    let mut card: Vec<u8> = storage
+        .conn
+        .query_row(
+            "SELECT card_json_encrypted FROM own_card WHERE id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    *card.last_mut().unwrap() ^= 0x01;
+    storage
+        .conn
+        .execute(
+            "UPDATE own_card SET card_json_encrypted = ?1 WHERE id = 1",
+            rusqlite::params![card],
+        )
+        .unwrap();
+    let before = sealed_rows(&storage);
+    let failed = storage.rekey(SymmetricKey::generate());
+    assert_eq!(
+        (
+            matches!(&failed, Err(StorageError::Migration(step)) if step.starts_with("Decrypt own_card")),
+            sealed_rows(&storage) == before,
+            before.len(),
+        ),
+        (true, true, 3),
+        "(failed on the own card, rows unchanged, rows); {failed:?}"
     );
 }

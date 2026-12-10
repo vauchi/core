@@ -669,16 +669,14 @@ struct AtTheChange {
 /// The tablet keeps the minute of the laptop's first refresh; then one of
 /// its kept rows is damaged, the one of that minute when `refresh_row`,
 /// another one otherwise, and the tablet reads the phone's registry change.
+/// The damage is done before the tablet's first open after it joined,
+/// which re-seals every column under its storage master key.
 fn a_damaged_row_before_the_change(kind: Damage, refresh_row: bool) -> (Three, AtTheChange) {
     let mut w = phone_and_tablet_on_a();
     link_laptop(&mut w);
     let refresh_minute = w.relays.clock.unix_seconds() / 60;
     publish(&w.relays, &mut w.laptop);
     publish(&w.relays, &mut w.tablet);
-    // The tablet's first open after it joined re-seals every column under
-    // its storage master key, and a re-seal refuses a row that does not
-    // open (vauchi/private#286); this test is about the tick, not that.
-    w.restart_tablet();
     let before = kept_rows(&w);
     let other = *before
         .iter()

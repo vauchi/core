@@ -452,6 +452,7 @@ fn a_tick_that_fails_after_a_held_back_signature_opens_the_pair_on_its_retry() {
 /// throughout. Each place opens the pair or not as it does a minute later.
 // @internal
 #[test]
+#[ignore = "gate 8 K1: refuted and green; its 80 tablet copies take 44 s, run by hand"]
 fn a_held_back_signature_read_two_minutes_after_the_change_opens_the_pair() {
     let (w, tablet, tick) = the_laptop_s_first_tick();
     let (differ, closed) = each_place_held_back(

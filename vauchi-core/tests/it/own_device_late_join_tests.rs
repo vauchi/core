@@ -57,6 +57,12 @@ impl Three {
         drop(std::mem::replace(&mut self.tablet, stand_in));
     }
 
+    /// A second engine on the phone's profile, as a second process opens
+    /// it while the first runs.
+    pub(crate) fn open_phone_again(&self) -> Vauchi {
+        self._installs[0].open(&self.relays)
+    }
+
     pub(crate) fn tablet_install(&self) -> &Install {
         &self._installs[1]
     }

@@ -123,6 +123,55 @@ enum Between {
     OwnPictureOwed,
     /// Both of the above.
     LinkAndOwnPictureOwed,
+    /// Comes to owe its own picture through a second engine on its
+    /// profile, while the relay answers the first request of its second
+    /// step: after the step chose to read on and before it is applied.
+    OwnPictureOwedDuringTheDownload,
+    /// Revokes the tablet through a second engine at the same moment: a
+    /// change that moves the notice state's row, so the step's commit is
+    /// refused and not deferred.
+    TabletRevokedDuringTheDownload,
+    /// Revokes the tablet through a second engine while the relay answers
+    /// the first request of the phone's first step, the one that writes
+    /// its tick.
+    TabletRevokedDuringTheTick,
+}
+
+/// The index of the first other device `device` lists as active.
+fn active_sibling(device: &Vauchi) -> Option<usize> {
+    device
+        .list_devices()
+        .expect("devices")
+        .iter()
+        .find(|listed| !listed.is_current && listed.is_active)
+        .map(|listed| listed.device_index as usize)
+}
+
+/// A second engine on the phone's profile revokes the tablet while the
+/// relay answers the phone's next batch request.
+fn revoke_the_tablet_at_the_next_read(w: &Three) {
+    let second = w.open_phone_again();
+    let tablet = active_sibling(&second).expect("the tablet listed");
+    w.relays
+        .outer
+        .before_next_ohttp_reply("cohort_batch", move || {
+            second
+                .revoke_device(tablet)
+                .expect("the tablet revoked through the second engine");
+        });
+}
+
+/// The phone's own picture, owed since `now`.
+fn own_picture_owed(phone: &Vauchi, now: u64) -> OwedPictureRef {
+    OwedPictureRef {
+        target: PictureTarget::OwnCard,
+        hash: [0x11; 32],
+        len: 2048,
+        stamp: FieldStamp {
+            timestamp: now,
+            device_id: device_id(phone),
+        },
+    }
 }
 
 /// One sync of a catch-up: whether it answered `TooSoon` and what it asked
@@ -136,12 +185,22 @@ type Asked = (bool, Vec<String>);
 /// answers `TooSoon` waiting for the next minute, until it has read up to
 /// the current minute. Each sync after the first step.
 fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
+    let (w, _, syncs) = the_phone_s_catch_up_from_its_tick(between);
+    (w, syncs)
+}
+
+/// [`the_phone_s_catch_up`], with what the first step asked the relay.
+fn the_phone_s_catch_up_from_its_tick(between: Between) -> (Three, Vec<String>, Vec<Asked>) {
     let mut w = phone_and_tablet_on_a();
     for _ in 0..PHONE_ALONE_MINUTES {
         publish(&w.relays, &mut w.tablet);
     }
     let mut mark = w.relays.mark();
+    if between == Between::TabletRevokedDuringTheTick {
+        revoke_the_tablet_at_the_next_read(&w);
+    }
     tick(&mut w.phone).expect("the first step");
+    let first = asked_since(&w, mark);
     assert!(
         w.phone.time_until_sync_due().unwrap_or_default() <= Duration::from_secs(1),
         "the phone has more to read after its first step"
@@ -154,15 +213,7 @@ fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
         Between::OwnPictureOwed | Between::LinkAndOwnPictureOwed
     ) {
         let now = w.relays.clock.unix_seconds();
-        let owed = OwedPictureRef {
-            target: PictureTarget::OwnCard,
-            hash: [0x11; 32],
-            len: 2048,
-            stamp: FieldStamp {
-                timestamp: now,
-                device_id: device_id(&w.phone),
-            },
-        };
+        let owed = own_picture_owed(&w.phone, now);
         w.phone
             .storage()
             .owed_pictures()
@@ -172,6 +223,23 @@ fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
             w.phone.is_own_picture_owed().expect("owed"),
             "the own picture is owed"
         );
+    }
+    if between == Between::OwnPictureOwedDuringTheDownload {
+        let now = w.relays.clock.unix_seconds();
+        let owed = own_picture_owed(&w.phone, now);
+        let second = w.open_phone_again();
+        w.relays
+            .outer
+            .before_next_ohttp_reply("cohort_batch", move || {
+                second
+                    .storage()
+                    .owed_pictures()
+                    .save_owed(&owed, now)
+                    .expect("own picture owed through the second engine");
+            });
+    }
+    if between == Between::TabletRevokedDuringTheDownload {
+        revoke_the_tablet_at_the_next_read(&w);
     }
     let mut syncs = Vec::new();
     for _ in 0..256 {
@@ -190,7 +258,7 @@ fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
         }
         w.relays.deliver_stored_since(mark);
         if !too_soon {
-            return (w, syncs);
+            return (w, first, syncs);
         }
         mark = w.relays.mark();
     }
@@ -263,6 +331,58 @@ fn after_a_catch_up_a_link_interrupted_the_new_device_gets_the_host_s_edit() {
         (bio(&w.laptop), pending(&w.phone, &w.laptop)),
         (Some("E".to_owned()), Vec::<String>::new()),
         "(the laptop's bio, what the phone still journals for it)"
+    );
+}
+
+/// The limit core!2573 left (gate round 9, Codex F1 and Kimi F4): a change
+/// other than a link that a second engine commits while a step's window is
+/// being downloaded. The phone asks no minute twice, and still owes the
+/// picture when it has caught up.
+// @internal
+#[test]
+#[ignore = "gate 9: red until the fix in the next commit"]
+fn a_change_during_a_step_s_download_asks_no_minute_twice() {
+    let (w, changed) = the_phone_s_catch_up(Between::OwnPictureOwedDuringTheDownload);
+    assert_eq!(
+        (
+            asked_again(&changed),
+            w.phone.is_own_picture_owed().expect("owed")
+        ),
+        (Vec::new(), true),
+        "(minutes asked again, the own picture owed); each sync: {changed:?}"
+    );
+}
+
+/// The same for a change that moves the notice state's row, a sibling
+/// revoked through a second engine during the download (gate 9 consult,
+/// Codex F2): the step's commit is refused, and the sync reads what it
+/// downloaded again under the state as it is now.
+// @internal
+#[test]
+#[ignore = "gate 9: red until the fix in the next commit"]
+fn a_revocation_during_a_step_s_download_asks_no_minute_twice() {
+    let (w, changed) = the_phone_s_catch_up(Between::TabletRevokedDuringTheDownload);
+    assert_eq!(
+        (asked_again(&changed), active_sibling(&w.phone)),
+        (Vec::new(), None),
+        "(minutes asked again, the phone's active sibling); each sync: {changed:?}"
+    );
+}
+
+/// The same during the download of the step that writes the tick: the
+/// tick is written in that sync, and no minute of the catch-up is asked
+/// twice, the tick's own among them.
+// @internal
+#[test]
+#[ignore = "gate 9: red until the fix in the next commit"]
+fn a_revocation_during_a_tick_s_download_asks_no_minute_twice() {
+    let (w, first, rest) = the_phone_s_catch_up_from_its_tick(Between::TabletRevokedDuringTheTick);
+    let mut syncs = vec![(false, first)];
+    syncs.extend(rest);
+    assert_eq!(
+        (asked_again(&syncs), active_sibling(&w.phone)),
+        (Vec::new(), None),
+        "(minutes asked again, the phone's active sibling); each sync: {syncs:?}"
     );
 }
 

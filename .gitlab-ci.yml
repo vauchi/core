@@ -46,7 +46,7 @@ include:
     # Git-provisioned quality scan, the
     # project-scoped ADR checks (scripts!801, scripts!802) and the advisory
     # exceptions in deny.toml (scripts!803).
-    ref: 889d814fc0273a4ca03877170a4ab38a047ad3cd
+    ref: aaaa77459ce3103d42c8efd53eddd28f84f229d6
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
@@ -234,7 +234,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "889d814fc0273a4ca03877170a4ab38a047ad3cd"
+  VAUCHI_SCRIPTS_REF: "aaaa77459ce3103d42c8efd53eddd28f84f229d6"
   # Every shell job of a runner slot shares the slot's target/. The runner's
   # own fetch runs `git clean` with these flags, and its default -ffdx
   # removed target/ and .cargo/ whenever lint:typos or test:packaging-matrix
@@ -610,6 +610,30 @@ lint:version-check:
           - "**/*.rs"
           - "**/Cargo.toml"
           - "**/Cargo.lock"
+
+# No change takes the hybrid post-quantum group out of a TLS handshake
+# (VRS07, vauchi/private#1564). Its own job, not a step of the ratchet
+# below: that one starts only for the root Cargo.toml, and VRS07 reads
+# every crate's manifest.
+lint:tls-key-exchange:
+  stage: lint
+  image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/alpine:3.21
+  tags: [docker]
+  needs: []
+  before_script:
+    - apk add --no-cache bash git python3
+    - |
+      VAUCHI_CI_SCRIPTS_DIR=$(mktemp -d)
+      export VAUCHI_CI_SCRIPTS_DIR
+      git -C "${VAUCHI_CI_SCRIPTS_DIR}" init
+      git -C "${VAUCHI_CI_SCRIPTS_DIR}" remote add origin https://gitlab.com/vauchi/scripts.git
+      git -C "${VAUCHI_CI_SCRIPTS_DIR}" fetch --depth=1 origin "${VAUCHI_SCRIPTS_REF}"
+      git -C "${VAUCHI_CI_SCRIPTS_DIR}" checkout --detach FETCH_HEAD
+  script:
+    - python3 "${VAUCHI_CI_SCRIPTS_DIR}/scripts/check-tls-key-exchange.py" .
+  rules:
+    - if: $CI_MERGE_REQUEST_IID
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 # Cross-cutting lint ratchet — combines the small alpine+docker lint checks
 # that previously ran as separate jobs. Each check runs sequentially in the

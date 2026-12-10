@@ -12,19 +12,22 @@
 use std::time::{Duration, Instant};
 
 use vauchi_core::Vauchi;
+use vauchi_core::api::VauchiSyncOutcome;
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::direction::{Receiver, Sender};
 use vauchi_core::storage::OwnDeviceNoticeKind;
+use vauchi_core::sync::{FieldStamp, OwedPictureRef, PictureTarget};
 
 use crate::common::cohort_relay::serve_writes;
 use crate::common::own_devices::{device_id, publish};
 use crate::common::relay_installs::{Install, sync};
 use crate::own_device_late_join_tests::{
-    Three, link_laptop, phone_and_tablet_linked, phone_and_tablet_on_a,
+    Order, Three, bio, link_laptop, pending, phone_and_tablet_linked, phone_and_tablet_on_a,
+    rounds, set_bio,
 };
 use crate::own_device_look_back_tests::{
-    Damage, FirstTick, NOTICES_A_TICK, PHONE_ALONE_MINUTES, damage, kept_rows, minutes_read,
-    opened_toward, the_laptop_s_first_tick, tick,
+    Damage, FirstTick, NOTICES_A_TICK, PHONE_ALONE_MINUTES, damage, kept_rows, opened_toward,
+    the_laptop_s_first_tick, tick,
 };
 use crate::own_device_read_back_tests::read_up_to_now;
 
@@ -108,45 +111,197 @@ fn a_change_read_after_a_restart_opens_the_new_device_by_the_next_tick() {
     );
 }
 
-/// The phone is away while the tablet publishes alone, then catches up:
-/// its first step writes its tick, the laptop is linked to it when `link`,
-/// and its second step runs in the same minute, its next tick a minute
-/// later. The second step's outcome, the minutes it read, and the minutes
-/// the next tick read.
-fn the_phone_s_catch_up(link: bool) -> (Result<(), String>, Vec<u64>, Vec<u64>) {
+/// What the phone does between the first two steps of its catch-up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Between {
+    Nothing,
+    /// Links the laptop to itself.
+    Link,
+    /// Comes to owe its own picture, as a device does that was linked
+    /// before its picture arrived: a change of the context other than a
+    /// new device.
+    OwnPictureOwed,
+}
+
+/// One sync of a catch-up: whether it answered `TooSoon` and what it asked
+/// the relay, each request as its action, tier, class, minute, period and
+/// chunk index.
+type Asked = (bool, Vec<String>);
+
+/// The phone is away while the tablet publishes alone; it then catches up
+/// as the app does: its first step writes its tick, `between` happens,
+/// and it syncs again at once while its read is behind, a sync that
+/// answers `TooSoon` waiting for the next minute, until it has read up to
+/// the current minute. Each sync after the first step.
+fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
     let mut w = phone_and_tablet_on_a();
     for _ in 0..PHONE_ALONE_MINUTES {
         publish(&w.relays, &mut w.tablet);
     }
-    let start = w.relays.mark();
+    let mut mark = w.relays.mark();
     tick(&mut w.phone).expect("the first step");
     assert!(
         w.phone.time_until_sync_due().unwrap_or_default() <= Duration::from_secs(1),
         "the phone has more to read after its first step"
     );
-    if link {
-        link_laptop(&mut w);
+    match between {
+        Between::Nothing => {}
+        Between::Link => link_laptop(&mut w),
+        Between::OwnPictureOwed => {
+            let now = w.relays.clock.unix_seconds();
+            let owed = OwedPictureRef {
+                target: PictureTarget::OwnCard,
+                hash: [0x11; 32],
+                len: 2048,
+                stamp: FieldStamp {
+                    timestamp: now,
+                    device_id: device_id(&w.phone),
+                },
+            };
+            w.phone
+                .storage()
+                .owed_pictures()
+                .save_owed(&owed, now)
+                .expect("own picture owed");
+            assert!(
+                w.phone.is_own_picture_owed().expect("owed"),
+                "the own picture is owed"
+            );
+        }
     }
-    let mark = w.relays.mark();
-    let second = tick(&mut w.phone);
-    let second_read = minutes_read(&w.relays, mark);
-    w.relays.deliver_stored_since(start);
-    let mark = w.relays.mark();
-    tick(&mut w.phone).expect("the next tick");
-    (second, second_read, minutes_read(&w.relays, mark))
+    let mut syncs = Vec::new();
+    for _ in 0..256 {
+        let asked_from = w.relays.mark();
+        w.phone.set_next_sync_allowed(Instant::now());
+        let outcome = w.phone.sync().expect("sync");
+        let too_soon = match &outcome {
+            VauchiSyncOutcome::TooSoon { .. } => true,
+            VauchiSyncOutcome::Ok { errors, .. } if errors.is_empty() => false,
+            _ => panic!("{outcome:?}"),
+        };
+        syncs.push((too_soon, asked_since(&w, asked_from)));
+        if !too_soon && w.phone.time_until_sync_due().unwrap_or_default() <= Duration::from_secs(1)
+        {
+            continue;
+        }
+        w.relays.deliver_stored_since(mark);
+        if !too_soon {
+            return (w, syncs);
+        }
+        mark = w.relays.mark();
+    }
+    panic!("caught up within 256 syncs");
 }
 
-/// F3: a device linked to the phone between two steps of its catch-up does
-/// not make it read the second step's minutes again a minute later.
+fn asked_since(w: &Three, mark: usize) -> Vec<String> {
+    w.relays.outer.ohttp_inner_requests()[mark..]
+        .iter()
+        .map(|bytes| {
+            let request: serde_json::Value = serde_json::from_slice(bytes).expect("request");
+            ["action", "tier", "class", "at", "period", "index"]
+                .map(|field| request[field].to_string())
+                .join(" ")
+        })
+        .collect()
+}
+
+/// F3: a device linked to the phone between two steps of its catch-up
+/// changes nothing it asks the relay: its second step reads on, and every
+/// request to the end of the catch-up is the one a phone that linked
+/// nobody sends.
 // @internal
 #[test]
-#[ignore = "gate 8 F3: red on 0b0c96118, vauchi/private#1559"]
 fn a_link_between_catch_up_steps_reads_no_minute_twice() {
-    let linked = the_phone_s_catch_up(true);
-    let alone = the_phone_s_catch_up(false);
+    let (_, linked) = the_phone_s_catch_up(Between::Link);
+    let (_, alone) = the_phone_s_catch_up(Between::Nothing);
     assert_eq!(
-        linked, alone,
-        "(second step, its minutes, the next tick's minutes), linked against alone"
+        (linked.first().map(|(too_soon, _)| *too_soon), &linked),
+        (Some(false), &alone),
+        "(the second step answered too soon, every sync's requests), linked against alone"
+    );
+}
+
+/// After a catch-up the laptop's link interrupted, an edit on the phone
+/// reaches the laptop and is acknowledged within rounds, not at a weekly
+/// refresh.
+// @internal
+#[test]
+fn after_a_catch_up_a_link_interrupted_the_new_device_gets_the_host_s_edit() {
+    let (mut w, _) = the_phone_s_catch_up(Between::Link);
+    set_bio(&w.phone, "E");
+    rounds(&mut w, Order::TabletBeforeLaptop, 8);
+    assert_eq!(
+        (bio(&w.laptop), pending(&w.phone, &w.laptop)),
+        (Some("E".to_owned()), Vec::<String>::new()),
+        "(the laptop's bio, what the phone still journals for it)"
+    );
+}
+
+/// The fast notice minutes `asked` holds.
+fn minutes(asked: &[String]) -> Vec<u64> {
+    asked
+        .iter()
+        .filter(|request| request.starts_with("\"cohort_batch\" \"fast\" \"notice\""))
+        .map(|request| {
+            request
+                .split(' ')
+                .nth(3)
+                .expect("at")
+                .parse::<u64>()
+                .expect("minute")
+                / 60
+        })
+        .collect()
+}
+
+/// The minutes a sync asks again that an earlier sync asked, but the last
+/// minute of the sync before it, where each step starts.
+fn asked_again(syncs: &[Asked]) -> Vec<u64> {
+    let mut before: Vec<u64> = Vec::new();
+    let mut again = Vec::new();
+    for (_, asked) in syncs {
+        let read = minutes(asked);
+        let boundary = before.last().copied();
+        again.extend(
+            read.iter()
+                .filter(|minute| before.contains(minute) && Some(**minute) != boundary),
+        );
+        before.extend(read);
+    }
+    again
+}
+
+/// A change other than a link between two steps (an owed own picture) stops
+/// the catch-up for the rest of the minute before it asks anything; the
+/// next tick asks each remaining minute once, and the catch-up ends having
+/// asked every minute from the first the phone that changed nothing asks
+/// to at least its last, with none left out.
+// @internal
+#[test]
+fn another_change_between_catch_up_steps_stops_the_step_before_it_asks() {
+    let (_, changed) = the_phone_s_catch_up(Between::OwnPictureOwed);
+    let (_, alone) = the_phone_s_catch_up(Between::Nothing);
+    let mut asked: Vec<u64> = changed
+        .iter()
+        .flat_map(|(_, asked)| minutes(asked))
+        .collect();
+    let mut expected: Vec<u64> = alone.iter().flat_map(|(_, asked)| minutes(asked)).collect();
+    for minutes in [&mut asked, &mut expected] {
+        minutes.sort_unstable();
+        minutes.dedup();
+    }
+    let none_left_out = asked.windows(2).all(|pair| pair[1] == pair[0] + 1)
+        && asked.first() == expected.first()
+        && asked.last() >= expected.last();
+    assert_eq!(
+        (
+            changed.first().cloned(),
+            asked_again(&changed),
+            none_left_out
+        ),
+        (Some((true, Vec::new())), Vec::new(), true),
+        "(the step after the change, minutes asked again, every minute asked); asked \
+         {asked:?}, a phone that changed nothing {expected:?}"
     );
 }
 

@@ -5,6 +5,7 @@ use super::super::ProfileEngine;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
 use super::heal;
+use super::look_back;
 use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
@@ -93,7 +94,22 @@ pub(super) fn draft(
         return Err(crate::storage::StorageError::NoticeMoved.into());
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;
-    let read = receive::apply(engine, &mut state, &context, &mut pairs, window, now)?;
+    let new: Vec<bool> = pairs
+        .iter()
+        .map(|pair| look_back::is_new(&state, pair))
+        .collect();
+    let mut read = receive::apply_to(
+        engine,
+        &mut state,
+        &context,
+        pairs
+            .iter_mut()
+            .zip(new)
+            .filter_map(|(pair, new)| (!new).then_some(pair)),
+        window,
+        now,
+    )?;
+    state.cursors = window.cursors.clone();
     if read.registry_changed {
         // Refresh context and peer directions before planning outbound writes
         // so devices added/activated/removed on this tick take effect right
@@ -102,6 +118,13 @@ pub(super) fn draft(
         context = Context::read(engine)?.ok_or_else(unavailable)?;
         pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
     }
+    let opened = look_back::open(engine, &mut state, &context, &mut pairs, window, now)?;
+    if opened.registry_changed {
+        context = Context::read(engine)?.ok_or_else(unavailable)?;
+        pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
+    }
+    read.absorb(opened);
+    look_back::keep(engine, &context, window)?;
     heal::refresh_returned(&state, &mut pairs, now);
     reconcile_groups(engine, &mut state, &context, &mut pairs)?;
     let scrubbed = scrub_blocked_senders(engine, &mut state, &context, now)?;
@@ -231,6 +254,7 @@ fn read_on(
         return deferred(state, now);
     }
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
+    look_back::keep(engine, context, window)?;
     if read.registry_changed {
         let refreshed = Context::read(engine)?.ok_or_else(unavailable)?;
         let mut fresh_snapshots: std::collections::BTreeMap<PairId, ObservedSnapshots> =

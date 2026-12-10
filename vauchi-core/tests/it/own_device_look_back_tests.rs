@@ -378,6 +378,82 @@ fn a_sibling_restarted_after_it_learns_of_a_new_device_reaches_it_both_ways() {
     assert!(healed(&mut w), "both ways after the restarts");
 }
 
+fn kept(device: &Vauchi) -> Vec<(u64, usize, usize)> {
+    device
+        .storage()
+        .notices()
+        .kept_notice_periods_for_testing(&device_id(device))
+        .expect("kept notices")
+}
+
+/// The minutes of the fast notice batches asked for since `mark`.
+fn minutes_read(relays: &Relays, mark: usize) -> Vec<u64> {
+    requests_since(relays, mark)
+        .iter()
+        .filter(|request| {
+            request["action"] == "cohort_batch"
+                && request["tier"] == "fast"
+                && request["class"] == "notice"
+        })
+        .map(|request| request["at"].as_u64().expect("at") / 60)
+        .collect()
+}
+
+/// A failed tick keeps neither the notices it read nor its cursor: the
+/// next tick reads the same minutes again and keeps them then. A restart
+/// keeps both: the tick after it reads on from the minute after the last.
+// @internal
+#[test]
+fn kept_notices_commit_with_the_cursor() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    set_bio(&w.phone, "P");
+    publish(&w.relays, &mut w.phone);
+    let before = kept(&w.tablet);
+    let mark = w.relays.mark();
+    fail_a_tick_on_items(&mut w.tablet);
+    let failed = minutes_read(&w.relays, mark);
+    let after_failure = kept(&w.tablet);
+    let mark = w.relays.mark();
+    sync(&mut w.tablet);
+    let retried = minutes_read(&w.relays, mark);
+    let after_retry = kept(&w.tablet);
+    w.restart_tablet();
+    let after_restart = kept(&w.tablet);
+    w.relays.clock.advance(Duration::from_secs(60));
+    let mark = w.relays.mark();
+    sync(&mut w.tablet);
+    let after_restart_read = minutes_read(&w.relays, mark);
+    let newly_kept: Vec<u64> = after_retry
+        .iter()
+        .map(|(period, _, _)| *period)
+        .filter(|period| before.iter().all(|(kept, _, _)| kept != period))
+        .collect();
+    assert_eq!(
+        (
+            before.is_empty(),
+            after_failure == before,
+            retried == failed,
+            newly_kept.iter().all(|period| retried.contains(period)) && !newly_kept.is_empty(),
+            after_restart == after_retry,
+            after_restart_read.first().copied(),
+        ),
+        (
+            false,
+            true,
+            true,
+            true,
+            true,
+            retried.last().map(|last| last + 1)
+        ),
+        "(kept nothing before, failure kept nothing, retry read the failed minutes, \
+         retry kept from them, restart kept all, first minute after the restart); \
+         before {before:?}, failed {failed:?}, retried {retried:?}, kept {after_retry:?}"
+    );
+}
+
 /// Minutes in which only the phone publishes while the tablet is away:
 /// more than two read steps at two chunks a minute, so the catch-up meets
 /// the link in a further read of the same minute, which opens no pair.

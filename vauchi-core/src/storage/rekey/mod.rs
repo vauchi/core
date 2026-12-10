@@ -58,6 +58,7 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("own_device_notice_states", "state_encrypted"),
     ("stream_states", "state_encrypted"),
     ("notice_runtime", "state_encrypted"),
+    ("notice_look_back", "records_encrypted"),
     // V4 contact extras
     ("contacts", "personal_notes_encrypted"),
     ("contacts", "avatar_encrypted"),

@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 130] = [
+const MIGRATIONS: [Migration; 131] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -940,7 +940,22 @@ const MIGRATIONS: [Migration; 130] = [
         name: "stream_states_own_item_failures",
         action: MigrationAction::Sql(MIGRATION_V130_STREAM_STATES_OWN_ITEM_FAILURES),
     },
+    Migration {
+        version: 131,
+        name: "notice_look_back",
+        action: MigrationAction::Sql(MIGRATION_V131_NOTICE_LOOK_BACK),
+    },
 ];
+
+/// v131 (vauchi/private#1559): the notices a device read from the fast
+/// tier, one sealed row a period, kept for the look-back of an own-device
+/// pair the runtime checkpoint does not know yet (`stores/notice/look_back.rs`).
+const MIGRATION_V131_NOTICE_LOOK_BACK: &str = "
+CREATE TABLE IF NOT EXISTS notice_look_back (
+    period INTEGER PRIMARY KEY CHECK (period >= 0),
+    records_encrypted BLOB NOT NULL
+);
+";
 
 /// v130 (vauchi/private#1486, rule 3 of the own-device stamps design):
 /// `state_kind` 8 holds an own-device direction's failing-item records, so

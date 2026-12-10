@@ -182,6 +182,7 @@ impl Storage {
              DELETE FROM own_device_notice_states;
              DELETE FROM stream_states;
              DELETE FROM notice_runtime;
+             DELETE FROM notice_look_back;
              DELETE FROM contact_ratchets;
              DELETE FROM registry_activation;
              DELETE FROM pending_updates;

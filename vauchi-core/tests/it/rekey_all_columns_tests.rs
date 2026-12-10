@@ -79,7 +79,16 @@ fn stream_state_subkey(
 }
 
 fn runtime_subkey(sek: &SymmetricKey) -> SymmetricKey {
-    let mut info = b"vauchi-notice-runtime-storage-v1:".to_vec();
+    runtime_device_subkey(sek, b"vauchi-notice-runtime-storage-v1:")
+}
+
+fn look_back_subkey(sek: &SymmetricKey) -> SymmetricKey {
+    runtime_device_subkey(sek, b"vauchi-notice-look-back-storage-v1:")
+}
+
+/// A key scoped to the runtime checkpoint's device, `[0xA7; 32]` below.
+fn runtime_device_subkey(sek: &SymmetricKey, label: &[u8]) -> SymmetricKey {
+    let mut info = label.to_vec();
     info.extend_from_slice(&[0xA7; 32]);
     SymmetricKey::from_bytes(*HKDF::derive_key(None, sek.as_bytes(), &info))
 }
@@ -276,6 +285,16 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
         "INSERT INTO notice_runtime (singleton, own_device_id, state_encrypted)
          VALUES (1, ?1, ?2)",
         params![[0xA7u8; 32].as_slice(), runtime_blob],
+    )
+    .unwrap();
+    let kept_blob = encrypt(
+        &look_back_subkey(key),
+        &fx("notice_look_back", "records_encrypted"),
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO notice_look_back (period, records_encrypted) VALUES (7, ?1)",
+        params![kept_blob],
     )
     .unwrap();
 
@@ -809,6 +828,18 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
         decrypt(&runtime_subkey(new_key), &runtime_blob).unwrap(),
         fx("notice_runtime", "state_encrypted"),
         "runtime checkpoint plaintext through new device-derived key",
+    );
+    let kept_blob: Vec<u8> = conn
+        .query_row(
+            "SELECT records_encrypted FROM notice_look_back WHERE period = 7",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        decrypt(&look_back_subkey(new_key), &kept_blob).unwrap(),
+        fx("notice_look_back", "records_encrypted"),
+        "kept notices plaintext through new device-derived key",
     );
 
     // ── contact_field_notes ─────────────────────────────────

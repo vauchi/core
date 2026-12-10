@@ -1,0 +1,176 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+use crate::crypto::SymmetricKey;
+use crate::storage::{Storage, StorageError};
+
+const OWN_DEVICE: [u8; 32] = [0xB3; 32];
+const NO_LIMIT: u64 = u64::MAX;
+
+fn notice(fill: u8) -> [u8; 96] {
+    [fill; 96]
+}
+
+fn open(directory: &tempfile::TempDir, key: &SymmetricKey) -> Storage {
+    Storage::open(directory.path().join("profile.db"), key.clone()).unwrap()
+}
+
+fn kept(storage: &Storage) -> Vec<u8> {
+    storage
+        .notices()
+        .kept_notices(&OWN_DEVICE)
+        .unwrap()
+        .iter()
+        .map(|notice| notice[0])
+        .collect()
+}
+
+fn row_bytes(storage: &Storage) -> Vec<i64> {
+    storage
+        .notices()
+        .conn
+        .prepare("SELECT length(records_encrypted) FROM notice_look_back ORDER BY period")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+// @internal
+#[test]
+fn kept_notices_are_sealed_and_read_oldest_period_first_after_a_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let key = SymmetricKey::generate();
+    {
+        let storage = open(&directory, &key);
+        storage
+            .notices()
+            .keep_notices(
+                &OWN_DEVICE,
+                &[(5, &[notice(0x51), notice(0x52)]), (3, &[notice(0x31)])],
+                0,
+                NO_LIMIT,
+            )
+            .unwrap();
+    }
+    let disk = std::fs::read(directory.path().join("profile.db")).unwrap();
+    let reopened = open(&directory, &key);
+    assert_eq!(
+        (
+            disk.windows(96).any(|bytes| bytes == notice(0x51)),
+            kept(&reopened)
+        ),
+        (false, vec![0x31, 0x51, 0x52]),
+        "(a notice in plain bytes on disk, the kept notices after a reopen)"
+    );
+}
+
+// @internal
+#[test]
+fn periods_before_the_bound_are_dropped_and_the_rest_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = open(&directory, &SymmetricKey::generate());
+    let notices = storage.notices();
+    notices
+        .keep_notices(
+            &OWN_DEVICE,
+            &[(3, &[notice(3)]), (5, &[notice(5)])],
+            0,
+            NO_LIMIT,
+        )
+        .unwrap();
+    notices
+        .keep_notices(&OWN_DEVICE, &[(6, &[notice(6)])], 5, NO_LIMIT)
+        .unwrap();
+    assert_eq!(kept(&storage), vec![5, 6]);
+}
+
+// @internal
+#[test]
+fn past_the_byte_limit_the_oldest_periods_go_first() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = open(&directory, &SymmetricKey::generate());
+    let notices = storage.notices();
+    notices
+        .keep_notices(
+            &OWN_DEVICE,
+            &[(1, &[notice(1)]), (2, &[notice(2)]), (3, &[notice(3)])],
+            0,
+            NO_LIMIT,
+        )
+        .unwrap();
+    let row = u64::try_from(row_bytes(&storage)[0]).unwrap();
+    notices
+        .keep_notices(&OWN_DEVICE, &[(4, &[notice(4)])], 0, 2 * row + row / 2)
+        .unwrap();
+    assert_eq!(kept(&storage), vec![3, 4]);
+}
+
+// @internal
+#[test]
+fn a_kept_row_moved_to_another_period_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = open(&directory, &SymmetricKey::generate());
+    storage
+        .notices()
+        .keep_notices(
+            &OWN_DEVICE,
+            &[(7, &[notice(7)]), (8, &[notice(8)])],
+            0,
+            NO_LIMIT,
+        )
+        .unwrap();
+    storage
+        .notices()
+        .conn
+        .execute(
+            "UPDATE notice_look_back SET records_encrypted =
+             (SELECT records_encrypted FROM notice_look_back WHERE period = 7)
+             WHERE period = 8",
+            [],
+        )
+        .unwrap();
+    let refused = storage.notices().kept_notices(&OWN_DEVICE);
+    assert!(
+        matches!(&refused, Err(StorageError::InvalidData(message)) if message.contains("period")),
+        "{refused:?}"
+    );
+}
+
+// @internal
+#[test]
+fn a_rekey_keeps_the_kept_notices_and_without_a_checkpoint_drops_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut with_checkpoint = open(&directory, &SymmetricKey::generate());
+    let observed = with_checkpoint
+        .notices()
+        .runtime_snapshot(&OWN_DEVICE)
+        .unwrap();
+    with_checkpoint
+        .notices()
+        .save_runtime_many(&observed, b"checkpoint", &[])
+        .unwrap();
+    with_checkpoint
+        .notices()
+        .keep_notices(&OWN_DEVICE, &[(9, &[notice(9)])], 0, NO_LIMIT)
+        .unwrap();
+    let replacement = SymmetricKey::generate();
+    with_checkpoint.rekey(replacement.clone()).unwrap();
+    drop(with_checkpoint);
+    let reopened = open(&directory, &replacement);
+
+    let other = tempfile::tempdir().unwrap();
+    let mut without = open(&other, &SymmetricKey::generate());
+    without
+        .notices()
+        .keep_notices(&OWN_DEVICE, &[(9, &[notice(9)])], 0, NO_LIMIT)
+        .unwrap();
+    without.rekey(SymmetricKey::generate()).unwrap();
+
+    assert_eq!(
+        (kept(&reopened), row_bytes(&without).len()),
+        (vec![9], 0),
+        "(kept after a rekey with a checkpoint, rows after one without)"
+    );
+}

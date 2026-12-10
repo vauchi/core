@@ -3,6 +3,52 @@
 
 use super::*;
 
+/// The key of this device's kept notices under the storage key.
+pub(in crate::storage) fn notice_look_back_key_under_storage_key(
+    storage_key: &SymmetricKey,
+    own_device_id: &[u8; 32],
+) -> SymmetricKey {
+    scoped_key(
+        storage_key,
+        b"vauchi-notice-look-back-storage-v1:",
+        own_device_id,
+    )
+}
+
+/// Seals each kept period under `new_key`, for the runtime of
+/// `own_device_id`. Without a runtime row no kept period belongs to a
+/// checkpoint, so they go.
+pub(in crate::storage) fn rekey_look_back(
+    conn: &Connection,
+    own_device_id: Option<&[u8; 32]>,
+    old_key: &SymmetricKey,
+    new_key: &SymmetricKey,
+) -> Result<(), StorageError> {
+    let Some(own_device_id) = own_device_id else {
+        conn.execute("DELETE FROM notice_look_back", [])?;
+        return Ok(());
+    };
+    let old = notice_look_back_key_under_storage_key(old_key, own_device_id);
+    let new = notice_look_back_key_under_storage_key(new_key, own_device_id);
+    let rows: Vec<(i64, Vec<u8>)> = conn
+        .prepare("SELECT period, records_encrypted FROM notice_look_back")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (period, encrypted) in rows {
+        let plain = Zeroizing::new(
+            crate::crypto::decrypt(&old, &encrypted)
+                .map_err(|error| StorageError::Encryption(error.to_string()))?,
+        );
+        let resealed = crate::crypto::encrypt(&new, &plain)
+            .map_err(|error| StorageError::Encryption(error.to_string()))?;
+        conn.execute(
+            "UPDATE notice_look_back SET records_encrypted = ?1 WHERE period = ?2",
+            params![resealed, period],
+        )?;
+    }
+    Ok(())
+}
+
 pub(in crate::storage) struct RuntimeToRewrap {
     pub(in crate::storage) own_device_id: [u8; 32],
     pub(in crate::storage) state: Zeroizing<Vec<u8>>,

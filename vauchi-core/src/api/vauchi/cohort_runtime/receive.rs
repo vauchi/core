@@ -44,6 +44,32 @@ pub(super) struct ReadResult {
     pub(super) deferred_covers: Vec<(String, SyncItem)>,
 }
 
+impl ReadResult {
+    /// Adds what a further read of the same draft found.
+    pub(super) fn absorb(&mut self, other: ReadResult) {
+        let ReadResult {
+            received,
+            fetched,
+            events,
+            incoming,
+            handshake_contacts,
+            registry_changed,
+            sync_events,
+            wipe_requested,
+            deferred_covers,
+        } = other;
+        self.received += received;
+        self.fetched += fetched;
+        self.events.extend(events);
+        self.incoming.extend(incoming);
+        self.handshake_contacts.extend(handshake_contacts);
+        self.registry_changed |= registry_changed;
+        self.sync_events.extend(sync_events);
+        self.wipe_requested |= wipe_requested;
+        self.deferred_covers.extend(deferred_covers);
+    }
+}
+
 impl ProfileEngine {
     /// Announces what a committed cohort read installed: each contact upsert,
     /// then one `IncomingUpdate` per received card, which the activity log and

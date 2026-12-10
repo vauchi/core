@@ -87,6 +87,9 @@ pub(super) struct BatchWindow {
     read: bool,
     more: bool,
     not_yet: Option<u64>,
+    /// Each fast period that held notices, oldest first, with where its
+    /// notices are in `notices`.
+    fast_periods: Vec<(u64, std::ops::Range<usize>)>,
 }
 
 /// What the relay answered for one class of one period.
@@ -107,6 +110,31 @@ impl BatchWindow {
             read: false,
             more: false,
             not_yet: None,
+            fast_periods: Vec::new(),
+        }
+    }
+
+    /// The notices of each fast period this window read, oldest first.
+    pub(super) fn fast_notices(&self) -> impl Iterator<Item = (u64, &[[u8; 96]])> {
+        self.fast_periods
+            .iter()
+            .map(|(period, range)| (*period, &self.notices[range.clone()]))
+    }
+
+    /// This window as read by a pair that also reads `earlier` notices,
+    /// before the window's own.
+    pub(super) fn after(&self, mut earlier: Vec<[u8; 96]>) -> Self {
+        earlier.extend_from_slice(&self.notices);
+        Self {
+            notices: earlier,
+            contents: self.contents.clone(),
+            cursors: self.cursors.clone(),
+            read_from: self.read_from,
+            downloaded: self.downloaded,
+            read: self.read,
+            more: self.more,
+            not_yet: self.not_yet,
+            fast_periods: Vec::new(),
         }
     }
 
@@ -206,7 +234,13 @@ impl BatchWindow {
                 budget = budget.saturating_sub(cost);
                 let read =
                     window.chunks::<96>(transport, tier, CohortClass::Notice, period, notices)?;
+                let start = window.notices.len();
                 window.notices.extend(read);
+                if matches!(tier, CohortTier::Fast) && window.notices.len() > start {
+                    window
+                        .fast_periods
+                        .push((period, start..window.notices.len()));
+                }
                 let read = window.chunks::<576>(
                     transport,
                     tier,

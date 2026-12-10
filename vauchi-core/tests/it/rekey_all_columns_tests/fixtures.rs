@@ -65,6 +65,11 @@ pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
             "state_encrypted",
             b"runtime-checkpoint-blob",
         ),
+        (
+            "notice_look_back",
+            "records_encrypted",
+            b"kept-notices-blob",
+        ),
         ("contact_field_notes", "note_encrypted", b"phone is work"),
         ("own_card", "card_json_encrypted", b"{\"name\":\"Alice\"}"),
         ("mask_seed", "seed_encrypted", &[0x5a; 32]),

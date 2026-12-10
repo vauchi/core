@@ -249,9 +249,10 @@ impl Storage {
         new_key: &SymmetricKey,
     ) -> Result<(), StorageError> {
         use super::super::stores::notice::{
-            notice_runtime_key_under_storage_key, runtime_for_rekey,
+            notice_runtime_key_under_storage_key, rekey_look_back, runtime_for_rekey,
         };
-        if let Some(runtime) = runtime_for_rekey(&self.conn, old_key)? {
+        let runtime = runtime_for_rekey(&self.conn, old_key)?;
+        if let Some(runtime) = &runtime {
             let encrypted = encrypt(
                 &notice_runtime_key_under_storage_key(new_key, &runtime.own_device_id),
                 &runtime.state,
@@ -262,7 +263,12 @@ impl Storage {
                 params![encrypted],
             )?;
         }
-        Ok(())
+        rekey_look_back(
+            &self.conn,
+            runtime.as_ref().map(|runtime| &runtime.own_device_id),
+            old_key,
+            new_key,
+        )
     }
 
     /// Re-encrypt the real own card:

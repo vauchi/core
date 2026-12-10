@@ -31,6 +31,15 @@ impl Keychain {
         Self::default()
     }
 
+    /// A new keychain holding the entries this one holds now, without its
+    /// counts, hooks or refusals.
+    pub fn snapshot(&self) -> Self {
+        Self {
+            entries: Mutex::new(self.entries.lock().unwrap().clone()),
+            ..Self::default()
+        }
+    }
+
     /// The names of the entries it holds, in order.
     pub fn names(&self) -> Vec<String> {
         self.entries.lock().unwrap().keys().cloned().collect()

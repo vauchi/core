@@ -47,31 +47,15 @@ pub fn serve_publication_since(gateway: &MockRelay, period: u64, start: usize) {
 /// it files each write it accepts under its minute (relay `cohort.rs`,
 /// `CohortStore::write`). Returns the notice and content records served.
 pub fn serve_stored_since(gateway: &MockRelay, period: u64, start: usize) -> [usize; 2] {
-    let writes = gateway.stored_cohort_writes_since(start);
-    ["notice", "content"].map(|class| {
-        let records = of_class(&writes, class);
-        publish(gateway, period, class, &records);
-        records.len()
-    })
+    serve_writes(gateway, period, &gateway.stored_cohort_writes_since(start))
 }
 
-/// Serves again, as the batches of minute `period`, every write the gateway
-/// stored between the first `start` and the first `end` inner requests: a
-/// relay that files the records of those minutes a second time. Returns the
-/// notice and content records served. Each class is served in one chunk:
-/// marks out of order, or more records of a class than a chunk holds, fail
-/// the test here.
-pub fn serve_stored_between(
-    gateway: &MockRelay,
-    period: u64,
-    start: usize,
-    end: usize,
-) -> [usize; 2] {
-    assert!(start <= end, "marks out of order: {start} after {end}");
-    let mut writes = gateway.stored_cohort_writes_since(start);
-    writes.truncate(writes.len() - gateway.stored_cohort_writes_since(end).len());
+/// Serves `writes` as the batches of minute `period`. Returns the notice
+/// and content records served. Each class is served in one chunk: more
+/// records of a class than a chunk holds fail the test here.
+pub fn serve_writes(gateway: &MockRelay, period: u64, writes: &[serde_json::Value]) -> [usize; 2] {
     ["notice", "content"].map(|class| {
-        let records = of_class(&writes, class);
+        let records = of_class(writes, class);
         publish(gateway, period, class, &records);
         records.len()
     })

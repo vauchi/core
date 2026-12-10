@@ -20,12 +20,28 @@ use crate::common::own_devices::{device_id, orchestrator, publish, warm_own_devi
 use crate::common::relay_installs::{Install, Relays, sync};
 use crate::device_link_pictures_tests::link_via_channel_without_pictures;
 
-struct Three {
-    relays: Relays,
-    phone: Vauchi,
-    tablet: Vauchi,
-    laptop: Vauchi,
+pub(crate) struct Three {
+    pub(crate) relays: Relays,
+    pub(crate) phone: Vauchi,
+    pub(crate) tablet: Vauchi,
+    pub(crate) laptop: Vauchi,
     _installs: [Install; 3],
+}
+
+impl Three {
+    /// The tablet's app restarts: a new engine opens its install's files.
+    pub(crate) fn restart_tablet(&mut self) {
+        self.tablet = self._installs[1].open(&self.relays);
+    }
+
+    /// Closes the tablet for good and returns a copy of its files and its
+    /// keychain: a test runs several cases from that one state on copies
+    /// of it.
+    pub(crate) fn close_tablet_into_a_copy(&mut self) -> Install {
+        let stand_in = Vauchi::in_memory().expect("stand-in");
+        drop(std::mem::replace(&mut self.tablet, stand_in));
+        self._installs[1].copy_with_keychain()
+    }
 }
 
 pub(crate) fn bio(device: &Vauchi) -> Option<String> {
@@ -43,7 +59,7 @@ pub(crate) fn set_bio(device: &Vauchi, bio: &str) {
 
 /// The phone holds bio A and links the tablet; the channel is warmed until
 /// neither journal nor outbox holds anything. The laptop has no identity.
-fn phone_and_tablet_on_a() -> Three {
+pub(crate) fn phone_and_tablet_on_a() -> Three {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new(), Install::new()];
     let [mut phone, mut tablet, laptop] = installs.each_ref().map(|i| i.open(&relays));
@@ -61,7 +77,7 @@ fn phone_and_tablet_on_a() -> Three {
     }
 }
 
-fn link_laptop(w: &mut Three) {
+pub(crate) fn link_laptop(w: &mut Three) {
     let now = w.relays.clock.unix_seconds();
     link_via_channel_without_pictures(&w.phone, &mut w.laptop, "Laptop", now);
 }
@@ -76,7 +92,7 @@ fn outbox(device: &Vauchi) -> usize {
         .total_entries()
 }
 
-fn pending(from: &Vauchi, to: &Vauchi) -> Vec<String> {
+pub(crate) fn pending(from: &Vauchi, to: &Vauchi) -> Vec<String> {
     orchestrator(from)
         .pending_for_device(&device_id(to))
         .iter()
@@ -86,7 +102,7 @@ fn pending(from: &Vauchi, to: &Vauchi) -> Vec<String> {
 
 /// Every device publishes in turn, phone, laptop, tablet, until no journal
 /// and no outbox holds anything; the rounds it took.
-fn sync_until_still(w: &mut Three) -> usize {
+pub(crate) fn sync_until_still(w: &mut Three) -> usize {
     for round in 1..=24 {
         publish(&w.relays, &mut w.phone);
         publish(&w.relays, &mut w.laptop);
@@ -195,7 +211,7 @@ fn a_laptop_linked_after_the_tablet_s_bio_edit_reached_the_phone_ends_on_it() {
 
 /// Who publishes first in each round after the laptop's link.
 #[derive(Clone, Copy)]
-enum Order {
+pub(crate) enum Order {
     /// Phone, laptop, tablet: the laptop's first publication is out before
     /// the tablet holds the registry that lists it, as when the new device
     /// syncs right after its link.
@@ -205,7 +221,7 @@ enum Order {
     TabletBeforeLaptop,
 }
 
-fn rounds(w: &mut Three, order: Order, count: usize) {
+pub(crate) fn rounds(w: &mut Three, order: Order, count: usize) {
     for _ in 0..count {
         publish(&w.relays, &mut w.phone);
         match order {
@@ -298,7 +314,7 @@ enum FirstOnRelay {
 
 /// The tablet syncs as the app does after being away: at once again while
 /// its read is still behind, all in one minute.
-fn catch_up(w: &mut Three) {
+pub(crate) fn catch_up(w: &mut Three) {
     let mark = w.relays.mark();
     for _ in 0..64 {
         sync(&mut w.tablet);
@@ -373,7 +389,7 @@ fn a_sibling_away_during_a_link_reaches_the_new_device_when_its_refresh_came_fir
 /// bio and the tablet's rows for the laptop, and at the end the tablet's
 /// bio and the laptop's rows for the tablet: both directions between the
 /// two.
-fn edits_both_ways(w: &mut Three) -> (Option<String>, usize, Option<String>, usize) {
+pub(crate) fn edits_both_ways(w: &mut Three) -> (Option<String>, usize, Option<String>, usize) {
     set_bio(&w.tablet, "C");
     rounds(w, Order::TabletBeforeLaptop, 6);
     let toward_laptop = (bio(&w.laptop), pending(&w.tablet, &w.laptop).len());

@@ -80,13 +80,24 @@ impl Relays {
     /// a reader then reads is those minutes a second time. Returns the
     /// notice and content records served.
     pub fn deliver_again(&self, start: usize, end: usize) -> [usize; 2] {
+        self.deliver_writes(&self.stored_between(start, end))
+    }
+
+    /// The writes the gateway stored between marks `start` and `end`, in
+    /// the order they came; marks out of order fail the test.
+    pub fn stored_between(&self, start: usize, end: usize) -> Vec<serde_json::Value> {
+        assert!(start <= end, "marks out of order: {start} after {end}");
+        let mut writes = self.outer.stored_cohort_writes_since(start);
+        writes.truncate(writes.len() - self.outer.stored_cohort_writes_since(end).len());
+        writes
+    }
+
+    /// Serves `writes` as this minute's batches, then moves the clock to
+    /// the next minute. Returns the notice and content records served.
+    pub fn deliver_writes(&self, writes: &[serde_json::Value]) -> [usize; 2] {
         use vauchi_core::clock::Clock as _;
-        let served = crate::cohort_relay::serve_stored_between(
-            &self.outer,
-            self.clock.unix_seconds() / 60,
-            start,
-            end,
-        );
+        let served =
+            crate::cohort_relay::serve_writes(&self.outer, self.clock.unix_seconds() / 60, writes);
         self.clock.advance(Duration::from_secs(60));
         served
     }
@@ -146,6 +157,19 @@ impl Install {
             key: self.key.clone(),
             keychain: self.keychain.clone(),
         }
+    }
+
+    /// A copy of this install's files and of its keychain as they are now:
+    /// a second machine restored from one full backup, whose opening
+    /// changes nothing of this one. Take it while nothing holds this
+    /// install open.
+    pub fn copy_with_keychain(&self) -> Self {
+        let mut copy = self.copy_sharing_keychain();
+        copy.keychain = self
+            .keychain
+            .as_ref()
+            .map(|keychain| Arc::new(keychain.snapshot()));
+        copy
     }
 
     /// The install's keychain, for a test that empties it or reads what it

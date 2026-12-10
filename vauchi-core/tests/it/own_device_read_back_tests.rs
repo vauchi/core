@@ -59,7 +59,7 @@ fn directions(relays: &Relays, device: &Vauchi, toward: &Vauchi) -> Directions {
 
 /// Syncs `device` as the app does while its read is behind; the steps it
 /// took to read up to the current minute.
-fn read_up_to_now(device: &mut Vauchi) -> usize {
+pub(crate) fn read_up_to_now(device: &mut Vauchi) -> usize {
     (1..=1_000)
         .find(|_| {
             sync(device);

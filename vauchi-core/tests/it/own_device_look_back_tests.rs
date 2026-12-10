@@ -1,0 +1,475 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! The local look-back (vauchi/private#1559): a sibling that opens its pair
+//! toward a newly linked device after it read that device's first refresh
+//! reads the notices it kept, and asks the relay nothing more for it
+//! (ADR-081 decision 11).
+
+#![cfg(all(feature = "network-http", feature = "testing"))]
+
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use vauchi_core::Vauchi;
+use vauchi_core::api::{InjectedStoreFailure, OwnItemFault};
+use vauchi_core::clock::Clock as _;
+use vauchi_core::notice::direction::Sender;
+use vauchi_core::storage::OwnDeviceNoticeKind;
+
+use crate::common::cohort_relay::serve_writes;
+use crate::common::own_devices::{device_id, publish};
+use crate::common::relay_installs::{Install, Relays, sync};
+use crate::own_device_late_join_tests::{
+    Order, Three, catch_up, edits_both_ways, link_laptop, phone_and_tablet_on_a, rounds, set_bio,
+    sync_until_still,
+};
+use crate::own_device_read_back_tests::read_up_to_now;
+
+const BOTH_WAYS: (Option<&str>, usize, Option<&str>, usize) = (Some("C"), 0, Some("D"), 0);
+
+fn healed(w: &mut Three) -> bool {
+    let found = edits_both_ways(w);
+    (found.0.as_deref(), found.1, found.2.as_deref(), found.3) == BOTH_WAYS
+}
+
+/// Whether `sender`'s direction toward `receiver` keeps an epoch past its
+/// seed: it read a refresh of `receiver`'s with a valid signature. It
+/// writes in that epoch only once a later refresh confirms it.
+fn opened_toward(sender: &Vauchi, receiver: &Vauchi, now: u64) -> bool {
+    sender
+        .storage()
+        .own_device_notices()
+        .load(&device_id(receiver), OwnDeviceNoticeKind::Sender)
+        .expect("direction row")
+        .is_some_and(|saved| {
+            Sender::load(&saved, now)
+                .expect("sender")
+                .kept_numbers()
+                .iter()
+                .any(|number| *number > 0)
+        })
+}
+
+/// A tick of `device` that fails on the first own-device item it applies.
+fn fail_a_tick_on_items(device: &mut Vauchi) {
+    device.fail_own_sync_items_for_testing(Some(OwnItemFault {
+        item: |_| true,
+        failure: InjectedStoreFailure::DatabaseBusy,
+    }));
+    device.set_next_sync_allowed(Instant::now());
+    let failed = match device.sync() {
+        Ok(outcome) => format!("{outcome:?}"),
+        Err(error) => error.to_string(),
+    };
+    device.fail_own_sync_items_for_testing(None);
+    assert!(
+        failed.contains(InjectedStoreFailure::DatabaseBusy.marker()),
+        "the tick fails on an item: {failed}"
+    );
+}
+
+/// The inner requests sent since `mark`, as JSON.
+fn requests_since(relays: &Relays, mark: usize) -> Vec<serde_json::Value> {
+    relays.outer.ohttp_inner_requests()[mark..]
+        .iter()
+        .map(|bytes| serde_json::from_slice(bytes).expect("inner request"))
+        .collect()
+}
+
+/// One step of a schedule in which the laptop may never be linked.
+#[derive(Clone, Copy)]
+enum Step {
+    Link,
+    Phone,
+    Laptop,
+    Tablet,
+    PhoneSetsP,
+    TabletFailsOnItems,
+    RestartTablet,
+    TabletCatchesUp,
+}
+
+use Step::*;
+
+/// What the tablet asked the relay while `steps` ran, each request as its
+/// action, tier, class, minute and chunk index. Without `linked`, the
+/// laptop is never linked and another person's device publishes in its
+/// place, so the relay holds records in the same minutes.
+fn tablet_asks(steps: &[Step], linked: bool) -> Vec<String> {
+    let mut w = phone_and_tablet_on_a();
+    let stranger_install = Install::new();
+    let mut stranger = stranger_install.open(&w.relays);
+    stranger.create_identity("Bob").expect("identity");
+    let mut asked = Vec::new();
+    for step in steps {
+        let mark = w.relays.mark();
+        match step {
+            Link if linked => link_laptop(&mut w),
+            Laptop if linked => publish(&w.relays, &mut w.laptop),
+            Link => {}
+            Laptop => publish(&w.relays, &mut stranger),
+            Phone => publish(&w.relays, &mut w.phone),
+            PhoneSetsP => set_bio(&w.phone, "P"),
+            RestartTablet => w.restart_tablet(),
+            Tablet | TabletFailsOnItems | TabletCatchesUp => {
+                match step {
+                    TabletFailsOnItems => fail_a_tick_on_items(&mut w.tablet),
+                    TabletCatchesUp => catch_up(&mut w),
+                    _ => {
+                        sync(&mut w.tablet);
+                    }
+                }
+                asked.extend(requests_since(&w.relays, mark).iter().map(|request| {
+                    ["action", "tier", "class", "at", "period", "index"]
+                        .map(|field| request[field].to_string())
+                        .join(" ")
+                }));
+                if matches!(step, Tablet) {
+                    w.relays.deliver_since(mark);
+                }
+            }
+        }
+    }
+    asked
+}
+
+/// ADR-081 decision 11, the floor the look-back keeps: `None` when the
+/// tablet asks the relay for the same things in the same order whether or
+/// not the laptop was linked; otherwise the counts and where they first
+/// differ, with the requests from two before it.
+fn where_the_tablet_asks_differently(steps: &[Step]) -> Option<String> {
+    let with = tablet_asks(steps, true);
+    let without = tablet_asks(steps, false);
+    if with == without {
+        return None;
+    }
+    let first = with
+        .iter()
+        .zip(&without)
+        .position(|(a, b)| a != b)
+        .unwrap_or(with.len().min(without.len()));
+    let around = |asked: &[String]| {
+        let at = first.saturating_sub(2).min(asked.len());
+        asked[at..(at + 5).min(asked.len())].to_vec()
+    };
+    Some(format!(
+        "{} requests linked, {} never linked, first different at {first}: linked {:?}, \
+         never linked {:?}",
+        with.len(),
+        without.len(),
+        around(&with),
+        around(&without)
+    ))
+}
+
+fn repeat(steps: &[Step], times: usize) -> Vec<Step> {
+    steps
+        .iter()
+        .copied()
+        .cycle()
+        .take(steps.len() * times)
+        .collect()
+}
+
+// @internal
+#[test]
+fn the_tablet_asks_the_same_when_the_laptop_publishes_first() {
+    let mut steps = vec![Link];
+    steps.extend(repeat(&[Phone, Laptop, Tablet], 6));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+// @internal
+#[test]
+fn the_tablet_asks_the_same_when_it_publishes_first() {
+    let mut steps = vec![Link];
+    steps.extend(repeat(&[Phone, Tablet, Laptop], 6));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+// @internal
+#[test]
+fn the_tablet_asks_the_same_when_it_reads_the_refresh_before_the_change() {
+    let mut steps = vec![Link, Laptop, Tablet, Phone];
+    steps.extend(repeat(&[Phone, Tablet, Laptop], 5));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+// @internal
+#[test]
+fn the_tablet_asks_the_same_around_a_failed_tick_and_a_restart() {
+    let mut steps = vec![Link, Laptop, Tablet, Phone, Tablet, PhoneSetsP];
+    steps.extend(repeat(&[Phone], 3));
+    steps.extend([TabletFailsOnItems, Tablet, RestartTablet, Tablet]);
+    steps.extend(repeat(&[Phone, Tablet, Laptop], 4));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+// @internal
+#[test]
+fn the_tablet_asks_the_same_in_a_catch_up_over_several_steps() {
+    let mut steps = repeat(&[Phone], PHONE_ALONE_MINUTES);
+    steps.push(Link);
+    steps.extend(repeat(&[Phone, Laptop], 3));
+    steps.push(TabletCatchesUp);
+    steps.extend(repeat(&[Phone, Tablet, Laptop], 3));
+    assert_eq!(where_the_tablet_asks_differently(&steps), None);
+}
+
+/// The laptop's first tick, and the phone's registry change written after
+/// it, as the relay stored them.
+struct FirstTick {
+    notices: Vec<serde_json::Value>,
+    contents: Vec<serde_json::Value>,
+    change: Vec<serde_json::Value>,
+    minute: u64,
+}
+
+const NOTICES_A_TICK: usize = 40;
+
+/// One reading of a first tick: the places of its notices the tablet reads
+/// before it learns of the laptop, the rest coming with the registry
+/// change; and the place among the rest whose notice then does not open.
+#[derive(Clone)]
+struct Case {
+    kept: Range<usize>,
+    unreadable: Option<usize>,
+}
+
+impl Case {
+    fn kept_side(&self, tick: &FirstTick) -> Vec<serde_json::Value> {
+        let mut served = tick.notices[self.kept.clone()].to_vec();
+        served.extend(tick.contents.iter().cloned());
+        served
+    }
+
+    fn new_side(&self, tick: &FirstTick) -> Vec<serde_json::Value> {
+        let mut served = tick.change.clone();
+        for (place, write) in tick.notices.iter().enumerate() {
+            if self.kept.contains(&place) {
+                continue;
+            }
+            let mut write = write.clone();
+            if self.unreadable == Some(place) {
+                let mut record = STANDARD.decode(write["record"].as_str().unwrap()).unwrap();
+                record[48] ^= 0x01;
+                write["record"] = STANDARD.encode(record).into();
+            }
+            served.push(write);
+        }
+        served
+    }
+}
+
+/// Runs each case on its own copy of `tablet`, the tablet's files as they
+/// were after the link: the copy reads the minute of the tick
+/// with the case's kept side and every later minute empty, then the
+/// registry change with the rest in the next minute. Whether each copy then
+/// opened toward the laptop.
+fn copies_open(w: &Three, tablet: &Install, tick: &FirstTick, cases: &[Case]) -> Vec<bool> {
+    let serve = |minute: u64, writes: &[serde_json::Value]| {
+        serve_writes(&w.relays.outer, minute, writes);
+    };
+    // One copy open at a time: with several open, their syncs failed with
+    // "notice writer unavailable".
+    let copies: Vec<Install> = cases.iter().map(|_| tablet.copy_with_keychain()).collect();
+    let now = w.relays.clock.unix_seconds() / 60;
+    for (copy, case) in copies.iter().zip(cases) {
+        serve(tick.minute, &case.kept_side(tick));
+        for minute in tick.minute + 1..now {
+            serve(minute, &[]);
+        }
+        sync(&mut copy.open(&w.relays));
+    }
+    w.relays.clock.advance(Duration::from_secs(60));
+    let at = w.relays.clock.unix_seconds();
+    copies
+        .iter()
+        .zip(cases)
+        .map(|(copy, case)| {
+            serve(now, &case.new_side(tick));
+            let mut copy = copy.open(&w.relays);
+            sync(&mut copy);
+            opened_toward(&copy, &w.laptop, at)
+        })
+        .collect()
+}
+
+/// A refresh and its signature on the two sides of what the tablet kept
+/// and what came with the registry change. First, each place in turn comes
+/// unreadable as the first after the kept ones: exactly two cases stay
+/// closed, the refresh's place and its signature's, which tells where they
+/// are, `a` before `b`. At the signature's place the refresh was kept and
+/// its signature did not open: the pair stays closed. Then, from the same
+/// tick, the first `b` places kept, `a` kept and `b` new, and the places
+/// after `a` kept, `b` kept and `a` new: both orders open the pair.
+// @internal
+#[test]
+fn a_refresh_and_its_signature_open_the_pair_across_the_kept_boundary_both_ways() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    let tablet = w.close_tablet_into_a_copy();
+    let start = w.relays.mark();
+    sync(&mut w.laptop);
+    let laptop = w.relays.stored_between(start, w.relays.mark());
+    let start = w.relays.mark();
+    sync(&mut w.phone);
+    let change = w.relays.stored_between(start, w.relays.mark());
+    let (notices, contents) = laptop
+        .into_iter()
+        .partition(|write| write["class"] == "notice");
+    let tick = FirstTick {
+        notices,
+        contents,
+        change,
+        minute: w.relays.clock.unix_seconds() / 60,
+    };
+    assert_eq!(tick.notices.len(), NOTICES_A_TICK, "one tick's notices");
+    w.relays.clock.advance(Duration::from_secs(60));
+
+    let unreadable: Vec<Case> = (0..NOTICES_A_TICK)
+        .map(|place| Case {
+            kept: 0..place,
+            unreadable: Some(place),
+        })
+        .collect();
+    let closed: Vec<usize> = copies_open(&w, &tablet, &tick, &unreadable)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(place, opened)| (!opened).then_some(place))
+        .collect();
+    let [a, b] = closed[..] else {
+        panic!("places closed when unreadable, not the two of a pair: {closed:?}");
+    };
+    let across = [
+        Case {
+            kept: 0..b,
+            unreadable: None,
+        },
+        Case {
+            kept: a + 1..NOTICES_A_TICK,
+            unreadable: None,
+        },
+    ];
+    assert_eq!(
+        copies_open(&w, &tablet, &tick, &across),
+        [true, true],
+        "opened with {a} kept and {b} new, and with {b} kept and {a} new"
+    );
+}
+
+/// The tablet's tick that learns of the laptop commits with what it read;
+/// the app then restarts, losing everything the engine held in memory.
+// @internal
+#[test]
+fn a_sibling_restarted_after_it_learns_of_a_new_device_reaches_it_both_ways() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    publish(&w.relays, &mut w.phone);
+    w.restart_tablet();
+    publish(&w.relays, &mut w.tablet);
+    w.restart_tablet();
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    assert!(healed(&mut w), "both ways after the restarts");
+}
+
+/// Minutes in which only the phone publishes while the tablet is away:
+/// more than two read steps at two chunks a minute, so the catch-up meets
+/// the link in a further read of the same minute, which opens no pair.
+const PHONE_ALONE_MINUTES: usize = 70;
+
+/// The tablet is away while the phone publishes alone, links the laptop
+/// and publishes with it for three rounds, the phone first in each when
+/// `registry_change_first`; the tablet's catch-up meets both in further
+/// reads.
+fn after_a_catch_up_over_several_steps(registry_change_first: bool) -> bool {
+    let mut w = phone_and_tablet_on_a();
+    for _ in 0..PHONE_ALONE_MINUTES {
+        publish(&w.relays, &mut w.phone);
+    }
+    link_laptop(&mut w);
+    for _ in 0..3 {
+        if registry_change_first {
+            publish(&w.relays, &mut w.phone);
+            publish(&w.relays, &mut w.laptop);
+        } else {
+            publish(&w.relays, &mut w.laptop);
+            publish(&w.relays, &mut w.phone);
+        }
+    }
+    catch_up(&mut w);
+    rounds(&mut w, Order::TabletBeforeLaptop, 5);
+    healed(&mut w)
+}
+
+// @internal
+#[test]
+fn a_sibling_that_catches_up_over_several_steps_reaches_the_new_device() {
+    assert_eq!(
+        [true, false].map(after_a_catch_up_over_several_steps),
+        [true, true],
+        "both ways after the catch-up, (registry change first, refresh first)"
+    );
+}
+
+/// One refresh period of the notice core, in minutes.
+const WEEK_MINUTES: u64 = 7 * 24 * 60;
+
+/// The tablet reads the laptop's first refresh, then `minutes` pass in
+/// which no device publishes; the tablet and the phone read up to the
+/// current minute, the phone sends the registry change and the tablet
+/// reads it. The laptop stays silent until then, so only a kept refresh
+/// can open the pair at the change; it reads up to the current minute
+/// after. Whether the tablet's direction toward the laptop opened then, whether both
+/// ways work after six more rounds, and whether every journal and outbox
+/// then empties.
+fn the_registry_change_comes_after(minutes: u64) -> (bool, bool, bool) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    w.relays.clock.advance(Duration::from_secs(minutes * 60));
+    for device in [&mut w.tablet, &mut w.phone] {
+        let mark = w.relays.mark();
+        read_up_to_now(device);
+        w.relays.deliver_since(mark);
+    }
+    publish(&w.relays, &mut w.tablet);
+    let opened = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
+    let mark = w.relays.mark();
+    read_up_to_now(&mut w.laptop);
+    w.relays.deliver_since(mark);
+    rounds(&mut w, Order::TabletBeforeLaptop, 6);
+    let both_ways = healed(&mut w);
+    (opened, both_ways, sync_until_still(&mut w) < 24)
+}
+
+/// The refresh was kept less than a week before the change: the
+/// look-back opens the pair.
+// @internal
+#[test]
+fn a_refresh_kept_just_inside_the_week_opens_the_pair() {
+    assert_eq!(
+        the_registry_change_comes_after(WEEK_MINUTES - 60),
+        (true, true, true),
+        "(opened at the registry change, both ways after, every journal empties)"
+    );
+}
+
+/// The stated limit: the refresh was dropped a week behind the cursor, so
+/// the pair waits for the laptop's weekly refresh, which is due by then,
+/// and then works both ways with every journal drained.
+// @internal
+#[test]
+fn a_refresh_dropped_just_outside_the_week_heals_at_the_weekly_refresh() {
+    assert_eq!(
+        the_registry_change_comes_after(WEEK_MINUTES + 60),
+        (false, true, true),
+        "(opened at the registry change, both ways after, every journal empties)"
+    );
+}

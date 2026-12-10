@@ -23,8 +23,11 @@ use crate::api::VauchiResult;
 /// the new device's weekly refresh opens the pair without them.
 const KEPT_PERIODS: u64 = 7 * 24 * 60;
 
-/// The kept notices' ceiling on disk: at 40 notices a device-minute for
-/// 100 open devices, some twenty minutes of the busiest cohort.
+/// The ceiling on the kept rows' sealed bytes, `length(records_encrypted)`,
+/// not on the pages the table takes: SQLite's page and row overhead come
+/// on top (2,157 rows of 3,889 bytes, 8,388,573 bytes of values, took
+/// 8,859,648 bytes of 4 KiB pages). At 40 notices a device-minute for 100
+/// open devices, some twenty minutes of the busiest cohort.
 const KEPT_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Whether the draft reads the kept notices for `pair`: an own-device pair

@@ -719,7 +719,7 @@ mod tcp_transport_tests;
 mod text_normalization_tests;
 mod tier2_api_tests;
 mod timing_obfuscation_tests;
-#[cfg(feature = "network-http")]
+#[cfg(all(feature = "network-http", feature = "network-rustls"))]
 mod tls_key_exchange_tests;
 mod transport_protocol_tests;
 mod transport_proximity_tests;

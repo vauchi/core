@@ -79,9 +79,9 @@ pub(crate) fn set_bio(device: &Vauchi, bio: &str) {
     device.update_own_card(&card).expect("edit");
 }
 
-/// The phone holds bio A and links the tablet; the channel is warmed until
-/// neither journal nor outbox holds anything. The laptop has no identity.
-pub(crate) fn phone_and_tablet_on_a() -> Three {
+/// The phone holds bio A and links the tablet; neither has published since.
+/// The laptop has no identity.
+pub(crate) fn phone_and_tablet_linked() -> Three {
     let relays = Relays::start();
     let installs = [Install::new(), Install::new(), Install::new()];
     let [mut phone, mut tablet, laptop] = installs.each_ref().map(|i| i.open(&relays));
@@ -89,7 +89,6 @@ pub(crate) fn phone_and_tablet_on_a() -> Three {
     set_bio(&phone, "A");
     let now = relays.clock.unix_seconds();
     link_via_channel_without_pictures(&phone, &mut tablet, "Tablet", now);
-    warm_own_device_channel(&relays, &mut phone, &mut tablet);
     Three {
         relays,
         phone,
@@ -97,6 +96,14 @@ pub(crate) fn phone_and_tablet_on_a() -> Three {
         laptop,
         _installs: installs,
     }
+}
+
+/// As [`phone_and_tablet_linked`], the channel then warmed until neither
+/// journal nor outbox holds anything.
+pub(crate) fn phone_and_tablet_on_a() -> Three {
+    let mut w = phone_and_tablet_linked();
+    warm_own_device_channel(&w.relays, &mut w.phone, &mut w.tablet);
+    w
 }
 
 pub(crate) fn link_laptop(w: &mut Three) {

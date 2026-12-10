@@ -55,7 +55,7 @@ pub(crate) fn opened_toward(sender: &Vauchi, receiver: &Vauchi, now: u64) -> boo
 }
 
 /// A tick of `device` that fails on the first own-device item it applies.
-fn fail_a_tick_on_items(device: &mut Vauchi) {
+pub(crate) fn fail_a_tick_on_items(device: &mut Vauchi) {
     device.fail_own_sync_items_for_testing(Some(OwnItemFault {
         item: |_| true,
         failure: InjectedStoreFailure::DatabaseBusy,
@@ -505,7 +505,7 @@ fn kept_notices_commit_with_the_cursor() {
 /// Minutes in which only the phone publishes while the tablet is away:
 /// more than two read steps at two chunks a minute, so the catch-up meets
 /// the link in a further read of the same minute, which opens no pair.
-const PHONE_ALONE_MINUTES: usize = 70;
+pub(crate) const PHONE_ALONE_MINUTES: usize = 70;
 
 /// The tablet is away while the phone publishes alone, links the laptop
 /// and publishes with it for three rounds, the phone first in each when
@@ -642,7 +642,7 @@ fn a_refresh_dropped_just_outside_the_week_heals_at_the_weekly_refresh() {
 }
 
 /// The periods of the tablet's kept rows, as its database file holds them.
-fn kept_rows(w: &Three) -> Vec<u64> {
+pub(crate) fn kept_rows(w: &Three) -> Vec<u64> {
     let conn = rusqlite::Connection::open_with_flags(
         w.tablet_directory().join("vauchi.db"),
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -657,7 +657,7 @@ fn kept_rows(w: &Three) -> Vec<u64> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Damage {
+pub(crate) enum Damage {
     /// The row's seal no longer opens.
     Unreadable,
     /// The row holds the sealed notices of another period.
@@ -666,7 +666,7 @@ enum Damage {
 
 /// Damages the kept row of period `target` in the profile at `directory`,
 /// with the row of period `other` as the one moved into it.
-fn damage(directory: &std::path::Path, damage: Damage, target: u64, other: u64) {
+pub(crate) fn damage(directory: &std::path::Path, damage: Damage, target: u64, other: u64) {
     let conn = rusqlite::Connection::open(directory.join("vauchi.db")).expect("profile");
     let source = match damage {
         Damage::Unreadable => target,
@@ -692,7 +692,7 @@ fn damage(directory: &std::path::Path, damage: Damage, target: u64, other: u64) 
 }
 
 /// One tick of `device`: its error, if it failed.
-fn tick(device: &mut Vauchi) -> Result<(), String> {
+pub(crate) fn tick(device: &mut Vauchi) -> Result<(), String> {
     device.set_next_sync_allowed(Instant::now());
     match device.sync() {
         Ok(vauchi_core::api::VauchiSyncOutcome::Ok { errors, .. }) if errors.is_empty() => Ok(()),

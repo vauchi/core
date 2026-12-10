@@ -75,7 +75,9 @@ impl NoticeStore<'_> {
         Ok(())
     }
 
-    /// The kept notices, oldest period first. A row that does not open, or
+    /// The kept notices of the periods from `from` on, oldest first: the
+    /// tick that reads them keeps no period before `from` either. A row
+    /// that does not open, or
     /// that holds another period's notices, is deleted: the rows are a
     /// cache, and a pair that needed its notices opens at the weekly
     /// refresh instead (vauchi/private#1559). The runtime reads them in its
@@ -83,6 +85,7 @@ impl NoticeStore<'_> {
     pub(crate) fn kept_notices(
         &self,
         own_device_id: &[u8; 32],
+        from: u64,
     ) -> Result<Vec<[u8; NOTICE_BYTES]>, StorageError> {
         let (readable, damaged) = self.kept_periods(own_device_id)?;
         for period in damaged {
@@ -92,7 +95,7 @@ impl NoticeStore<'_> {
             )?;
         }
         let mut notices = Vec::new();
-        for (_, plain) in readable {
+        for (_, plain) in readable.iter().filter(|(period, _)| *period >= from) {
             for notice in plain[PERIOD_BYTES..].chunks_exact(NOTICE_BYTES) {
                 notices.push(<[u8; NOTICE_BYTES]>::try_from(notice).map_err(|_| kept_invalid())?);
             }

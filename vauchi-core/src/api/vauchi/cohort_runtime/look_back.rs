@@ -87,7 +87,10 @@ pub(super) fn open(
             ..ReadResult::default()
         });
     }
-    let kept = engine.storage.notices().kept_notices(&context.device)?;
+    let kept = engine
+        .storage
+        .notices()
+        .kept_notices(&context.device, drop_before(window))?;
     let looked_back = window.after(kept);
     let mut result = receive::apply_to(
         engine,
@@ -113,14 +116,20 @@ pub(super) fn keep(
     window: &BatchWindow,
 ) -> VauchiResult<()> {
     let periods: Vec<_> = window.fast_notices().collect();
-    let drop_before = window
+    engine.storage.notices().keep_notices(
+        &context.device,
+        &periods,
+        drop_before(window),
+        KEPT_BYTES,
+    )?;
+    Ok(())
+}
+
+/// The first period kept behind the fast cursor `window` moves to.
+fn drop_before(window: &BatchWindow) -> u64 {
+    window
         .cursors
         .fast
         .unwrap_or_default()
-        .saturating_sub(KEPT_PERIODS);
-    engine
-        .storage
-        .notices()
-        .keep_notices(&context.device, &periods, drop_before, KEPT_BYTES)?;
-    Ok(())
+        .saturating_sub(KEPT_PERIODS)
 }

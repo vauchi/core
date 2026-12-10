@@ -18,7 +18,7 @@ fn open(directory: &tempfile::TempDir, key: &SymmetricKey) -> Storage {
 fn kept(storage: &Storage) -> Vec<u8> {
     storage
         .notices()
-        .kept_notices(&OWN_DEVICE)
+        .kept_notices(&OWN_DEVICE, 0)
         .unwrap()
         .iter()
         .map(|notice| notice[0])
@@ -362,7 +362,7 @@ fn a_kept_row_that_is_not_bytes_is_dropped_by_a_read_and_by_a_rekey() {
     let read = three_kept_and_eight(&read_directory, text_not_bytes);
     let notices = read
         .notices()
-        .kept_notices(&OWN_DEVICE)
+        .kept_notices(&OWN_DEVICE, 0)
         .map(|notices| notices.iter().map(|notice| notice[0]).collect::<Vec<u8>>());
     let rekey_directory = tempfile::tempdir().unwrap();
     let mut rekeyed = three_kept_and_eight(&rekey_directory, text_not_bytes);

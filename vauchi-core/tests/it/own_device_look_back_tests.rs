@@ -595,26 +595,24 @@ fn at_the_week_s_end(minutes: u64) -> (bool, bool, bool) {
     (kept_before, opened, kept_rows(&w).contains(&refresh_minute))
 }
 
+/// The longest wait in [`at_the_week_s_end`] after which the tick that
+/// reads the change still keeps the refresh: this fixture's own minutes
+/// take the rest of the week. One minute more and that tick drops it.
+const LAST_WAIT_KEPT: u64 = WEEK_MINUTES - 4;
+
 /// A tick opens the pair from a kept refresh only if the refresh is within
 /// the week the tick keeps: at the minute the tick drops, the pair waits
-/// for the weekly refresh.
+/// for the weekly refresh. Two waits, not a range: each replays a week
+/// twice, and four of them passed the 180-second limit on CI
+/// (vauchi/private#1562).
 // @internal
 #[test]
 fn a_refresh_the_tick_drops_at_the_week_s_end_does_not_open_the_pair() {
-    let ends: Vec<(u64, (bool, bool, bool))> = (WEEK_MINUTES - 4..=WEEK_MINUTES - 1)
-        .map(|minutes| (minutes, at_the_week_s_end(minutes)))
-        .collect();
     assert_eq!(
-        (
-            ends.iter()
-                .any(|(_, (before, _, after))| *before && !*after),
-            ends.iter()
-                .filter(|(_, (_, opened, after))| opened != after)
-                .count()
-        ),
-        (true, 0),
-        "(a case the tick drops the kept refresh, cases opened differs from still kept); \
-         (minutes, (kept before, opened, kept after)) {ends:?}"
+        [LAST_WAIT_KEPT, LAST_WAIT_KEPT + 1].map(at_the_week_s_end),
+        [(true, true, true), (true, false, false)],
+        "(kept before, opened, kept after) at the last wait the tick keeps the refresh, \
+         and one minute later"
     );
 }
 
@@ -783,39 +781,60 @@ fn a_damaged_kept_row_is_dropped_and_the_readable_ones_open_the_pair() {
     }
 }
 
-/// The damaged row held the refresh: it is dropped, the tick goes on, and
-/// the pair waits for the laptop's weekly refresh.
+/// The damaged row held the refresh: what the tick at the change did, and
+/// whether the pair opened within the week and works both ways after the
+/// laptop's weekly refresh.
+fn the_row_holding_the_refresh_damaged(kind: Damage) -> (AtTheChange, bool, bool) {
+    let (mut w, at) = a_damaged_row_before_the_change(kind, true);
+    rounds(&mut w, Order::TabletBeforeLaptop, 3);
+    let within_the_week = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
+    w.relays
+        .clock
+        .advance(Duration::from_secs(WEEK_MINUTES * 60));
+    for device in [&mut w.tablet, &mut w.phone, &mut w.laptop] {
+        let mark = w.relays.mark();
+        read_up_to_now(device);
+        w.relays.deliver_since(mark);
+    }
+    rounds(&mut w, Order::TabletBeforeLaptop, 6);
+    (at, within_the_week, healed(&mut w))
+}
+
+/// The row is dropped, the tick goes on, and the pair waits for the
+/// laptop's weekly refresh.
+fn left_to_the_weekly_refresh() -> (AtTheChange, bool, bool) {
+    (
+        AtTheChange {
+            kept_the_refresh: true,
+            tick: Ok(()),
+            opened: false,
+            only_the_damaged_row_gone: true,
+            read_on_from_the_next_minute: true,
+        },
+        false,
+        true,
+    )
+}
+
+/// One test a kind of damage: each replays a week for three devices, and
+/// both in one test passed the 180-second limit on CI
+/// (vauchi/private#1562).
 // @internal
 #[test]
-fn a_damaged_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh() {
-    for kind in DAMAGES {
-        let (mut w, at) = a_damaged_row_before_the_change(kind, true);
-        assert_eq!(
-            at,
-            AtTheChange {
-                kept_the_refresh: true,
-                tick: Ok(()),
-                opened: false,
-                only_the_damaged_row_gone: true,
-                read_on_from_the_next_minute: true,
-            },
-            "{kind:?}"
-        );
-        rounds(&mut w, Order::TabletBeforeLaptop, 3);
-        let within_the_week = opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds());
-        w.relays
-            .clock
-            .advance(Duration::from_secs(WEEK_MINUTES * 60));
-        for device in [&mut w.tablet, &mut w.phone, &mut w.laptop] {
-            let mark = w.relays.mark();
-            read_up_to_now(device);
-            w.relays.deliver_since(mark);
-        }
-        rounds(&mut w, Order::TabletBeforeLaptop, 6);
-        assert_eq!(
-            (within_the_week, healed(&mut w)),
-            (false, true),
-            "(opened within the week, both ways after the weekly refresh), {kind:?}"
-        );
-    }
+fn an_unreadable_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh() {
+    assert_eq!(
+        the_row_holding_the_refresh_damaged(Damage::Unreadable),
+        left_to_the_weekly_refresh(),
+        "(at the change, opened within the week, both ways after the weekly refresh)"
+    );
+}
+
+// @internal
+#[test]
+fn a_moved_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh() {
+    assert_eq!(
+        the_row_holding_the_refresh_damaged(Damage::Moved),
+        left_to_the_weekly_refresh(),
+        "(at the change, opened within the week, both ways after the weekly refresh)"
+    );
 }

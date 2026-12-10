@@ -121,6 +121,8 @@ enum Between {
     /// before its picture arrived: a change of the context other than a
     /// new device.
     OwnPictureOwed,
+    /// Both of the above.
+    LinkAndOwnPictureOwed,
 }
 
 /// One sync of a catch-up: whether it answered `TooSoon` and what it asked
@@ -144,30 +146,32 @@ fn the_phone_s_catch_up(between: Between) -> (Three, Vec<Asked>) {
         w.phone.time_until_sync_due().unwrap_or_default() <= Duration::from_secs(1),
         "the phone has more to read after its first step"
     );
-    match between {
-        Between::Nothing => {}
-        Between::Link => link_laptop(&mut w),
-        Between::OwnPictureOwed => {
-            let now = w.relays.clock.unix_seconds();
-            let owed = OwedPictureRef {
-                target: PictureTarget::OwnCard,
-                hash: [0x11; 32],
-                len: 2048,
-                stamp: FieldStamp {
-                    timestamp: now,
-                    device_id: device_id(&w.phone),
-                },
-            };
-            w.phone
-                .storage()
-                .owed_pictures()
-                .save_owed(&owed, now)
-                .expect("own picture owed");
-            assert!(
-                w.phone.is_own_picture_owed().expect("owed"),
-                "the own picture is owed"
-            );
-        }
+    if matches!(between, Between::Link | Between::LinkAndOwnPictureOwed) {
+        link_laptop(&mut w);
+    }
+    if matches!(
+        between,
+        Between::OwnPictureOwed | Between::LinkAndOwnPictureOwed
+    ) {
+        let now = w.relays.clock.unix_seconds();
+        let owed = OwedPictureRef {
+            target: PictureTarget::OwnCard,
+            hash: [0x11; 32],
+            len: 2048,
+            stamp: FieldStamp {
+                timestamp: now,
+                device_id: device_id(&w.phone),
+            },
+        };
+        w.phone
+            .storage()
+            .owed_pictures()
+            .save_owed(&owed, now)
+            .expect("own picture owed");
+        assert!(
+            w.phone.is_own_picture_owed().expect("owed"),
+            "the own picture is owed"
+        );
     }
     let mut syncs = Vec::new();
     for _ in 0..256 {
@@ -206,18 +210,43 @@ fn asked_since(w: &Three, mark: usize) -> Vec<String> {
 }
 
 /// F3: a device linked to the phone between two steps of its catch-up
-/// changes nothing it asks the relay: its second step reads on, and every
+/// changes nothing it asks the relay: its second step reads on, every
 /// request to the end of the catch-up is the one a phone that linked
-/// nobody sends.
+/// nobody sends, and neither asks a minute twice.
 // @internal
 #[test]
 fn a_link_between_catch_up_steps_reads_no_minute_twice() {
     let (_, linked) = the_phone_s_catch_up(Between::Link);
     let (_, alone) = the_phone_s_catch_up(Between::Nothing);
     assert_eq!(
-        (linked.first().map(|(too_soon, _)| *too_soon), &linked),
-        (Some(false), &alone),
-        "(the second step answered too soon, every sync's requests), linked against alone"
+        (
+            linked.first().map(|(too_soon, _)| *too_soon),
+            asked_again(&linked),
+            &linked
+        ),
+        (Some(false), Vec::new(), &alone),
+        "(the second step answered too soon, minutes asked again, every sync's requests), \
+         linked against alone"
+    );
+}
+
+/// A link reads on whatever else changed with it: with its own picture
+/// owed as well, the phone asks what a phone that linked nobody asks, and
+/// still owes the picture when it has caught up.
+// @internal
+#[test]
+fn a_link_with_another_change_between_catch_up_steps_reads_on_as_a_link_alone() {
+    let (w, both) = the_phone_s_catch_up(Between::LinkAndOwnPictureOwed);
+    let (_, alone) = the_phone_s_catch_up(Between::Nothing);
+    assert_eq!(
+        (
+            asked_again(&both),
+            w.phone.is_own_picture_owed().expect("owed"),
+            &both
+        ),
+        (Vec::new(), true, &alone),
+        "(minutes asked again, the own picture still owed, every sync's requests), linked \
+         and owing against alone"
     );
 }
 
@@ -254,19 +283,23 @@ fn minutes(asked: &[String]) -> Vec<u64> {
         .collect()
 }
 
-/// The minutes a sync asks again that an earlier sync asked, but the last
-/// minute of the sync before it, where each step starts.
+/// The minutes a sync asks twice, or asks again after an earlier sync
+/// asked them, but the last minute of the sync before it, where each step
+/// starts.
 fn asked_again(syncs: &[Asked]) -> Vec<u64> {
     let mut before: Vec<u64> = Vec::new();
     let mut again = Vec::new();
     for (_, asked) in syncs {
-        let read = minutes(asked);
         let boundary = before.last().copied();
-        again.extend(
-            read.iter()
-                .filter(|minute| before.contains(minute) && Some(**minute) != boundary),
-        );
-        before.extend(read);
+        let mut in_this_sync = Vec::new();
+        for minute in minutes(asked) {
+            let in_an_earlier = before.contains(&minute) && Some(minute) != boundary;
+            if in_an_earlier || in_this_sync.contains(&minute) {
+                again.push(minute);
+            }
+            in_this_sync.push(minute);
+        }
+        before.extend(in_this_sync);
     }
     again
 }
@@ -448,8 +481,9 @@ fn a_tick_that_fails_after_a_held_back_signature_opens_the_pair_on_its_retry() {
 }
 
 /// K1: the tablet reads the laptop's first tick but for one place, then the
-/// registry change, and the held-back place two minutes later, one engine
-/// throughout. Each place opens the pair or not as it does a minute later.
+/// registry change, and the held-back place three minutes after the change,
+/// one engine throughout. Each place opens the pair or not as it does one
+/// minute after the change, two minutes sooner.
 // @internal
 #[test]
 #[ignore = "gate 8 K1: refuted and green; its 80 tablet copies take 44 s, run by hand"]

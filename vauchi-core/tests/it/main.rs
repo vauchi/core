@@ -525,6 +525,7 @@ mod own_device_direction_tests;
 mod own_device_failure_record_faults_tests;
 mod own_device_item_size_tests;
 mod own_device_late_join_tests;
+mod own_device_look_back_order_tests;
 mod own_device_look_back_tests;
 #[cfg(feature = "notice-core")]
 mod own_device_notice_state_tests;

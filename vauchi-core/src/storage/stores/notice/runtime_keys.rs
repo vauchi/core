@@ -15,6 +15,12 @@ pub(in crate::storage) fn notice_look_back_key_under_storage_key(
     )
 }
 
+/// The sealed bytes of a kept row, or `None` when SQLite holds another
+/// type of value in the column, which makes the row damaged.
+pub(super) fn sealed_bytes(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Vec<u8>>> {
+    Ok(row.get_ref(1)?.as_blob().ok().map(<[u8]>::to_vec))
+}
+
 /// Seals each kept period under `new_key`, for the runtime of
 /// `own_device_id`. Without a runtime row no kept period belongs to a
 /// checkpoint, so they go.
@@ -30,14 +36,16 @@ pub(in crate::storage) fn rekey_look_back(
     };
     let old = notice_look_back_key_under_storage_key(old_key, own_device_id);
     let new = notice_look_back_key_under_storage_key(new_key, own_device_id);
-    let rows: Vec<(i64, Vec<u8>)> = conn
+    let rows: Vec<(i64, Option<Vec<u8>>)> = conn
         .prepare("SELECT period, records_encrypted FROM notice_look_back")?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([], |row| Ok((row.get(0)?, sealed_bytes(row)?)))?
         .collect::<Result<_, _>>()?;
     for (period, encrypted) in rows {
         // The kept rows are a cache (vauchi/private#1559): one that does not
         // open is dropped, as a read drops it, instead of failing the rekey.
-        let Ok(plain) = crate::crypto::decrypt(&old, &encrypted).map(Zeroizing::new) else {
+        let Some(Ok(plain)) =
+            encrypted.map(|encrypted| crate::crypto::decrypt(&old, &encrypted).map(Zeroizing::new))
+        else {
             conn.execute(
                 "DELETE FROM notice_look_back WHERE period = ?1",
                 params![period],

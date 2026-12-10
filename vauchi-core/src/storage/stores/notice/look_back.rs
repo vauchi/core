@@ -7,7 +7,7 @@
 //! storage key for this device. The runtime writes them in the transaction
 //! that moves its checkpoint's cursor.
 
-use super::runtime_keys::notice_look_back_key_under_storage_key;
+use super::runtime_keys::{notice_look_back_key_under_storage_key, sealed_bytes};
 use super::*;
 
 const NOTICE_BYTES: usize = 96;
@@ -132,15 +132,15 @@ impl NoticeStore<'_> {
         own_device_id: &[u8; 32],
     ) -> Result<(Vec<KeptPeriod>, Vec<i64>), StorageError> {
         let key = self.look_back_key(own_device_id)?;
-        let rows: Vec<(i64, Vec<u8>)> = self
+        let rows: Vec<(i64, Option<Vec<u8>>)> = self
             .conn
             .prepare("SELECT period, records_encrypted FROM notice_look_back ORDER BY period")?
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .query_map([], |row| Ok((row.get(0)?, sealed_bytes(row)?)))?
             .collect::<Result<_, _>>()?;
         let mut readable = Vec::new();
         let mut damaged = Vec::new();
         for (row, sealed) in rows {
-            match opened_row(&key, row, &sealed) {
+            match sealed.and_then(|sealed| opened_row(&key, row, &sealed)) {
                 Some(opened) => readable.push(opened),
                 None => damaged.push(row),
             }

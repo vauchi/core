@@ -570,7 +570,7 @@ fn the_registry_change_comes_after(minutes: u64) -> (bool, bool, bool) {
     w.relays.deliver_since(mark);
     rounds(&mut w, Order::TabletBeforeLaptop, 6);
     let both_ways = healed(&mut w);
-    (opened, both_ways, sync_until_still(&mut w) < 24)
+    (opened, both_ways, sync_until_still(&mut w).is_some())
 }
 
 /// As [`the_registry_change_comes_after`] up to the tablet's tick that

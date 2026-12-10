@@ -123,8 +123,9 @@ pub(crate) fn pending(from: &Vauchi, to: &Vauchi) -> Vec<String> {
 }
 
 /// Every device publishes in turn, phone, laptop, tablet, until no journal
-/// and no outbox holds anything; the rounds it took.
-pub(crate) fn sync_until_still(w: &mut Three) -> usize {
+/// and no outbox holds anything; the rounds it took, `None` when 24 rounds
+/// left something.
+pub(crate) fn sync_until_still(w: &mut Three) -> Option<usize> {
     for round in 1..=24 {
         publish(&w.relays, &mut w.phone);
         publish(&w.relays, &mut w.laptop);
@@ -137,16 +138,16 @@ pub(crate) fn sync_until_still(w: &mut Three) -> usize {
                 .all(|to| pending(from, to).is_empty())
         });
         if journals_empty && devices.iter().all(|device| outbox(device) == 0) {
-            return round;
+            return Some(round);
         }
     }
-    24
+    None
 }
 
 fn report(
     case: &str,
     w: &Three,
-    rounds: usize,
+    rounds: Option<usize>,
 ) -> (Option<String>, Option<String>, Option<String>) {
     let tablet_identity = w.tablet.identity().expect("identity");
     let registry = w
@@ -157,7 +158,7 @@ fn report(
         .expect("registry")
         .expect("the tablet holds a registry");
     eprintln!(
-        "LATE-JOIN {case}: rounds {rounds}; bio phone {:?} tablet {:?} laptop {:?}; tablet's \
+        "LATE-JOIN {case}: rounds {rounds:?}; bio phone {:?} tablet {:?} laptop {:?}; tablet's \
          registry v{} lists {} devices, the laptop {}",
         bio(&w.phone),
         bio(&w.tablet),

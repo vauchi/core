@@ -119,12 +119,12 @@ fn kept_rows(storage: &Storage) -> Vec<i64> {
         .unwrap()
 }
 
+/// What a fixture does to row 8, given the storage key.
+type Damage = fn(&Storage, &SymmetricKey);
+
 /// Periods 7, 8 and 9 kept beside a runtime checkpoint, then row 8
 /// damaged by `damage`, which is given the storage key.
-fn three_kept_and_eight(
-    directory: &tempfile::TempDir,
-    damage: fn(&Storage, &SymmetricKey),
-) -> Storage {
+fn three_kept_and_eight(directory: &tempfile::TempDir, damage: Damage) -> Storage {
     let key = SymmetricKey::generate();
     let storage = open(directory, &key);
     let observed = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
@@ -418,9 +418,7 @@ fn partial_notice(storage: &Storage, key: &SymmetricKey) {
 /// What a read and a rekey leave of the same kept rows: the periods after
 /// a read, the rekey's outcome, the periods after the rekey, then under the
 /// new key the notices a read finds and the periods after it.
-fn read_and_rekeyed(
-    damage: fn(&Storage, &SymmetricKey),
-) -> (Vec<i64>, String, Vec<i64>, Vec<u8>, Vec<i64>) {
+fn read_and_rekeyed(damage: Damage) -> (Vec<i64>, String, Vec<i64>, Vec<u8>, Vec<i64>) {
     let read_directory = tempfile::tempdir().unwrap();
     let read = three_kept_and_eight(&read_directory, damage);
     read.notices().kept_notices(&OWN_DEVICE, 0).unwrap();
@@ -445,7 +443,7 @@ fn read_and_rekeyed(
 // @internal
 #[test]
 fn a_rekey_drops_the_kept_rows_a_read_drops() {
-    let damages: [(&str, fn(&Storage, &SymmetricKey)); 6] = [
+    let damages: [(&str, Damage); 6] = [
         ("valid", |_, _| {}),
         ("moved", moved_from_seven),
         ("cut short", cut_short),

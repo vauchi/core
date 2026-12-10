@@ -341,3 +341,45 @@ fn clearing_the_device_registry_drops_the_kept_notices() {
         "(rows before, rows after)"
     );
 }
+
+fn text_not_bytes(storage: &Storage) {
+    storage
+        .notices()
+        .conn
+        .execute(
+            "UPDATE notice_look_back SET records_encrypted = 'damaged' WHERE period = 8",
+            [],
+        )
+        .unwrap();
+}
+
+/// SQLite keeps a text value in the blob column: the row is damaged like
+/// any other, for a read and for a rekey.
+// @internal
+#[test]
+fn a_kept_row_that_is_not_bytes_is_dropped_by_a_read_and_by_a_rekey() {
+    let read_directory = tempfile::tempdir().unwrap();
+    let read = three_kept_and_eight(&read_directory, text_not_bytes);
+    let notices = read
+        .notices()
+        .kept_notices(&OWN_DEVICE)
+        .map(|notices| notices.iter().map(|notice| notice[0]).collect::<Vec<u8>>());
+    let rekey_directory = tempfile::tempdir().unwrap();
+    let mut rekeyed = three_kept_and_eight(&rekey_directory, text_not_bytes);
+    let rekey = rekeyed.rekey(SymmetricKey::generate());
+    assert_eq!(
+        (
+            format!("{notices:?}"),
+            kept_rows(&read),
+            format!("{rekey:?}"),
+            kept_rows(&rekeyed)
+        ),
+        (
+            "Ok([7, 9])".to_owned(),
+            vec![7, 9],
+            "Ok(())".to_owned(),
+            vec![7, 9]
+        ),
+        "(read, rows after the read, rekey, rows after the rekey)"
+    );
+}

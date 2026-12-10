@@ -325,3 +325,19 @@ fn a_rekey_that_fails_after_the_kept_rows_leaves_them_as_they_were() {
         "(failed on the own card, rows unchanged, rows); {failed:?}"
     );
 }
+
+/// Forgetting the device registry, as a new identity and the emergency
+/// cleanup do, forgets the notices kept for its pairs too.
+// @internal
+#[test]
+fn clearing_the_device_registry_drops_the_kept_notices() {
+    let directory = tempfile::tempdir().unwrap();
+    let storage = three_kept_and_eight(&directory, |_| {});
+    let before = kept_rows(&storage);
+    storage.device().clear_device_registry().unwrap();
+    assert_eq!(
+        (before, kept_rows(&storage)),
+        (vec![7, 8, 9], vec![]),
+        "(rows before, rows after)"
+    );
+}

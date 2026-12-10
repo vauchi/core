@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A device linked while a sibling still holds an undelivered edit
-//! (vauchi/private#1558): the phone and the tablet hold bio A; the tablet
-//! sets B and its item is not delivered yet; the phone links the laptop.
-//! Every link runs the app's channel link
+//! A device linked into a phone and tablet that hold bio A: whether an
+//! edit made around the link reaches it, and whether a sibling that learns
+//! of it late reaches it (vauchi/private#1559). The case of an edit the
+//! tablet still holds undelivered at the link is vauchi/private#1558's and
+//! is tested with its fix. Every link runs the app's channel link
 //! (`DeviceSyncOrchestrator::finalize_device_link_channel`, the joiner's
 //! `adopt_device_link_response_with_digest`, the host's ceremony ack), and
 //! every item travels through cohort ticks over in-process relays.
@@ -145,21 +146,6 @@ fn report(
     (bio(&w.phone), bio(&w.tablet), bio(&w.laptop))
 }
 
-// @internal
-#[test]
-fn a_laptop_linked_while_the_tablet_s_bio_edit_is_undelivered_ends_on_it() {
-    let mut w = phone_and_tablet_on_a();
-    set_bio(&w.tablet, "B");
-    link_laptop(&mut w);
-    let rounds = sync_until_still(&mut w);
-
-    assert_eq!(
-        report("tablet edit undelivered", &w, rounds),
-        (Some("B".into()), Some("B".into()), Some("B".into())),
-        "(phone, tablet, laptop) bio"
-    );
-}
-
 /// Control: the phone itself holds the undelivered edit when it links the
 /// laptop, so the snapshot carries it.
 // @internal
@@ -297,30 +283,6 @@ fn a_sibling_that_learns_of_a_new_device_in_the_read_of_its_first_refresh_reache
         one_round_laptop_first_then_tablet_edits(),
         (Some("C".into()), 0),
         "(the laptop's bio, the tablet's journal rows for the laptop)"
-    );
-}
-
-/// Round 18's first case with a working tablet-to-laptop direction: the
-/// tablet's B, set before the link, is still not sent to the laptop.
-// @internal
-#[test]
-fn with_the_channel_up_a_laptop_linked_while_the_tablet_s_edit_is_undelivered_ends_on_it() {
-    let mut w = phone_and_tablet_on_a();
-    set_bio(&w.tablet, "B");
-    link_laptop(&mut w);
-    rounds(&mut w, Order::TabletBeforeLaptop, 18);
-    let late = pending(&w.tablet, &w.laptop).len();
-    let laptop_to_tablet = pending(&w.laptop, &w.tablet).len();
-    assert_eq!(
-        (
-            bio(&w.phone),
-            bio(&w.tablet),
-            bio(&w.laptop),
-            late,
-            laptop_to_tablet
-        ),
-        (Some("B".into()), Some("B".into()), Some("B".into()), 0, 0),
-        "(phone, tablet, laptop bio, tablet's rows for the laptop, laptop's rows for the tablet)"
     );
 }
 

@@ -74,6 +74,22 @@ impl Relays {
         self.clock.advance(Duration::from_secs(60));
         served
     }
+
+    /// Serves the writes stored between marks `start` and `end` again, as
+    /// this minute's batches, then moves the clock to the next minute: what
+    /// a reader then reads is those minutes a second time. Returns the
+    /// notice and content records served.
+    pub fn deliver_again(&self, start: usize, end: usize) -> [usize; 2] {
+        use vauchi_core::clock::Clock as _;
+        let served = crate::cohort_relay::serve_stored_between(
+            &self.outer,
+            self.clock.unix_seconds() / 60,
+            start,
+            end,
+        );
+        self.clock.advance(Duration::from_secs(60));
+        served
+    }
 }
 
 /// One install's profile directory and keys, opened as often as a test

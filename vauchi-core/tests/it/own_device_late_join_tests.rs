@@ -27,14 +27,14 @@ struct Three {
     _installs: [Install; 3],
 }
 
-fn bio(device: &Vauchi) -> Option<String> {
+pub(crate) fn bio(device: &Vauchi) -> Option<String> {
     device
         .own_card()
         .expect("card")
         .and_then(|card| card.bio().map(str::to_string))
 }
 
-fn set_bio(device: &Vauchi, bio: &str) {
+pub(crate) fn set_bio(device: &Vauchi, bio: &str) {
     let mut card = device.own_card().expect("card").expect("own card");
     card.set_bio(bio).expect("bio");
     device.update_own_card(&card).expect("edit");

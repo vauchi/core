@@ -55,6 +55,27 @@ pub fn serve_stored_since(gateway: &MockRelay, period: u64, start: usize) -> [us
     })
 }
 
+/// Serves again, as the batches of minute `period`, every write the gateway
+/// stored between the first `start` and the first `end` inner requests: a
+/// relay that files the records of those minutes a second time. Returns the
+/// notice and content records offered; a class is served in one chunk, so
+/// more than a chunk holds is cut, which the reader's count of what it read
+/// shows.
+pub fn serve_stored_between(
+    gateway: &MockRelay,
+    period: u64,
+    start: usize,
+    end: usize,
+) -> [usize; 2] {
+    let mut writes = gateway.stored_cohort_writes_since(start);
+    writes.truncate(writes.len() - gateway.stored_cohort_writes_since(end).len());
+    ["notice", "content"].map(|class| {
+        let records = of_class(&writes, class);
+        publish(gateway, period, class, &records);
+        records.len()
+    })
+}
+
 fn of_class<'a>(writes: &'a [serde_json::Value], class: &str) -> Vec<&'a serde_json::Value> {
     writes
         .iter()

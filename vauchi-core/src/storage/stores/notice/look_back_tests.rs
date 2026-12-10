@@ -120,9 +120,13 @@ fn kept_rows(storage: &Storage) -> Vec<i64> {
 }
 
 /// Periods 7, 8 and 9 kept beside a runtime checkpoint, then row 8
-/// damaged by `damage`.
-fn three_kept_and_eight(directory: &tempfile::TempDir, damage: fn(&Storage)) -> Storage {
-    let storage = open(directory, &SymmetricKey::generate());
+/// damaged by `damage`, which is given the storage key.
+fn three_kept_and_eight(
+    directory: &tempfile::TempDir,
+    damage: fn(&Storage, &SymmetricKey),
+) -> Storage {
+    let key = SymmetricKey::generate();
+    let storage = open(directory, &key);
     let observed = storage.notices().runtime_snapshot(&OWN_DEVICE).unwrap();
     storage
         .notices()
@@ -137,11 +141,11 @@ fn three_kept_and_eight(directory: &tempfile::TempDir, damage: fn(&Storage)) -> 
             NO_LIMIT,
         )
         .unwrap();
-    damage(&storage);
+    damage(&storage, &key);
     storage
 }
 
-fn moved_from_seven(storage: &Storage) {
+fn moved_from_seven(storage: &Storage, _: &SymmetricKey) {
     storage
         .notices()
         .conn
@@ -154,7 +158,7 @@ fn moved_from_seven(storage: &Storage) {
         .unwrap();
 }
 
-fn unreadable(storage: &Storage) {
+fn unreadable(storage: &Storage, _: &SymmetricKey) {
     let conn = &storage.notices().conn;
     let mut sealed: Vec<u8> = conn
         .query_row(
@@ -332,7 +336,7 @@ fn a_rekey_that_fails_after_the_kept_rows_leaves_them_as_they_were() {
 #[test]
 fn clearing_the_device_registry_drops_the_kept_notices() {
     let directory = tempfile::tempdir().unwrap();
-    let storage = three_kept_and_eight(&directory, |_| {});
+    let storage = three_kept_and_eight(&directory, |_, _| {});
     let before = kept_rows(&storage);
     storage.device().clear_device_registry().unwrap();
     assert_eq!(
@@ -342,7 +346,7 @@ fn clearing_the_device_registry_drops_the_kept_notices() {
     );
 }
 
-fn text_not_bytes(storage: &Storage) {
+fn text_not_bytes(storage: &Storage, _: &SymmetricKey) {
     storage
         .notices()
         .conn
@@ -381,5 +385,95 @@ fn a_kept_row_that_is_not_bytes_is_dropped_by_a_read_and_by_a_rekey() {
             vec![7, 9]
         ),
         "(read, rows after the read, rekey, rows after the rekey)"
+    );
+}
+
+/// Row 8 sealed under the kept notices' key from `plain`.
+fn sealed_as_eight(storage: &Storage, key: &SymmetricKey, plain: &[u8]) {
+    let look_back = super::runtime_keys::notice_look_back_key_under_storage_key(key, &OWN_DEVICE);
+    let sealed = crate::crypto::encrypt(&look_back, plain).unwrap();
+    storage
+        .notices()
+        .conn
+        .execute(
+            "UPDATE notice_look_back SET records_encrypted = ?1 WHERE period = 8",
+            rusqlite::params![sealed],
+        )
+        .unwrap();
+}
+
+/// Row 8 opens to fewer bytes than its period takes.
+fn cut_short(storage: &Storage, key: &SymmetricKey) {
+    sealed_as_eight(storage, key, &8u64.to_be_bytes()[..4]);
+}
+
+/// Row 8 opens to its period and a notice and a half.
+fn partial_notice(storage: &Storage, key: &SymmetricKey) {
+    let mut plain = 8u64.to_be_bytes().to_vec();
+    plain.extend_from_slice(&notice(8));
+    plain.extend_from_slice(&notice(8)[..48]);
+    sealed_as_eight(storage, key, &plain);
+}
+
+/// What a read and a rekey leave of the same kept rows: the periods after
+/// a read, the rekey's outcome, the periods after the rekey, then under the
+/// new key the notices a read finds and the periods after it.
+fn read_and_rekeyed(
+    damage: fn(&Storage, &SymmetricKey),
+) -> (Vec<i64>, String, Vec<i64>, Vec<u8>, Vec<i64>) {
+    let read_directory = tempfile::tempdir().unwrap();
+    let read = three_kept_and_eight(&read_directory, damage);
+    read.notices().kept_notices(&OWN_DEVICE, 0).unwrap();
+    let rekey_directory = tempfile::tempdir().unwrap();
+    let mut rekeyed = three_kept_and_eight(&rekey_directory, damage);
+    let replacement = SymmetricKey::generate();
+    let rekey = format!("{:?}", rekeyed.rekey(replacement.clone()));
+    let after_rekey = kept_rows(&rekeyed);
+    drop(rekeyed);
+    let reopened = open(&rekey_directory, &replacement);
+    (
+        kept_rows(&read),
+        rekey,
+        after_rekey,
+        kept(&reopened),
+        kept_rows(&reopened),
+    )
+}
+
+/// A rekey drops the kept rows a read drops (gate 8 F6 of
+/// vauchi/private#1559), and every row it keeps opens under the new key.
+// @internal
+#[test]
+fn a_rekey_drops_the_kept_rows_a_read_drops() {
+    let damages: [(&str, fn(&Storage, &SymmetricKey)); 6] = [
+        ("valid", |_, _| {}),
+        ("moved", moved_from_seven),
+        ("cut short", cut_short),
+        ("partial notice", partial_notice),
+        ("unreadable", unreadable),
+        ("not bytes", text_not_bytes),
+    ];
+    let left = |periods: &[i64]| {
+        (
+            periods.to_vec(),
+            "Ok(())".to_owned(),
+            periods.to_vec(),
+            periods
+                .iter()
+                .map(|period| *period as u8)
+                .collect::<Vec<u8>>(),
+            periods.to_vec(),
+        )
+    };
+    assert_eq!(
+        damages.map(|(name, damage)| (name, read_and_rekeyed(damage))),
+        damages.map(|(name, _)| {
+            (
+                name,
+                left(if name == "valid" { &[7, 8, 9] } else { &[7, 9] }),
+            )
+        }),
+        "(periods after a read, rekey, periods after it, notices read under the new key, \
+         periods after that read)"
     );
 }

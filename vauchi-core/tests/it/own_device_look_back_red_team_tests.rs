@@ -667,7 +667,6 @@ fn sealed_rows(w: &Three) -> Vec<(u64, Vec<u8>)> {
 /// rekey drops that row and re-seals the others.
 // @internal
 #[test]
-#[ignore = "gate 8 F6: red on 0b0c96118, vauchi/private#1559"]
 fn a_rekey_drops_a_kept_row_moved_to_another_period() {
     let mut w = phone_and_tablet_on_a();
     link_laptop(&mut w);

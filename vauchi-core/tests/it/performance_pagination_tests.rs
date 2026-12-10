@@ -6,9 +6,10 @@
 //!
 //! Tests for paginated contact listing and contact search results.
 
-use vauchi_core::contact::Contact;
+use vauchi_core::contact::{Contact, ImportSource};
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::crypto::cek::ContentEncryptionKey;
 use vauchi_core::storage::Storage;
 
 /// Creates a test contact with a unique name and public key.
@@ -198,6 +199,126 @@ fn test_search_contacts_empty_query_returns_all() {
 
     let results = storage.contacts().search_contacts("").unwrap();
     assert_eq!(results.len(), 10, "Empty query should return all contacts");
+}
+
+/// An exchanged contact whose id is `hex([n; 32])`, so ids order as `n` does.
+fn exchanged_contact_keyed(n: u8, name: &str) -> Contact {
+    Contact::from_exchange([n; 32], ContactCard::new(name), SymmetricKey::generate(), 0)
+}
+
+fn search_ids(storage: &Storage, query: &str) -> Vec<String> {
+    storage
+        .contacts()
+        .search_contacts(query)
+        .unwrap()
+        .iter()
+        .map(|contact| contact.id().to_string())
+        .collect()
+}
+
+/// Search keeps every active contact whose lowercased name contains the
+/// lowercased query, hidden ones included, ordered by lowercased name
+/// (byte order) and then id; archived and soft-deleted contacts never
+/// match. Pins the result set and order before search_contacts stops
+/// materialising every contact (private#1567).
+// @scenario: contacts_management.feature :: Search contacts by name
+#[test]
+fn test_search_contacts_mixed_case_and_non_ascii_keeps_set_and_order() {
+    let storage = Storage::in_memory(SymmetricKey::generate()).unwrap();
+
+    let mut hidden = exchanged_contact_keyed(0x09, "aLiCe Hidden");
+    hidden.set_hidden(true);
+    let mut with_cek = exchanged_contact_keyed(0x06, "Ölaf Ängström");
+    with_cek.set_cek(ContentEncryptionKey::generate());
+    let mut archived = exchanged_contact_keyed(0x0a, "Alice Archived");
+    archived.archive(1);
+    let mut deleted = exchanged_contact_keyed(0x0b, "Alice Deleted");
+    deleted.soft_delete(1);
+    let imported = Contact::from_import(
+        "0c-imported".to_string(),
+        ContactCard::new("Δημήτρης Alice"),
+        ImportSource::Manual,
+        None,
+        0,
+    );
+    let contacts = [
+        hidden,
+        exchanged_contact_keyed(0x02, "alice"),
+        exchanged_contact_keyed(0x08, "ZOË"),
+        exchanged_contact_keyed(0x01, "Alice"),
+        exchanged_contact_keyed(0x04, "Bob Alicenko"),
+        with_cek,
+        exchanged_contact_keyed(0x03, "ALICE Martin"),
+        exchanged_contact_keyed(0x07, "ölaf"),
+        exchanged_contact_keyed(0x05, "Bob"),
+        archived,
+        deleted,
+        imported,
+    ];
+    for contact in &contacts {
+        storage.contacts().save_contact(contact).unwrap();
+    }
+    let id = |n: u8| hex::encode([n; 32]);
+    let imported_id = "0c-imported".to_string();
+
+    assert_eq!(
+        search_ids(&storage, "ALICE"),
+        vec![
+            id(0x01),
+            id(0x02),
+            id(0x09),
+            id(0x03),
+            id(0x04),
+            imported_id.clone(),
+        ],
+        "'ALICE' matches every case of alice, hidden included, by name then id"
+    );
+    assert_eq!(
+        search_ids(&storage, "ÖLAF"),
+        vec![id(0x07), id(0x06)],
+        "a non-ASCII query folds case like the names it is compared with"
+    );
+    assert_eq!(search_ids(&storage, "ΔΗΜ"), vec![imported_id.clone()]);
+    assert_eq!(search_ids(&storage, "zoë"), vec![id(0x08)]);
+    assert_eq!(
+        search_ids(&storage, ""),
+        vec![
+            id(0x01),
+            id(0x02),
+            id(0x09),
+            id(0x03),
+            id(0x05),
+            id(0x04),
+            id(0x08),
+            id(0x07),
+            id(0x06),
+            imported_id,
+        ],
+        "an empty query returns every active contact in lowercased-name byte order"
+    );
+
+    assert!(search_ids(&storage, "archived").is_empty());
+    assert!(search_ids(&storage, "deleted").is_empty());
+    let archived_ids: Vec<String> = storage
+        .contacts()
+        .list_archived_contacts()
+        .unwrap()
+        .iter()
+        .map(|contact| contact.id().to_string())
+        .collect();
+    assert_eq!(
+        archived_ids,
+        vec![id(0x0a)],
+        "the archived contact is stored, so its absence from search is the filter"
+    );
+    assert!(
+        storage
+            .contacts()
+            .load_contact(&id(0x0b))
+            .unwrap()
+            .is_some(),
+        "the soft-deleted contact is stored, so its absence from search is the filter"
+    );
 }
 
 // @internal

@@ -58,15 +58,16 @@ pub fn serve_stored_since(gateway: &MockRelay, period: u64, start: usize) -> [us
 /// Serves again, as the batches of minute `period`, every write the gateway
 /// stored between the first `start` and the first `end` inner requests: a
 /// relay that files the records of those minutes a second time. Returns the
-/// notice and content records offered; a class is served in one chunk, so
-/// more than a chunk holds is cut, which the reader's count of what it read
-/// shows.
+/// notice and content records served. Each class is served in one chunk:
+/// marks out of order, or more records of a class than a chunk holds, fail
+/// the test here.
 pub fn serve_stored_between(
     gateway: &MockRelay,
     period: u64,
     start: usize,
     end: usize,
 ) -> [usize; 2] {
+    assert!(start <= end, "marks out of order: {start} after {end}");
     let mut writes = gateway.stored_cohort_writes_since(start);
     writes.truncate(writes.len() - gateway.stored_cohort_writes_since(end).len());
     ["notice", "content"].map(|class| {
@@ -96,6 +97,11 @@ fn publish(gateway: &MockRelay, period: u64, class: &str, records: &[&serde_json
     for record in records {
         chunk.extend(STANDARD.decode(record["record"].as_str().unwrap()).unwrap());
     }
+    assert!(
+        chunk.len() <= CHUNK_BYTES,
+        "{} {class} records need more than the one chunk served",
+        records.len()
+    );
     chunk.resize(CHUNK_BYTES, 0);
     gateway.answer_ohttp_request(
         serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_chunk", "cohort":1, "tier":"fast", "class":class, "period":period, "index":0}),

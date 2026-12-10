@@ -110,6 +110,7 @@ fn a_sibling_that_reads_its_windows_again_weeks_later_changes_nothing() {
         (
             delivered.is_some(),
             before.reading_in > 0,
+            served.map(|records| records > 0),
             fetched,
             received,
             directions(&relays, &tablet, &phone),
@@ -118,12 +119,13 @@ fn a_sibling_that_reads_its_windows_again_weeks_later_changes_nothing() {
         (
             true,
             true,
+            [true, true],
             served[0] + served[1],
             0,
             before,
             Some("B".into())
         ),
-        "(B delivered, the tablet read an opening, records read again, items received, \
-         directions, the tablet's bio)"
+        "(B delivered, the tablet read an opening, notices and contents replayed, records \
+         read again, items received, directions, the tablet's bio)"
     );
 }

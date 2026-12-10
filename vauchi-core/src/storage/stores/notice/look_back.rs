@@ -7,14 +7,11 @@
 //! storage key for this device. The runtime writes them in the transaction
 //! that moves its checkpoint's cursor.
 
-use super::runtime_keys::{notice_look_back_key_under_storage_key, sealed_bytes};
+use super::runtime_keys::{
+    KeptPeriod, NOTICE_BYTES, PERIOD_BYTES, notice_look_back_key_under_storage_key, opened_row,
+    sealed_bytes,
+};
 use super::*;
-
-const NOTICE_BYTES: usize = 96;
-const PERIOD_BYTES: usize = 8;
-
-/// A kept period and its row opened: the period, then its notices.
-type KeptPeriod = (u64, Zeroizing<Vec<u8>>);
 
 // INLINE_TEST_REQUIRED: drive the byte limit with small values the runtime never passes, without widening the storage API.
 #[cfg(test)]
@@ -156,17 +153,6 @@ impl NoticeStore<'_> {
         let key = self.key.ok_or(StorageError::StorageKeyUnavailable)?;
         Ok(notice_look_back_key_under_storage_key(key, own_device_id))
     }
-}
-
-/// The period and notices of a kept row, if its seal opens and it holds
-/// the notices of its own period.
-fn opened_row(key: &SymmetricKey, row: i64, sealed: &[u8]) -> Option<KeptPeriod> {
-    let plain = Zeroizing::new(crate::crypto::decrypt(key, sealed).ok()?);
-    let period = u64::try_from(row).ok()?;
-    (plain.len() >= PERIOD_BYTES
-        && plain[..PERIOD_BYTES] == period.to_be_bytes()
-        && (plain.len() - PERIOD_BYTES).is_multiple_of(NOTICE_BYTES))
-    .then_some((period, plain))
 }
 
 fn row_period(period: u64) -> Result<i64, StorageError> {

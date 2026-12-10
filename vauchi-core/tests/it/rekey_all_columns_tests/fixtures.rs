@@ -4,6 +4,20 @@
 
 //! The plaintext each encrypted column is filled with.
 
+/// A kept row of period 7, the row the rekey test stores: its period, then
+/// one notice. A rekey drops a kept row a read would drop
+/// (vauchi/private#1559), so the row is one a read keeps.
+const KEPT_PERIOD_SEVEN: [u8; 104] = {
+    let mut row = [0x4b; 104];
+    let period = 7u64.to_be_bytes();
+    let mut byte = 0;
+    while byte < period.len() {
+        row[byte] = period[byte];
+        byte += 1;
+    }
+    row
+};
+
 /// Plaintext fixtures keyed by `(table, column)`. Each plaintext is
 /// distinct so a swap bug between columns would be caught.
 pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
@@ -65,11 +79,7 @@ pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
             "state_encrypted",
             b"runtime-checkpoint-blob",
         ),
-        (
-            "notice_look_back",
-            "records_encrypted",
-            b"kept-notices-blob",
-        ),
+        ("notice_look_back", "records_encrypted", &KEPT_PERIOD_SEVEN),
         ("contact_field_notes", "note_encrypted", b"phone is work"),
         ("own_card", "card_json_encrypted", b"{\"name\":\"Alice\"}"),
         ("mask_seed", "seed_encrypted", &[0x5a; 32]),

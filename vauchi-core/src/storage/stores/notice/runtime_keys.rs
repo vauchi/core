@@ -15,6 +15,24 @@ pub(in crate::storage) fn notice_look_back_key_under_storage_key(
     )
 }
 
+pub(super) const NOTICE_BYTES: usize = 96;
+pub(super) const PERIOD_BYTES: usize = 8;
+
+/// A kept period and its row opened: the period, then its notices.
+pub(super) type KeptPeriod = (u64, Zeroizing<Vec<u8>>);
+
+/// The period and notices of a kept row, if its seal opens and it holds
+/// the notices of its own period. A read and a rekey drop the rows it
+/// rejects alike (vauchi/private#1559, gate 8 F6).
+pub(super) fn opened_row(key: &SymmetricKey, row: i64, sealed: &[u8]) -> Option<KeptPeriod> {
+    let plain = Zeroizing::new(crate::crypto::decrypt(key, sealed).ok()?);
+    let period = u64::try_from(row).ok()?;
+    (plain.len() >= PERIOD_BYTES
+        && plain[..PERIOD_BYTES] == period.to_be_bytes()
+        && (plain.len() - PERIOD_BYTES).is_multiple_of(NOTICE_BYTES))
+    .then_some((period, plain))
+}
+
 /// The sealed bytes of a kept row, or `None` when SQLite holds another
 /// type of value in the column, which makes the row damaged.
 pub(super) fn sealed_bytes(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Vec<u8>>> {
@@ -41,10 +59,9 @@ pub(in crate::storage) fn rekey_look_back(
         .query_map([], |row| Ok((row.get(0)?, sealed_bytes(row)?)))?
         .collect::<Result<_, _>>()?;
     for (period, encrypted) in rows {
-        // The kept rows are a cache (vauchi/private#1559): one that does not
-        // open is dropped, as a read drops it, instead of failing the rekey.
-        let Some(Ok(plain)) =
-            encrypted.map(|encrypted| crate::crypto::decrypt(&old, &encrypted).map(Zeroizing::new))
+        // The kept rows are a cache (vauchi/private#1559): one a read would
+        // drop is dropped, instead of failing the rekey.
+        let Some((_, plain)) = encrypted.and_then(|encrypted| opened_row(&old, period, &encrypted))
         else {
             conn.execute(
                 "DELETE FROM notice_look_back WHERE period = ?1",

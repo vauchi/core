@@ -418,7 +418,6 @@ fn a_revocation_during_a_tick_s_download_asks_no_minute_twice() {
 /// it downloaded.
 // @internal
 #[test]
-#[ignore = "red until the fix in the next commit"]
 fn two_revocations_in_one_sync_ask_no_minute_twice() {
     let (again, ticks, w) = from_the_tick_on(Between::BothSiblingsRevokedInOneSync);
     assert_eq!(
@@ -434,7 +433,6 @@ fn two_revocations_in_one_sync_ask_no_minute_twice() {
 /// the earlier start (review r26121021425387685, Codex F3).
 // @internal
 #[test]
-#[ignore = "red until the fix in the next commit"]
 fn a_revocation_during_a_first_sync_s_download_asks_no_minute_twice() {
     let mut w = phone_and_tablet_linked();
     w.relays.clock.advance(Duration::from_secs(180));

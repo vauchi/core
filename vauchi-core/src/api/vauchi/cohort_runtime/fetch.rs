@@ -83,6 +83,9 @@ pub(super) struct BatchWindow {
     pub(super) cursors: Cursors,
     /// Where a tier without a cursor started reading.
     pub(super) read_from: Option<u64>,
+    /// The store refused this window's commit once, and the same sync
+    /// tries again with it.
+    refused: bool,
     downloaded: usize,
     read: bool,
     more: bool,
@@ -106,6 +109,7 @@ impl BatchWindow {
             contents: Vec::new(),
             cursors,
             read_from: None,
+            refused: false,
             downloaded: 0,
             read: false,
             more: false,
@@ -130,12 +134,29 @@ impl BatchWindow {
             contents: self.contents.clone(),
             cursors: self.cursors.clone(),
             read_from: self.read_from,
+            refused: self.refused,
             downloaded: self.downloaded,
             read: self.read,
             more: self.more,
             not_yet: self.not_yet,
             fast_periods: Vec::new(),
         }
+    }
+
+    /// This window, kept for a further attempt of the sync that downloaded
+    /// it.
+    pub(super) fn refused(mut self) -> Self {
+        self.refused = true;
+        self
+    }
+
+    /// Whether a tier without a cursor starts where a draft made now reads
+    /// from. A refused window keeps the start it was downloaded from,
+    /// though the change that refused it may have moved that start: asking
+    /// the relay again from the new one repeats minutes it already
+    /// answered.
+    pub(super) fn starts_at(&self, read_from: u64) -> bool {
+        self.refused || self.read_from == Some(read_from)
     }
 
     /// Seconds until the next ask when the relay has not published the

@@ -76,6 +76,11 @@ use prepare::Preparation;
 use receipt::{Prepared, registration_accepted};
 use state::{Checkpoint, unavailable};
 
+/// How often one sync reads its state and tries its commit: the store
+/// refuses a commit each time a second engine moves the notice state's
+/// row in between, and each further attempt needs another such change.
+const ATTEMPTS: usize = 4;
+
 /// What one sync holds across its attempts.
 struct Attempts<'a> {
     writer: Option<NoticeWriter<'a>>,
@@ -119,19 +124,23 @@ impl ProfileEngine {
             transport: None,
             refused: None,
         };
-        let outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
-        if attempts.refused.is_none() {
-            return outcome;
+        let mut outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
+        // WHY: a second engine on this profile changed something while this
+        // one downloaded (a sibling revoked, a new receive key, the start of
+        // a first read). Failing here drops the window, and the next sync
+        // asks the relay for the same minutes again, which a device that
+        // changed nothing never does (vauchi/private#1559, gate 9). A
+        // further attempt reads everything again and takes the window if
+        // the saved cursors are where its download started: the sync reads
+        // as one that ran before the change.
+        for _ in 1..ATTEMPTS {
+            if attempts.refused.is_none() {
+                break;
+            }
+            failing_items::forget_noted_failure(self);
+            outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
         }
-        // WHY: a second engine on this profile moved the notice state's row
-        // (a sibling revoked, a new receive key) while this one downloaded.
-        // Failing here drops the window, and the next sync asks the relay
-        // for the same minutes again, which a device that changed nothing
-        // never does (vauchi/private#1559, gate 9). The second attempt reads
-        // everything again and takes the window only if its download would
-        // start where that one did.
-        failing_items::forget_noted_failure(self);
-        self.sync_cohort_once(&mut attempts, now, urgent_self_removal)
+        outcome
     }
 
     fn sync_cohort_once(
@@ -187,15 +196,9 @@ impl ProfileEngine {
                         .map_or(own.created_at, |context| context.read_from(now))
                 })
             };
-            let held = match refused {
-                Some(refused)
-                    if refused.from == saved.cursors
-                        && refused.window.read_from == Some(read_from()?) =>
-                {
-                    Some(refused.window)
-                }
-                _ => None,
-            };
+            let held = refused
+                .filter(|refused| refused.from == saved.cursors)
+                .map(|refused| refused.window);
             let window = match held {
                 Some(window) => window,
                 None => {
@@ -251,7 +254,7 @@ impl ProfileEngine {
                     {
                         *refused_now = Some(RefusedWindow {
                             from: saved.cursors.clone(),
-                            window,
+                            window: window.refused(),
                         });
                     }
                     return Err(error);
@@ -315,7 +318,7 @@ impl ProfileEngine {
                     device: STANDARD.encode(prepared.device),
                 })?;
                 registration_accepted(&registration)?;
-                prepared.send(&transport)
+                prepared.send(transport)
             })();
             let count = prepared.finish(now)?;
             sent?;

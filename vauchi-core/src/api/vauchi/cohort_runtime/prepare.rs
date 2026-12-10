@@ -86,7 +86,7 @@ pub(super) fn draft(
     } else {
         context.read_from(now)
     };
-    if window.read_from != Some(read_from) {
+    if !window.starts_at(read_from) {
         return Err(crate::storage::StorageError::NoticeMoved.into());
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;

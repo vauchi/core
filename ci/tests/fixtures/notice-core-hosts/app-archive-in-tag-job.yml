@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The app archive is moved out of build:tests into a job of its own whose
-# rules hold in a tag pipeline, where the dev-build guard refuses it.
+# rules hold in a tag pipeline. notice-core builds there now
+# (vauchi/private#1568), but test:app-notice-core runs the archive
+# build:tests leaves on the host, which this job does not make.
 build:tests:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"

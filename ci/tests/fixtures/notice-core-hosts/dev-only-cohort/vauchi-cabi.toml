@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# notice-core is a feature but off by default, so the release build
+# (no feature flags) has no cohort path and refuses every sync. A
+# `default` outside [features] does not count.
+
+[package.metadata.docs]
+default = ["notice-core"]
+
+[features]
+default = []
+dev-logging = ["dep:tracing-subscriber", "vauchi-app/dev-build"]
+notice-core = ["vauchi-app/notice-core"]

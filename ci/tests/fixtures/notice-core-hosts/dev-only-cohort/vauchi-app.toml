@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The rule before vauchi/private#1568: notice-core implies dev-build, so a
+# tag build refuses it and no release carries the cohort path. Written
+# across lines, so the check must read past the first.
+
+[package]
+name = "vauchi-app"
+
+[features]
+default = ["storage", "network-rustls", "content-updates"]
+dev-local-content = ["content-updates", "dev-build"]
+dev-build = []
+notice-core = ["vauchi-core/notice-core",
+    "dev-build"]

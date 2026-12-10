@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# dev-local-content no longer implies dev-build, so a tag build would ship
+# the test content-publisher key (private#794). The comment naming
+# "dev-build" does not count.
+
+[features]
+dev-local-content = ["content-updates"] # was "dev-build"
+dev-build = []
+notice-core = ["vauchi-core/notice-core"]

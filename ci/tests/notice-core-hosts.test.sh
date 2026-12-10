@@ -4,20 +4,33 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The hosts' reset for a profile the notice rollback guard refuses is built
-# only with the dev-only notice-core feature (vauchi/private#1492), so one
-# platform and one cabi test archive must build it: test:dev-logging runs
-# both. The app's cohort arms are built only with it too (vauchi/private#1375),
-# so one vauchi-app archive builds it, and test:app-notice-core runs that
-# archive (vauchi/private#1473). They are built in build:tests, which must
-# run in no tag pipeline, as notice-core implies dev-build and a tag build
-# refuses that (private#794).
+# only with the notice-core feature (vauchi/private#1492), so one platform
+# and one cabi test archive must build it: test:dev-logging runs both. The
+# app's cohort arms are built only with it too (vauchi/private#1375), so one
+# vauchi-app archive builds it, and test:app-notice-core runs that archive
+# (vauchi/private#1473). They are built in build:tests, which must run in no
+# tag pipeline: its cabi and platform archives also build dev-logging,
+# which implies dev-build, and a tag build refuses that (private#794).
 #
-# Run with no argument, it checks .gitlab-ci.yml and that each fixture in
-# ci/tests/fixtures/notice-core-hosts/ fails for the reason its case
-# names. `--check <ci-config>` checks one file.
+# A release build carries the cohort path (vauchi/private#1568, SC-81):
+# release bindings build vauchi-cabi and vauchi-platform with their default
+# features (scripts/build-bindings.sh, ci/package.yml), a build without
+# notice-core refuses every sync, and a tag build refuses dev-build. So the
+# manifests must hold that notice-core implies no dev-build, that both
+# binding crates turn it on by default, and that dev-logging and
+# dev-local-content still imply dev-build.
 #
-# What it cannot see, by design (it reads one YAML file as text, it does
-# not run GitLab):
+# Run with no argument, it checks .gitlab-ci.yml and the manifests, and
+# that each fixture in ci/tests/fixtures/notice-core-hosts/ fails for the
+# reason its case names: a .yml fixture is a CI config, a directory holds
+# the feature tables of the manifests it replaces. `--check <ci-config>`
+# checks one CI config.
+#
+# What it cannot see, by design (it reads one YAML file and three
+# manifests as text, it does not run GitLab or cargo):
+# - a release script or job that passes --no-default-features or its own
+#   feature list to vauchi-cabi or vauchi-platform
+# - a feature array written with single quotes or across a comment line
 # - a job renamed from build:tests or test:app-notice-core: the check then
 #   fails as missing, but whether test:dev-logging still runs the host
 #   archives is not checked
@@ -202,6 +215,61 @@ check() { # ci-config
     return "$failed"
 }
 
+# The value of feature `name` in a manifest's [features] table, joined onto
+# one line with comments dropped: `a = ["b", "c"]` gives ` ["b", "c"]`.
+# Empty when the table has no such feature.
+feature() { # manifest, name
+    awk -v name="$2" '
+        /^[[:space:]]*\[/ { inside = ($0 ~ /^[[:space:]]*\[features\][[:space:]]*(#.*)?$/); next }
+        !inside { next }
+        { sub(/[[:space:]]*#.*$/, "") }
+        value == "" && index($0, name) == 1 && substr($0, length(name) + 1) ~ /^[[:space:]]*=/ {
+            value = substr($0, index($0, "=") + 1)
+            if (value ~ /\]/) { print value; exit }
+            next
+        }
+        value != "" { value = value " " $0; if ($0 ~ /\]/) { print value; exit } }
+    ' "$1"
+}
+
+lists() { # manifest, feature, item
+    feature "$1" "$2" | grep -q -F "\"$3\""
+}
+
+builds_cohort_in_release() { # vauchi-app manifest
+    lists "$1" notice-core vauchi-core/notice-core && ! lists "$1" notice-core dev-build
+}
+
+cohort_by_default() { # binding crate manifest
+    lists "$1" default notice-core && lists "$1" notice-core vauchi-app/notice-core
+}
+
+check_manifests() { # vauchi-app, vauchi-cabi, vauchi-platform manifests
+    m_failed=0
+    holds() { # what it shows, then the command that shows it
+        m_what=$1
+        shift
+        if "$@"; then
+            echo "ok: $m_what"
+        else
+            echo "FAIL: $m_what"
+            m_failed=1
+        fi
+    }
+
+    holds "vauchi-app's notice-core builds the core's and implies no dev-build" \
+        builds_cohort_in_release "$1"
+    holds 'vauchi-cabi turns notice-core on by default' cohort_by_default "$2"
+    holds 'vauchi-platform turns notice-core on by default' cohort_by_default "$3"
+    holds "vauchi-app's dev-local-content implies dev-build" \
+        lists "$1" dev-local-content dev-build
+    holds "vauchi-cabi's dev-logging implies dev-build" \
+        lists "$2" dev-logging vauchi-app/dev-build
+    holds "vauchi-platform's dev-logging implies dev-build" \
+        lists "$3" dev-logging vauchi-app/dev-build
+    return "$m_failed"
+}
+
 if [ "${1:-}" = "--check" ]; then
     check "${2:?a CI config to check}"
     exit $?
@@ -214,16 +282,41 @@ else
     echo "FAIL: .gitlab-ci.yml does not hold what the notice-core tests need"
     status=1
 fi
+if check_manifests vauchi-app/Cargo.toml vauchi-cabi/Cargo.toml vauchi-platform/Cargo.toml; then
+    echo "=== manifests: pass"
+else
+    echo "FAIL: the manifests do not let a release build carry the cohort path"
+    status=1
+fi
+
+# A manifest fixture's own file for `crate`, or the real manifest.
+manifest_of() { # fixture directory, crate
+    if [ -f "$fixtures/$1/$2.toml" ]; then
+        echo "$fixtures/$1/$2.toml"
+    else
+        echo "$2/Cargo.toml"
+    fi
+}
+
+check_fixture() { # fixture
+    if [ -d "$fixtures/$1" ]; then
+        check_manifests "$(manifest_of "$1" vauchi-app)" \
+            "$(manifest_of "$1" vauchi-cabi)" "$(manifest_of "$1" vauchi-platform)"
+    else
+        check "$fixtures/$1.yml"
+    fi
+}
 
 # Each fixture must fail, with the line its case names.
 caught() { # fixture, expected FAIL line
-    if out=$(check "$fixtures/$1.yml"); then
-        echo "FAIL: $1.yml passed; the check cannot see what it guards"
+    if [ -d "$fixtures/$1" ]; then label="$1/"; else label="$1.yml"; fi
+    if out=$(check_fixture "$1"); then
+        echo "FAIL: $label passed; the check cannot see what it guards"
         status=1
     elif printf '%s\n' "$out" | grep -q -F -x -e "$2"; then
-        echo "ok: $1.yml is caught: $2"
+        echo "ok: $label is caught: $2"
     else
-        echo "FAIL: $1.yml failed without '$2':"
+        echo "FAIL: $label failed without '$2':"
         printf '%s\n' "$out"
         status=1
     fi
@@ -245,5 +338,11 @@ caught app-archive-in-tag-job 'FAIL: the app notice-core archive builds notice-c
 caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-indented-rules 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-not-run 'FAIL: test:app-notice-core runs the app notice-core archive'
+caught dev-only-cohort "FAIL: vauchi-app's notice-core builds the core's and implies no dev-build"
+caught dev-only-cohort 'FAIL: vauchi-cabi turns notice-core on by default'
+caught dev-only-cohort 'FAIL: vauchi-platform turns notice-core on by default'
+caught dev-features-released "FAIL: vauchi-app's dev-local-content implies dev-build"
+caught dev-features-released "FAIL: vauchi-cabi's dev-logging implies dev-build"
+caught dev-features-released "FAIL: vauchi-platform's dev-logging implies dev-build"
 
 exit "$status"

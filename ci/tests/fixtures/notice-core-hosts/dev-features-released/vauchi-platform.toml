@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# dev-logging no longer implies dev-build, so a tag build would ship the
+# native log backend.
+
+[features]
+default = ["content-updates", "notice-core"]
+dev-logging = ["dep:tracing-subscriber", "dep:tracing-oslog", "dep:ndk-sys"]
+notice-core = ["vauchi-app/notice-core"]

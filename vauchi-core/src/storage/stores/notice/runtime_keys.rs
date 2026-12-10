@@ -35,10 +35,15 @@ pub(in crate::storage) fn rekey_look_back(
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     for (period, encrypted) in rows {
-        let plain = Zeroizing::new(
-            crate::crypto::decrypt(&old, &encrypted)
-                .map_err(|error| StorageError::Encryption(error.to_string()))?,
-        );
+        // The kept rows are a cache (vauchi/private#1559): one that does not
+        // open is dropped, as a read drops it, instead of failing the rekey.
+        let Ok(plain) = crate::crypto::decrypt(&old, &encrypted).map(Zeroizing::new) else {
+            conn.execute(
+                "DELETE FROM notice_look_back WHERE period = ?1",
+                params![period],
+            )?;
+            continue;
+        };
         let resealed = crate::crypto::encrypt(&new, &plain)
             .map_err(|error| StorageError::Encryption(error.to_string()))?;
         conn.execute(

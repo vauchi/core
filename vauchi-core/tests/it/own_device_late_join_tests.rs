@@ -38,18 +38,27 @@ impl Three {
     /// keychain: a test runs several cases from that one state on copies
     /// of it.
     pub(crate) fn close_tablet_into_a_copy(&mut self) -> Install {
-        let stand_in = Vauchi::in_memory().expect("stand-in");
-        drop(std::mem::replace(&mut self.tablet, stand_in));
+        self.close_tablet();
         self._installs[1].copy_with_keychain()
     }
 
     /// Closes the tablet, runs `change` on its profile directory while
     /// nothing holds it open, then opens it again.
     pub(crate) fn with_tablet_closed(&mut self, change: impl FnOnce(&std::path::Path)) {
-        let stand_in = Vauchi::in_memory().expect("stand-in");
-        drop(std::mem::replace(&mut self.tablet, stand_in));
+        self.close_tablet();
         change(self._installs[1].dir.path());
         self.restart_tablet();
+    }
+
+    /// The tablet's app is closed: an in-memory stand-in takes its place
+    /// until [`Self::restart_tablet`].
+    pub(crate) fn close_tablet(&mut self) {
+        let stand_in = Vauchi::in_memory().expect("stand-in");
+        drop(std::mem::replace(&mut self.tablet, stand_in));
+    }
+
+    pub(crate) fn tablet_install(&self) -> &Install {
+        &self._installs[1]
     }
 
     pub(crate) fn tablet_directory(&self) -> &std::path::Path {

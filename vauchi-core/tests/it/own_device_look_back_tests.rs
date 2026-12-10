@@ -394,7 +394,7 @@ fn kept(device: &Vauchi) -> Vec<(u64, usize, usize)> {
 }
 
 /// The minutes of the fast notice batches asked for since `mark`.
-fn minutes_read(relays: &Relays, mark: usize) -> Vec<u64> {
+pub(crate) fn minutes_read(relays: &Relays, mark: usize) -> Vec<u64> {
     requests_since(relays, mark)
         .iter()
         .filter(|request| {

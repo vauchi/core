@@ -12,13 +12,14 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use crate::mock_relay::MockRelay;
 use crate::request_limit::TestRequestLimit as _;
 use crate::signed_gateway::{NOW, SignedGateway};
+use vauchi_core::api::locked_receive::{LockedRunOutcome, receive_while_locked_with_ohttp};
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
 use vauchi_core::rng::OsSecureRng;
 use vauchi_core::sleeper::FakeSleeper;
-use vauchi_core::storage::SecureStorage;
+use vauchi_core::storage::{LockedReceiveStorage, SecureStorage};
 
 use crate::keychain::Keychain;
 use vauchi_protocol::ohttp_key::window_of;
@@ -206,6 +207,37 @@ impl Install {
         client
             .set_ohttp_key_for_testing(OhttpClient::new(relays.outer.ohttp_key_config()).unwrap());
         Ok(client)
+    }
+}
+
+impl Install {
+    /// The background run of a locked phone on this install, while nothing
+    /// holds it open: the locked receive opens the profile with the
+    /// Background Receive Key from the install's keychain.
+    pub fn receive_while_locked(
+        &self,
+        relays: &Relays,
+    ) -> vauchi_core::api::VauchiResult<LockedRunOutcome> {
+        let keychain = self.keychain.as_ref().expect("an install with a keychain");
+        let key: [u8; 32] = keychain
+            .load_key("brk")
+            .expect("keychain")
+            .expect("a background receive key")
+            .try_into()
+            .expect("32 bytes");
+        let config = VauchiConfig::with_profile_directory(self.dir.path())
+            .with_relay_url(relays.application.url())
+            .with_ohttp_relay_url(relays.outer.url());
+        let storage =
+            LockedReceiveStorage::open(&config.storage_path, SymmetricKey::from_bytes(key))?
+                .with_clock(relays.clock.clone());
+        receive_while_locked_with_ohttp(
+            &storage,
+            &config.relay,
+            relays.clock.clone(),
+            OsSecureRng::shared().as_ref(),
+            OhttpClient::new(relays.outer.ohttp_key_config()).unwrap(),
+        )
     }
 }
 

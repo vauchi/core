@@ -13,13 +13,16 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use vauchi_core::api::BiometricUnlockOutcome;
+use vauchi_core::api::locked_receive::LockedRunOutcome;
 use vauchi_core::clock::Clock as _;
 
 use crate::common::cohort_relay::serve_writes;
-use crate::common::relay_installs::Install;
-use crate::own_device_late_join_tests::Three;
+use crate::common::own_devices::publish;
+use crate::common::relay_installs::{Install, sync};
+use crate::own_device_late_join_tests::{Three, link_laptop, phone_and_tablet_on_a};
 use crate::own_device_look_back_tests::{
-    FirstTick, NOTICES_A_TICK, opened_toward, the_laptop_s_first_tick,
+    FirstTick, NOTICES_A_TICK, minutes_read, opened_toward, the_laptop_s_first_tick,
 };
 use crate::own_device_read_back_tests::read_up_to_now;
 
@@ -84,5 +87,49 @@ fn a_refresh_and_its_signature_split_by_the_change_and_a_restart_open_the_pair()
         closed,
         Vec::<usize>::new(),
         "splits that left the pair closed"
+    );
+}
+
+/// The tablet is locked while the laptop publishes its first tick, and its
+/// locked receive reads that minute; the phone sends the registry change,
+/// then the tablet is unlocked and syncs. The locked receive moves no
+/// foreground cursor, so the unlocked tick reads the laptop's minute again
+/// with the change, and the look-back opens the pair from that read.
+// @internal
+#[test]
+fn a_refresh_a_locked_receive_read_opens_the_pair_at_the_change() {
+    let mut w = phone_and_tablet_on_a();
+    w.restart_tablet();
+    assert_eq!(
+        w.tablet.biometric_unlock_check().expect("unlock"),
+        BiometricUnlockOutcome::Unlocked
+    );
+    link_laptop(&mut w);
+    publish(&w.relays, &mut w.tablet);
+    w.close_tablet();
+    let laptop_minute = w.relays.clock.unix_seconds() / 60;
+    publish(&w.relays, &mut w.laptop);
+    let mark = w.relays.mark();
+    let locked = w.tablet_install().receive_while_locked(&w.relays);
+    let read_locked = minutes_read(&w.relays, mark);
+    publish(&w.relays, &mut w.phone);
+    w.restart_tablet();
+    let mark = w.relays.mark();
+    sync(&mut w.tablet);
+    let read = minutes_read(&w.relays, mark);
+    w.relays.deliver_since(mark);
+    assert_eq!(
+        (
+            matches!(
+                locked,
+                Ok(LockedRunOutcome::Received { stored: 0, left: 0 })
+            ),
+            read_locked.contains(&laptop_minute),
+            read.contains(&laptop_minute),
+            opened_toward(&w.tablet, &w.laptop, w.relays.clock.unix_seconds()),
+        ),
+        (true, true, true, true),
+        "(locked receive stored nothing, it read the laptop's minute, the unlocked tick \
+         read it again, opened); locked {locked:?}, read locked {read_locked:?}, read {read:?}"
     );
 }

@@ -16,7 +16,7 @@ use super::context::Context;
 use super::fetch::BatchWindow;
 use super::pairs::ObservedPair;
 use super::receive::{self, ReadResult};
-use super::state::{Checkpoint, PairTarget};
+use super::state::{Checkpoint, PairId, PairTarget};
 use crate::api::VauchiResult;
 
 /// Fast periods kept behind the fast cursor: a week, the span after which
@@ -34,9 +34,16 @@ const KEPT_BYTES: u64 = 8 * 1024 * 1024;
 /// a later minute, is held in memory only (`Sender::pending_own_refreshes`),
 /// so a restart loses it; the kept notices hold it again.
 pub(super) fn reads_back(state: &Checkpoint, pair: &ObservedPair, after_start: bool) -> bool {
-    matches!(pair.pair.id.target, PairTarget::OwnDevice { .. })
-        && (!state.known.iter().any(|known| known.id == pair.pair.id)
-            || (after_start && pair.pair.sender.kept_numbers().iter().all(|n| *n == 0)))
+    is_new(state, &pair.pair.id)
+        || (matches!(pair.pair.id.target, PairTarget::OwnDevice { .. })
+            && after_start
+            && pair.pair.sender.kept_numbers().iter().all(|n| *n == 0))
+}
+
+/// Whether `id` is an own-device pair this checkpoint does not know.
+pub(super) fn is_new(state: &Checkpoint, id: &PairId) -> bool {
+    matches!(id.target, PairTarget::OwnDevice { .. })
+        && !state.known.iter().any(|known| known.id == *id)
 }
 
 /// Whether no committed draft of this engine has read the kept notices

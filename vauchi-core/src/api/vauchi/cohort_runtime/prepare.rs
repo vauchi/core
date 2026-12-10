@@ -259,6 +259,11 @@ fn read_on(
     window: &BatchWindow,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut pairs = load_pairs(engine, &state, context, now)?;
+    // WHY: a new own-device pair waits for the next tick, whose look-back
+    // reads the windows this step keeps (vauchi/private#1559). Deferring
+    // for it made the step download its window again a minute later, which
+    // a device that linked nobody does not.
+    pairs.retain(|pair| !look_back::is_new(&state, &pair.pair.id));
     if !roster_matches_pairs(&state.roster, &pairs) {
         return deferred(state, now);
     }
@@ -283,9 +288,14 @@ fn read_on(
             }
         });
         // When the roster itself did not change (e.g. own-device pending
-        // activation bumped registry.version), keep `state.context` aligned so
-        // further same-minute `read_on` catch-up steps keep draining (Review F6).
-        if fresh_snapshots.is_empty() && roster_matches_pairs(&state.roster, &pairs) {
+        // activation bumped registry.version), or gained only new own-device
+        // pairs, keep `state.context` aligned so further same-minute `read_on`
+        // catch-up steps keep draining (Review F6, vauchi/private#1559).
+        if fresh_snapshots
+            .keys()
+            .all(|id| look_back::is_new(&state, id))
+            && roster_matches_pairs(&state.roster, &pairs)
+        {
             state.context = Some(refreshed.digest);
         }
     }

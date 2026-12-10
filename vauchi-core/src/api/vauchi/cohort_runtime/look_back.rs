@@ -27,14 +27,40 @@ const KEPT_PERIODS: u64 = 7 * 24 * 60;
 /// 100 open devices, some twenty minutes of the busiest cohort.
 const KEPT_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Whether `pair` is an own-device pair this checkpoint does not know.
-pub(super) fn is_new(state: &Checkpoint, pair: &ObservedPair) -> bool {
+/// Whether the draft reads the kept notices for `pair`: an own-device pair
+/// this checkpoint does not know; or, in the first draft since the engine
+/// started (`after_start`), one whose sender kept no refresh past the seed
+/// epoch. A refresh waiting for its signature, which the relay may file in
+/// a later minute, is held in memory only (`Sender::pending_own_refreshes`),
+/// so a restart loses it; the kept notices hold it again.
+pub(super) fn reads_back(state: &Checkpoint, pair: &ObservedPair, after_start: bool) -> bool {
     matches!(pair.pair.id.target, PairTarget::OwnDevice { .. })
-        && !state.known.iter().any(|known| known.id == pair.pair.id)
+        && (!state.known.iter().any(|known| known.id == pair.pair.id)
+            || (after_start && pair.pair.sender.kept_numbers().iter().all(|n| *n == 0)))
 }
 
-/// Reads the kept notices, oldest first, and then `window` for each new
-/// own-device pair in `pairs`, as a first read of them all.
+/// Whether no committed draft of this engine has read the kept notices
+/// back yet.
+pub(super) fn first_since_start(engine: &ProfileEngine) -> bool {
+    !engine
+        .own_runtime_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .looked_back_since_start
+}
+
+/// Notes that a draft that read the kept notices back committed.
+pub(super) fn looked_back_since_start(engine: &ProfileEngine) {
+    engine
+        .own_runtime_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .looked_back_since_start = true;
+}
+
+/// Reads the kept notices, oldest first, and then `window` for each
+/// own-device pair in `pairs` that [`reads_back`], as a first read of them
+/// all.
 pub(super) fn open(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
@@ -42,10 +68,17 @@ pub(super) fn open(
     pairs: &mut [ObservedPair],
     window: &BatchWindow,
     now: u64,
+    after_start: bool,
 ) -> VauchiResult<ReadResult> {
-    let new: Vec<_> = pairs.iter().map(|pair| is_new(state, pair)).collect();
+    let new: Vec<_> = pairs
+        .iter()
+        .map(|pair| reads_back(state, pair, after_start))
+        .collect();
     if !new.contains(&true) {
-        return Ok(ReadResult::default());
+        return Ok(ReadResult {
+            looked_back: true,
+            ..ReadResult::default()
+        });
     }
     let kept = engine.storage.notices().kept_notices(&context.device)?;
     let looked_back = window.after(kept);
@@ -61,6 +94,7 @@ pub(super) fn open(
         now,
     )?;
     result.fetched = 0;
+    result.looked_back = true;
     Ok(result)
 }
 

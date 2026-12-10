@@ -94,9 +94,10 @@ pub(super) fn draft(
         return Err(crate::storage::StorageError::NoticeMoved.into());
     }
     let mut pairs = load_pairs(engine, &state, &context, now)?;
+    let after_start = look_back::first_since_start(engine);
     let new: Vec<bool> = pairs
         .iter()
-        .map(|pair| look_back::is_new(&state, pair))
+        .map(|pair| look_back::reads_back(&state, pair, after_start))
         .collect();
     let mut read = receive::apply_to(
         engine,
@@ -118,7 +119,15 @@ pub(super) fn draft(
         context = Context::read(engine)?.ok_or_else(unavailable)?;
         pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
     }
-    let opened = look_back::open(engine, &mut state, &context, &mut pairs, window, now)?;
+    let opened = look_back::open(
+        engine,
+        &mut state,
+        &context,
+        &mut pairs,
+        window,
+        now,
+        after_start,
+    )?;
     if opened.registry_changed {
         context = Context::read(engine)?.ok_or_else(unavailable)?;
         pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;

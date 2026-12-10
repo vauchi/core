@@ -36,6 +36,9 @@ pub(super) struct OwnRuntimeCache {
     pub(super) pending_refreshes: BTreeMap<[u8; 32], Vec<PendingOwnRefresh>>,
     pub(super) pending_openings: BTreeMap<[u8; 32], Vec<PendingOwnOpening>>,
     pub(super) moves_back: u64,
+    /// A committed draft of this engine read the kept notices back
+    /// (vauchi/private#1559, `look_back::reads_back`).
+    pub(super) looked_back_since_start: bool,
     pub(super) failed_item: Option<failing_items::FailedOwnItem>,
     #[cfg(feature = "testing")]
     pub(super) item_fault: Option<OwnItemFault>,
@@ -187,6 +190,9 @@ impl ProfileEngine {
                 Preparation::Ready(value) => *value,
             };
             let mut value = value;
+            if value.read.looked_back {
+                look_back::looked_back_since_start(self);
+            }
             let received = value.read.received;
             let fetched = value.read.fetched;
             self.finish_read(

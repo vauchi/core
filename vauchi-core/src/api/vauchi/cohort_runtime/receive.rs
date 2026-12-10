@@ -42,6 +42,9 @@ pub(super) struct ReadResult {
     /// Mask-mode duress covers produced by `stage_sync_item` inside the
     /// transaction, handed off to session state only after commit (consult F2).
     pub(super) deferred_covers: Vec<(String, SyncItem)>,
+    /// Set when the draft read the kept notices for every own-device pair
+    /// that needed them (vauchi/private#1559).
+    pub(super) looked_back: bool,
 }
 
 impl ReadResult {
@@ -57,6 +60,7 @@ impl ReadResult {
             sync_events,
             wipe_requested,
             deferred_covers,
+            looked_back,
         } = other;
         self.received += received;
         self.fetched += fetched;
@@ -67,6 +71,7 @@ impl ReadResult {
         self.sync_events.extend(sync_events);
         self.wipe_requested |= wipe_requested;
         self.deferred_covers.extend(deferred_covers);
+        self.looked_back |= looked_back;
     }
 }
 

@@ -385,7 +385,8 @@ impl DeviceStore<'_> {
     }
 
     /// Forgets this install's device registry and any own-device notice rows
-    /// bound to it (vauchi/private#1486 slice 4a).
+    /// bound to it, the notices kept for its pairs among them
+    /// (vauchi/private#1486 slice 4a, #1559).
     pub fn clear_device_registry(&self) -> Result<(), StorageError> {
         super::run_in_savepoint(self.conn, "clear_device_registry", "device", || {
             self.conn.execute("DELETE FROM device_registry", [])?;
@@ -395,6 +396,7 @@ impl DeviceStore<'_> {
             self.conn
                 .execute("DELETE FROM host_link_owed_pictures", [])?;
             self.conn.execute("DELETE FROM self_removal_state", [])?;
+            self.conn.execute("DELETE FROM notice_look_back", [])?;
             let deleted = self
                 .conn
                 .execute("DELETE FROM own_device_notice_states", [])?;

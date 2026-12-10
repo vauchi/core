@@ -249,8 +249,9 @@ pub(super) fn draft(
 /// applied is not downloaded and asked again by the next tick. A new
 /// own-device pair does not stop the step: the next tick's look-back reads
 /// what the step keeps for it, as after a registry change the step read
-/// itself (vauchi/private#1559, gate 8 F3). Any other change of the
-/// context does.
+/// itself (vauchi/private#1559, gate 8 F3). A change of the context
+/// without a new own-device pair does stop it; with one the step reads on
+/// whatever else changed, while the other pairs are the roster.
 pub(super) fn reads_on(
     engine: &ProfileEngine,
     state: &Checkpoint,

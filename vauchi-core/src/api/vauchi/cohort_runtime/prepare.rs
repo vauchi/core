@@ -61,11 +61,7 @@ pub(super) fn draft(
     validate_plan(&state, &context)?;
     let tick = now / 60;
     if state.tick.is_some_and(|previous| previous >= tick) {
-        if state.tick == Some(tick)
-            && state.plan.is_none()
-            && state.context == Some(context.digest)
-            && window.read_from.is_some()
-        {
+        if window.read_from.is_some() && reads_on(engine, &state, &context, now)? {
             return read_on(engine, state, &context, now, window);
         }
         if state.tick != Some(tick) || state.plan.is_none() || state.context != Some(context.digest)
@@ -245,6 +241,32 @@ pub(super) fn draft(
     state.context = Some(context.digest);
     super::guard::stamp(&mut state, parent);
     finish_draft(state, pairs, &context, true, read, scrubbed)
+}
+
+/// Whether a further catch-up step in a minute whose tick is sent reads
+/// on (vauchi/private#1489). `sync_cohort_with_options` downloads the step
+/// only then and `draft` applies it only then, so a step that will not be
+/// applied is not downloaded and asked again by the next tick. A new
+/// own-device pair does not stop the step: the next tick's look-back reads
+/// what the step keeps for it, as after a registry change the step read
+/// itself (vauchi/private#1559, gate 8 F3). Any other change of the
+/// context does.
+pub(super) fn reads_on(
+    engine: &ProfileEngine,
+    state: &Checkpoint,
+    context: &Context,
+    now: u64,
+) -> VauchiResult<bool> {
+    if state.tick != Some(now / 60) || state.plan.is_some() || !state.cursors.behind(now) {
+        return Ok(false);
+    }
+    if state.context == Some(context.digest) {
+        return Ok(true);
+    }
+    let mut pairs = load_pairs(engine, state, context, now)?;
+    let loaded = pairs.len();
+    pairs.retain(|pair| !look_back::is_new(state, &pair.pair.id));
+    Ok(pairs.len() < loaded && roster_matches_pairs(&state.roster, &pairs))
 }
 
 /// A further step of a catch-up in a minute whose tick is already sent

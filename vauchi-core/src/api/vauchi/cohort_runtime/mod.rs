@@ -122,14 +122,20 @@ impl ProfileEngine {
             &self.config.relay.server_url,
             self.config.relay.connect_timeout_ms,
         );
-        // WHY: a device whose cursors are behind reads on in the same
-        // minute, without a second tick, once the tick's plan is sent
-        // (vauchi/private#1489). Decided from the saved cursors, so a
-        // restart does not stop a catch-up.
-        let read_on = saved.plan.is_none() && saved.cursors.behind(now);
+        let same_minute = saved.tick.is_some_and(|tick| tick >= now / 60);
         let mut more = false;
         let result = (|| {
-            let window = if saved.tick.is_some_and(|tick| tick >= now / 60) && !read_on {
+            // WHY: a device whose cursors are behind reads on in the same
+            // minute, without a second tick, once the tick's plan is sent
+            // (vauchi/private#1489). Decided from the saved checkpoint, so
+            // a restart does not stop a catch-up, and by the rule `draft`
+            // applies, so a step it would not apply is not downloaded.
+            let read_on = same_minute
+                && match context::Context::read(self)? {
+                    Some(context) => prepare::reads_on(self, &saved, &context, now)?,
+                    None => false,
+                };
+            let window = if same_minute && !read_on {
                 fetch::BatchWindow::empty(saved.cursors.clone())
             } else {
                 let read_from = if saved.cursors.all_set() {

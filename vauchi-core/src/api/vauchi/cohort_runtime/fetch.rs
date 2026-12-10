@@ -45,7 +45,7 @@ const MAX_WINDOW_BYTES: usize = 64 * 1024 * 1024;
 const RETENTION_SECONDS: u64 = 120 * 86_400;
 const SKIP_EXPIRED_AFTER_SECONDS: u64 = RETENTION_SECONDS - 86_400;
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Cursors {
     pub(super) fast: Option<u64>,
     pub(super) background: Option<u64>,

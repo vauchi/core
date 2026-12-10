@@ -61,7 +61,7 @@ pub(super) fn draft(
     validate_plan(&state, &context)?;
     let tick = now / 60;
     if state.tick.is_some_and(|previous| previous >= tick) {
-        if window.read_from.is_some() && reads_on(engine, &state, &context, now)? {
+        if window.read_from.is_some() && catching_up(&state, now) {
             return read_on(engine, state, &context, now, window);
         }
         if state.tick != Some(tick) || state.plan.is_none() || state.context != Some(context.digest)
@@ -252,13 +252,18 @@ pub(super) fn draft(
 /// itself (vauchi/private#1559, gate 8 F3). A change of the context
 /// without a new own-device pair does stop it; with one the step reads on
 /// whatever else changed, while the other pairs are the roster.
+///
+/// This decides the download only. A step already downloaded is applied
+/// whatever the context has become since ([`read_on`]): a second engine on
+/// the profile can change it during the download, and a window dropped
+/// then is asked again by the next tick (gate 9).
 pub(super) fn reads_on(
     engine: &ProfileEngine,
     state: &Checkpoint,
     context: &Context,
     now: u64,
 ) -> VauchiResult<bool> {
-    if state.tick != Some(now / 60) || state.plan.is_some() || !state.cursors.behind(now) {
+    if !catching_up(state, now) {
         return Ok(false);
     }
     if state.context == Some(context.digest) {
@@ -268,6 +273,12 @@ pub(super) fn reads_on(
     let loaded = pairs.len();
     pairs.retain(|pair| !look_back::is_new(state, &pair.pair.id));
     Ok(pairs.len() < loaded && roster_matches_pairs(&state.roster, &pairs))
+}
+
+/// Whether this minute's tick is sent and its read left ended periods
+/// unread.
+fn catching_up(state: &Checkpoint, now: u64) -> bool {
+    state.tick == Some(now / 60) && state.plan.is_none() && state.cursors.behind(now)
 }
 
 /// A further step of a catch-up in a minute whose tick is already sent
@@ -282,14 +293,13 @@ fn read_on(
     window: &BatchWindow,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut pairs = load_pairs(engine, &state, context, now)?;
-    // WHY: a new own-device pair waits for the next tick, whose look-back
-    // reads the windows this step keeps (vauchi/private#1559). Deferring
-    // for it made the step download its window again a minute later, which
-    // a device that linked nobody does not.
-    pairs.retain(|pair| !look_back::is_new(&state, &pair.pair.id));
-    if !roster_matches_pairs(&state.roster, &pairs) {
-        return deferred(state, now);
-    }
+    // WHY: the step reads for the pairs the tick's roster holds that are
+    // still there; a pair added since waits for the next tick, and a new
+    // own-device pair's look-back then reads the windows this step keeps
+    // (vauchi/private#1559). Deferring for a change made the step download
+    // its window again a minute later, which a device that changed nothing
+    // does not.
+    pairs.retain(|pair| state.roster.iter().any(|(id, _)| *id == pair.pair.id));
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
     look_back::keep(engine, context, window)?;
     if read.registry_changed {

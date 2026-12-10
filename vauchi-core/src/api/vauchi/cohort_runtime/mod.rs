@@ -69,10 +69,27 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use vauchi_protocol::cohort::CohortRegisterRequest;
 
 use super::{ProfileEngine, VauchiSyncOutcome};
-use crate::api::VauchiResult;
+use crate::api::{VauchiError, VauchiResult};
+use crate::network::HttpTransport;
+use crate::storage::{NoticeWriter, StorageError};
 use prepare::Preparation;
 use receipt::{Prepared, registration_accepted};
 use state::{Checkpoint, unavailable};
+
+/// What one sync holds across its attempts.
+struct Attempts<'a> {
+    writer: Option<NoticeWriter<'a>>,
+    transport: Option<HttpTransport>,
+    refused: Option<RefusedWindow>,
+}
+
+/// A window whose commit the store refused because the notice state's row
+/// moved after the sync read it: where its download started, and what the
+/// relay answered.
+struct RefusedWindow {
+    from: fetch::Cursors,
+    window: fetch::BatchWindow,
+}
 
 impl ProfileEngine {
     pub(super) fn sync_cohort(&self) -> VauchiResult<VauchiSyncOutcome> {
@@ -87,7 +104,9 @@ impl ProfileEngine {
         &self,
         urgent_self_removal: bool,
     ) -> VauchiResult<VauchiSyncOutcome> {
-        let identity = self.identity.as_ref().ok_or_else(unavailable)?;
+        if self.identity.is_none() {
+            return Err(unavailable());
+        }
         let now = self.clock.unix_seconds();
         failing_items::forget_noted_failure(self);
         let Some(writer) = self.storage.try_notice_writer()? else {
@@ -95,6 +114,34 @@ impl ProfileEngine {
                 retry_after_secs: 1,
             });
         };
+        let mut attempts = Attempts {
+            writer: Some(writer),
+            transport: None,
+            refused: None,
+        };
+        let outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
+        if attempts.refused.is_none() {
+            return outcome;
+        }
+        // WHY: a second engine on this profile moved the notice state's row
+        // (a sibling revoked, a new receive key) while this one downloaded.
+        // Failing here drops the window, and the next sync asks the relay
+        // for the same minutes again, which a device that changed nothing
+        // never does (vauchi/private#1559, gate 9). The second attempt reads
+        // everything again and takes the window only if its download would
+        // start where that one did.
+        failing_items::forget_noted_failure(self);
+        self.sync_cohort_once(&mut attempts, now, urgent_self_removal)
+    }
+
+    fn sync_cohort_once(
+        &self,
+        attempts: &mut Attempts<'_>,
+        now: u64,
+        urgent_self_removal: bool,
+    ) -> VauchiResult<VauchiSyncOutcome> {
+        let identity = self.identity.as_ref().ok_or_else(unavailable)?;
+        let refused = attempts.refused.take();
         let observed = self
             .storage
             .notices()
@@ -118,33 +165,63 @@ impl ProfileEngine {
                     && device.notice_capability_version > 0
             })
             .ok_or_else(unavailable)?;
-        let transport = self.build_relay_transport(
-            &self.config.relay.server_url,
-            self.config.relay.connect_timeout_ms,
-        );
+        let Attempts {
+            writer,
+            transport,
+            refused: refused_now,
+        } = attempts;
+        let transport = &*transport.get_or_insert_with(|| {
+            self.build_relay_transport(
+                &self.config.relay.server_url,
+                self.config.relay.connect_timeout_ms,
+            )
+        });
         let same_minute = saved.tick.is_some_and(|tick| tick >= now / 60);
         let mut more = false;
         let result = (|| {
-            // WHY: a device whose cursors are behind reads on in the same
-            // minute, without a second tick, once the tick's plan is sent
-            // (vauchi/private#1489). Decided from the saved checkpoint, so
-            // a restart does not stop a catch-up, and by the rule `draft`
-            // applies, so a step it would not apply is not downloaded.
-            let read_on = same_minute
-                && match context::Context::read(self)? {
-                    Some(context) => prepare::reads_on(self, &saved, &context, now)?,
-                    None => false,
-                };
-            let window = if same_minute && !read_on {
-                fetch::BatchWindow::empty(saved.cursors.clone())
-            } else {
-                let read_from = if saved.cursors.all_set() {
+            let read_from = || -> VauchiResult<u64> {
+                Ok(if saved.cursors.all_set() {
                     own.created_at
                 } else {
                     context::Context::read(self)?
                         .map_or(own.created_at, |context| context.read_from(now))
-                };
-                fetch::BatchWindow::download(&transport, &saved.cursors, read_from, now, true)?
+                })
+            };
+            let held = match refused {
+                Some(refused)
+                    if refused.from == saved.cursors
+                        && refused.window.read_from == Some(read_from()?) =>
+                {
+                    Some(refused.window)
+                }
+                _ => None,
+            };
+            let window = match held {
+                Some(window) => window,
+                None => {
+                    // WHY: a device whose cursors are behind reads on in the
+                    // same minute, without a second tick, once the tick's
+                    // plan is sent (vauchi/private#1489). Decided from the
+                    // saved checkpoint, so a restart does not stop a
+                    // catch-up, and by a rule under which `draft` applies
+                    // the step, so a step is not downloaded to be dropped.
+                    let read_on = same_minute
+                        && match context::Context::read(self)? {
+                            Some(context) => prepare::reads_on(self, &saved, &context, now)?,
+                            None => false,
+                        };
+                    if same_minute && !read_on {
+                        fetch::BatchWindow::empty(saved.cursors.clone())
+                    } else {
+                        fetch::BatchWindow::download(
+                            transport,
+                            &saved.cursors,
+                            read_from()?,
+                            now,
+                            true,
+                        )?
+                    }
+                }
             };
             if let Some(retry_after_secs) = window.not_yet() {
                 return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
@@ -155,7 +232,7 @@ impl ProfileEngine {
                     .notices()
                     .prepare_runtime(identity.device_id(), |current| {
                         if !current.same_observation(&observed) {
-                            return Err(crate::storage::StorageError::NoticeMoved.into());
+                            return Err(StorageError::NoticeMoved.into());
                         }
                         prepare::draft(
                             self,
@@ -165,7 +242,21 @@ impl ProfileEngine {
                             guard.as_ref().map(guard::Guard::parent),
                             urgent_self_removal,
                         )
-                    })?;
+                    });
+            let prepared = match prepared {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    if window.read_from.is_some()
+                        && matches!(error, VauchiError::Storage(StorageError::NoticeMoved))
+                    {
+                        *refused_now = Some(RefusedWindow {
+                            from: saved.cursors.clone(),
+                            window,
+                        });
+                    }
+                    return Err(error);
+                }
+            };
             let value = match prepared {
                 Preparation::Deferred(retry_after_secs) => {
                     return Ok(VauchiSyncOutcome::TooSoon { retry_after_secs });
@@ -213,6 +304,7 @@ impl ProfileEngine {
                 && !self.is_mask()
                 && self.storage.has_receive_key();
             let committed = value.state.lineage;
+            let writer = writer.take().ok_or_else(unavailable)?;
             let mut prepared = Prepared::capture(&self.storage, writer, value, allow_locked, now)?;
             if let Some(guard) = &guard {
                 guard.confirm(committed)?;

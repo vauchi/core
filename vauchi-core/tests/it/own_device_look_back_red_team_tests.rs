@@ -340,7 +340,6 @@ fn after_a_catch_up_a_link_interrupted_the_new_device_gets_the_host_s_edit() {
 /// picture when it has caught up.
 // @internal
 #[test]
-#[ignore = "gate 9: red until the fix in the next commit"]
 fn a_change_during_a_step_s_download_asks_no_minute_twice() {
     let (w, changed) = the_phone_s_catch_up(Between::OwnPictureOwedDuringTheDownload);
     assert_eq!(
@@ -359,7 +358,6 @@ fn a_change_during_a_step_s_download_asks_no_minute_twice() {
 /// downloaded again under the state as it is now.
 // @internal
 #[test]
-#[ignore = "gate 9: red until the fix in the next commit"]
 fn a_revocation_during_a_step_s_download_asks_no_minute_twice() {
     let (w, changed) = the_phone_s_catch_up(Between::TabletRevokedDuringTheDownload);
     assert_eq!(
@@ -374,7 +372,6 @@ fn a_revocation_during_a_step_s_download_asks_no_minute_twice() {
 /// twice, the tick's own among them.
 // @internal
 #[test]
-#[ignore = "gate 9: red until the fix in the next commit"]
 fn a_revocation_during_a_tick_s_download_asks_no_minute_twice() {
     let (w, first, rest) = the_phone_s_catch_up_from_its_tick(Between::TabletRevokedDuringTheTick);
     let mut syncs = vec![(false, first)];

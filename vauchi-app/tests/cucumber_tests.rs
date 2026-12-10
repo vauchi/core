@@ -19,6 +19,7 @@
 use cucumber::{World, tag::Ext as _, writer::Stats as _};
 use vauchi_core::{ContactCard, Vauchi};
 
+mod cucumber_cli;
 #[path = "it/common/presentation_flow.rs"]
 mod presentation_flow;
 mod steps;
@@ -243,7 +244,26 @@ fn main() {
 
     // A filter given to `filter_run` is ignored once the command line names
     // tags, so the tag filter is taken off the options and applied here.
-    let cli = cucumber::cli::Opts::<_, _, _, cucumber::cli::Empty>::parsed();
+    let cli = match cucumber_cli::parse_from(
+        std::env::args()
+            .collect::<Vec<_>>()
+            .iter()
+            .map(String::as_str),
+    ) {
+        Ok(cucumber_cli::Invocation::Run(cli)) => *cli,
+        Ok(cucumber_cli::Invocation::TestNameFilter(name)) => {
+            println!("cucumber: no scenario is named by a test name, nothing runs for {name:?}");
+            return;
+        }
+        Err(exit) => {
+            if exit.code == 0 {
+                print!("{}", exit.message);
+            } else {
+                eprint!("{}", exit.message);
+            }
+            std::process::exit(exit.code);
+        }
+    };
     let mut wired = cli.clone();
     let tags = wired.tags_filter.take();
     let writer = futures::executor::block_on(VauchiWorld::cucumber().with_cli(wired).filter_run(

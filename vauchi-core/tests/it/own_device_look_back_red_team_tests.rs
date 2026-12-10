@@ -383,6 +383,27 @@ fn a_change_during_a_step_s_download_asks_no_minute_twice() {
     );
 }
 
+/// That catch-up leaves no minute out (gate round 10, Codex F4): it asks
+/// every minute a phone that changed nothing asks.
+// @internal
+#[test]
+fn a_change_during_a_step_s_download_leaves_no_minute_out() {
+    let (_, changed) = the_phone_s_catch_up(Between::OwnPictureOwedDuringTheDownload);
+    let (_, unchanged) = the_phone_s_catch_up(Between::Nothing);
+    let (asked, expected) = (minutes_asked(&changed), minutes_asked(&unchanged));
+    let left_out: Vec<u64> = expected
+        .iter()
+        .copied()
+        .filter(|minute| !asked.contains(minute))
+        .collect();
+    assert_eq!(
+        (left_out, expected.is_empty()),
+        (Vec::new(), false),
+        "(minutes the phone that changed nothing asks and this one does not, that phone \
+         asked none); asked {asked:?}"
+    );
+}
+
 /// The same for a change that moves the notice state's row, a sibling
 /// revoked through a second engine during the download (gate 9 consult,
 /// Codex F2): the step's commit is refused, and the sync reads what it
@@ -480,11 +501,26 @@ fn minutes(asked: &[String]) -> Vec<u64> {
 }
 
 /// How many ticks `asked` writes: each registers once before its writes.
+/// A registration no write follows is no tick, so it counts as none.
 fn ticks_written(asked: &[String]) -> usize {
+    let sent = |action: &str| {
+        asked
+            .iter()
+            .filter(|request| request.starts_with(action))
+            .count()
+    };
+    if sent("\"cohort_write\"") == 0 {
+        return 0;
+    }
+    sent("\"cohort_register\"")
+}
+
+/// The fast notice minutes `syncs` ask, each once, in order.
+fn minutes_asked(syncs: &[Asked]) -> Vec<u64> {
+    let mut asked: Vec<u64> = syncs.iter().flat_map(|(_, asked)| minutes(asked)).collect();
+    asked.sort_unstable();
+    asked.dedup();
     asked
-        .iter()
-        .filter(|request| request.starts_with("\"cohort_register\""))
-        .count()
 }
 
 /// The minutes a sync asks twice, or asks again after an earlier sync

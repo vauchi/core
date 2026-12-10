@@ -38,7 +38,7 @@ fn healed(w: &mut Three) -> bool {
 /// Whether `sender`'s direction toward `receiver` keeps an epoch past its
 /// seed: it read a refresh of `receiver`'s with a valid signature. It
 /// writes in that epoch only once a later refresh confirms it.
-fn opened_toward(sender: &Vauchi, receiver: &Vauchi, now: u64) -> bool {
+pub(crate) fn opened_toward(sender: &Vauchi, receiver: &Vauchi, now: u64) -> bool {
     sender
         .storage()
         .own_device_notices()
@@ -221,14 +221,41 @@ fn the_tablet_asks_the_same_in_a_catch_up_over_several_steps() {
 
 /// The laptop's first tick, and the phone's registry change written after
 /// it, as the relay stored them.
-struct FirstTick {
-    notices: Vec<serde_json::Value>,
-    contents: Vec<serde_json::Value>,
-    change: Vec<serde_json::Value>,
-    minute: u64,
+pub(crate) struct FirstTick {
+    pub(crate) notices: Vec<serde_json::Value>,
+    pub(crate) contents: Vec<serde_json::Value>,
+    pub(crate) change: Vec<serde_json::Value>,
+    pub(crate) minute: u64,
 }
 
-const NOTICES_A_TICK: usize = 40;
+pub(crate) const NOTICES_A_TICK: usize = 40;
+
+/// The tablet closed into a copy right after the laptop's link, and the
+/// laptop's first tick and the phone's registry change after it, as the
+/// relay stored them; the clock in the minute after them.
+pub(crate) fn the_laptop_s_first_tick() -> (Three, Install, FirstTick) {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+    let tablet = w.close_tablet_into_a_copy();
+    let start = w.relays.mark();
+    sync(&mut w.laptop);
+    let laptop = w.relays.stored_between(start, w.relays.mark());
+    let start = w.relays.mark();
+    sync(&mut w.phone);
+    let change = w.relays.stored_between(start, w.relays.mark());
+    let (notices, contents) = laptop
+        .into_iter()
+        .partition(|write| write["class"] == "notice");
+    let tick = FirstTick {
+        notices,
+        contents,
+        change,
+        minute: w.relays.clock.unix_seconds() / 60,
+    };
+    assert_eq!(tick.notices.len(), NOTICES_A_TICK, "one tick's notices");
+    w.relays.clock.advance(Duration::from_secs(60));
+    (w, tablet, tick)
+}
 
 /// One reading of a first tick: the places of its notices the tablet reads
 /// before it learns of the laptop, the rest coming with the registry
@@ -309,27 +336,7 @@ fn copies_open(w: &Three, tablet: &Install, tick: &FirstTick, cases: &[Case]) ->
 // @internal
 #[test]
 fn a_refresh_and_its_signature_open_the_pair_across_the_kept_boundary_both_ways() {
-    let mut w = phone_and_tablet_on_a();
-    link_laptop(&mut w);
-    let tablet = w.close_tablet_into_a_copy();
-    let start = w.relays.mark();
-    sync(&mut w.laptop);
-    let laptop = w.relays.stored_between(start, w.relays.mark());
-    let start = w.relays.mark();
-    sync(&mut w.phone);
-    let change = w.relays.stored_between(start, w.relays.mark());
-    let (notices, contents) = laptop
-        .into_iter()
-        .partition(|write| write["class"] == "notice");
-    let tick = FirstTick {
-        notices,
-        contents,
-        change,
-        minute: w.relays.clock.unix_seconds() / 60,
-    };
-    assert_eq!(tick.notices.len(), NOTICES_A_TICK, "one tick's notices");
-    w.relays.clock.advance(Duration::from_secs(60));
-
+    let (w, tablet, tick) = the_laptop_s_first_tick();
     let unreadable: Vec<Case> = (0..NOTICES_A_TICK)
         .map(|place| Case {
             kept: 0..place,

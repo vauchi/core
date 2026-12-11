@@ -2,37 +2,29 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Every Core call that puts this profile's card on the wire is made from
-//! `src/ui/exchange/outgoing.rs`, whose calls take only the card one
-//! builder filtered for the exchange (vauchi/private#1602). A new mode that
-//! calls one of them anywhere else fails here, before it can send the
-//! unfiltered card. Source text is read because the rule is about where a
-//! call is written; test modules are left out.
+//! The app builds no session or payload that carries a card: it asks Core
+//! for one with the groups picked, and Core cuts the card by its one rule
+//! (vauchi/private#1602). Core's protocol constructors that take a card
+//! stay public, so this scan keeps the app off them: a new mode that calls
+//! one fails here. Source text is read because the rule is about where a
+//! call is written; test modules and comments are left out.
 
 use std::path::{Path, PathBuf};
 
-/// Core calls that send a card, or build the session or payload that does.
-const SENDS: &[&str] = &[
+/// Core constructors that take the card to send.
+const CARD_TAKING: &[&str] = &[
     "BleCardPayload::new(",
     "MultiStageSession::for_identity",
     "MultiStageSession::new",
     "cohort_exchange_session(",
     "ExchangeSession::new",
     "ExchangeSession::resume_qr(",
-    "DirectTransportEngine::new(",
     "NfcCardPayload::new(",
-    "start_link_exchange",
-    "accept_link_exchange",
 ];
 
-const SOLE_SENDER: &str = "src/ui/exchange/outgoing.rs";
-
-/// Calls allowed elsewhere, each with why it cannot carry a field the
+/// Calls allowed anyway, each with why it cannot carry a field the
 /// exchange did not pick.
 const EXEMPT: &[(&str, &str)] = &[
-    // Inside `DirectTransportEngine::new`, itself a send only
-    // `SOLE_SENDER` calls: the card is the one handed to it.
-    ("src/ui/exchange/direct_engine.rs", "ExchangeSession::new"),
     // TapTap's payload carries a display name and keys, no field.
     ("src/ui/exchange/nfc.rs", "NfcCardPayload::new("),
 ];
@@ -57,12 +49,12 @@ fn shipped_lines(text: &str) -> impl Iterator<Item = &str> {
 
 // @internal
 #[test]
-fn only_the_outgoing_module_puts_the_own_card_on_the_wire() {
+fn the_app_never_builds_a_card_carrying_session_itself() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
     sources(&crate_root.join("src"), &mut files);
     let mut stray = Vec::new();
-    let mut sole_sender_sends = 0;
+    let mut exempt_seen = 0;
     for path in files {
         let relative = path
             .strip_prefix(crate_root)
@@ -74,10 +66,10 @@ fn only_the_outgoing_module_puts_the_own_card_on_the_wire() {
         }
         let text = std::fs::read_to_string(&path).unwrap();
         for line in shipped_lines(&text) {
-            for send in SENDS.iter().filter(|send| line.contains(**send)) {
-                if relative == SOLE_SENDER {
-                    sole_sender_sends += 1;
-                } else if !EXEMPT.contains(&(relative.as_str(), *send)) {
+            for call in CARD_TAKING.iter().filter(|call| line.contains(**call)) {
+                if EXEMPT.contains(&(relative.as_str(), *call)) {
+                    exempt_seen += 1;
+                } else {
                     stray.push(format!("{relative}: {}", line.trim()));
                 }
             }
@@ -86,7 +78,7 @@ fn only_the_outgoing_module_puts_the_own_card_on_the_wire() {
 
     assert_eq!(stray, Vec::<String>::new());
     assert!(
-        sole_sender_sends > 0,
-        "{SOLE_SENDER} makes the sends, so the scan must see them there"
+        exempt_seen > 0,
+        "the scan must see the exempt TapTap payload, or it read nothing"
     );
 }

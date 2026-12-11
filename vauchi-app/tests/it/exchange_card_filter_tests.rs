@@ -396,10 +396,10 @@ fn no_exchange_mode_sends_a_field_the_owner_did_not_choose_to_share() {
 }
 
 /// What a card update would carry to the contact each mode made. With Work
-/// picked, the modes that put Bob in Work add the Everyone field to what
+/// picked, an update adds the Everyone field to what
 /// the exchange sent (vauchi/private#1604, the owner's to decide), never
-/// the Nobody field Work lists; Link does not put Bob in Work and narrows
-/// it to the Everyone field.
+/// the Nobody field Work lists. Every mode, Link included, puts Bob in the
+/// groups picked.
 // @internal
 #[test]
 fn a_later_update_carries_what_the_update_rule_allows_per_mode() {
@@ -408,12 +408,13 @@ fn a_later_update_carries_what_the_update_rule_allows_per_mode() {
     for mode in DRIVEN {
         let [unpicked, picked] = [run(mode, false), run(mode, true)];
         seen.push((mode, [unpicked.update, picked.update]));
-        let picked_update = if mode == ExchangeMode::Link {
-            labels(&[EVERYONE])
-        } else {
-            labels(&[EVERYONE, WORK_ONLY])
-        };
-        wanted.push((mode, [Some(labels(&[EVERYONE])), Some(picked_update)]));
+        wanted.push((
+            mode,
+            [
+                Some(labels(&[EVERYONE])),
+                Some(labels(&[EVERYONE, WORK_ONLY])),
+            ],
+        ));
     }
 
     assert_eq!(seen, wanted);

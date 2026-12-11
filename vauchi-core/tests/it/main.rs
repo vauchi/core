@@ -386,6 +386,7 @@ mod length_prefix_parsing_tests;
 mod link_card_payload_tests;
 mod link_completion_race_tests;
 mod link_exchange_api_tests;
+mod link_exchange_card_choice_tests;
 mod link_exchange_update_propagation_tests;
 mod link_initiator_tests;
 mod link_mode_tests;

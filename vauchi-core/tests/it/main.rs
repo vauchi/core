@@ -565,6 +565,7 @@ mod performance_batch_sync_tests;
 mod performance_pagination_tests;
 mod performance_threshold_tests;
 mod personal_note_format_tests;
+mod pinless_registry_repeat_tests;
 mod place_tests;
 mod presentation_resolver_tests;
 mod preview_as_proptest;

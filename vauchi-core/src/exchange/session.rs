@@ -290,6 +290,20 @@ impl ExchangeSession {
         }
     }
 
+    /// Test-only constructor that accepts a specific exchange keypair for deterministic testing.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn new_qr_with_exchange_keypair(
+        identity: Identity,
+        our_card: ContactCard,
+        proximity: impl ProximityVerifier + 'static,
+        our_exchange_keypair: X25519KeyPair,
+        clock: Arc<dyn crate::clock::Clock>,
+    ) -> Self {
+        let mut session = Self::qr_session(identity, our_card, proximity, clock);
+        session.our_exchange_keypair = our_exchange_keypair;
+        session
+    }
+
     /// Restores a QR exchange started by an earlier process invocation.
     ///
     /// The caller must persist the original QR and its ephemeral secret in
@@ -337,47 +351,6 @@ impl ExchangeSession {
         session.our_relay_url = our_relay_url;
         session.state = ExchangeState::DisplayingQr { our_qr };
         Ok(session)
-    }
-
-    /// Test-only constructor that accepts a specific exchange keypair for deterministic testing.
-    #[cfg(any(test, feature = "testing"))]
-    pub fn new_qr_with_exchange_keypair(
-        identity: Identity,
-        our_card: ContactCard,
-        proximity: impl ProximityVerifier + 'static,
-        our_exchange_keypair: X25519KeyPair,
-        clock: Arc<dyn crate::clock::Clock>,
-    ) -> Self {
-        ExchangeSession {
-            state: ExchangeState::Idle,
-            transport: ExchangeTransport::Qr,
-            identity,
-            our_card,
-            our_exchange_keypair,
-            their_exchange_key: None,
-            proximity: Box::new(proximity),
-            proximity_confidence: ProximityConfidence::Unknown,
-            started_at: SystemMonotonicClock::new().now(),
-            interrupted: false,
-            used_qrs: HashSet::new(),
-            their_audio_challenge: None,
-            our_audio_challenge: None,
-            their_display_name: None,
-            nfc_handshake: None,
-            device_capabilities: None,
-            usb_role: None,
-            our_relay_url: None,
-            their_relay_url: None,
-            debug_log: None,
-            pending_commands: Vec::new(),
-            our_confirmation_token: None,
-            expected_their_token: None,
-            confirmation_gate_hash: None,
-            confirmation_our_slot: None,
-            confirmation_their_slot: None,
-            clock,
-            monotonic: SystemMonotonicClock::shared(),
-        }
     }
 
     /// Creates a new NFC active exchange session.

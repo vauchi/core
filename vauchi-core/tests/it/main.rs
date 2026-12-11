@@ -637,6 +637,7 @@ mod registry_activation_state_tests;
 mod registry_activation_store_tests;
 mod registry_broadcast_bounds_tests;
 mod registry_broadcast_signature_tests;
+mod registry_device_key_paths_tests;
 mod registry_push_per_device_tests;
 mod registry_push_retry_tests;
 mod registry_reconcile_tests;

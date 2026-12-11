@@ -29,8 +29,6 @@ mod emergency;
 #[cfg(feature = "network-http")]
 mod escrow_exchange;
 mod exchange;
-#[cfg(feature = "notice-core")]
-mod exchange_bootstrap;
 #[cfg(feature = "network-http")]
 mod exchange_relay;
 mod export_check;

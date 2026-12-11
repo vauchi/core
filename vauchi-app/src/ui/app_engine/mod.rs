@@ -13,6 +13,7 @@ mod auth_mode_sessions;
 mod backup_presence;
 mod binding_revision;
 mod ble_handshake;
+mod ble_registry;
 mod completion;
 #[cfg(feature = "content-updates")]
 mod content_runner;

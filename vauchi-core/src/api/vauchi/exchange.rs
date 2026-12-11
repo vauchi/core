@@ -43,6 +43,14 @@ impl ExchangeQrData {
     }
 }
 
+/// Effects of an exchange's writes that wait for their transaction to
+/// commit: the event, the first-contact moment and the journal cover.
+pub(super) struct StagedExchange {
+    first_contact_name: Option<String>,
+    contact_event: Option<ContactUpsert>,
+    registry_cover: Option<(String, crate::sync::SyncItem)>,
+}
+
 impl ProfileEngine {
     pub(super) fn save_exchange_registry(
         &self,
@@ -242,52 +250,84 @@ impl ProfileEngine {
         is_initiator: bool,
         registry: Option<&crate::identity::RegistryBroadcast>,
     ) -> VauchiResult<()> {
-        let mut first_contact_name = None;
-        let mut contact_event = None;
-        let mut registry_cover = None;
-        self.storage.with_transaction(|| -> VauchiResult<()> {
-            if let Some(mut stored) = self.storage.contacts().load_contact(contact.id())? {
-                stored.update_card(contact.card().clone(), self.clock.unix_seconds());
-                // The one exception to keeping the first exchange's keys: a
-                // contact restored from a guardian backup and waiting for its
-                // rekey has no relationship on this device, only an old shared
-                // key a thief may also hold; meeting it in person gives it one
-                // (vauchi/private#796, D20).
-                if !self.restored_waiting_for_rekey(contact.id())? {
-                    contact_event = self.persist_exchanged_card(&stored)?;
-                    registry_cover = self.save_exchange_registry(contact, registry)?;
-                    return Ok(());
-                }
-                self.adopt_exchange_key(&mut stored, contact)?;
-                contact_event = self.persist_exchanged_card(&stored)?;
-                self.storage.recovery().mark_rekey_met_again(contact.id())?;
-            } else {
-                contact_event = self.persist_exchanged_card(contact)?;
-                first_contact_name = Some(contact.card().display_name().to_owned());
-            }
-            registry_cover = self.save_exchange_registry(contact, registry)?;
-            self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
-            // Bootstrap card-update sync to the freshly-exchanged contact. The
-            // initiator's first send establishes the responder's Double-Ratchet
-            // sending chain — until the responder receives that message its
-            // `ratchet.encrypt` errors ("no sending chain (responder must receive
-            // first)"), so a responder that edits first can never propagate. Arming
-            // the durable marker makes the next sync repropagate to the new contact
-            // (a no-op for already-synced contacts, whose baseline is current); the
-            // responder's own send is retried by the marker until that first receive
-            // bootstraps its chain. The CLI does this via
-            // `queue_initial_card_for_contact`; the mobile exchange path omitted it,
-            // which silently broke device-to-device sync
-            // (2026-06-30 device root-cause; `2026-06-28-sync-delivery-sent-not-received`).
-            self.mark_own_card_repropagate()?;
-            // A guardian in a recovery meeting hands back as the exchange with
-            // the claim's new key completes (vauchi/private#796, D14); one that
-            // cannot send yet owes it to the next sync.
-            if self.delivers_guardian_backups() {
-                self.hand_back_owed()?;
-            }
-            Ok(())
+        let staged = self.storage.with_transaction(|| {
+            self.stage_exchanged_contact(contact, ratchet, is_initiator, registry)
         })?;
+        self.finish_exchanged_contact(staged);
+        Ok(())
+    }
+
+    /// The writes of [`Self::save_exchanged_contact_bootstrapped`], for a
+    /// caller that holds the write transaction; what they leave to do once
+    /// it commits goes to [`Self::finish_exchanged_contact`].
+    pub(super) fn stage_exchanged_contact(
+        &self,
+        contact: &Contact,
+        ratchet: &DoubleRatchetState,
+        is_initiator: bool,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<StagedExchange> {
+        let mut first_contact_name = None;
+        let contact_event;
+        let registry_cover;
+        if let Some(mut stored) = self.storage.contacts().load_contact(contact.id())? {
+            stored.update_card(contact.card().clone(), self.clock.unix_seconds());
+            // The one exception to keeping the first exchange's keys: a
+            // contact restored from a guardian backup and waiting for its
+            // rekey has no relationship on this device, only an old shared
+            // key a thief may also hold; meeting it in person gives it one
+            // (vauchi/private#796, D20).
+            if !self.restored_waiting_for_rekey(contact.id())? {
+                contact_event = self.persist_exchanged_card(&stored)?;
+                registry_cover = self.save_exchange_registry(contact, registry)?;
+                return Ok(StagedExchange {
+                    first_contact_name,
+                    contact_event,
+                    registry_cover,
+                });
+            }
+            self.adopt_exchange_key(&mut stored, contact)?;
+            contact_event = self.persist_exchanged_card(&stored)?;
+            self.storage.recovery().mark_rekey_met_again(contact.id())?;
+        } else {
+            contact_event = self.persist_exchanged_card(contact)?;
+            first_contact_name = Some(contact.card().display_name().to_owned());
+        }
+        registry_cover = self.save_exchange_registry(contact, registry)?;
+        self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
+        // Bootstrap card-update sync to the freshly-exchanged contact. The
+        // initiator's first send establishes the responder's Double-Ratchet
+        // sending chain — until the responder receives that message its
+        // `ratchet.encrypt` errors ("no sending chain (responder must receive
+        // first)"), so a responder that edits first can never propagate. Arming
+        // the durable marker makes the next sync repropagate to the new contact
+        // (a no-op for already-synced contacts, whose baseline is current); the
+        // responder's own send is retried by the marker until that first receive
+        // bootstraps its chain. The CLI does this via
+        // `queue_initial_card_for_contact`; the mobile exchange path omitted it,
+        // which silently broke device-to-device sync
+        // (2026-06-30 device root-cause; `2026-06-28-sync-delivery-sent-not-received`).
+        self.mark_own_card_repropagate()?;
+        // A guardian in a recovery meeting hands back as the exchange with
+        // the claim's new key completes (vauchi/private#796, D14); one that
+        // cannot send yet owes it to the next sync.
+        if self.delivers_guardian_backups() {
+            self.hand_back_owed()?;
+        }
+        Ok(StagedExchange {
+            first_contact_name,
+            contact_event,
+            registry_cover,
+        })
+    }
+
+    /// What a staged exchange leaves to do once its transaction commits.
+    pub(super) fn finish_exchanged_contact(&self, staged: StagedExchange) {
+        let StagedExchange {
+            first_contact_name,
+            contact_event,
+            registry_cover,
+        } = staged;
         self.finish_staged_sync_item(registry_cover);
         if let Some(event) = contact_event {
             self.finish_contact_upsert(event);
@@ -297,7 +337,6 @@ impl ProfileEngine {
             contacts.trigger_first_contact_moment(&name);
             contacts.retire_demo_contact();
         }
-        Ok(())
     }
 
     /// [`Self::save_exchanged_contact`] for an exchange whose peer has not

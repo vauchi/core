@@ -250,62 +250,79 @@ impl ProfileEngine {
 
         let contact_id = hex::encode(identity_pubkey);
 
-        // Keep the existing key and ratchet — re-keying would desync an
-        // already-established channel.
-        if let Some(held) = self.storage.contacts().load_contact(&contact_id)? {
-            self.save_held_link_registry(&held, registry.as_ref())?;
-            return Ok((contact_id, true));
+        // Whether the contact is held, and whether a new one fits under the
+        // limit, are decided under the write lock that saves it, so a second
+        // Link completing at once sees the first (vauchi/private#1572).
+        let linked = self.storage.with_transaction(|| {
+            // Keep the existing key and ratchet — re-keying would desync an
+            // already-established channel.
+            if let Some(held) = self.storage.contacts().load_contact(&contact_id)? {
+                return Ok(Linked::Held(
+                    self.held_link_registry(&held, registry.as_ref())?,
+                ));
+            }
+
+            // Enforce the per-identity contact limit (C3) — mirrors the import path.
+            let count = self.storage.contacts().count_contacts()?;
+            let limit = self.storage.contacts().get_contact_limit()?;
+            if count >= limit {
+                return Err(VauchiError::ContactLimitReached(limit));
+            }
+
+            // Symmetric link shared key (commutative DH — both sides derive the
+            // same key, ADR-050), authenticated by the peer's identity signature
+            // over the bootstrap (verified during parsing).
+            let shared_key = derive_link_shared_key(our_exchange_keypair, &exchange_pubkey)
+                .map_err(|e| {
+                    VauchiError::Exchange(ExchangeError::KeyAgreementFailed(e.to_string()))
+                })?;
+
+            let now = self.clock.unix_seconds();
+            let contact = Contact::from_link_exchange(
+                identity_pubkey,
+                card,
+                shared_key.clone(),
+                Some(relay_url),
+                now,
+            );
+
+            // Deterministic role + init via the shared seam (consolidation
+            // Step 2b): the helper owns the smaller-identity rule and the
+            // role-correct key selection. This runs only on the genuinely-new
+            // contact branch — the never-rekey guard above stays OUTSIDE the
+            // seam (rekeying an in-flight channel would desync it; pinned by
+            // v2_completion_is_idempotent_and_keeps_the_existing_channel).
+            let (ratchet, is_initiator) =
+                crate::exchange::ratchet_bootstrap::bootstrap_exchange_ratchet(
+                    &shared_key,
+                    &our_identity,
+                    &identity_pubkey,
+                    Some(exchange_pubkey),
+                    Some(crate::exchange::X25519KeyPair::from_bytes(
+                        *our_exchange_keypair.secret_bytes(),
+                    )),
+                )
+                .map_err(|e| VauchiError::Crypto(format!("link ratchet bootstrap: {e:?}")))?;
+            // Contact, registry, pins, ratchet and the repropagation marker
+            // commit together, as for an in-person exchange.
+            Ok(Linked::New(self.stage_exchanged_contact(
+                &contact,
+                &ratchet,
+                is_initiator,
+                registry.as_ref(),
+            )?))
+        })?;
+
+        match linked {
+            Linked::Held(registry_cover) => {
+                self.finish_staged_sync_item(registry_cover);
+                Ok((contact_id, true))
+            }
+            Linked::New(staged) => {
+                self.finish_exchanged_contact(staged);
+                Ok((contact_id, false))
+            }
         }
-
-        // Enforce the per-identity contact limit (C3) — mirrors the import path.
-        let count = self.storage.contacts().count_contacts()?;
-        let limit = self.storage.contacts().get_contact_limit()?;
-        if count >= limit {
-            return Err(VauchiError::ContactLimitReached(limit));
-        }
-
-        // Symmetric link shared key (commutative DH — both sides derive the
-        // same key, ADR-050), authenticated by the peer's identity signature
-        // over the bootstrap (verified during parsing).
-        let shared_key = derive_link_shared_key(our_exchange_keypair, &exchange_pubkey)
-            .map_err(|e| VauchiError::Exchange(ExchangeError::KeyAgreementFailed(e.to_string())))?;
-
-        let now = self.clock.unix_seconds();
-        let contact = Contact::from_link_exchange(
-            identity_pubkey,
-            card,
-            shared_key.clone(),
-            Some(relay_url),
-            now,
-        );
-
-        // Deterministic role + init via the shared seam (consolidation
-        // Step 2b): the helper owns the smaller-identity rule and the
-        // role-correct key selection. This runs only on the genuinely-new
-        // contact branch — the never-rekey guard above stays OUTSIDE the
-        // seam (rekeying an in-flight channel would desync it; pinned by
-        // v2_completion_is_idempotent_and_keeps_the_existing_channel).
-        let (ratchet, is_initiator) =
-            crate::exchange::ratchet_bootstrap::bootstrap_exchange_ratchet(
-                &shared_key,
-                &our_identity,
-                &identity_pubkey,
-                Some(exchange_pubkey),
-                Some(crate::exchange::X25519KeyPair::from_bytes(
-                    *our_exchange_keypair.secret_bytes(),
-                )),
-            )
-            .map_err(|e| VauchiError::Crypto(format!("link ratchet bootstrap: {e:?}")))?;
-        // Contact, registry, pins, ratchet and the repropagation marker
-        // commit together, as for an in-person exchange.
-        self.save_exchanged_contact_bootstrapped(
-            &contact,
-            &ratchet,
-            is_initiator,
-            registry.as_ref(),
-        )?;
-
-        Ok((contact_id, false))
     }
 
     /// A repeat Link of a held contact saves the registry it carried, with
@@ -313,19 +330,22 @@ impl ProfileEngine {
     /// key and ratchet stay as the first exchange made them, whatever state
     /// the contact is in, so the completion screen's "nothing was changed"
     /// stays true (vauchi/private#1285, #1572). A blocked contact gains
-    /// nothing, as an in-person exchange writes nothing for one.
-    fn save_held_link_registry(
+    /// nothing, as an in-person exchange writes nothing for one. Runs in
+    /// the caller's write transaction.
+    fn held_link_registry(
         &self,
         held: &Contact,
         registry: Option<&crate::identity::RegistryBroadcast>,
-    ) -> VauchiResult<()> {
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
         if held.is_blocked() {
-            return Ok(());
+            return Ok(None);
         }
-        let registry_cover = self
-            .storage
-            .with_transaction(|| self.save_exchange_registry(held, registry))?;
-        self.finish_staged_sync_item(registry_cover);
-        Ok(())
+        self.save_exchange_registry(held, registry)
     }
+}
+
+/// What a Link completion saved, to finish once its transaction commits.
+enum Linked {
+    Held(Option<(String, crate::sync::SyncItem)>),
+    New(super::exchange::StagedExchange),
 }

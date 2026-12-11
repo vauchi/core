@@ -21,7 +21,8 @@ use crate::exchange::link_mode::serialize_link_card_payload;
 #[cfg(feature = "notice-core")]
 use crate::exchange::link_mode::serialize_link_card_payload_with_registry;
 use crate::exchange::link_mode::{
-    LinkExchangeBinding, initiator_generate_named, parse_exchange_deep_link, responder_open,
+    LinkExchangeBinding, OwnCardFault, initiator_generate_named, parse_exchange_deep_link,
+    responder_open,
 };
 use crate::exchange::link_pake::LinkCode;
 use crate::exchange::link_responder::{
@@ -388,6 +389,7 @@ fn initiator_failure(reason: &LinkInitiatorFailureReason) -> String {
         LinkInitiatorFailureReason::DecryptError { .. } => "decrypt_error",
         LinkInitiatorFailureReason::DepositRejected => "deposit_rejected",
         LinkInitiatorFailureReason::Cancelled => "cancelled",
+        LinkInitiatorFailureReason::OwnCard(fault) => own_card_failure(fault),
     }
     .to_string()
 }
@@ -400,8 +402,15 @@ fn responder_failure(reason: &LinkResponderFailureReason) -> String {
         LinkResponderFailureReason::HandshakeFailed { .. } => "handshake_failed",
         LinkResponderFailureReason::DecryptError { .. } => "decrypt_error",
         LinkResponderFailureReason::Cancelled => "cancelled",
+        LinkResponderFailureReason::OwnCard(fault) => own_card_failure(fault),
     }
     .to_string()
+}
+
+fn own_card_failure(fault: &OwnCardFault) -> &'static str {
+    match fault {
+        OwnCardFault::TooLarge { .. } => "card_too_large",
+    }
 }
 
 fn completion_failure(error: &VauchiError) -> String {

@@ -751,3 +751,28 @@ fn a_card_sealed_over_the_escrow_limit_is_not_deposited() {
         )
     );
 }
+
+// The relay estimates a deposit's size from its base64 text, which the
+// client sends unpadded; for that text the estimate is the sealed length
+// itself, so the sessions' check on the sealed length is the relay's own.
+// @internal
+#[test]
+fn the_relay_measures_a_deposit_by_its_sealed_length() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use vauchi_protocol::escrow::{EscrowMessage, EscrowValidationError};
+    let put = |len: usize| {
+        EscrowMessage::Put {
+            gate_hash: "0".repeat(64),
+            slot_hash: "0".repeat(64),
+            blob: URL_SAFE_NO_PAD.encode(vec![0u8; len]),
+            ttl_seconds: 60,
+        }
+        .validate()
+    };
+
+    assert_eq!(put(65_536), Ok(()));
+    assert_eq!(
+        put(65_537),
+        Err(vec![EscrowValidationError::BlobTooLarge { size: 65_537 }])
+    );
+}

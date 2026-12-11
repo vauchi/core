@@ -261,6 +261,26 @@ pub fn build_escrow_deposit(keys: &EscrowKeys, encrypted_card: Vec<u8>) -> Vec<C
     }]
 }
 
+/// Why our own card does not go into the escrow: the person's to fix or
+/// this device's to finish, never the peer's (vauchi/private#1572).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnCardFault {
+    /// Sealed, the card is over the relay's deposit limit.
+    TooLarge { size: usize, max: usize },
+}
+
+/// The sealed card, refused when the relay would refuse its deposit: the
+/// relay counts the sealed blob, not the card, against [`MAX_BLOB_BYTES`].
+pub fn within_escrow_limit(sealed: Vec<u8>) -> Result<Vec<u8>, OwnCardFault> {
+    if sealed.len() > MAX_BLOB_BYTES {
+        return Err(OwnCardFault::TooLarge {
+            size: sealed.len(),
+            max: MAX_BLOB_BYTES,
+        });
+    }
+    Ok(sealed)
+}
+
 /// Parsed Link URL components.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ParsedLinkUrl {

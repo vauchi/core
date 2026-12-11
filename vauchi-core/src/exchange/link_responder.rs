@@ -30,7 +30,8 @@
 
 use crate::exchange::escrow::{EscrowKeys, SLOT_TAKEN_REASON};
 use crate::exchange::link_mode::{
-    LinkExchangeBinding, LinkModeError, LinkOpening, build_escrow_deposit, responder_complete,
+    LinkExchangeBinding, LinkModeError, LinkOpening, OwnCardFault, build_escrow_deposit,
+    responder_complete, within_escrow_limit,
 };
 use crate::platform::{Command, Event};
 
@@ -70,6 +71,8 @@ pub enum LinkResponderFailureReason {
     /// User-initiated cancel via the Polling screen's Cancel action
     /// (or the engine's `Drop` impl on navigate-back).
     Cancelled,
+    /// Our own card could not be deposited.
+    OwnCard(OwnCardFault),
 }
 
 /// State of a link-mode responder cycle.
@@ -169,7 +172,11 @@ impl LinkResponderSession {
             return;
         };
         match keys.encrypt_card(signed_card) {
-            Ok(encrypted) => {
+            Ok(sealed) => {
+                let encrypted = match within_escrow_limit(sealed) {
+                    Ok(encrypted) => encrypted,
+                    Err(fault) => return self.fail(LinkResponderFailureReason::OwnCard(fault)),
+                };
                 let mut commands = build_escrow_deposit(keys, encrypted);
                 commands.push(Command::RelayEscrowCheck {
                     gate_hash: hex::decode(&keys.gate_hash)

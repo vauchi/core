@@ -75,6 +75,8 @@ pub enum LinkInitiatorFailureReason {
     /// User-initiated cancel via the waiting/share screen's Cancel
     /// action (or the engine's lifecycle teardown on navigate-back).
     Cancelled,
+    /// Our own card could not be deposited.
+    OwnCard(link_mode::OwnCardFault),
 }
 
 /// State of a link-mode initiator cycle.
@@ -172,7 +174,11 @@ impl LinkInitiatorSession {
             return;
         };
         match keys.encrypt_card(signed_card) {
-            Ok(encrypted) => {
+            Ok(sealed) => {
+                let encrypted = match link_mode::within_escrow_limit(sealed) {
+                    Ok(encrypted) => encrypted,
+                    Err(fault) => return self.fail(LinkInitiatorFailureReason::OwnCard(fault)),
+                };
                 let escrow_gate =
                     hex::decode(&keys.gate_hash).expect("hex from hex::encode is always valid");
                 let mut commands = link_mode::build_escrow_deposit(keys, encrypted);

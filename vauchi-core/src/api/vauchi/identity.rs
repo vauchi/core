@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::card::{ContactCard, ContactField, MAX_DISPLAY_NAME_LENGTH};
-use crate::identity::Identity;
+use crate::identity::{Identity, StoredIdentity};
 use crate::reminders::BackupReminderState;
 use crate::settings::SettingsFlags;
 
@@ -42,7 +42,7 @@ impl ProfileEngine {
     /// stores it in SecureStorage, and re-encrypts storage with the SMK-derived SEK.
     #[tracing::instrument(level = "info", skip_all, name = "vauchi.create_identity")]
     pub fn create_identity(&mut self, display_name: &str) -> VauchiResult<()> {
-        if self.identity.is_some() {
+        if self.identity.is_some() || self.stores_an_ordinary_device() {
             return Err(VauchiError::AlreadyInitialized);
         }
 
@@ -96,6 +96,20 @@ impl ProfileEngine {
 
         self.identity = Some(identity);
         Ok(())
+    }
+
+    /// Whether the stored row is an ordinary device's (vauchi/private#1392),
+    /// which this engine does not load yet: creating an identity over it
+    /// would destroy the device. A row that is no identity at all, such as
+    /// the placeholder `setup_app_password` writes, is not one.
+    fn stores_an_ordinary_device(&self) -> bool {
+        matches!(
+            self.storage.identity().load_identity(),
+            Ok(Some(bytes)) if matches!(
+                StoredIdentity::from_storage_bytes(&bytes, self.clock.unix_seconds()),
+                Ok(StoredIdentity::Ordinary(_))
+            )
+        )
     }
 
     /// A new identity has no mail older than itself, so it starts reading

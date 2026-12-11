@@ -374,3 +374,45 @@ fn an_unrelated_event_leaves_the_exchange_waiting() {
     assert_eq!(progress, LinkExchangeProgress::Waiting);
     assert!(exchange.is_live());
 }
+
+/// Alice's own card cannot be deposited: she fails saying why, before Bob
+/// could take a card he would refuse, and neither holds the other.
+fn alice_fails_alone(alice: &vauchi_core::Vauchi, bob: &vauchi_core::Vauchi, reason: &str) {
+    let [at_alice, at_bob] = exchange_over_a_link(alice, bob);
+
+    assert_eq!(
+        at_alice,
+        LinkExchangeProgress::Failed {
+            reason: reason.to_owned()
+        }
+    );
+    assert!(
+        !matches!(at_bob, LinkExchangeProgress::Completed { .. }),
+        "{at_bob:?}"
+    );
+    assert_eq!(key_held(alice, bob), None);
+    assert_eq!(key_held(bob, alice), None);
+}
+
+// A card whose sealed deposit the relay would refuse fails at the sender,
+// saying why (vauchi/private#1572).
+// @internal
+#[test]
+fn a_card_too_large_to_deposit_fails_at_the_sender() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a) = user_at(&mock, "Alice");
+    let (bob, _b) = user_at(&mock, "Bob");
+    for n in 0..70 {
+        alice
+            .add_own_field(vauchi_core::ContactField::new(
+                vauchi_core::FieldType::Custom,
+                &format!("note {n}"),
+                &"v".repeat(1000),
+                0,
+            ))
+            .unwrap();
+    }
+
+    alice_fails_alone(&alice, &bob, "card_too_large");
+}

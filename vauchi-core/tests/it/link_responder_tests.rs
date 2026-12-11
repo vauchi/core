@@ -740,3 +740,35 @@ proptest::proptest! {
         proptest::prop_assert!(is_handshake_failure, "got {:?}", session.current_state());
     }
 }
+
+// The responder deposits under the same escrow limit as the sender, counted
+// on the sealed blob (vauchi/private#1572).
+// @internal
+#[test]
+fn a_card_sealed_over_the_escrow_limit_is_not_deposited() {
+    let at = |len: usize| {
+        let (mut session, presence, handshake) = make_session_for_link(NOW + 300);
+        let _ = session.drain_pending_commands();
+        session.apply_hardware_event(Event::RelayEscrowBlobReceived {
+            gate_hash: handshake,
+            blob: presence,
+        });
+        session.deposit_card(&vec![b'x'; len]);
+        let deposited: Vec<usize> = session
+            .drain_pending_commands()
+            .iter()
+            .filter(|command| matches!(command, Command::RelayEscrowDeposit { .. }))
+            .map(|command| deposit_blob(command).len())
+            .collect();
+        (deposited, format!("{:?}", session.current_state()))
+    };
+
+    assert_eq!(at(65_495), (vec![65_536], "Polling".to_owned()));
+    assert_eq!(
+        at(65_496),
+        (
+            vec![],
+            "Failed(OwnCard(TooLarge { size: 65537, max: 65536 }))".to_owned()
+        )
+    );
+}

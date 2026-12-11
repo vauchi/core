@@ -713,3 +713,41 @@ fn only_our_escrow_gate_triggers_the_card_retrieve() {
         "{cmds:?}"
     );
 }
+
+/// The deposit blobs `session` queued, by length.
+fn deposited_lengths(session: &mut LinkInitiatorSession) -> Vec<usize> {
+    session
+        .drain_pending_commands()
+        .iter()
+        .filter(|command| matches!(command, Command::RelayEscrowDeposit { .. }))
+        .map(|command| deposit_blob(command).len())
+        .collect()
+}
+
+// The relay keeps a deposit of at most MAX_BLOB_BYTES, counted on the sealed
+// blob, so the session checks the sealed card before depositing it: a card
+// that would be refused there fails here, saying why (vauchi/private#1572).
+// @internal
+#[test]
+fn a_card_sealed_over_the_escrow_limit_is_not_deposited() {
+    let at = |len: usize| {
+        let (mut session, link) = make_session(NOW + 300);
+        let _ = session.drain_pending_commands();
+        let (deposit, _card) = responder_side(&link, b"responder card");
+        receive_responder_deposit(&mut session, deposit);
+        session.deposit_card(&vec![b'x'; len]);
+        (
+            deposited_lengths(&mut session),
+            format!("{:?}", session.current_state()),
+        )
+    };
+
+    assert_eq!(at(65_495), (vec![65_536], "Retrieving".to_owned()));
+    assert_eq!(
+        at(65_496),
+        (
+            vec![],
+            "Failed(OwnCard(TooLarge { size: 65537, max: 65536 }))".to_owned()
+        )
+    );
+}

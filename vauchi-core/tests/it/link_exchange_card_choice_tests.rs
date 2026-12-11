@@ -167,6 +167,34 @@ fn sync_both(alice: &Vauchi, bob: &Vauchi) {
     }
 }
 
+/// A field hidden while the link waits for its peer is not sent: the
+/// owner's choice when the card is signed counts, not the one when the
+/// link was made (round-20 red team Codex F2 on the app).
+// @internal
+#[test]
+fn a_field_hidden_while_the_link_waits_is_not_sent() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a, work) = dressed_at(&mock, "Alice");
+    let (bob, _b, _) = dressed_at(&mock, "Bob");
+    let (link, mut sharing) = alice.start_link_exchange_for(&[work]).unwrap();
+
+    alice
+        .set_own_field_private(&own_field_id(&alice, WORK_ONLY))
+        .unwrap();
+    let code = sharing.code().unwrap().as_str().to_owned();
+    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
+    let progress = advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+
+    assert!(
+        progress
+            .iter()
+            .all(|p| matches!(p, LinkExchangeProgress::Completed { .. })),
+        "{progress:?}"
+    );
+    assert_eq!(stored(&bob, &alice), labels(&[]));
+}
+
 /// A field a Link sent and the owner revokes before the first card update
 /// leaves the peer's card with that update, as for the other modes, which
 /// record what the exchange sent (round-20 review Codex F5).

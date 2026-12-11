@@ -67,12 +67,12 @@ fn upgraded_from_before_pins(holder: &Vauchi, contact_id: &str) {
     );
 }
 
+/// A device's key as its registry names it, and as the holder pinned it.
+type NamedAndPinned = (Option<[u8; 32]>, Option<[u8; 32]>);
+
 /// Every active device of the registry `holder` keeps for `contact_id`,
 /// with the key it names and the key `holder` pinned for it.
-fn named_and_pinned(
-    holder: &Vauchi,
-    contact_id: &str,
-) -> Vec<(Option<[u8; 32]>, Option<[u8; 32]>)> {
+fn named_and_pinned(holder: &Vauchi, contact_id: &str) -> Vec<NamedAndPinned> {
     let store = holder.storage().device();
     let registry = store
         .load_contact_device_registry(contact_id)
@@ -164,7 +164,10 @@ fn a_repeat_hover_pins_a_registry_held_from_before_pins() {
 
     let again = hover(&alice, &bob, &bob.registry);
 
-    assert_eq!(again.unwrap(), false);
+    assert!(
+        !again.unwrap(),
+        "a met contact, not one waiting for its rekey"
+    );
     assert_eq!(named_and_pinned(&alice, &id), pinned);
     assert!(
         pinned

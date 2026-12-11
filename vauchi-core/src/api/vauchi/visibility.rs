@@ -173,9 +173,17 @@ impl ProfileEngine {
             if !self.in_duress_mode() && remaining_labels.is_empty() && !visible_fields.is_empty() {
                 // Transitioning to no-group mode:
                 // Migrate visible fields from the deleted label to field_visibility
+                // A field toggled Nobody stays hidden: no group showed it
+                // (vauchi/private#1604), so deleting one cannot either.
                 if let Some(mut card) = self.storage.contacts().load_own_card()? {
                     for field_id in &visible_fields {
-                        card.set_field_shown(field_id, true);
+                        let nobody = matches!(
+                            card.field_visibility().get(field_id),
+                            crate::visibility::FieldVisibility::Nobody
+                        );
+                        if !nobody {
+                            card.set_field_shown(field_id, true);
+                        }
                     }
                     self.storage.contacts().save_own_card(&card)?;
                 }

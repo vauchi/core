@@ -44,6 +44,8 @@ mod auth_mode_change_pending_state_tests;
 mod auth_mode_change_radio_tests;
 mod auth_session_edge_tests;
 mod backup_recovery_engine_tests;
+#[cfg(feature = "testing")]
+mod ble_card_too_large_tests;
 mod ble_handshake_app_engine_tests;
 mod ble_link_release_tests;
 #[cfg(all(feature = "notice-core", feature = "testing"))]

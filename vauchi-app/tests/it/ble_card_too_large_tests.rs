@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A card too large for a Bluetooth transfer is refused before sending, and
+//! the reason the failure screen shows tells the person what to do about it
+//! (vauchi/private#1572). The app shows the machine's failure reason as the
+//! screen's detail.
+
+use vauchi_app::orchestrator::ble_handshake_machine::{BleHandshakeMachine, BleMachineEvent};
+use vauchi_core::Command;
+use vauchi_core::exchange::{BleCardPayload, ExchangeError};
+use vauchi_core::identity::Identity;
+use vauchi_core::platform::BleLinkDirection;
+
+const NOW: u64 = 1_800_000_000;
+
+fn machine(name: &str, note_len: usize, initiator: bool) -> BleHandshakeMachine {
+    let identity = Identity::create(name, 0);
+    let card = BleCardPayload::new(
+        *identity.signing_public_key(),
+        name.into(),
+        *identity.exchange_keypair().public_key(),
+        vec![("note".into(), "n".repeat(note_len))],
+        None,
+    );
+    let new = if initiator {
+        BleHandshakeMachine::new_initiator
+    } else {
+        BleHandshakeMachine::new_responder
+    };
+    new(
+        *identity.signing_public_key(),
+        identity.exchange_keypair(),
+        card,
+        NOW,
+        None,
+    )
+}
+
+fn failure_reason(event: BleMachineEvent) -> String {
+    match event {
+        BleMachineEvent::Failed { reason } => reason,
+        other => panic!("expected a failure, got {other:?}"),
+    }
+}
+
+// @internal
+#[test]
+fn a_card_too_large_for_bluetooth_fails_with_what_to_do_on_either_side() {
+    let guidance = ExchangeError::BleCardTooLarge { size: 0, max: 0 }.user_message();
+    let mut large_initiator = machine("Alice", 30_000, true);
+    let mut small_initiator = machine("Carol", 10, true);
+    let mut large_responder = machine("Bob", 30_000, false);
+
+    let (initiated, _) = large_initiator.on_connected("bob", BleLinkDirection::Outbound, NOW);
+    let (_, offer) = small_initiator.on_connected("bob", BleLinkDirection::Outbound, NOW);
+    let Some(Command::BleWriteCharacteristic { uuid, data, .. }) = offer.into_iter().next() else {
+        panic!("a card that fits is offered");
+    };
+    let _ = large_responder.on_connected("carol", BleLinkDirection::Inbound, NOW);
+    let (answered, _) =
+        large_responder.on_data_received("carol", BleLinkDirection::Inbound, &uuid, &data, NOW);
+
+    assert_eq!(
+        [failure_reason(initiated), failure_reason(answered)],
+        [guidance.to_owned(), guidance.to_owned()]
+    );
+}

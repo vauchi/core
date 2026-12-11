@@ -736,6 +736,7 @@ mod trust_metrics_proptest;
 mod trust_metrics_tests;
 mod trust_metrics_wiring_tests;
 mod unicode_adversarial_tests;
+mod unlock_wait_tests;
 mod uri_builder_tests;
 mod usb_device_link_tests;
 mod usb_exchange_session_tests;

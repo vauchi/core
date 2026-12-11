@@ -8,10 +8,12 @@
 //! app-level password and duress PIN features.
 //!
 //! Uses constant-time comparison via the `subtle` crate to prevent
-//! timing side-channel attacks. Both the normal hash and duress hash
-//! are always checked (even if one matches) to ensure uniform timing.
+//! timing side-channel attacks. Every check runs two hashes, against the
+//! normal salt and against the duress salt, or a stand-in when no duress
+//! PIN is set, so neither a match nor the install shows in its time
+//! (vauchi/private#1594).
 
-use subtle::ConstantTimeEq;
+use subtle::{Choice, ConstantTimeEq};
 
 use super::error::{VauchiError, VauchiResult};
 use crate::crypto::password_kdf::{ARGON2_M_COST, ARGON2_P_COST, ARGON2_T_COST};
@@ -88,10 +90,13 @@ impl AppPasswordConfig {
 
     /// Verifies a password attempt against the stored hashes.
     ///
-    /// Both the normal and duress hashes are always checked to prevent
-    /// timing side-channel leakage. Returns `AuthResult::Normal` if the
-    /// normal password matches, `AuthResult::Duress` if the duress PIN
-    /// matches, or `AuthResult::Invalid` if neither matches.
+    /// Both the normal and the duress hash are always checked, even if the
+    /// first matches. Without a duress PIN the second check runs against
+    /// a fixed salt and hash and is masked so it can
+    /// never match: an install without a duress PIN takes as long as one
+    /// with it. Returns `AuthResult::Normal` if the normal password
+    /// matches, `AuthResult::Duress` if the duress PIN matches, or
+    /// `AuthResult::Invalid` if neither matches.
     pub fn verify(&self, password: &str) -> AuthResult {
         // Always hash against the normal salt
         let normal_hash = match hash_password(password, self.password_salt()) {
@@ -100,16 +105,16 @@ impl AppPasswordConfig {
         };
         let normal_match = bool::from(normal_hash.ct_eq(self.password_hash()));
 
-        // Always hash against the duress salt (if present) — even if normal matched
-        let duress_match = if let (Some(duress_salt), Some(duress_hash)) =
-            (self.duress_salt(), self.duress_hash())
+        // Always a second hash, even if normal matched, with the same
+        // parameters whether or not a duress PIN is set.
+        let (duress_salt, duress_hash, duress_set) = match (self.duress_salt(), self.duress_hash())
         {
-            match hash_password(password, duress_salt) {
-                Ok(h) => bool::from(h.ct_eq(duress_hash)),
-                Err(_) => false,
-            }
-        } else {
-            false
+            (Some(salt), Some(hash)) => (salt, hash, Choice::from(1)),
+            _ => (&NO_DURESS_SALT, &NO_DURESS_HASH, Choice::from(0)),
+        };
+        let duress_match = match hash_password(password, duress_salt) {
+            Ok(h) => bool::from(h.ct_eq(duress_hash) & duress_set),
+            Err(_) => false,
         };
 
         // Determine result — normal takes priority over duress
@@ -156,6 +161,14 @@ impl AppPasswordConfig {
 }
 
 /// Generates a cryptographically random 16-byte salt.
+/// The salt of the second hash when no duress PIN is set. A public
+/// constant: its output is only compared, masked to never match, and then
+/// dropped, so nothing about the password or the install leaves the check.
+const NO_DURESS_SALT: [u8; 16] = *b"vauchi:noduress!";
+
+/// What the second hash is compared with when no duress PIN is set.
+const NO_DURESS_HASH: [u8; 32] = [0; 32];
+
 fn generate_salt() -> VauchiResult<[u8; 16]> {
     Ok(crate::crypto::random_bytes())
 }

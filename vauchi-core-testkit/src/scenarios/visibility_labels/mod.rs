@@ -11,13 +11,19 @@ use std::collections::BTreeSet;
 use vauchi_core::{Contact, ContactCard, FieldType, SymmetricKey, Vauchi};
 
 mod alice;
+mod deletion;
 mod devices;
+mod overrides;
 mod peer;
 
 pub use alice::Alice;
+pub use deletion::{DeletedContact, delete_contact};
 pub use devices::{
     assert_same_label_names, assert_same_members, assert_same_shown_entries, labels_on_device_a,
     link_device_b,
+};
+pub use overrides::{
+    assert_follows_defaults, assert_follows_labels_only, clear_overrides, set_overrides,
 };
 pub use peer::Peer;
 
@@ -303,143 +309,6 @@ pub fn assert_label_shows_exactly(owner: &Vauchi, label_id: &str, rows: &[(&str,
             *visible,
             "{:?} on {label:?}",
             group.name()
-        );
-    }
-}
-
-/// Per-contact choices for the contact: one entry shown, one hidden.
-pub fn set_overrides(owner: &Vauchi, contact_id: &str) {
-    for (entry, visible) in [("Personal Phone", true), ("Work Email", false)] {
-        owner
-            .set_contact_visibility_override_and_repropagate(
-                contact_id,
-                &entry_id(owner, entry),
-                visible,
-            )
-            .unwrap();
-    }
-}
-
-pub fn clear_overrides(owner: &Vauchi, contact_id: &str) {
-    let overrides = owner.get_contact_visibility_overrides(contact_id).unwrap();
-    assert!(!overrides.is_empty(), "there are no overrides to clear");
-    for field_id in overrides.keys() {
-        owner
-            .remove_contact_visibility_override_and_repropagate(contact_id, field_id)
-            .unwrap();
-    }
-}
-
-/// No override is left, and each entry follows the contact's groups.
-pub fn assert_follows_labels_only(owner: &Vauchi, name: &str, contact_id: &str) {
-    assert!(
-        owner
-            .get_contact_visibility_overrides(contact_id)
-            .unwrap()
-            .is_empty(),
-        "{name} still has overrides"
-    );
-    let groups = owner.get_groups_for_contact(contact_id).unwrap();
-    let all_groups = owner.list_groups().unwrap();
-    for entry in entry_labels(owner) {
-        let id = entry_id(owner, &entry);
-        if !all_groups.iter().any(|g| g.is_field_visible(&id)) {
-            continue;
-        }
-        assert_eq!(
-            sees(owner, contact_id, &entry),
-            groups.iter().any(|g| g.is_field_visible(&id)),
-            "{name}'s groups do not decide {entry:?}"
-        );
-    }
-}
-
-/// Entries no group governs follow the card's own Visible/Hidden setting.
-pub fn assert_follows_defaults(owner: &Vauchi, name: &str, contact_id: &str) {
-    let card = owner.own_card().unwrap().unwrap();
-    let all_groups = owner.list_groups().unwrap();
-    let mut checked = 0;
-    for field in card.fields() {
-        if all_groups.iter().any(|g| g.is_field_visible(field.id())) {
-            continue;
-        }
-        checked += 1;
-        assert_eq!(
-            sees(owner, contact_id, field.label()),
-            card.is_field_shown(field.id()),
-            "{name} sees {:?} other than the card's setting",
-            field.label()
-        );
-    }
-    assert!(checked > 0, "every entry is in a group");
-}
-
-/// What was taken away with a deleted contact.
-pub struct DeletedContact {
-    name: String,
-    id: String,
-    labels: Vec<String>,
-}
-
-/// Deletes a contact who had at least one visibility rule: a group or an
-/// override.
-pub fn delete_contact(owner: &Vauchi, name: &str, contact_id: &str) -> DeletedContact {
-    let labels: Vec<String> = owner
-        .get_groups_for_contact(contact_id)
-        .unwrap()
-        .iter()
-        .map(|g| g.id().to_string())
-        .collect();
-    let overrides = owner.get_contact_visibility_overrides(contact_id).unwrap();
-    assert!(
-        !labels.is_empty() || !overrides.is_empty(),
-        "{name} had no visibility rules"
-    );
-    assert!(
-        owner.remove_contact(contact_id).unwrap(),
-        "{name} was not removed"
-    );
-    DeletedContact {
-        name: name.to_string(),
-        id: contact_id.to_string(),
-        labels,
-    }
-}
-
-impl DeletedContact {
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn assert_in_no_label(&self, owner: &Vauchi) {
-        for label_id in &self.labels {
-            assert_not_member(owner, label_id, &self.name, &self.id);
-        }
-        assert!(
-            owner.get_groups_for_contact(&self.id).unwrap().is_empty(),
-            "{} is still in a group",
-            self.name
-        );
-    }
-
-    pub fn assert_no_rules_left(&self, owner: &Vauchi) {
-        assert!(
-            owner.get_contact(&self.id).unwrap().is_none(),
-            "{} is still a contact",
-            self.name
-        );
-        assert!(
-            owner
-                .get_contact_visibility_overrides(&self.id)
-                .unwrap()
-                .is_empty(),
-            "{}'s overrides are still stored",
-            self.name
-        );
-        assert!(
-            owner.get_groups_for_contact(&self.id).unwrap().is_empty(),
-            "{} is still in a group",
-            self.name
         );
     }
 }

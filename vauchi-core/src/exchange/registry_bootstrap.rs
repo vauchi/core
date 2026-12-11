@@ -57,11 +57,14 @@ pub fn open(
     let signer = registry.signer_device_id().ok_or(RegistryBootstrapError)?;
     let mut ids = HashSet::new();
     if registry.active_devices().iter().any(|device| {
-        let signer_has_no_cohort = device.device_id == signer && device.notice_cohort.is_none();
+        // ADR-081: alpha and beta have one cohort, the only one the
+        // card-update writer addresses.
+        let signer_outside_the_cohort =
+            device.device_id == signer && device.notice_cohort != Some(1);
         let unversioned_announcement =
             device.notice_cohort.is_some() && device.notice_capability_version == 0;
         !ids.insert(device.device_id)
-            || signer_has_no_cohort
+            || signer_outside_the_cohort
             || unversioned_announcement
             || device
                 .signing_public_key

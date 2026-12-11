@@ -210,7 +210,6 @@ impl ProfileEngine {
         );
         if outcome == BiometricUnlockOutcome::Unlocked {
             self.check_notice_state_at_real_unlock()?;
-            self.clear_failed_unlocks()?;
         }
         Ok(outcome)
     }
@@ -244,6 +243,9 @@ impl ProfileEngine {
         if self.real_duress_enabled()? {
             Ok(BiometricUnlockOutcome::PromptForDuressPin)
         } else {
+            // Cleared before the mode changes, as for a password
+            // (vauchi/private#1593).
+            self.clear_failed_unlocks()?;
             self.enter_auth_mode(AuthMode::Normal);
             Ok(BiometricUnlockOutcome::Unlocked)
         }

@@ -97,6 +97,9 @@ impl AppEngine {
                     .apply_update(crate::ui::EngineUpdate::BleForceFailure {
                         reason: Some(reason),
                     });
+                // Ends the exchange as a failed handshake does, so observers
+                // that do not render this dispatch redraw (#1585).
+                self.pending_ble_terminal_invalidation = true;
                 return;
             }
         };

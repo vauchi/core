@@ -13,10 +13,11 @@ pub struct DeletedContact {
     name: String,
     id: String,
     labels: Vec<String>,
+    overrides: usize,
 }
 
-/// Deletes a contact who had at least one visibility rule: a group or an
-/// override.
+/// Deletes a contact, noting the groups and overrides it had: a step that
+/// deletes says nothing of them, the step that checks them does.
 pub fn delete_contact(owner: &Vauchi, name: &str, contact_id: &str) -> DeletedContact {
     let labels: Vec<String> = owner
         .get_groups_for_contact(contact_id)
@@ -24,11 +25,10 @@ pub fn delete_contact(owner: &Vauchi, name: &str, contact_id: &str) -> DeletedCo
         .iter()
         .map(|g| g.id().to_string())
         .collect();
-    let overrides = owner.get_contact_visibility_overrides(contact_id).unwrap();
-    assert!(
-        !labels.is_empty() || !overrides.is_empty(),
-        "{name} had no visibility rules"
-    );
+    let overrides = owner
+        .get_contact_visibility_overrides(contact_id)
+        .unwrap()
+        .len();
     assert!(
         owner.remove_contact(contact_id).unwrap(),
         "{name} was not removed"
@@ -37,6 +37,7 @@ pub fn delete_contact(owner: &Vauchi, name: &str, contact_id: &str) -> DeletedCo
         name: name.to_string(),
         id: contact_id.to_string(),
         labels,
+        overrides,
     }
 }
 
@@ -45,7 +46,9 @@ impl DeletedContact {
         &self.name
     }
 
+    /// It was in a group, and is in none now.
     pub fn assert_in_no_label(&self, owner: &Vauchi) {
+        assert!(!self.labels.is_empty(), "{} was in no group", self.name);
         for label_id in &self.labels {
             assert_not_member(owner, label_id, &self.name, &self.id);
         }
@@ -56,7 +59,13 @@ impl DeletedContact {
         );
     }
 
+    /// It had a group or an override, and nothing of it is left.
     pub fn assert_no_rules_left(&self, owner: &Vauchi) {
+        assert!(
+            !self.labels.is_empty() || self.overrides > 0,
+            "{} had no visibility rules",
+            self.name
+        );
         assert!(
             owner.get_contact(&self.id).unwrap().is_none(),
             "{} is still a contact",

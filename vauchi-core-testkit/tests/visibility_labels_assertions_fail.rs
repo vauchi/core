@@ -122,6 +122,10 @@ fn a_deletion_with_no_rules_to_delete_is_refused_and_a_kept_one_too() {
         || deleted.assert_no_rules_left(&alice.vauchi),
         "Eve had no visibility rules",
     );
+    assert_refuses_with(
+        || deleted.assert_in_no_label(&alice.vauchi),
+        "Eve was in no group",
+    );
 
     let friends = alice.label("Friends");
     let dave = alice.contact("Dave");

@@ -385,6 +385,7 @@ mod link_exchange_update_propagation_tests;
 mod link_initiator_tests;
 mod link_mode_tests;
 mod link_pake_tests;
+mod link_registry_bootstrap_tests;
 mod link_responder_tests;
 mod link_two_party_exchange_tests;
 mod linked_device_index_tests;

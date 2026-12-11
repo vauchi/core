@@ -81,36 +81,37 @@ impl ProfileEngine {
                         "exchange registry changed without a newer version".into(),
                     ));
                 }
-                let pins = store
+                // A registry held from before pins (v119 added them with none)
+                // goes to the store, which pins a re-sent held version as it
+                // does for a push of it (private#970).
+                if let Some(pins) = store
                     .load_contact_device_pins(contact.id())?
-                    .ok_or_else(|| {
-                        VauchiError::InvalidState(
-                            "held cohort registry has no pinned device keys".into(),
-                        )
-                    })?;
-                if registry.active_devices().iter().any(|device| {
-                    device.signing_public_key.is_none()
-                        || pins.pinned(&device.device_id) != device.signing_public_key
-                }) {
-                    return Err(VauchiError::InvalidState(
-                        "held cohort registry is not fully pinned".into(),
-                    ));
+                    .filter(|pins| pins.pairs().next().is_some())
+                {
+                    if registry.active_devices().iter().any(|device| {
+                        device.signing_public_key.is_none()
+                            || pins.pinned(&device.device_id) != device.signing_public_key
+                    }) {
+                        return Err(VauchiError::InvalidState(
+                            "held cohort registry is not fully pinned".into(),
+                        ));
+                    }
+                    let owner = crate::crypto::PublicKey::from_bytes(*identity);
+                    registry
+                        .verify_against_pinned(&owner, &pins)
+                        .and_then(|()| {
+                            registry.verify_with_freshness(
+                                &owner,
+                                held.version().saturating_sub(1),
+                                self.clock.unix_seconds(),
+                                u64::MAX,
+                            )
+                        })
+                        .map_err(|_| {
+                            VauchiError::InvalidState("invalid repeated exchange registry".into())
+                        })?;
+                    return Ok(None);
                 }
-                let owner = crate::crypto::PublicKey::from_bytes(*identity);
-                registry
-                    .verify_against_pinned(&owner, &pins)
-                    .and_then(|()| {
-                        registry.verify_with_freshness(
-                            &owner,
-                            held.version().saturating_sub(1),
-                            self.clock.unix_seconds(),
-                            u64::MAX,
-                        )
-                    })
-                    .map_err(|_| {
-                        VauchiError::InvalidState("invalid repeated exchange registry".into())
-                    })?;
-                return Ok(None);
             }
             self.storage.device().save_contact_device_registry(
                 contact.id(),

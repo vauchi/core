@@ -41,8 +41,10 @@ pub struct LinkExchange {
     /// Fresh per exchange: its public half is signed into our bootstrap,
     /// its secret completes the exchange (ADR-050).
     exchange_keypair: X25519KeyPair,
-    /// Our card as it was when the exchange started; each side signs it only
-    /// once its escrow keys exist (#942).
+    /// Our card as it was when the exchange started, the most it may send.
+    /// Each side signs its card only once its escrow keys exist (#942), cut
+    /// again by the owner's choice then, so a field hidden meanwhile stays
+    /// out (vauchi/private#1602).
     card: ContactCard,
     /// The groups the owner picked for this exchange: the card is cut to
     /// them, and a new contact is put in them (vauchi/private#1602).
@@ -305,7 +307,12 @@ impl ProfileEngine {
     /// exchange binding (#942).
     fn apply_and_follow(&self, exchange: &mut LinkExchange, event: Event) {
         let own_card = |binding: &LinkExchangeBinding| {
-            self.checked_own_card(&exchange.exchange_keypair, &exchange.card, binding)
+            let card = self
+                .card_at_signing(&exchange.card, &exchange.groups)
+                .map_err(|error| OwnCardFault::Failed {
+                    detail: error.to_string(),
+                })?;
+            self.checked_own_card(&exchange.exchange_keypair, &card, binding)
         };
         let follow_ups = match &mut exchange.role {
             Role::Initiator(session) => {
@@ -334,6 +341,22 @@ impl ProfileEngine {
         for command in follow_ups {
             self.run_and_feed(exchange, &command);
         }
+    }
+
+    /// The card to sign: what the picked groups may see now, within what
+    /// the exchange started with, so it never sends a field granted after
+    /// the start nor one hidden since.
+    fn card_at_signing(
+        &self,
+        started_with: &ContactCard,
+        group_ids: &[String],
+    ) -> VauchiResult<ContactCard> {
+        let started: std::collections::HashSet<String> = started_with
+            .fields()
+            .iter()
+            .map(|field| field.id().to_owned())
+            .collect();
+        Ok(self.exchange_card(group_ids)?.filtered_to(&started))
     }
 
     /// Our card signed for `binding`, opened as the peer will open it, so a

@@ -57,7 +57,7 @@ fn labels(items: &[&str]) -> Labels {
 }
 
 /// Alice's four fields and the Work group; returns Work's id.
-fn dress_alice(vauchi: &Vauchi) -> String {
+fn dress(vauchi: &Vauchi) -> String {
     let mut card = vauchi.own_card().unwrap().unwrap();
     let mut ids = Vec::new();
     for label in [NOBODY, EVERYONE, UNTOGGLED, WORK_ONLY] {
@@ -317,10 +317,12 @@ fn run_link(alice: &mut AppEngine, bob: &mut AppEngine) {
 }
 
 /// One mode run with or without Work picked: what Alice's preview showed,
-/// what Bob stored, what a later update would carry.
+/// what Bob stored, what Alice stored of Bob, who picked nothing, and
+/// what a later update would carry.
 struct Outcome {
     preview: Option<Labels>,
     stored: Option<Labels>,
+    returned: Option<Labels>,
     update: Option<Labels>,
 }
 
@@ -342,7 +344,10 @@ fn run(mode: ExchangeMode, pick_work: bool) -> Outcome {
             in_memory("Bob", clock_b.clone()),
         )
     };
-    let work = dress_alice(&alice_profile);
+    let work = dress(&alice_profile);
+    // Bob's card is Alice's, so a responder that sent more than the
+    // no-group card shows in what Alice stores.
+    dress(&bob_profile);
     let mut alice = engine_with(alice_profile, true);
     let mut bob = engine_with(bob_profile, false);
     let preview = alice_starts(&mut alice, mode, pick_work.then_some(work.as_str()));
@@ -362,12 +367,16 @@ fn run(mode: ExchangeMode, pick_work: bool) -> Outcome {
     Outcome {
         preview,
         stored: stored_by(&bob),
+        returned: stored_by(&alice),
         update: updated_to(&alice, &bob),
     }
 }
 
-/// Per mode, with and without Work picked: (preview, stored).
-type ExchangeRow = (ExchangeMode, [(Option<Labels>, Option<Labels>); 2]);
+/// Per mode, with and without Work picked: (preview, stored, returned).
+type ExchangeRow = (
+    ExchangeMode,
+    [(Option<Labels>, Option<Labels>, Option<Labels>); 2],
+);
 
 // @internal
 #[test]
@@ -379,15 +388,20 @@ fn no_exchange_mode_sends_a_field_the_owner_did_not_choose_to_share() {
         seen.push((
             mode,
             [
-                (unpicked.preview, unpicked.stored),
-                (picked.preview, picked.stored),
+                (unpicked.preview, unpicked.stored, unpicked.returned),
+                (picked.preview, picked.stored, picked.returned),
             ],
         ));
+        let bob_card = Some(labels(&[EVERYONE]));
         wanted.push((
             mode,
             [
-                (None, Some(labels(&[EVERYONE]))),
-                (Some(labels(&[WORK_ONLY])), Some(labels(&[WORK_ONLY]))),
+                (None, Some(labels(&[EVERYONE])), bob_card.clone()),
+                (
+                    Some(labels(&[WORK_ONLY])),
+                    Some(labels(&[WORK_ONLY])),
+                    bob_card,
+                ),
             ],
         ));
     }
@@ -407,7 +421,7 @@ fn a_link_opened_again_after_one_completed_reaches_a_new_peer() {
     let (bob_profile, b) = at_relay(&mock, "Bob");
     let (carol_profile, c) = at_relay(&mock, "Carol");
     let _dirs = [a, b, c];
-    dress_alice(&alice_profile);
+    dress(&alice_profile);
     let mut alice = engine_with(alice_profile, true);
     let mut bob = engine_with(bob_profile, false);
     let mut carol = engine_with(carol_profile, false);
@@ -450,7 +464,7 @@ fn a_link_with_work_picked_says_the_contact_joined_work() {
     let (alice_profile, a) = at_relay(&mock, "Alice");
     let (bob_profile, b) = at_relay(&mock, "Bob");
     let _dirs = [a, b];
-    let work = dress_alice(&alice_profile);
+    let work = dress(&alice_profile);
     let mut alice = engine_with(alice_profile, true);
     let mut bob = engine_with(bob_profile, false);
 
@@ -481,7 +495,7 @@ fn direct_link_after(exit: Exit) -> Option<Labels> {
     let (bob_profile, b) = at_relay(&mock, "Bob");
     let (carol_profile, c) = at_relay(&mock, "Carol");
     let _dirs = [a, b, c];
-    let work = dress_alice(&alice_profile);
+    let work = dress(&alice_profile);
     let mut alice = engine_with(alice_profile, true);
     let mut bob = engine_with(bob_profile, false);
     let mut carol = engine_with(carol_profile, false);

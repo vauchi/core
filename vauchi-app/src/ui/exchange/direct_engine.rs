@@ -38,13 +38,11 @@ use crate::i18n::{Locale, get_string};
 use crate::ui::reciprocity_confirmer::ReciprocityConfirmer;
 use crate::ui::*;
 use vauchi_core::clock::Clock;
+#[cfg(test)]
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::exchange::reciprocity::Reciprocity;
-use vauchi_core::exchange::{
-    ExchangeEvent, ExchangeSession, ExchangeState, ManualConfirmationVerifier, UsbRole,
-};
+use vauchi_core::exchange::{ExchangeEvent, ExchangeSession, ExchangeState};
 use vauchi_core::exchange_types::ExchangeTransport;
-use vauchi_core::identity::Identity;
 use vauchi_core::{Command, Contact, Event};
 
 /// Action id for the Cancel button (any non-terminal screen + the failed screen).
@@ -114,28 +112,13 @@ pub struct DirectTransportEngine {
 }
 
 impl DirectTransportEngine {
-    /// Build a fresh Cable engine. `identity` + `card` are consumed by the
-    /// `new_usb` session (the identity is not cloneable — retry re-provisions a
-    /// fresh engine via the factory, mirroring NFC/Link). When either is
-    /// `None` (a should-never-happen contract violation post-onboarding) the
-    /// engine degrades to the Failed screen rather than panicking.
-    pub fn new(
-        identity: Option<Identity>,
-        card: Option<ContactCard>,
-        role: UsbRole,
-        clock: Arc<dyn Clock>,
-        locale: Locale,
-    ) -> Self {
-        let session = match (identity, card) {
-            (Some(identity), Some(card)) => Some(ExchangeSession::new_usb(
-                identity,
-                card,
-                ManualConfirmationVerifier::new(),
-                role,
-                clock.clone(),
-            )),
-            _ => None,
-        };
+    /// Build a fresh Cable engine around the `new_usb` session Core built
+    /// for the groups picked (`Vauchi::usb_exchange_session`); retry
+    /// re-provisions a fresh engine via the factory, mirroring NFC/Link.
+    /// Without a session (no identity or own card, a should-never-happen
+    /// contract violation post-onboarding) the engine degrades to the
+    /// Failed screen rather than panicking.
+    pub fn new(session: Option<ExchangeSession>, clock: Arc<dyn Clock>, locale: Locale) -> Self {
         let screen = if session.is_some() {
             DirectScreen::Waiting
         } else {
@@ -564,6 +547,8 @@ impl WorkflowEngine for DirectTransportEngine {
 mod tests {
     use super::*;
     use vauchi_core::clock::SystemClock;
+    use vauchi_core::exchange::{ManualConfirmationVerifier, UsbRole};
+    use vauchi_core::identity::Identity;
 
     fn identity(name: &str) -> Identity {
         Identity::create(name, 0)
@@ -572,13 +557,14 @@ mod tests {
     fn engine(name: &str) -> DirectTransportEngine {
         let id = identity(name);
         let c = ContactCard::new(id.display_name());
-        DirectTransportEngine::new(
-            Some(id),
-            Some(c),
+        let session = ExchangeSession::new_usb(
+            id,
+            c,
+            ManualConfirmationVerifier::new(),
             UsbRole::Initiator,
             SystemClock::shared(),
-            Locale::ENGLISH,
-        )
+        );
+        DirectTransportEngine::new(Some(session), SystemClock::shared(), Locale::ENGLISH)
     }
 
     /// Pull the `DirectSend` payload out of an engine's `screen_entered` output.
@@ -616,13 +602,7 @@ mod tests {
     // @internal
     #[test]
     fn no_identity_degrades_to_failed_screen() {
-        let e = DirectTransportEngine::new(
-            None,
-            None,
-            UsbRole::Initiator,
-            SystemClock::shared(),
-            Locale::ENGLISH,
-        );
+        let e = DirectTransportEngine::new(None, SystemClock::shared(), Locale::ENGLISH);
         assert_eq!(e.current_screen().screen_id, "exchange_failed");
         assert!(!e.was_cancelled());
     }
@@ -669,13 +649,7 @@ mod tests {
         // No identity → the engine constructs straight into Failed. A tick
         // far past any budget must not re-fail it or change the reason
         // (the `screen != Waiting` guard, CC-14 adversarial case).
-        let mut e = DirectTransportEngine::new(
-            None,
-            None,
-            UsbRole::Initiator,
-            SystemClock::shared(),
-            Locale::ENGLISH,
-        );
+        let mut e = DirectTransportEngine::new(None, SystemClock::shared(), Locale::ENGLISH);
         assert_eq!(e.current_screen().screen_id, "exchange_failed");
         let before = e.current_screen().components;
 

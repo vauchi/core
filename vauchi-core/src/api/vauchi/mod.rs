@@ -29,6 +29,7 @@ mod emergency;
 #[cfg(feature = "network-http")]
 mod escrow_exchange;
 mod exchange;
+mod exchange_card;
 #[cfg(feature = "network-http")]
 mod exchange_relay;
 mod export_check;

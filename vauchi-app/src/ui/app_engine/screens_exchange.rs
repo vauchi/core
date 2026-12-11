@@ -9,7 +9,6 @@
 use super::AppEngine;
 use super::AppScreen;
 use crate::ui::engine::WorkflowEngine;
-use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use crate::ui::exchange::{ExchangeConfig, ExchangeEngine};
 use crate::ui::{ActionResult, UserAction};
 use vauchi_core::api::Vauchi;
@@ -160,30 +159,10 @@ impl AppEngine {
                     locale,
                 };
 
-                // ADR-031: Create a protocol session if identity + card are available.
-                // Identity is cloned via storage serialization (it intentionally
-                // doesn't impl Clone because it contains private key material).
-                // The intermediate buffer is zeroized to avoid leaking key material.
-                //
-                // Site 3 of `2026-05-21-silent-failures-in-security-paths`: the
-                // `from_storage_bytes` round-trip is a contract invariant pinned
-                // by `identity_storage_bytes_roundtrip_preserves_all_fields` in
-                // `core/vauchi-core/tests/it/identity_tests.rs`. A failure here
-                // means either a bug in the serializer/parser pair or genuine
-                // memory corruption — not a recoverable runtime condition. Pre-
-                // 2026-05-23 both sites used `.ok()` and silently dropped the
-                // error, so the user tapping "start exchange" got no feedback.
-                // We now surface the violation via tracing and keep the
-                // graceful-degradation fallback (engine without pre-built
-                // session / NFC identity) so the user retains an entry point.
-                let session = vauchi
-                    .identity()
-                    .and_then(reconstruct_identity_via_storage_bytes)
-                    .and_then(|identity| {
-                        // Built before any group is picked on this screen.
-                        ExchangeCard::picked(vauchi, &[])
-                            .map(|card| outgoing::qr_session(identity, card))
-                    });
+                // ADR-031: a protocol session when identity + own card are
+                // available, built by Core before any group is picked on this
+                // screen; otherwise the engine starts without one.
+                let session = own_card_session(vauchi, || vauchi.qr_exchange_session(&[]));
 
                 // NFC graduation: TapTap now routes to the dedicated
                 // `NfcExchangeEngine` (reached via `StartNfcExchange`), which
@@ -244,18 +223,20 @@ impl AppEngine {
                 ))
             }
             AppScreen::DirectTransport => {
-                // The Cable engine signs its key offer with the full identity
-                // and sends its own card, so reconstruct both via the
-                // storage-bytes round-trip (Identity has no Clone). A missing
-                // identity/own-card degrades to the engine's Failed screen
-                // (the legacy factory's graceful-degradation contract). The
-                // desktop is always the USB initiator.
-                let identity = vauchi
-                    .identity()
-                    .and_then(reconstruct_identity_via_storage_bytes);
-                let card = ExchangeCard::picked(vauchi, pending_groups);
+                // Core builds the Cable session for the groups picked. A
+                // missing identity/own-card degrades to the engine's Failed
+                // screen (the legacy factory's graceful-degradation
+                // contract). The desktop is always the USB initiator.
+                let session = own_card_session(vauchi, || {
+                    vauchi.usb_exchange_session(
+                        pending_groups,
+                        vauchi_core::exchange::UsbRole::Initiator,
+                    )
+                });
                 let clock = vauchi.clock().clone();
-                Box::new(outgoing::cable_engine(identity, card, clock, locale))
+                Box::new(crate::ui::DirectTransportEngine::new(
+                    session, clock, locale,
+                ))
             }
             AppScreen::MultiStageExchange { mode } => {
                 // Crypto runs in the AppEngine-owned
@@ -330,6 +311,27 @@ fn reconstruct_identity_via_storage_bytes(
             None
         }
     }
+}
+
+/// A session Core builds from this profile's own card, or `None` without
+/// one (the engine then degrades as it always has). A build failure is
+/// logged, not dropped (site 3 of
+/// `2026-05-21-silent-failures-in-security-paths`), and the engine starts
+/// without a session so the user keeps an entry point.
+fn own_card_session<T>(
+    vauchi: &Vauchi,
+    build: impl FnOnce() -> vauchi_core::api::VauchiResult<T>,
+) -> Option<T> {
+    vauchi.own_card().ok().flatten()?;
+    build()
+        .map_err(|e| {
+            tracing::error!(
+                target: "vauchi.ui.app_engine.screens",
+                error = %e,
+                "exchange session not built; starting the engine without one"
+            );
+        })
+        .ok()
 }
 
 impl AppEngine {

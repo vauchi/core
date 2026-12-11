@@ -39,7 +39,6 @@ use super::{AppEngine, AppScreen};
 use crate::orchestrator::multi_stage_machine::{
     MultiStageEvent, MultiStageMachine, MultiStagePhase,
 };
-use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use vauchi_core::Command;
 use vauchi_core::exchange::AccelerometerProximityState;
 use vauchi_core::exchange::AudioProximityState;
@@ -460,12 +459,12 @@ impl AppEngine {
 
     /// The session, `None` without an identity, or the refusal in words.
     fn build_multi_stage_session(&self) -> Result<Option<MultiStageSession>, String> {
-        let Some(identity) = self.vauchi.identity() else {
+        if self.vauchi.identity().is_none() {
             return Ok(None);
-        };
-        let card = ExchangeCard::picked(&self.vauchi, &self.pending_exchange_groups)
-            .unwrap_or_else(|| ExchangeCard::bare(identity.display_name()));
-        let session = outgoing::multi_stage_session(&self.vauchi, identity, &card);
+        }
+        let session = self
+            .vauchi
+            .multi_stage_exchange_session(&self.pending_exchange_groups);
         #[cfg(feature = "notice-core")]
         let session = session.map_err(|error| {
             crate::orchestrator::hover_refusal_text::hover_refusal_text(

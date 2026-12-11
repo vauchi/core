@@ -44,6 +44,9 @@ pub struct LinkExchange {
     /// Our card as it was when the exchange started; each side signs it only
     /// once its escrow keys exist (#942).
     card: ContactCard,
+    /// The groups the owner picked for this exchange: the card is cut to
+    /// them, and a new contact is put in them (vauchi/private#1602).
+    groups: Vec<String>,
     finished: Option<LinkExchangeProgress>,
 }
 
@@ -100,16 +103,19 @@ impl LinkExchange {
 impl ProfileEngine {
     /// Start a link-mode exchange as the initiator: returns the link to send
     /// and the exchange to advance.
+    /// No group picked: the card carries the Everyone fields no group
+    /// governs.
     pub fn start_link_exchange(&self) -> VauchiResult<(String, LinkExchange)> {
-        self.start_link_exchange_sharing(self.link_card()?)
+        self.start_link_exchange_for(&[])
     }
 
-    /// [`Self::start_link_exchange`] sending `card`: the caller decides which
-    /// fields this exchange shares (vauchi/private#1602).
-    pub fn start_link_exchange_sharing(
+    /// [`Self::start_link_exchange`] with `group_ids` picked: the card is
+    /// cut to them and the new contact is put in them (vauchi/private#1602).
+    pub fn start_link_exchange_for(
         &self,
-        card: ContactCard,
+        group_ids: &[String],
     ) -> VauchiResult<(String, LinkExchange)> {
+        let card = self.exchange_card(group_ids)?;
         let exchange_keypair = X25519KeyPair::generate();
         let display_name = self
             .identity()
@@ -125,6 +131,7 @@ impl ProfileEngine {
                 role: Role::Initiator(Box::new(session)),
                 exchange_keypair,
                 card,
+                groups: group_ids.to_vec(),
                 finished: None,
             },
         ))
@@ -144,23 +151,26 @@ impl ProfileEngine {
         self.accept_link_exchange_payload(&payload, &code)
     }
 
-    /// Accept an already parsed (and consented) exchange link.
+    /// Accept an already parsed (and consented) exchange link, with no group
+    /// picked.
     pub fn accept_link_exchange_payload(
         &self,
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
     ) -> VauchiResult<LinkExchange> {
-        self.accept_link_exchange_payload_sharing(payload, code, self.link_card()?)
+        self.accept_link_exchange_payload_for(payload, code, &[])
     }
 
-    /// [`Self::accept_link_exchange_payload`] sending `card`: the caller
-    /// decides which fields this exchange shares (vauchi/private#1602).
-    pub fn accept_link_exchange_payload_sharing(
+    /// [`Self::accept_link_exchange_payload`] with `group_ids` picked: the
+    /// card is cut to them and the new contact is put in them
+    /// (vauchi/private#1602).
+    pub fn accept_link_exchange_payload_for(
         &self,
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
-        card: ContactCard,
+        group_ids: &[String],
     ) -> VauchiResult<LinkExchange> {
+        let card = self.exchange_card(group_ids)?;
         let exchange_keypair = X25519KeyPair::generate();
         let opening = responder_open(payload.as_parsed(), code)
             .map_err(|e| VauchiError::InvalidState(format!("link exchange: {e}")))?;
@@ -169,6 +179,7 @@ impl ProfileEngine {
             role: Role::Responder(Box::new(LinkResponderSession::new(opening, deadline))),
             exchange_keypair,
             card,
+            groups: group_ids.to_vec(),
             finished: None,
         })
     }
@@ -240,10 +251,16 @@ impl ProfileEngine {
                         &exchange.exchange_keypair,
                         &binding,
                     ) {
-                        Ok((contact_id, already_held)) => LinkExchangeProgress::Completed {
-                            contact_id,
-                            already_held,
-                        },
+                        Ok((contact_id, already_held)) => {
+                            // A held contact is left as it was (#1285).
+                            if !already_held {
+                                self.put_in_picked_groups(&exchange.groups, &contact_id);
+                            }
+                            LinkExchangeProgress::Completed {
+                                contact_id,
+                                already_held,
+                            }
+                        }
                         Err(error) => LinkExchangeProgress::Failed {
                             reason: completion_failure(&error),
                         },
@@ -259,16 +276,15 @@ impl ProfileEngine {
         progress
     }
 
-    /// The card our bootstrap carries: our own card, or a bare one with our
-    /// display name.
-    fn link_card(&self) -> VauchiResult<ContactCard> {
-        let identity = self
-            .identity()
-            .ok_or_else(|| VauchiError::InvalidState("no identity".into()))?;
-        Ok(match self.own_card()? {
-            Some(card) => card,
-            None => ContactCard::new(identity.display_name()),
-        })
+    /// Put a contact this exchange made in the groups picked for it, as the
+    /// in-person modes do. A group that fails is logged and skipped: the
+    /// contact exists either way.
+    fn put_in_picked_groups(&self, group_ids: &[String], contact_id: &str) {
+        for group_id in group_ids {
+            if let Err(error) = self.add_contact_to_group(group_id, contact_id) {
+                tracing::warn!(%error, "[Exchange] link contact not put in a picked group");
+            }
+        }
     }
 
     /// Run one escrow command, feed its event to the machine, and run the

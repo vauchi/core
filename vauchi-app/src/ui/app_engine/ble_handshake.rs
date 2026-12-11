@@ -47,7 +47,6 @@ use crate::orchestrator::ble_failure_text::ble_failure_text;
 use crate::orchestrator::ble_handshake_machine::{
     BleHandshakeMachine, BleMachineEvent, BleMachinePhase, BleOobBinding, BleRole, decide_ble_role,
 };
-use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use vauchi_core::Contact;
 use vauchi_core::Event;
 use vauchi_core::crypto::X25519KeyPair;
@@ -321,9 +320,10 @@ impl AppEngine {
     }
 
     /// Derive this device's BLE handshake inputs from the live identity
-    /// and own card: `(identity signing key, exchange keypair, card
-    /// payload)`. `None` when there is no identity yet (the caller skips
-    /// session creation). The card's `exchange_key` must equal the
+    /// and the card Core cuts to the groups picked: `(identity signing key,
+    /// exchange keypair, card payload)`. `None` when there is no identity
+    /// yet or the payload cannot be built (the caller skips session
+    /// creation). The card's `exchange_key` must equal the
     /// returned keypair's public key, so both come from
     /// `identity.exchange_keypair()` — documented to agree with
     /// `exchange_public_key`.
@@ -333,18 +333,19 @@ impl AppEngine {
         let identity = self.vauchi.identity()?;
         let identity_key = *identity.signing_public_key();
         let exchange_keypair = identity.exchange_keypair();
-        let exchange_pub = *exchange_keypair.public_key();
-        let display_name = self
-            .pending_exchange_display_name
-            .as_deref()
-            .unwrap_or_else(|| identity.display_name())
-            .to_string();
         // `pending_exchange_groups` is set at the mode handoff
         // (`result_routing.rs`) and consumed later at completion, so it is
         // read by reference here.
-        let card = ExchangeCard::picked(&self.vauchi, &self.pending_exchange_groups)
-            .unwrap_or_else(|| ExchangeCard::bare(&display_name));
-        let ble_card = outgoing::ble_payload(identity_key, display_name, exchange_pub, &card);
+        let ble_card = self
+            .vauchi
+            .ble_card_payload(
+                &self.pending_exchange_groups,
+                self.pending_exchange_display_name.as_deref(),
+            )
+            .map_err(|error| {
+                tracing::error!(%error, "BLE card payload not built; no session");
+            })
+            .ok()?;
         Some((identity_key, exchange_keypair, ble_card))
     }
 

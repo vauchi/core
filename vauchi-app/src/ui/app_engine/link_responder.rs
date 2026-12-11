@@ -125,10 +125,10 @@ impl AppEngine {
     ) {
         // The responder came from a link, not from the group picker: it
         // picked no group for this exchange.
-        let accepted = self.link_card(&[]).ok_or(()).and_then(|card| {
-            crate::ui::exchange::outgoing::accept_link(&self.vauchi, payload, code, card)
-                .map_err(drop)
-        });
+        let accepted = self
+            .vauchi
+            .accept_link_exchange_payload(payload, code)
+            .map_err(drop);
         match accepted {
             Ok(exchange) => {
                 self.link_responder = Some(exchange);

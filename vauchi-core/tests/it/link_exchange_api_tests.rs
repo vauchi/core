@@ -476,15 +476,18 @@ fn a_card_too_large_to_deposit_fails_at_the_sender() {
     mock.enable_escrow_store();
     let (alice, _a) = user_at(&mock, "Alice");
     let (bob, _b) = user_at(&mock, "Bob");
+    // Toggled Everyone: a link started with no group picked sends only
+    // those (vauchi/private#1602).
     for n in 0..70 {
-        alice
-            .add_own_field(vauchi_core::ContactField::new(
-                vauchi_core::FieldType::Custom,
-                &format!("note {n}"),
-                &"v".repeat(1000),
-                0,
-            ))
-            .unwrap();
+        let field = vauchi_core::ContactField::new(
+            vauchi_core::FieldType::Custom,
+            &format!("note {n}"),
+            &"v".repeat(1000),
+            0,
+        );
+        let field_id = field.id().to_owned();
+        alice.add_own_field(field).unwrap();
+        alice.set_own_field_public(&field_id).unwrap();
     }
 
     assert_alice_fails_alone(&alice, &bob, "card_too_large");

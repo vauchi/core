@@ -26,7 +26,7 @@ use vauchi_app::ui::{
 };
 use vauchi_core::clock::SystemClock;
 use vauchi_core::contact_card::ContactCard;
-use vauchi_core::exchange::UsbRole;
+use vauchi_core::exchange::{ExchangeSession, ManualConfirmationVerifier, UsbRole};
 use vauchi_core::identity::Identity;
 
 /// Waiting root: `cancel` is the only affordance.
@@ -45,10 +45,15 @@ fn identity() -> Identity {
 fn waiting_factory() -> DirectTransportEngine {
     let id = identity();
     let card = ContactCard::new(id.display_name());
-    DirectTransportEngine::new(
-        Some(id),
-        Some(card),
+    let session = ExchangeSession::new_usb(
+        id,
+        card,
+        ManualConfirmationVerifier::new(),
         UsbRole::Initiator,
+        SystemClock::shared(),
+    );
+    DirectTransportEngine::new(
+        Some(session),
         SystemClock::shared(),
         vauchi_app::i18n::Locale::ENGLISH,
     )

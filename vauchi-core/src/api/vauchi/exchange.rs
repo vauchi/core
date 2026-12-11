@@ -4,10 +4,9 @@
 
 //! Exchange operations: QR code generation for contact exchange.
 
-use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::crypto::ratchet::DoubleRatchetState;
-use crate::exchange::{ExchangeEvent, ExchangeSession, ManualConfirmationVerifier};
+use crate::exchange::ExchangeEvent;
 
 use super::super::contact_manager::ContactManager;
 use super::super::error::{VauchiError, VauchiResult};
@@ -136,31 +135,10 @@ impl ProfileEngine {
     }
     /// Generates exchange QR data for contact exchange.
     ///
-    /// Uses ExchangeSession state machine with ManualConfirmationVerifier.
-    /// Clones the identity internally since ExchangeSession requires ownership.
+    /// Uses the QR session of [`Self::qr_exchange_session`] with no group
+    /// picked.
     pub fn generate_exchange_qr(&self) -> VauchiResult<ExchangeQrData> {
-        let identity = self
-            .identity
-            .as_ref()
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-
-        let our_card = self
-            .storage
-            .contacts()
-            .load_own_card()?
-            .unwrap_or_else(|| ContactCard::new(identity.display_name()));
-
-        // Clone identity via storage serialization (ExchangeSession needs ownership)
-        let identity_owned = crate::identity::Identity::from_storage_bytes(
-            &identity.to_storage_bytes(),
-            self.clock.unix_seconds(),
-        )
-        .map_err(|e| VauchiError::InvalidState(format!("Failed to clone identity: {:?}", e)))?;
-
-        // Create exchange session for mutual QR exchange
-        let verifier = ManualConfirmationVerifier::new();
-        let mut session =
-            ExchangeSession::new_qr(identity_owned, our_card, verifier, self.clock.clone());
+        let mut session = self.qr_exchange_session(&[])?;
 
         // Generate QR via state machine
         session
@@ -503,31 +481,5 @@ impl ProfileEngine {
             );
             Ok((broadcast, device_key))
         })
-    }
-
-    /// The session `cohort_exchange_session` builds, refused when the
-    /// registry it would carry fails the check its peer runs. The peer's
-    /// FAIL frame carries no reason, so the sender checks its own, as Glance
-    /// and Link do (vauchi/private#1585).
-    pub fn checked_cohort_exchange_session(
-        &self,
-        card: &ContactCard,
-    ) -> VauchiResult<crate::exchange::MultiStageSession> {
-        let identity = self.identity().ok_or(VauchiError::IdentityNotInitialized)?;
-        let (broadcast, device_key) = self.cohort_exchange_bootstrap()?;
-        crate::exchange::registry_bootstrap::open(
-            broadcast.to_json().as_bytes(),
-            identity.signing_public_key(),
-        )
-        .map_err(|_| crate::exchange::ExchangeError::OwnDeviceRegistryInvalid)?;
-        Ok(
-            crate::exchange::MultiStageSession::for_identity_with_registry(
-                identity,
-                card,
-                None,
-                &broadcast,
-                &device_key,
-            ),
-        )
     }
 }

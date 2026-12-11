@@ -311,6 +311,8 @@ mod places_tests;
 mod prepared_surface_tests;
 mod settings_content_updates_tests;
 mod settings_engine_tests;
+#[cfg(all(feature = "notice-core", feature = "testing"))]
+mod sibling_not_set_up;
 mod signed_session;
 mod support_engine_tests;
 mod sync_reaches_relay_tests;

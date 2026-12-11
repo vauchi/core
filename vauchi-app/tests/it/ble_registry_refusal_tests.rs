@@ -10,6 +10,7 @@
 //! apart from one the other phone sent that does not verify.
 
 use super::i18n_support::load_german;
+use super::sibling_not_set_up::alice_with_a_sibling_not_set_up;
 use sha2::{Digest, Sha256};
 use vauchi_app::i18n::{Locale, get_string};
 use vauchi_app::orchestrator::ble_handshake_machine::{BleHandshakeMachine, BleMachineEvent};
@@ -20,7 +21,7 @@ use vauchi_core::exchange::mode::ExchangeMode;
 use vauchi_core::exchange::{
     BleCardPayload, BleChunker, CHAR_DATA_NOTIFY, CHAR_HANDSHAKE_NOTIFY, KEY_ACK_SIZE,
 };
-use vauchi_core::identity::{DeviceNumber, Identity};
+use vauchi_core::identity::Identity;
 use vauchi_core::platform::BleLinkDirection;
 use vauchi_core::{Command, Event};
 
@@ -41,34 +42,6 @@ fn alice_on_the_ble_screen(vauchi: Vauchi) -> AppEngine {
 fn alice() -> Vauchi {
     let mut vauchi = Vauchi::in_memory().unwrap();
     vauchi.create_identity("Alice").unwrap();
-    vauchi
-}
-
-/// Alice with a second device listed before it has a device key, which
-/// makes a registry that does not verify (as in core's
-/// `ble_registry_bootstrap_tests`).
-fn alice_with_a_sibling_not_set_up() -> Vauchi {
-    let vauchi = alice();
-    let identity = vauchi.identity().unwrap();
-    let sibling = Identity::from_device_link(
-        *identity.master_seed(),
-        "Alice".into(),
-        DeviceNumber::from_u32(1),
-        "device 1".into(),
-        0,
-    );
-    let mut registry = identity.initial_device_registry();
-    registry
-        .add_device(
-            sibling.device_info().to_registered(identity.master_seed()),
-            identity.signing_keypair(),
-        )
-        .unwrap();
-    vauchi
-        .storage()
-        .device()
-        .save_device_registry(&registry)
-        .unwrap();
     vauchi
 }
 

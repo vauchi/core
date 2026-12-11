@@ -304,6 +304,7 @@ mod exchange_tests;
 mod exchange_to_update_e2e_test;
 mod exchange_transport_fallback_tests;
 mod exchange_transport_serde_tests;
+mod exchange_update_parity_tests;
 mod exchanged_ratchet_roundtrip_tests;
 mod exchangeddata_seal_guard;
 mod expanded_crypto_property_tests;

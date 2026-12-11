@@ -147,16 +147,20 @@ impl ProfileEngine {
         self.count_an_unlock_attempt()?;
 
         match config.verify(password) {
+            // The right credential ends the guessing the count is for, so
+            // it is cleared first: a failed clear leaves the engine as it
+            // was, and the rollback guard's refusal is no wrong attempt
+            // (vauchi/private#1593).
             AuthResult::Normal => {
+                self.clear_failed_unlocks()?;
                 self.enter_auth_mode(AuthMode::Normal);
                 self.check_notice_state_at_real_unlock()?;
-                self.clear_failed_unlocks()?;
                 Ok(AuthMode::Normal)
             }
             AuthResult::Duress => {
+                self.clear_failed_unlocks()?;
                 self.enter_auth_mode(AuthMode::Duress);
                 self.seed_duress_own_card()?;
-                self.clear_failed_unlocks()?;
                 Ok(AuthMode::Duress)
             }
             AuthResult::Invalid => Err(VauchiError::InvalidState("invalid password".into())),

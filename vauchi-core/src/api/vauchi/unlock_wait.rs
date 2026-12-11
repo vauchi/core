@@ -6,8 +6,9 @@
 //! 2026-12-11). From the fifth wrong attempt since the last unlock, the
 //! next attempt waits 30 seconds, doubling with each further wrong attempt
 //! up to an hour. The count and the time of the last attempt live on the
-//! profile's identity row, so a restart keeps them; a completed unlock
-//! clears them; a wrong attempt erases nothing. An install with a duress
+//! profile's identity row, so a restart keeps them; the right password or
+//! duress PIN clears them as soon as it is checked; a wrong attempt erases
+//! nothing. An install with a duress
 //! PIN reads and writes them exactly as one without (ADR-032).
 //!
 //! An attempt is counted before its credential is checked, so stopping the
@@ -107,8 +108,8 @@ impl ProfileEngine {
     }
 
     /// Counts an unlock attempt before its credential is checked, or
-    /// refuses it during a wait. Only a completed unlock takes the count
-    /// back ([`Self::clear_failed_unlocks`]).
+    /// refuses it during a wait. Only a credential checked as right takes
+    /// the count back ([`Self::clear_failed_unlocks`]).
     pub(super) fn count_an_unlock_attempt(&self) -> VauchiResult<()> {
         for _ in 0..REPLACEMENT_TRIES {
             let (record, now) = self.settled_failed_unlocks()?;
@@ -134,7 +135,7 @@ impl ProfileEngine {
         ))
     }
 
-    /// An unlock completed: no wrong attempt counts any longer.
+    /// A right credential was checked: no wrong attempt counts any longer.
     pub(super) fn clear_failed_unlocks(&self) -> VauchiResult<()> {
         Ok(self.storage.identity().clear_failed_unlocks()?)
     }

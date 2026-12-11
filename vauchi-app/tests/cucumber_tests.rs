@@ -107,6 +107,8 @@ pub struct VauchiWorld {
     pub last_action: Option<vauchi_app::ui::ActionResult>,
     /// Bob's field, the platform and what tapping or pressing it gave.
     pub contact_actions: Box<vauchi_core_testkit::scenarios::contact_actions::Notes>,
+    /// The link Core gives the own card's social entry.
+    pub profile_link: Option<String>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -170,6 +172,7 @@ impl VauchiWorld {
             label_notes: Box::default(),
             last_action: None,
             contact_actions: Box::default(),
+            profile_link: None,
         }
     }
 
@@ -407,7 +410,10 @@ fn run_the_features() {
     // (#1448).
     // 240 since 2026-12-11: sixteen Contact Actions scenarios run on the
     // test-kit phases and the contact screen flow their tests share (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 240;
+    // 245 since 2026-12-11: five Contact Card Management scenarios on the
+    // own card join them: the empty name, the picture and the profile link
+    // (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 245;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

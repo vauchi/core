@@ -363,9 +363,6 @@ fn advertising_started(_world: &mut VauchiWorld) {}
 #[when("scanning is started")]
 fn scanning_started(_world: &mut VauchiWorld) {}
 
-#[when("I view the field details")]
-fn view_field_details(_world: &mut VauchiWorld) {}
-
 #[when("I change the language to Spanish")]
 fn change_language_to_spanish(_world: &mut VauchiWorld) {}
 
@@ -412,12 +409,6 @@ fn all_screens_reflect_language(_world: &mut VauchiWorld) {}
 
 #[then(expr = "the password strength indicator should show {string}")]
 fn password_strength_shows(_world: &mut VauchiWorld, _strength: String) {}
-
-#[then(expr = "I should see the profile URL {string}")]
-fn see_profile_url(_world: &mut VauchiWorld, _url: String) {}
-
-#[then("I should be able to open the profile link")]
-fn can_open_profile_link(_world: &mut VauchiWorld) {}
 
 #[then(expr = "{string} should be listed as an option")]
 fn should_be_listed_as_option(world: &mut VauchiWorld, option: String) {

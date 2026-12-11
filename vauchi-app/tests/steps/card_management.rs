@@ -11,6 +11,7 @@ use super::common_context::ensure_engine;
 use crate::VauchiWorld;
 use vauchi_app::ui::{AppScreen, FormDialogType};
 use vauchi_core_testkit::scenarios::card_fields::{assert_phone_edit_time_advanced, phone_field};
+use vauchi_core_testkit::scenarios::own_card;
 
 fn open_phone_detail(world: &mut VauchiWorld, label: &str) {
     let card = world.vauchi.own_card().unwrap().unwrap();
@@ -555,4 +556,103 @@ fn card_still_has_phone_field(world: &mut VauchiWorld, label: String) {
     let saved = engine(world).vauchi().own_card().unwrap().unwrap();
     let before = world.current_card.as_ref().expect("card before removal");
     assert_eq!(phone_field(&saved, &label), phone_field(before, &label));
+}
+
+// ── Display name, picture and profile link (vauchi_core_testkit own_card) ──
+
+#[when(expr = "I try to change my display name to {string}")]
+fn try_change_display_name(world: &mut VauchiWorld, name: String) {
+    let result = own_card::try_rename(super::duress::vauchi(world), &name);
+    world.last_error_message = result.clone().err();
+    world.last_result = result;
+}
+
+#[then(expr = "my display name should remain {string}")]
+fn display_name_remains(world: &mut VauchiWorld, name: String) {
+    own_card::assert_display_name(super::duress::vauchi(world), &name);
+}
+
+#[given("my contact card has no avatar")]
+fn card_has_no_avatar(world: &mut VauchiWorld) {
+    own_card::assert_no_avatar(own_card::avatar(super::duress::vauchi(world)).as_deref());
+}
+
+#[given("my contact card has an avatar")]
+fn card_has_an_avatar(world: &mut VauchiWorld) {
+    let vauchi = super::duress::vauchi(world);
+    own_card::add_avatar(vauchi, &own_card::bmp_image(16));
+    own_card::assert_has_avatar(own_card::avatar(vauchi).as_deref());
+}
+
+#[given("I am adding an avatar")]
+fn adding_an_avatar(world: &mut VauchiWorld) {
+    let vauchi = super::duress::vauchi(world);
+    assert!(
+        vauchi.own_card().unwrap().is_some(),
+        "there is no card to add a picture to"
+    );
+}
+
+#[when("I add an avatar image")]
+fn add_avatar_image(world: &mut VauchiWorld) {
+    own_card::add_avatar(super::duress::vauchi(world), &own_card::bmp_image(16));
+}
+
+#[when("I select an image larger than 32KB")]
+fn select_large_image(world: &mut VauchiWorld) {
+    let image = own_card::bmp_image(200);
+    assert!(
+        image.len() > 32 * 1024,
+        "the image takes {} bytes",
+        image.len()
+    );
+    own_card::add_avatar(super::duress::vauchi(world), &image);
+}
+
+#[when("I remove the avatar")]
+fn remove_avatar(world: &mut VauchiWorld) {
+    own_card::remove_avatar(super::duress::vauchi(world));
+}
+
+#[then("my contact card should display the avatar")]
+#[then("the normalized avatar should be saved")]
+fn card_shows_avatar(world: &mut VauchiWorld) {
+    own_card::assert_has_avatar(own_card::avatar(super::duress::vauchi(world)).as_deref());
+}
+
+#[then("the stored avatar should be lossy WebP of at most 8192 bytes (ADR-042)")]
+#[then("core should convert and resize it to lossy WebP of at most 8192 bytes")]
+fn avatar_is_small_lossy_webp(world: &mut VauchiWorld) {
+    own_card::assert_small_lossy_webp(own_card::avatar(super::duress::vauchi(world)).as_deref());
+}
+
+#[then("my contact card should not display an avatar")]
+fn card_shows_no_avatar(world: &mut VauchiWorld) {
+    own_card::assert_no_avatar(own_card::avatar(super::duress::vauchi(world)).as_deref());
+}
+
+#[given(expr = "I have a social field for {string} with value {string}")]
+fn have_social_field(world: &mut VauchiWorld, network: String, handle: String) {
+    super::duress::vauchi(world)
+        .add_own_field(own_card::social_entry(&network, &handle))
+        .unwrap();
+}
+
+#[when("I view the field details")]
+fn view_field_details(world: &mut VauchiWorld) {
+    let card = super::duress::vauchi(world).own_card().unwrap().unwrap();
+    let [entry] = card.fields() else {
+        panic!("the card holds {} entries, not one", card.fields().len());
+    };
+    world.profile_link = own_card::profile_link(entry);
+}
+
+#[then(expr = "I should see the profile URL {string}")]
+fn see_profile_url(world: &mut VauchiWorld, url: String) {
+    own_card::assert_profile_link(world.profile_link.as_deref(), &url);
+}
+
+#[then("I should be able to open the profile link")]
+fn can_open_profile_link(world: &mut VauchiWorld) {
+    own_card::assert_openable(world.profile_link.as_deref());
 }

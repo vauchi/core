@@ -254,7 +254,7 @@ impl ProfileEngine {
                         Ok((contact_id, already_held)) => {
                             // A held contact is left as it was (#1285).
                             if !already_held {
-                                self.put_in_picked_groups(&exchange.groups, &contact_id);
+                                self.file_new_link_contact(&exchange.groups, &contact_id);
                             }
                             LinkExchangeProgress::Completed {
                                 contact_id,
@@ -276,14 +276,19 @@ impl ProfileEngine {
         progress
     }
 
-    /// Put a contact this exchange made in the groups picked for it, as the
-    /// in-person modes do. A group that fails is logged and skipped: the
-    /// contact exists either way.
-    fn put_in_picked_groups(&self, group_ids: &[String], contact_id: &str) {
+    /// Put a contact this exchange made in the groups picked for it, then
+    /// record what it may see as the revocation baseline, as the in-person
+    /// modes do: without one, a field revoked before the first update would
+    /// never be removed from the peer's card. A step that fails is logged
+    /// and skipped: the contact exists either way.
+    fn file_new_link_contact(&self, group_ids: &[String], contact_id: &str) {
         for group_id in group_ids {
             if let Err(error) = self.add_contact_to_group(group_id, contact_id) {
                 tracing::warn!(%error, "[Exchange] link contact not put in a picked group");
             }
+        }
+        if let Err(error) = self.initialize_sent_baseline(contact_id) {
+            tracing::warn!(%error, "[Exchange] link contact's sent baseline not recorded");
         }
     }
 

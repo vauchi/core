@@ -307,35 +307,49 @@ fn tables_changed(
         .collect()
 }
 
-/// The tables each step writes: six wrong passwords, then a try during the
-/// wait the fifth set.
-fn tables_written_by_wrong_passwords(duress: bool) -> Vec<BTreeSet<String>> {
+/// The count and the time of the last attempt the file holds.
+fn failed_unlocks_on_file(db: &PathBuf) -> (i64, i64) {
+    rusqlite::Connection::open(db)
+        .expect("read the file")
+        .query_row(
+            "SELECT failed_unlock_count, failed_unlock_at FROM identity WHERE id = 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("the record")
+}
+
+/// What each step writes, six wrong passwords and then a try during the
+/// wait the fifth set: the tables it changes, and the count and time the
+/// file then holds.
+fn written_by_wrong_passwords(duress: bool) -> Vec<(BTreeSet<String>, (i64, i64))> {
     let (profile, mut vauchi) = Profile::guarded(duress);
     let mut steps = Vec::new();
-    for _ in 0..5 {
+    for step in 0..6 {
         let before = table_digests(&profile.db());
-        refused_as_wrong(&mut vauchi, WRONG);
-        steps.push(tables_changed(&before, &table_digests(&profile.db())));
+        if step < 5 {
+            refused_as_wrong(&mut vauchi, WRONG);
+        } else {
+            refused_as_waiting(&mut vauchi, APP_PASSWORD);
+        }
+        steps.push((
+            tables_changed(&before, &table_digests(&profile.db())),
+            failed_unlocks_on_file(&profile.db()),
+        ));
     }
-    let before = table_digests(&profile.db());
-    refused_as_waiting(&mut vauchi, APP_PASSWORD);
-    steps.push(tables_changed(&before, &table_digests(&profile.db())));
     steps
 }
 
 // @scenario: duress_mode :: Wrong credential handling
 #[test]
 fn wrong_passwords_write_the_same_with_and_without_duress() {
-    let without = tables_written_by_wrong_passwords(false);
+    let without = written_by_wrong_passwords(false);
 
-    assert_eq!(tables_written_by_wrong_passwords(true), without);
+    assert_eq!(written_by_wrong_passwords(true), without);
+    let tables: Vec<BTreeSet<String>> = without.iter().map(|(tables, _)| tables.clone()).collect();
     let identity_only: BTreeSet<String> = ["identity".to_string()].into();
-    assert_eq!(&without[..5], vec![identity_only; 5].as_slice());
-    assert!(
-        without[5].is_empty(),
-        "a waiting try wrote {:?}",
-        without[5]
-    );
+    assert_eq!(&tables[..5], vec![identity_only; 5].as_slice());
+    assert!(tables[5].is_empty(), "a waiting try wrote {:?}", tables[5]);
 }
 
 // @internal

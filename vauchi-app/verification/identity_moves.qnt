@@ -40,18 +40,21 @@
 //
 // Checked (Quint 0.33.0 through ci/formal-verification.sh, as listed in
 // identity_moves.checks.sh; 2026-12-11):
-//   quint test --main=as_specified --match='^(row[0-9]|heal|bound|sibling|limit|attacker|finding)_'
-//     the eight rows of E12, both heals, the bound, D12's items in both
-//     orders and a replay, the limits, and what the thief can and cannot
-//     do; each trace that reaches its end checks text_invariants
+//   quint test --main=as_specified --match='^<group>_', one run for each
+//     of row1 to row8, heal, bound, sibling, limit and attacker, each of
+//     which must select a trace: the eight rows of E12, both heals, the
+//     bound, D12's items in both orders and a replay, the limits, and what
+//     the thief can and cannot do; each trace that reaches its end checks
+//     text_invariants
 //   quint run --backend=typescript --max-steps=40 --max-samples=20000 --seed=7
 //     --main=as_specified --invariant=text_invariants   no violation found
 //     --invariant=witness_*                             violated (reached)
 //     --invariant=no_contact_follows_a_forged_move      violated (the
 //       stated limit of a contact two or more moves behind, reached)
-//   each sentinel instance: its sentinel_ trace passes there and in no
-//   other instance, and the sampler violates the invariant named for it
-//   (second_successor by its trace alone; see the checks file).
+//   quint test --match='^sentinel_' in every instance: the instance's own
+//   sentinel traces pass and every other fails (all fail in
+//   as_specified), and the sampler violates the invariant named for the
+//   instance (second_successor by its trace alone; see the checks file).
 // Sampling is not a proof. `quint verify` does not run: Apalache 0.62.1
 // refuses the ranges over chain lengths (a known issue), so an exhaustive
 // check needs the chains rewritten over fixed domains.

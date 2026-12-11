@@ -14,7 +14,12 @@
 # it and exchanges again; a commitment copied after the move stays where
 # it is), the two-successors refusal and who can cause it, and a chain
 # that returns to a key it retired, refused.
-quint_trace identity_moves.qnt as_specified '(row[0-9]|heal|bound|sibling|limit|attacker)_'
+# One selection per row and per group: quint_trace fails a selection that
+# matches no trace, so a renamed row or group fails here instead of
+# dropping out of a wider pattern.
+for im_group in row1 row2 row3 row4 row5 row6 row7 row8 heal bound sibling limit attacker; do
+    quint_trace identity_moves.qnt as_specified "${im_group}_"
+done
 # Every invariant the text keeps, sampled (not exhaustive), the witnesses
 # that show the samples reach the states those invariants speak of, and
 # the stated limit of a contact two or more moves behind, reached.
@@ -26,23 +31,45 @@ quint_expect identity_moves.qnt as_specified violation run witness_chain_exchang
 quint_expect identity_moves.qnt as_specified violation run witness_two_successors_refused
 quint_expect identity_moves.qnt as_specified violation run witness_siblings_synced_on_a_moved_owner
 quint_expect identity_moves.qnt as_specified violation run no_contact_follows_a_forged_move
+# identity_moves_sentinels <main> <prefix|none>: of all the sentinel
+# traces, the instance's own (named by prefix) pass and every other fails;
+# in as_specified (none) all fail. So each sentinel trace needs its own
+# bent rule, and a second rule bent in an instance shows here.
+identity_moves_sentinels() {
+    prover_runs=$((prover_runs + 1))
+    im_model=vauchi-app/verification/identity_moves.qnt
+    im_all=$(grep -c '^  run sentinel_' "$im_model") || true
+    im_mine=$(grep -c "^  run sentinel_$2" "$im_model") || true
+    im_out=$(HOME=${quint_home:?set by ci/formal-verification.sh} quint test --backend=typescript --main="$1" --match='^sentinel_' "$im_model" 2>&1) || true
+    im_ok=$(printf '%s\n' "$im_out" | grep -cE '^ +ok ') || true
+    im_own=$(printf '%s\n' "$im_out" | grep -cE "^ +ok .*::sentinel_$2") || true
+    im_failed=$(printf '%s\n' "$im_out" | grep -cE '^ +[0-9]+\) .* failed after') || true
+    echo "identity_moves.qnt $1 sentinels: $im_ok passed, $im_own of its own $im_mine; $im_failed failed; $im_all in all"
+    if [ "$im_own" != "$im_mine" ] || [ "$im_ok" != "$im_own" ] || [ $((im_ok + im_failed)) != "$im_all" ] ||
+        { [ "$2" != none ] && [ "$im_mine" = 0 ]; }; then
+        printf '%s\n' "$im_out" | grep -iE '^ +ok |failed after|error' || true
+        echo "FAIL: identity_moves.qnt sentinel traces in $1 are not exactly its own" >&2
+        exit 1
+    fi
+}
+identity_moves_sentinels as_specified none
 # Sentinels: each bent rule reaches a state its invariant forbids, by an
 # explicit trace and by the sampler. second_successor by its trace alone:
 # since D7 step 3 refuses a landing on a retired key, a second successor
 # lands only at a contact whose revocation arrived after it applied the
 # move, which seed 7 does not reach in 20000 samples (seeds 3 and 9 do).
-quint_trace identity_moves.qnt skip_retired_check sentinel_retired
+identity_moves_sentinels skip_retired_check retired
 quint_expect identity_moves.qnt skip_retired_check violation run retired_key_never_accepted_again
-quint_trace identity_moves.qnt second_successor sentinel_second
-quint_trace identity_moves.qnt broadcast_replaces sentinel_broadcast
+identity_moves_sentinels second_successor second
+identity_moves_sentinels broadcast_replaces broadcast
 quint_expect identity_moves.qnt broadcast_replaces violation run commitment_changes_only_by_a_move
-quint_trace identity_moves.qnt finalize_alone sentinel_finalize
+identity_moves_sentinels finalize_alone finalize
 quint_expect identity_moves.qnt finalize_alone violation run stores_agree_after_a_chain_exchange
-quint_trace identity_moves.qnt partial_plan sentinel_write_plan
+identity_moves_sentinels partial_plan write_plan
 quint_expect identity_moves.qnt partial_plan violation run refused_exchange_changes_nothing
-quint_trace identity_moves.qnt one_move_only sentinel_one_move
+identity_moves_sentinels one_move_only one_move
 quint_expect identity_moves.qnt one_move_only violation run catch_up_in_one_exchange
-quint_trace identity_moves.qnt land_on_retired sentinel_cycle
+identity_moves_sentinels land_on_retired cycle
 quint_expect identity_moves.qnt land_on_retired violation run no_contact_under_a_retired_key
-quint_trace identity_moves.qnt last_arrival_wins sentinel_last_arrival
+identity_moves_sentinels last_arrival_wins last_arrival
 quint_expect identity_moves.qnt last_arrival_wins violation run siblings_agree_on_the_latest_key

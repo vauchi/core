@@ -211,6 +211,28 @@ fn d7_rule1_a_move_under_another_algorithm_is_refused_before_its_key() {
     );
 }
 
+/// D1: the algorithm byte is read first, also when nothing follows it.
+// @internal
+#[test]
+fn d7_rule1_a_cut_following_under_another_algorithm_is_refused_for_its_algorithm() {
+    let mut bytes = mv(0x11, 0x22).to_bytes();
+    bytes.truncate(40);
+    bytes[39] = 0x02;
+
+    assert_eq!(
+        NextKeyCommitment::from_bytes(&bytes[39..]),
+        Err(SuccessionError::UnknownAlgorithm)
+    );
+    assert_eq!(
+        IdentityMove::from_bytes(&bytes),
+        Err(SuccessionError::UnknownAlgorithm)
+    );
+    assert_eq!(
+        MoveChain::decode(&bytes),
+        Err(SuccessionError::UnknownAlgorithm)
+    );
+}
+
 // @internal
 #[test]
 fn d7_rule1_a_following_under_another_algorithm_is_refused() {
@@ -331,6 +353,45 @@ fn row8_a_small_order_key_is_refused() {
     );
 }
 
+/// A chain whose last commitment names a key the chain revealed, or the
+/// identity key itself, advertises a next move that rule 2 would refuse:
+/// the identity could never move again, and a contact caught up on it
+/// would find the whole chain as its continuation.
+// @internal
+#[test]
+fn row8_a_chain_that_commits_to_a_key_it_revealed_is_refused() {
+    for (steps, id, broadcast) in [
+        (vec![(0x11, 0x22), (0x22, 0x11)], 0x22, 0x11),
+        (vec![(0x11, 0x11)], 0x11, 0x11),
+        (vec![], 0x11, 0x11),
+    ] {
+        assert_eq!(
+            chain(&steps)
+                .check(&key(id), &commit(broadcast))
+                .map(|_| ()),
+            Err(SuccessionError::RepeatedKey),
+            "{steps:?}"
+        );
+    }
+}
+
+/// An empty chain ends on the payload's key, which must be as usable as a
+/// revealed one.
+// @internal
+#[test]
+fn row8_an_empty_chain_with_an_unusable_identity_key_is_refused() {
+    let mut identity_point = [0u8; 32];
+    identity_point[0] = 1;
+
+    assert_eq!(
+        MoveChain::decode_payload(&[])
+            .unwrap()
+            .check(&identity_point, &commit(0x22))
+            .map(|_| ()),
+        Err(SuccessionError::UnusableKey)
+    );
+}
+
 // @internal
 #[test]
 fn row8_a_chain_that_reveals_one_key_twice_is_refused() {
@@ -432,6 +493,23 @@ fn row2_pinned_missed_two_moves_applies_both() {
     assert_eq!(
         from.iter().map(|m| *m.revealed_key()).collect::<Vec<_>>(),
         vec![key(0x11), key(0x22)]
+    );
+}
+
+/// A contact that applied the first of two moves holds `commit(0x22)`:
+/// it continues from the second move alone.
+// @internal
+#[test]
+fn row2_a_contact_one_move_into_the_chain_continues_from_the_next_move() {
+    let checked = chain(&[(0x11, 0x22), (0x22, 0x33)])
+        .check(&key(0x22), &commit(0x33))
+        .unwrap();
+
+    let from = checked.continuation_from(&commit(0x22)).unwrap();
+
+    assert_eq!(
+        from.iter().map(|m| *m.revealed_key()).collect::<Vec<_>>(),
+        vec![key(0x22)]
     );
 }
 
@@ -553,8 +631,10 @@ proptest! {
         prop_assert_eq!(MoveChain::new(checked.moves().to_vec()).to_bytes(), bytes);
     }
 
-    /// A chain cut anywhere but its end fails: inside a move by the layout,
-    /// at a move's boundary because it no longer ends on the payload.
+    /// A chain cut anywhere after its first byte and before its end fails:
+    /// inside a move by the layout, at the boundary between the moves
+    /// because it no longer ends on the payload. Cut to nothing it is the
+    /// empty chain, which phase one accepts (an identity that never moved).
     // @internal
     #[test]
     fn a_cut_chain_is_refused(cut in 1usize..(2 * MOVE_LEN)) {

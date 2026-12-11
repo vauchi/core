@@ -18,15 +18,18 @@ use vauchi_core_testkit::scenarios::duress_mode::worker::{
 
 const PASSWORD: &str = "correct-horse-battery-staple-1585";
 
-/// How many devices `device`'s own registry lists as active, and the names
-/// of those it lists without a device key.
+/// How many devices the registry the path saved lists as active, and the
+/// names of those it lists without a device key. Read as saved: the reader
+/// exchanges use names this device's own key when its entry has none, which
+/// would hide a path that saved it without one.
 fn keyless_listed(device: &Vauchi) -> (usize, Vec<String>) {
     let identity = device.identity().expect("identity");
     let registry = device
         .storage()
         .device()
-        .own_device_registry(identity)
-        .expect("the registry this device signs");
+        .load_own_device_registry(identity)
+        .expect("the saved registry is this identity's")
+        .expect("the path saved a registry");
     let active = registry.active_devices();
     let keyless = active
         .iter()

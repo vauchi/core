@@ -331,6 +331,8 @@ pub struct Notes {
     pub contacts: Vec<String>,
     /// The entry the last step named.
     pub entry: Option<String>,
+    /// The personal note the last step wrote.
+    pub note: Option<String>,
 }
 
 impl Notes {

@@ -21,6 +21,7 @@ mod cohort_client_tests;
 mod common;
 mod contact_import_scenario_tests;
 mod contact_move_tests;
+mod contacts_management_scenario_tests;
 mod content_over_ohttp_tests;
 mod content_update_setting_tests;
 mod duress_vocabulary_persistence_tests;

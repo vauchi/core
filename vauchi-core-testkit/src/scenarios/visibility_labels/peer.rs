@@ -299,6 +299,26 @@ impl Peer {
         );
     }
 
+    /// Alice's card reached the peer, and neither what was sent, the cards
+    /// it made, nor anything the peer holds of Alice carries `text`.
+    pub fn assert_holds_no_trace_of(&self, text: &str) {
+        assert!(!self.cards.is_empty(), "{} received no card", self.name);
+        assert_no_payload_carries(&self.name, &self.last_payloads, &[text]);
+        for (n, card) in self.cards.iter().enumerate() {
+            assert!(
+                !format!("{card:?}").contains(text),
+                "{}'s card update {n} carries {text:?}",
+                self.name
+            );
+        }
+        let held = self.device.get_contact(&self.owner_at_peer).unwrap();
+        assert!(
+            !format!("{held:?}").contains(text),
+            "{} holds {text:?}",
+            self.name
+        );
+    }
+
     /// The peer's device knows no group, though Alice's card reached it.
     pub fn assert_holds_no_group(&self) {
         self.assert_received_an_update();
@@ -310,9 +330,12 @@ impl Peer {
     }
 }
 
-/// `online` takes over every group and override of `stand_in`, and sees
-/// each of Alice's entries as `stand_in` does.
+/// `online` takes over every group, override and personal note of
+/// `stand_in`, and sees each of Alice's entries as `stand_in` does.
 fn take_over_rules(owner: &Vauchi, name: &str, stand_in: &str, online: &str) {
+    if let Some(note) = owner.read_personal_note(stand_in).unwrap() {
+        owner.add_personal_note(online, &note).unwrap();
+    }
     for group in owner.get_groups_for_contact(stand_in).unwrap() {
         owner.add_contact_to_group(group.id(), online).unwrap();
     }

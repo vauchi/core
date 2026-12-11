@@ -23,12 +23,13 @@ use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SigningKeyPair;
-use vauchi_core::crypto::encryption::encrypt_with_ad;
+use vauchi_core::crypto::encryption::{decrypt_with_ad, encrypt_with_ad};
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
+use vauchi_core::crypto::signing::{Signature, verify_signature};
 use vauchi_core::exchange::ble_chunking::MAX_TOTAL_CHUNKS;
 use vauchi_core::exchange::{
     BLE_CHUNK_OVERHEAD, BLE_DEFAULT_USABLE, BLE_MIN_MTU, BleCardPayload, BleChunker,
-    BleExchangeResult, BleHandshakeSession, ExchangeError, X25519KeyPair,
+    BleExchangeResult, BleHandshakeSession, BleHandshakeState, ExchangeError, X25519KeyPair,
 };
 use vauchi_core::identity::RegistryBroadcast;
 use vauchi_core::{ContactField, FieldType, SymmetricKey};
@@ -247,6 +248,109 @@ fn a_glance_card_proved_over_this_session_is_taken_with_its_registry() {
     let result = deliver_as_initiator(&mut hs, &card).expect("a proved card is taken");
 
     assert_eq!(result.remote_card.display_name, "Alice");
+    assert_eq!(
+        result.remote_registry.map(|taken| taken.to_json()),
+        Some(registry.to_json())
+    );
+}
+
+/// The proof input as one side builds it from the offer and ack bytes it
+/// sent and received: initiator's keys first whichever side it is.
+fn proof_input_seen_by(
+    we_initiated: bool,
+    ours: &[u8],
+    theirs: &[u8],
+    registry_json: &str,
+    card_bytes: &[u8],
+) -> Vec<u8> {
+    let (offer, ack) = if we_initiated {
+        (ours, theirs)
+    } else {
+        (theirs, ours)
+    };
+    proof_message(true, offer, ack, registry_json, card_bytes)
+}
+
+// An independent rebuild of the transcript (Kimi review, vauchi/private#1572):
+// the proof the sender's session made verifies over the input built from the
+// transmitted bytes, from the sender's view and from the receiver's.
+// @internal
+#[test]
+fn a_glance_device_proof_rebuilds_from_the_transmitted_bytes() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let mut sender =
+        BleHandshakeSession::new_initiator(alice.identity().unwrap(), card_of(&alice), now(&alice));
+    let device_pk = *device_key.public_key().as_bytes();
+    sender.carry_registry(&registry, device_key);
+    let mut receiver =
+        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    let offer = sender.create_key_offer().unwrap();
+    let (ack, bob_card) = receiver.process_key_offer(&offer, now(&bob)).unwrap();
+    let (commitment, sealed) = sender
+        .process_key_ack(&ack, &bob_card, now(&alice))
+        .unwrap();
+    let aad = [&offer[1..33], &ack[1..33], &offer[KEYS_END..KEYS_END + 8]].concat();
+    let opened = decrypt_with_ad(sender.session_key().unwrap(), &sealed, &aad).unwrap();
+    let (card_bytes, registry_json, proof): (Vec<u8>, String, Vec<u8>) =
+        postcard::from_bytes(&opened).unwrap();
+
+    let sender_view = proof_input_seen_by(true, &offer, &ack, &registry_json, &card_bytes);
+    let receiver_view = proof_input_seen_by(false, &ack, &offer, &registry_json, &card_bytes);
+
+    assert_eq!(sender_view, receiver_view);
+    assert_eq!(registry_json, registry.to_json());
+    let proof = Signature::from_bytes(proof.try_into().unwrap());
+    assert!(verify_signature(&device_pk, &sender_view, &proof));
+    receiver
+        .process_committed_payload(&commitment, &sealed)
+        .unwrap();
+    let taken = receiver.complete_exchange(&[]).unwrap();
+    assert_eq!(
+        taken.remote_registry.map(|r| r.version()),
+        Some(registry.version())
+    );
+}
+
+// The sender refuses before its first message, so nothing is sent and the
+// peer is never left with half an exchange (vauchi/private#1572).
+// @internal
+#[test]
+fn a_card_and_registry_over_the_transfer_limit_are_refused_before_sending() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let mut sender = BleHandshakeSession::new_initiator(
+        alice.identity().unwrap(),
+        largest_accepted_card(),
+        now(&alice),
+    );
+    sender.carry_registry(&registry, device_key);
+    let (bob_registry, bob_device_key) = registry_of(&bob);
+    let mut responder = BleHandshakeSession::new_responder(
+        bob.identity().unwrap(),
+        largest_accepted_card(),
+        now(&bob),
+    );
+    responder.carry_registry(&bob_registry, bob_device_key);
+    let fitting =
+        BleHandshakeSession::new_initiator(alice.identity().unwrap(), card_of(&alice), now(&alice))
+            .create_key_offer()
+            .unwrap();
+
+    let offered = sender.create_key_offer();
+    let answered = responder.process_key_offer(&fitting, now(&bob));
+
+    for refused in [offered.map(|_| ()), answered.map(|_| ())] {
+        assert!(
+            matches!(
+                refused,
+                Err(ExchangeError::BleCardTooLarge { size, max: 28_928 }) if size > 28_928
+            ),
+            "{refused:?}"
+        );
+    }
+    assert!(matches!(sender.state(), BleHandshakeState::Idle));
+    assert!(matches!(responder.state(), BleHandshakeState::Idle));
 }
 
 // @internal

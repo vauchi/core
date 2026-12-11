@@ -197,6 +197,26 @@ pub enum ExchangeError {
     /// bound, or control-response device-list size cap (vauchi/private#1528).
     #[error("Device-link snapshot exceeds transfer ceiling")]
     SnapshotTooLarge,
+
+    /// Our sealed card and device registry would need more BLE chunks than
+    /// a receiver takes at the minimum MTU; refused before anything is sent
+    /// (vauchi/private#1572).
+    #[error("BLE card is {size} bytes sealed, over the {max}-byte transfer limit")]
+    BleCardTooLarge { size: usize, max: usize },
+
+    /// The peer's device registry or its session-bound device proof fails a
+    /// check (vauchi/private#1572).
+    #[error("BLE device registry is invalid")]
+    BleDeviceRegistryInvalid,
+
+    /// The peer sent no device registry, so card updates could not reach it
+    /// (vauchi/private#1572).
+    #[error("peer sent no device registry")]
+    DeviceRegistryMissing,
+
+    /// This build cannot make a device registry to send (vauchi/private#1572).
+    #[error("this build cannot send a device registry")]
+    DeviceRegistryUnavailable,
 }
 
 impl ExchangeError {
@@ -265,6 +285,12 @@ impl ExchangeError {
             Self::SnapshotTooLarge => {
                 "Your address book is too large to copy in one link. Shorten long notes or remove old items and try again."
             }
+            Self::BleCardTooLarge { .. } => {
+                "Your card is too large to send by Bluetooth. Remove some fields or the picture, or use Hover."
+            }
+            Self::DeviceRegistryUnavailable => {
+                "Glance is not available in this version of the app. Use Hover or Link instead."
+            }
 
             Self::InvalidSignature
             | Self::IdentityMismatch
@@ -292,6 +318,8 @@ impl ExchangeError {
             | Self::BleChunkReassemblyFailed(_)
             | Self::BleReassemblyLimitExceeded(_)
             | Self::DisplayNameTooLong(_)
+            | Self::BleDeviceRegistryInvalid
+            | Self::DeviceRegistryMissing
             | Self::InvalidDhOutput(_) => {
                 "Something went wrong during the exchange. Please try again."
             }

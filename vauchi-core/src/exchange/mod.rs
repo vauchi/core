@@ -20,6 +20,7 @@ mod accelerometer;
 pub mod ble_chunking;
 #[cfg(not(feature = "testing"))]
 mod ble_chunking;
+mod ble_envelope;
 #[cfg(feature = "testing")]
 pub mod ble_handshake;
 #[cfg(not(feature = "testing"))]

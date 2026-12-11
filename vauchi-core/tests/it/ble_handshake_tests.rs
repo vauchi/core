@@ -851,10 +851,10 @@ fn test_process_committed_payload_in_wrong_state() {
 
 // @scenario: ble_exchange :: Protocol version is 0x03
 #[test]
-fn test_protocol_version_is_v4() {
+fn test_protocol_version_is_v5() {
     assert_eq!(
-        BLE_HANDSHAKE_VERSION, 0x04,
-        "BLE handshake must use protocol version 4 (OOB binding slot)"
+        BLE_HANDSHAKE_VERSION, 0x05,
+        "BLE handshake must use protocol version 5 (device registry in the card)"
     );
 }
 

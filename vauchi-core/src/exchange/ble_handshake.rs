@@ -25,7 +25,11 @@
 //! Phase 4 (Both sides): Reveal — verify commitments, decrypt
 //! ```
 //!
-//! ## Key Derivation (v4 wire; identity binding since v2)
+//! Since v5 the encrypted card is an envelope carrying the sender's signed
+//! device registry and a device proof over the handshake transcript
+//! (`ble_envelope`, vauchi/private#1572).
+//!
+//! ## Key Derivation (v5 wire; identity binding since v2)
 //!
 //! Two DH operations: identity binding (DH1) + forward secrecy (DH2):
 //! ```text
@@ -33,7 +37,7 @@
 //! dh2 = our_ephemeral.dh(their_ephemeral)            // forward secrecy
 //! ikm = dh1 || dh2  (64 bytes)
 //! salt = sorted(our_nonce, their_nonce)
-//! info = b"vauchi-ble-handshake-v4" || sorted(our_exchange_pub, their_exchange_pub)
+//! info = b"vauchi-ble-handshake-v5" || sorted(our_exchange_pub, their_exchange_pub)
 //! session_key = HKDF(salt, ikm, info)
 //! ```
 //!
@@ -73,23 +77,27 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+use super::ble_envelope::{self, HandshakeSide, OwnRegistry};
 use super::ble_payload::BleCardPayload;
 use super::error::ExchangeError;
 use super::key_agreement::X25519KeyPair;
+use crate::crypto::SigningKeyPair;
 use crate::crypto::encryption::{self, SymmetricKey};
 use crate::crypto::hkdf::HKDF;
-use crate::identity::Identity;
+use crate::identity::{Identity, RegistryBroadcast};
 
 /// HKDF info prefix for BLE handshake key derivation. Bumped in
-/// lockstep with the wire version (ADR-007): v4 keys must not collide
-/// with v3 keys even when DH inputs are identical (same pattern as the
+/// lockstep with the wire version (ADR-007): v5 keys must not collide
+/// with v4 keys even when DH inputs are identical (same pattern as the
 /// v1 → v2 bump shipped in `core@a388d78e`).
-pub const BLE_HANDSHAKE_INFO: &[u8] = b"vauchi-ble-handshake-v4";
+pub const BLE_HANDSHAKE_INFO: &[u8] = b"vauchi-ble-handshake-v5";
 
-/// Protocol version byte (v4: KeyOffer carries a 16-byte OOB nonce
-/// echo for bootstrap binding, ADR-053; v3 added `sender_timestamp`
-/// to the KeyAck for AAD reconstruction under clock drift).
-pub const BLE_HANDSHAKE_VERSION: u8 = 0x04;
+/// Protocol version byte (v5: the encrypted card carries the sender's
+/// device registry and a session-bound device proof, vauchi/private#1572;
+/// v4: KeyOffer carries a 16-byte OOB nonce echo for bootstrap binding,
+/// ADR-053; v3 added `sender_timestamp` to the KeyAck for AAD
+/// reconstruction under clock drift).
+pub const BLE_HANDSHAKE_VERSION: u8 = 0x05;
 
 /// Maximum age of a KeyOffer before it is considered expired (seconds).
 const BLE_HANDSHAKE_EXPIRY_SECS: u64 = 60;
@@ -159,6 +167,10 @@ pub struct BleExchangeResult {
     pub local_card: BleCardPayload,
     /// The remote card that was received and decrypted.
     pub remote_card: BleCardPayload,
+    /// The peer's device registry, signed by the identity its card names
+    /// and proved by one of its devices over this handshake; `None` when
+    /// the peer sent none.
+    pub remote_registry: Option<RegistryBroadcast>,
 }
 
 /// Manages the 4-phase BLE encrypted handshake.
@@ -226,6 +238,12 @@ pub struct BleHandshakeSession {
     /// scanner of the same QR, is refused for the life of the session,
     /// across resets (vauchi/private#892).
     spent_oob_echo: Option<[u8; NONCE_SIZE]>,
+    /// The device registry we send, kept across resets.
+    own_registry: Option<OwnRegistry>,
+    /// Both sides' handshake keys, hashed once key agreement completes;
+    /// what the device proofs sign.
+    transcript: Option<[u8; 32]>,
+    their_registry: Option<RegistryBroadcast>,
 }
 
 impl BleHandshakeSession {
@@ -333,6 +351,12 @@ impl BleHandshakeSession {
         self.required_oob_nonce = Some(nonce);
     }
 
+    /// Send `registry` with our card, proved by `device_key` over this
+    /// handshake, so the peer can address our devices with card updates.
+    pub fn carry_registry(&mut self, registry: &RegistryBroadcast, device_key: SigningKeyPair) {
+        self.own_registry = Some(OwnRegistry::new(registry, device_key));
+    }
+
     /// Internal constructor from raw key material.
     fn new_from_keys(
         identity_key: [u8; 32],
@@ -372,6 +396,9 @@ impl BleHandshakeSession {
             oob_nonce: None,
             required_oob_nonce: None,
             spent_oob_echo: None,
+            own_registry: None,
+            transcript: None,
+            their_registry: None,
         }
     }
 
@@ -474,6 +501,7 @@ impl BleHandshakeSession {
                 "Expected Idle state for key offer".into(),
             ));
         }
+        ble_envelope::check_fits(&self.our_card, self.own_registry.as_ref())?;
 
         let mut offer = Vec::with_capacity(KEY_OFFER_SIZE);
         offer.push(BLE_HANDSHAKE_VERSION);
@@ -517,6 +545,8 @@ impl BleHandshakeSession {
         self.their_card = None;
         self.their_identity_key = None;
         self.their_exchange_key = None;
+        self.transcript = None;
+        self.their_registry = None;
         self.our_confirmation_token = None;
         self.expected_their_token = None;
         self.our_encrypted_card = None;
@@ -550,6 +580,7 @@ impl BleHandshakeSession {
                 "Expected Idle state for processing key offer".into(),
             ));
         }
+        ble_envelope::check_fits(&self.our_card, self.own_registry.as_ref())?;
 
         if their_offer.len() != KEY_OFFER_SIZE {
             return Err(ExchangeError::InvalidBleFormat);
@@ -631,13 +662,30 @@ impl BleHandshakeSession {
             their_nonce: &their_nonce,
         })?;
 
+        let transcript = ble_envelope::transcript(
+            &HandshakeSide {
+                identity: &their_identity,
+                exchange: &their_exchange,
+                ephemeral: &their_ephemeral,
+                nonce: &their_nonce,
+            },
+            &HandshakeSide {
+                identity: &self.our_identity_key,
+                exchange: &self.our_exchange_key,
+                ephemeral: self.our_exchange_keypair.public_key(),
+                nonce: &self.our_nonce,
+            },
+        );
+
         // Build AAD: sender_identity || receiver_identity || timestamp
         let aad = build_aad(&self.our_identity_key, &their_identity, self.our_timestamp);
 
-        let plaintext = self
-            .our_card
-            .to_bytes()
-            .map_err(|_| ExchangeError::SerializationFailed)?;
+        let plaintext = ble_envelope::seal_plaintext(
+            &self.our_card,
+            self.own_registry.as_ref(),
+            false,
+            &transcript,
+        )?;
         let encrypted_card = encryption::encrypt_with_ad(&session_key, &plaintext, &aad)
             .map_err(|_| ExchangeError::CryptoError)?;
 
@@ -659,6 +707,7 @@ impl BleHandshakeSession {
         self.session_key = Some(session_key);
         self.their_identity_key = Some(their_identity);
         self.their_exchange_key = Some(their_exchange);
+        self.transcript = Some(transcript);
         self.store_confirmation_tokens();
         // Persist initiator's offer-timestamp for the reciprocal-decrypt
         // AAD reconstruction in `complete_exchange` (v3 AAD-asymmetry fix).
@@ -792,12 +841,26 @@ impl BleHandshakeSession {
             their_nonce: &their_nonce,
         })?;
 
+        let transcript = ble_envelope::transcript(
+            &HandshakeSide {
+                identity: &self.our_identity_key,
+                exchange: &self.our_exchange_key,
+                ephemeral: self.our_exchange_keypair.public_key(),
+                nonce: &self.our_nonce,
+            },
+            &HandshakeSide {
+                identity: &their_identity,
+                exchange: &their_exchange,
+                ephemeral: &their_ephemeral,
+                nonce: &their_nonce,
+            },
+        );
         let their_aad = build_aad(&their_identity, &self.our_identity_key, their_ack_timestamp);
         let their_plaintext =
             encryption::decrypt_with_ad(&session_key, their_encrypted_card, &their_aad)
                 .map_err(|_| ExchangeError::BleDecryptionFailed)?;
-        let their_card = BleCardPayload::from_bytes(&their_plaintext)
-            .map_err(|_| ExchangeError::SerializationFailed)?;
+        let (their_card, their_registry) =
+            ble_envelope::open_plaintext(&their_plaintext, &their_identity, false, &transcript)?;
 
         if !their_card.verify_crc16() {
             return Err(ExchangeError::BleDecryptionFailed);
@@ -805,10 +868,12 @@ impl BleHandshakeSession {
         validate_card_keys(&their_card, &their_identity, &their_exchange)?;
 
         let our_aad = build_aad(&self.our_identity_key, &their_identity, self.our_timestamp);
-        let our_plaintext = self
-            .our_card
-            .to_bytes()
-            .map_err(|_| ExchangeError::SerializationFailed)?;
+        let our_plaintext = ble_envelope::seal_plaintext(
+            &self.our_card,
+            self.own_registry.as_ref(),
+            true,
+            &transcript,
+        )?;
         let our_encrypted = encryption::encrypt_with_ad(&session_key, &our_plaintext, &our_aad)
             .map_err(|_| ExchangeError::CryptoError)?;
 
@@ -816,7 +881,9 @@ impl BleHandshakeSession {
 
         self.session_key = Some(session_key);
         self.their_card = Some(their_card);
+        self.their_registry = their_registry;
         self.their_identity_key = Some(their_identity);
+        self.transcript = Some(transcript);
         self.store_confirmation_tokens();
         self.their_commitment = Some(their_commitment);
         self.awaits_reveal = true;
@@ -951,8 +1018,11 @@ impl BleHandshakeSession {
             );
             let plaintext = encryption::decrypt_with_ad(session_key, their_encrypted, &aad)
                 .map_err(|_| ExchangeError::BleDecryptionFailed)?;
-            let card = BleCardPayload::from_bytes(&plaintext)
-                .map_err(|_| ExchangeError::SerializationFailed)?;
+            let transcript = self
+                .transcript
+                .ok_or_else(|| ExchangeError::InvalidState("No transcript".into()))?;
+            let (card, registry) =
+                ble_envelope::open_plaintext(&plaintext, &their_identity, true, &transcript)?;
 
             if !card.verify_crc16() {
                 return Err(ExchangeError::BleDecryptionFailed);
@@ -963,6 +1033,7 @@ impl BleHandshakeSession {
             validate_card_keys(&card, &their_identity, &their_exchange)?;
 
             self.their_card = Some(card);
+            self.their_registry = registry;
         }
 
         let remote_card = self
@@ -973,6 +1044,7 @@ impl BleHandshakeSession {
         let result = BleExchangeResult {
             local_card: self.our_card.clone(),
             remote_card,
+            remote_registry: self.their_registry.take(),
         };
 
         self.completed_cache.insert(exchange_id, result.clone());

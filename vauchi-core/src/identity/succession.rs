@@ -146,6 +146,13 @@ impl IdentityMove {
             return Err(Malformed);
         }
         let revealed_key = reader.array::<32>().ok_or(Malformed)?;
+        // D1: the algorithm byte is refused before the bytes after it are
+        // read, also when they are missing.
+        match reader.rest().first() {
+            Some(&ALG_ED25519) => {}
+            Some(_) => return Err(UnknownAlgorithm),
+            None => return Err(Malformed),
+        }
         let following =
             NextKeyCommitment::from_bytes(reader.take(COMMITMENT_LEN).ok_or(Malformed)?)?;
         if reader.array::<2>() != Some(ED25519_SIGNATURE_LEN_BE) {
@@ -240,12 +247,18 @@ impl MoveChain {
 
     /// D7 phase one, rules 2 to 5, against the payload's identity key `id`
     /// and its broadcast's commitment `broadcast`, refusing at the first
-    /// rule that fails.
+    /// rule that fails. `id`, which an empty chain ends on, must be as
+    /// usable as a revealed key; and after rule 5 a `broadcast` that
+    /// commits to `id` or to a key the chain revealed is refused, since the
+    /// next move it names could never pass rule 2.
     pub fn check(
         self,
         id: &[u8; 32],
         broadcast: &NextKeyCommitment,
     ) -> Result<CheckedChain, SuccessionError> {
+        if !is_usable_public_key(id) {
+            return Err(SuccessionError::UnusableKey);
+        }
         let mut seen = BTreeSet::new();
         for step in &self.moves {
             if !is_usable_public_key(&step.revealed_key) {
@@ -269,6 +282,9 @@ impl MoveChain {
             && (last.revealed_key != *id || last.following != *broadcast)
         {
             return Err(SuccessionError::WrongEnd);
+        }
+        if broadcast.is_for(id) || seen.iter().any(|key| broadcast.is_for(key)) {
+            return Err(SuccessionError::RepeatedKey);
         }
         Ok(CheckedChain {
             moves: self.moves,

@@ -50,9 +50,12 @@ fn wait_after(failed_attempts: u32) -> u64 {
         .map_or(LONGEST_WAIT_SECS, |wait| wait.min(LONGEST_WAIT_SECS))
 }
 
+/// Never more than the count calls for, so a clock set back cannot make a
+/// wait below the fifth attempt, or one longer than the schedule's.
 fn remaining(record: FailedUnlocks, now: u64) -> Option<Duration> {
-    let ends = record.at.saturating_add(wait_after(record.count));
-    (now < ends).then(|| Duration::from_secs(ends - now))
+    let wait = wait_after(record.count);
+    let ends = record.at.saturating_add(wait);
+    (wait > 0 && now < ends).then(|| Duration::from_secs((ends - now).min(wait)))
 }
 
 impl ProfileEngine {

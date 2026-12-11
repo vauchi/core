@@ -22,13 +22,6 @@ use zeroize::Zeroizing;
 use crate::card::ContactCard;
 use crate::crypto::encryption::SymmetricKey;
 use crate::crypto::hkdf::HKDF;
-#[cfg(any(
-    test,
-    feature = "testing",
-    not(feature = "network-rustls"),
-    feature = "network-http"
-))]
-use crate::crypto::signing::SigningKeyPair;
 use crate::crypto::signing::{Signature, verify_signature};
 use crate::crypto::x25519::X25519KeyPair;
 use crate::exchange::escrow::{EscrowKeys, EscrowRole};
@@ -722,7 +715,7 @@ fn bootstrap_signing_message(binding: &LinkExchangeBinding, body: &[u8]) -> Vec<
 /// picked (vauchi/private#1602).
 #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
 pub fn serialize_link_card_payload(
-    signing_keypair: &SigningKeyPair,
+    signing_keypair: &crate::crypto::SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,
@@ -739,7 +732,7 @@ pub fn serialize_link_card_payload(
     all(feature = "network-http", not(feature = "notice-core"))
 ))]
 pub(crate) fn link_card_payload(
-    signing_keypair: &SigningKeyPair,
+    signing_keypair: &crate::crypto::SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,
@@ -767,13 +760,13 @@ pub(crate) fn link_card_payload(
 /// Public as [`serialize_link_card_payload`] is (vauchi/private#1602).
 #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
 pub fn serialize_link_card_payload_with_registry(
-    signing_keypair: &SigningKeyPair,
+    signing_keypair: &crate::crypto::SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,
     binding: &LinkExchangeBinding,
     registry: &RegistryBroadcast,
-    device_key: &SigningKeyPair,
+    device_key: &crate::crypto::SigningKeyPair,
 ) -> Vec<u8> {
     link_card_payload_with_registry(
         signing_keypair,
@@ -795,13 +788,13 @@ pub fn serialize_link_card_payload_with_registry(
     all(feature = "network-http", feature = "notice-core")
 ))]
 pub(crate) fn link_card_payload_with_registry(
-    signing_keypair: &SigningKeyPair,
+    signing_keypair: &crate::crypto::SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,
     binding: &LinkExchangeBinding,
     registry: &RegistryBroadcast,
-    device_key: &SigningKeyPair,
+    device_key: &crate::crypto::SigningKeyPair,
 ) -> Vec<u8> {
     let (mut payload, message) = signed_payload(
         signing_keypair,
@@ -824,7 +817,7 @@ pub(crate) fn link_card_payload_with_registry(
     feature = "network-http"
 ))]
 fn signed_payload(
-    signing_keypair: &SigningKeyPair,
+    signing_keypair: &crate::crypto::SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
     card: &ContactCard,

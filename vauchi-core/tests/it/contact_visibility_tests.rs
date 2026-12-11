@@ -46,7 +46,6 @@ fn test_set_nobody() {
 // @scenario: visibility_control :: Show a field only to specific contacts
 // @scenario: visibility_control :: Make a field private (visible to none)
 // @scenario: contacts_management :: Contact shows only fields I can see
-// @scenario: visibility_control :: View what a specific contact can see
 // @internal
 #[test]
 fn test_visible_fields() {
@@ -88,7 +87,6 @@ fn test_set_everyone_explicit() {
     assert!(rules.can_see("phone", "anyone"));
 }
 
-// @scenario: visibility_control :: Reset all visibility to default
 // @internal
 #[test]
 fn test_remove_reverts_to_default() {

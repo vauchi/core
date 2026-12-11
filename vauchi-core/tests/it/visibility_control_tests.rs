@@ -416,7 +416,7 @@ fn test_visibility_propagation_flush_contact_queue() {
 ///
 /// Feature: visibility_control.feature
 /// Scenario: Apply template visibility to new contact
-// @scenario: visibility_control :: Apply template visibility to new contact
+// @internal
 #[test]
 fn test_visibility_templates() {
     // Define visibility templates as predefined VisibilityRules configurations
@@ -512,8 +512,7 @@ fn test_visibility_templates() {
 ///
 /// Feature: visibility_control.feature
 /// Scenario: Apply different templates to different contacts
-// @scenario: visibility_control :: Apply template visibility to new contact
-// @scenario: visibility_control :: View what a specific contact can see
+// @internal
 #[test]
 fn test_visibility_templates_per_contact() {
     let all_fields = vec![
@@ -554,7 +553,6 @@ fn test_visibility_templates_per_contact() {
 /// Feature: visibility_control.feature
 /// Scenario: Show a field only to specific contacts
 // @scenario: visibility_control :: Show a field only to specific contacts
-// @scenario: visibility_control :: Visibility audit shows all contacts for a field
 #[test]
 fn test_visibility_templates_with_contacts_list() {
     let mut rules = VisibilityRules::new();
@@ -602,7 +600,7 @@ fn test_visibility_templates_with_contacts_list() {
 ///
 /// Feature: visibility_control.feature
 /// Scenario: Set visibility for all fields at once
-// @scenario: visibility_control :: Set visibility for all fields at once
+// @internal
 #[test]
 fn test_visibility_bulk_operations() {
     let fields = vec![
@@ -647,7 +645,7 @@ fn test_visibility_bulk_operations() {
 ///
 /// Feature: visibility_control.feature
 /// Scenario: Reset all visibility to default
-// @scenario: visibility_control :: Reset all visibility to default
+// @internal
 #[test]
 fn test_visibility_bulk_reset_to_default() {
     let fields = vec!["field-1", "field-2", "field-3", "field-4", "field-5"];

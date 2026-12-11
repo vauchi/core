@@ -522,6 +522,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::undo_delete_imported_contact, StandIn),
         row!(ProfileEngine::unhide_contact, StandIn),
         row!(ProfileEngine::unignore_contact, StandIn),
+        row!(ProfileEngine::unlock_wait, read),
         row!(ProfileEngine::unnamed_exchange_spots, read),
         row!(ProfileEngine::unverify_contact_fingerprint, StandIn),
         row!(ProfileEngine::update_contact, StandIn),
@@ -565,6 +566,7 @@ fn surface() -> Vec<(&'static str, Row)> {
             Vauchi::time_until_sync_due,
             Read(|v| format!("{:?}", v.time_until_sync_due().is_some()))
         ),
+        row!(Vauchi::unlock_wait, Sealed),
         row!(Vauchi::with_monotonic, Sealed),
         row!(Vauchi::with_ohttp_pacer, Sealed),
         row!(Vauchi::with_secure_storage, NoProfile),
@@ -784,7 +786,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            135 + 2 * usize::from(cfg!(feature = "notice-core")),
+            136 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

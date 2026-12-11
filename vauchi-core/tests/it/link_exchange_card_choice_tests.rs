@@ -17,6 +17,7 @@ use vauchi_core::contact_card::{ContactField, FieldType};
 
 use crate::common::mock_relay::MockRelay;
 use crate::common::request_limit::TestRequestLimit as _;
+use crate::link_exchange_update_propagation_tests::deliver_all;
 
 const NOBODY: &str = "nobody";
 const EVERYONE: &str = "everyone";
@@ -140,5 +141,57 @@ fn a_link_exchange_with_work_picked_sends_work_fields_and_files_the_contact_in_w
     assert_eq!(
         (groups_of(&alice, &bob), groups_of(&bob, &alice)),
         (vec!["Work".to_owned()], Vec::<String>::new())
+    );
+}
+
+fn own_field_id(of: &Vauchi, label: &str) -> String {
+    of.own_card()
+        .unwrap()
+        .unwrap()
+        .fields()
+        .iter()
+        .find(|field| field.label() == label)
+        .map(|field| field.id().to_owned())
+        .unwrap()
+}
+
+/// Runs both sides' owed card updates and delivers them until neither
+/// owes one, the ratchet initiator first.
+fn sync_both(alice: &Vauchi, bob: &Vauchi) {
+    let (alice_id, bob_id) = (contact_id(alice), contact_id(bob));
+    for _ in 0..3 {
+        alice.run_owed_repropagation().unwrap();
+        deliver_all(alice, bob, &bob_id, &alice_id);
+        bob.run_owed_repropagation().unwrap();
+        deliver_all(bob, alice, &alice_id, &bob_id);
+    }
+}
+
+/// A field a Link sent and the owner revokes before the first card update
+/// leaves the peer's card with that update, as for the other modes, which
+/// record what the exchange sent (round-20 review Codex F5).
+// @internal
+#[test]
+fn a_field_a_link_sent_and_revoked_before_any_update_leaves_the_peer() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a, work) = dressed_at(&mock, "Alice");
+    let (bob, _b, _) = dressed_at(&mock, "Bob");
+    let (link, mut sharing) = alice
+        .start_link_exchange_for(std::slice::from_ref(&work))
+        .unwrap();
+    let code = sharing.code().unwrap().as_str().to_owned();
+    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
+    advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+    let sent = stored(&bob, &alice);
+
+    alice
+        .set_group_field_visibility(&work, &own_field_id(&alice, WORK_ONLY), false)
+        .unwrap();
+    sync_both(&alice, &bob);
+
+    assert_eq!(
+        (sent, stored(&bob, &alice)),
+        (labels(&[WORK_ONLY]), labels(&[EVERYONE]))
     );
 }

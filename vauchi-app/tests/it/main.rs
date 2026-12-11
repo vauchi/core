@@ -336,6 +336,7 @@ mod inactive_surface_event_tests;
 mod locale_meta_tests;
 mod locale_tag_tests;
 mod lock_screen_navigation_tests;
+mod lock_screen_wait_fault_tests;
 mod lock_screen_wait_tests;
 #[cfg(feature = "testing")]
 mod multi_stage_layout_memory_tests;

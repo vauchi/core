@@ -26,6 +26,8 @@ use vauchi_core::{
     Contact, ContactField, ExchangeTransport, FieldType, ProximityConfidence, SymmetricKey, Vauchi,
 };
 
+use std::time::Duration;
+
 use crate::common::relay_installs::{Install, Relays, sync};
 
 const BEFORE: &str = "before@example.test";
@@ -321,6 +323,13 @@ fn assert_alice_edit_reaches_bob(world: &mut World, met: &Met) {
     assert_edit_reaches(relays, alice, bob, &met.bob_at_alice, &met.alice_at_bob);
 }
 
+fn assert_bob_edit_reaches_alice(world: &mut World, met: &Met) {
+    let World {
+        relays, alice, bob, ..
+    } = world;
+    assert_edit_reaches(relays, bob, alice, &met.alice_at_bob, &met.bob_at_alice);
+}
+
 fn assert_edit_reaches(
     relays: &Relays,
     writer: &mut Vauchi,
@@ -412,4 +421,36 @@ fn a_contact_made_by_glance_before_the_fix_receives_updates_after_a_new_glance()
     assert_eq!(again.bob_at_alice, before.bob_at_alice);
     assert_eq!(again.alice_at_bob, before.alice_at_bob);
     assert_alice_edit_reaches_bob(&mut world, &again);
+}
+
+// One side saved a Glance and the other did not (its save failed, or it
+// left before completing); then they Glance again. Both phones should end
+// with one key for each other and an edit should reach each way. What a
+// repeat Glance does to such a state is vauchi/private#728's ground.
+// @scenario: sync_updates :: Update propagates to online contacts
+#[test]
+#[ignore = "red on 045813da5: after a one-sided save a repeat Glance leaves the phones different keys and no edit arrives either way (vauchi/private#728)"]
+fn a_repeat_glance_after_a_one_sided_save_leaves_both_phones_one_key() {
+    let mut world = world();
+    let first = glance(&world.alice, &world.bob, true);
+    save_ble(&world.alice, &first.dialer, &first.at_alice);
+
+    let again = meet_by_glance(&world.alice, &world.bob);
+
+    let key = |profile: &Vauchi, id: &str| {
+        profile
+            .get_contact(id)
+            .unwrap()
+            .expect("held")
+            .shared_key()
+            .map(|key| *key.as_bytes())
+    };
+    assert_eq!(
+        key(&world.alice, &again.bob_at_alice),
+        key(&world.bob, &again.alice_at_bob),
+        "Alice and Bob hold different keys for each other"
+    );
+    assert_alice_edit_reaches_bob(&mut world, &again);
+    world.relays.clock.advance(Duration::from_secs(60));
+    assert_bob_edit_reaches_alice(&mut world, &again);
 }

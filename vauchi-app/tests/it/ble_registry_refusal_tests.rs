@@ -7,7 +7,8 @@
 //! the failure screen, not on a success with nothing saved
 //! (vauchi/private#1572). The screen names the refusal in words, never by
 //! the error's name, and tells a device list of one's own that is not set up
-//! apart from one the other phone sent that does not verify.
+//! apart from one the other phone sent that does not verify. A card that
+//! cannot be built ends the exchange the same way (vauchi/private#1602).
 
 use super::i18n_support::load_german;
 use super::sibling_not_set_up::alice_with_a_sibling_not_set_up;
@@ -294,4 +295,49 @@ fn a_device_registry_from_the_other_phone_that_does_not_verify_is_named_so() {
         failure_shown(&alice),
         ("exchange_failed".to_owned(), Some(OTHER_PHONE.to_owned()))
     );
+}
+
+/// Alice on the BLE screen whose groups can no longer be read, so the card
+/// cut to them cannot be built.
+fn alice_whose_card_cannot_be_built() -> AppEngine {
+    let alice = alice_on_the_ble_screen(alice());
+    alice
+        .vauchi()
+        .storage()
+        .connection()
+        .execute("DROP TABLE visibility_labels", ())
+        .unwrap();
+    alice
+}
+
+const GENERIC: &str = "Something went wrong during the exchange. Please try again.";
+
+// @internal
+#[test]
+fn a_card_that_cannot_be_built_ends_the_exchange_when_a_peer_is_found() {
+    let mut alice = alice_whose_card_cannot_be_built();
+
+    alice.start_ble_handshake_on_discovery(&[0u8; 32]);
+
+    assert_eq!(
+        failure_shown(&alice),
+        ("exchange_failed".to_owned(), Some(GENERIC.to_owned()))
+    );
+    assert!(alice.take_pending_presentation_invalidation());
+    assert!(!alice.ble_handshake_session_active());
+}
+
+// @internal
+#[test]
+fn a_card_that_cannot_be_built_ends_the_exchange_when_a_peer_connects() {
+    let mut alice = alice_whose_card_cannot_be_built();
+
+    alice.start_ble_handshake_as_responder();
+
+    assert_eq!(
+        failure_shown(&alice),
+        ("exchange_failed".to_owned(), Some(GENERIC.to_owned()))
+    );
+    assert!(alice.take_pending_presentation_invalidation());
+    assert!(!alice.ble_handshake_session_active());
 }

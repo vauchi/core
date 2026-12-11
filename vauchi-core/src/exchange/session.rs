@@ -358,6 +358,10 @@ impl ExchangeSession {
     /// A single NFC tap replaces both QR scan and proximity verification.
     /// Both sides use fresh ephemeral X25519 keys for full forward secrecy.
     /// The session starts in `AwaitingNfcTap` — ready to receive a tap event.
+    ///
+    /// Public to tests and to builds without Core's API (`network-rustls`)
+    /// only, as [`Self::new_qr`] (vauchi/private#1602); no shell builds it.
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn new_nfc(
         identity: Identity,
         our_card: ContactCard,

@@ -682,14 +682,20 @@ fn the_largest_card_the_app_takes_does_not_fit_a_glance_transfer() {
     assert!(chunks(&alone, BLE_DEFAULT_USABLE) > MAX_TOTAL_CHUNKS);
 }
 
-/// `profile`'s session carrying the registry the app would give it.
-fn carrying(profile: &Vauchi, initiator: bool) -> BleHandshakeSession {
+/// `profile`'s session carrying no registry, as a build without the notice
+/// core makes it.
+fn bare(profile: &Vauchi, initiator: bool) -> BleHandshakeSession {
     let identity = profile.identity().unwrap();
-    let mut session = if initiator {
+    if initiator {
         BleHandshakeSession::new_initiator(identity, card_of(profile), now(profile))
     } else {
         BleHandshakeSession::new_responder(identity, card_of(profile), now(profile))
-    };
+    }
+}
+
+/// `profile`'s session carrying the registry the app would give it.
+fn carrying(profile: &Vauchi, initiator: bool) -> BleHandshakeSession {
+    let mut session = bare(profile, initiator);
     let (registry, device_key) = profile.cohort_exchange_bootstrap().unwrap();
     session.carry_registry(&registry, device_key);
     session
@@ -744,4 +750,28 @@ fn a_first_glance_with_a_registry_the_peer_refuses_ends_the_same_on_both_phones(
         (refused.0, refused.1, refused.2.map(|e| format!("{e:?}"))),
         (false, false, Some("BleDeviceRegistryInvalid".to_owned()))
     );
+}
+
+fn outcome(end: (bool, bool, Option<ExchangeError>)) -> (bool, bool, Option<String>) {
+    (end.0, end.1, end.2.map(|e| format!("{e:?}")))
+}
+
+// A session that carries a registry refuses a peer that sends none, where it
+// opens the peer's card. The initiator opens first, before it reveals, so
+// neither phone completes; a responder opens last, after the initiator has
+// completed (accepted: no release build lacks the notice core).
+// @internal
+#[test]
+fn a_peer_without_a_registry_is_refused_by_a_session_that_carries_one() {
+    let (alice, bob) = pair();
+    let at = now(&bob);
+
+    let neither = ends(bare(&alice, true), bare(&bob, false), at);
+    let responder_bare = ends(carrying(&alice, true), bare(&bob, false), at);
+    let initiator_bare = ends(bare(&alice, true), carrying(&bob, false), at);
+
+    assert_eq!(outcome(neither), (true, true, None));
+    let missing = Some("DeviceRegistryMissing".to_owned());
+    assert_eq!(outcome(responder_bare), (false, false, missing.clone()));
+    assert_eq!(outcome(initiator_bare), (true, false, missing));
 }

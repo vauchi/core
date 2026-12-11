@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! A BLE peer that sends no device registry cannot be reached by a card
-//! update, so its contact is refused and the exchange ends on the failure
-//! screen, not on a success with nothing saved (vauchi/private#1572).
+//! update, so the exchange is refused before either phone saves and ends on
+//! the failure screen, not on a success with nothing saved
+//! (vauchi/private#1572).
 
 use vauchi_app::orchestrator::ble_handshake_machine::{BleHandshakeMachine, BleMachineEvent};
 use vauchi_app::ui::{AppEngine, AppScreen, WorkflowEngine};
@@ -97,7 +98,10 @@ fn a_ble_peer_without_a_device_registry_ends_on_the_failure_screen() {
         }
     }
 
-    assert!(bob_completed, "the handshake itself ran to the end");
+    assert!(
+        !bob_completed,
+        "Alice refuses before she reveals her card, so the peer never completes"
+    );
     assert_eq!(alice.current_screen().screen_id, "exchange_failed");
     assert!(
         alice.vauchi().list_contacts().unwrap().is_empty(),

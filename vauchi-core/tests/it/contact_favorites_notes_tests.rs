@@ -33,7 +33,6 @@ fn create_test_storage() -> Storage {
 // ============================================================
 // ============================================================
 
-// @scenario: contacts_management :: Mark contact as favorite
 // @internal
 #[test]
 fn test_contact_set_favorite_marks_contact() {
@@ -51,7 +50,6 @@ fn test_contact_set_favorite_marks_contact() {
     );
 }
 
-// @scenario: contacts_management :: Remove favorite
 // @internal
 #[test]
 fn test_contact_remove_favorite_unmarks_contact() {
@@ -67,7 +65,6 @@ fn test_contact_remove_favorite_unmarks_contact() {
     );
 }
 
-// @scenario: contacts_management :: Favorites appear first in list
 // @internal
 #[test]
 fn test_contacts_sorted_favorites_first() {

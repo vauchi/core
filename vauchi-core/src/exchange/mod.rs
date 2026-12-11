@@ -117,6 +117,7 @@ mod qr_url;
 pub mod ratchet_bootstrap;
 pub mod reciprocity;
 pub mod reciprocity_tokens;
+pub mod registry_bootstrap;
 pub mod relay_exchange;
 pub mod shake_protocol;
 pub mod tcp_transport;

@@ -195,3 +195,42 @@ fn a_same_version_naming_another_key_is_refused_beside_held_pins() {
     );
     assert_eq!(named_and_pinned(&alice, &id), pinned);
 }
+
+// Without pins, the same re-sent version naming another key is refused as
+// beside them, and pins nothing: only a broadcast naming the held devices
+// and keys pins.
+// @internal
+#[test]
+fn a_same_version_naming_another_key_pins_nothing_without_held_pins() {
+    let alice = create_vauchi_with_identity("Alice");
+    let bob = peer("Bob");
+    let id = bob.contact.id().to_owned();
+    hover(&alice, &bob, &bob.registry).unwrap();
+    let named = named_and_pinned(&alice, &id);
+    upgraded_from_before_pins(&alice, &id);
+
+    let forged = hover(&alice, &bob, &same_version_other_key(&bob));
+
+    assert_eq!(
+        format!("{:?}", forged.unwrap_err()),
+        format!(
+            "{:?}",
+            VauchiError::InvalidState("exchange registry changed without a newer version".into())
+        )
+    );
+    assert!(
+        alice
+            .storage()
+            .device()
+            .load_contact_device_pins(&id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        named_and_pinned(&alice, &id)
+            .iter()
+            .map(|(named, _)| *named)
+            .collect::<Vec<_>>(),
+        named.iter().map(|(named, _)| *named).collect::<Vec<_>>()
+    );
+}

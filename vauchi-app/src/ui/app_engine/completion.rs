@@ -184,14 +184,35 @@ impl AppEngine {
             Err(vauchi_core::VauchiError::Storage(
                 vauchi_core::StorageError::NoticeStateUntrusted,
             )) => ActionResult::UpdateScreen(self.engine.current_screen()),
+            // Refused during the unlock wait, before any check
+            // (vauchi/private#1593).
+            Err(vauchi_core::VauchiError::UnlockWait { .. }) => {
+                self.refresh_unlock_wait();
+                self.engine.handle_action(UserAction::ActionPressed {
+                    action_id: "auth_wait".into(),
+                })
+            }
             Err(_) => {
-                // Notify lock engine of failed auth so it tracks attempts
-                // and clears the entered PIN.
+                // The lock engine says the attempts Core counted, and the
+                // wait they set, and clears the entered PIN.
+                self.refresh_unlock_wait();
                 self.engine.handle_action(UserAction::ActionPressed {
                     action_id: "auth_failed".into(),
                 })
             }
         }
+    }
+
+    /// Hands the lock screen the wrong attempts and the wait Core keeps.
+    /// Returns whether the screen changed with them.
+    pub(super) fn refresh_unlock_wait(&mut self) -> bool {
+        let Ok(unlock_wait) = self.vauchi.unlock_wait() else {
+            return false;
+        };
+        let before = self.engine.current_screen();
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::UnlockWait(unlock_wait));
+        self.engine.current_screen() != before
     }
 
     /// Exchange complete (Done): ensure the contact is persisted, then

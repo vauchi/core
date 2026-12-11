@@ -318,11 +318,17 @@ impl AppEngine {
                     guardian_designation_offered,
                 )
             }
-            AppScreen::Lock => Box::new(
-                LockScreenEngine::new(DEFAULT_LOCK_MAX_ATTEMPTS)
+            AppScreen::Lock => {
+                let lock = LockScreenEngine::new(DEFAULT_LOCK_MAX_ATTEMPTS)
                     .with_device_capabilities(device_capabilities)
-                    .with_locale(render_context.resolved_locale()),
-            ),
+                    .with_locale(render_context.resolved_locale());
+                // Core refuses a try during a wait whether or not the screen
+                // could read it.
+                Box::new(match vauchi.unlock_wait() {
+                    Ok(unlock_wait) => lock.with_unlock_wait(unlock_wait),
+                    Err(_) => lock,
+                })
+            }
             AppScreen::DeviceLinking => Box::new(
                 // Start at the generating-link spinner — never seed a bare,
                 // relay-less `DeviceLinkQR`. The engine-owned initiator posts

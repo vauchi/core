@@ -210,6 +210,9 @@ pub enum EngineUpdate {
     /// live engine so a screen gated on a capability re-prepares without a
     /// rebuild that would drop its state (the lock screen's attempt count).
     DeviceCapabilities(vauchi_core::exchange::capability::types::DeviceCapabilities),
+    /// The wrong unlock attempts and the wait Core reports, for the lock
+    /// screen (vauchi/private#1593).
+    UnlockWait(vauchi_core::api::UnlockWait),
     /// The language to render in changed, or its catalogue arrived. Pushed
     /// into a live engine Core keeps through a rebuild (onboarding), so it
     /// shows the new language without losing its step (vauchi/private#821).
@@ -580,6 +583,7 @@ impl EngineUpdate {
             },
             Self::ConfirmPendingDelete => "ConfirmPendingDelete",
             Self::DeviceCapabilities(_) => "DeviceCapabilities",
+            Self::UnlockWait(_) => "UnlockWait",
             Self::Locale(_) => "Locale",
             Self::BiometricUnlockPassed => "BiometricUnlockPassed",
             Self::DuressAppPasswordRefused => "DuressAppPasswordRefused",

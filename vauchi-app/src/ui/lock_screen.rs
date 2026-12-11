@@ -2,23 +2,29 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Lock screen engine — credential entry with attempt tracking.
+//! Lock screen engine — credential entry. Core counts the wrong attempts
+//! and sets the wait after them (vauchi/private#1593); this screen says
+//! what Core reports, and keeps the password field during a wait, so a
+//! try then is answered with the wait.
 
 use crate::i18n::{Locale, get_string, get_string_with_args};
 use crate::ui::*;
 use vauchi_core::Command;
+use vauchi_core::api::UnlockWait;
 use vauchi_core::exchange::capability::types::{BiometricType, DeviceCapabilities};
 use zeroize::Zeroize;
 
-/// Default maximum failed unlock attempts before lockout.
-pub const DEFAULT_LOCK_MAX_ATTEMPTS: usize = 5;
+/// Wrong unlock attempts before Core sets a wait.
+pub const DEFAULT_LOCK_MAX_ATTEMPTS: usize =
+    vauchi_core::api::UNLOCK_ATTEMPTS_BEFORE_A_WAIT as usize;
 
-/// Lock screen engine — prompts for a password and tracks failed attempts.
+/// Lock screen engine — prompts for a password and says the wrong
+/// attempts and the wait Core reports.
 #[derive(Debug)]
 pub struct LockScreenEngine {
     entered_pin: String,
     max_attempts: usize,
-    attempts: usize,
+    unlock_wait: UnlockWait,
     locale: Locale,
     has_biometrics: bool,
     biometric_type: Option<BiometricType>,
@@ -36,7 +42,10 @@ impl LockScreenEngine {
         Self {
             entered_pin: String::new(),
             max_attempts,
-            attempts: 0,
+            unlock_wait: UnlockWait {
+                failed_attempts: 0,
+                remaining: None,
+            },
             locale: Locale::ENGLISH,
             has_biometrics: false,
             biometric_type: None,
@@ -62,15 +71,16 @@ impl LockScreenEngine {
         self.biometric_type = capabilities.biometric_type.clone();
     }
 
-    /// Record a failed unlock attempt. Returns `true` if max attempts reached (lockout).
-    pub fn record_failed_attempt(&mut self) -> bool {
-        self.attempts += 1;
-        self.attempts >= self.max_attempts
+    /// The wrong attempts and the wait Core reports.
+    pub fn with_unlock_wait(mut self, unlock_wait: UnlockWait) -> Self {
+        self.unlock_wait = unlock_wait;
+        self
     }
 
     fn remaining_attempts_message(&self) -> Option<String> {
-        if self.attempts > 0 && self.attempts < self.max_attempts {
-            let remaining = self.max_attempts - self.attempts;
+        let attempts = usize::try_from(self.unlock_wait.failed_attempts).unwrap_or(usize::MAX);
+        if attempts > 0 && attempts < self.max_attempts {
+            let remaining = self.max_attempts - attempts;
             Some(if remaining == 1 {
                 get_string(self.locale, "lock_screen.attempt_remaining_singular")
             } else {
@@ -83,6 +93,17 @@ impl LockScreenEngine {
         } else {
             None
         }
+    }
+
+    /// The wait in whole minutes, rounded up, so it never reads as over
+    /// before it is.
+    fn wait_message(&self) -> Option<String> {
+        let minutes = self.unlock_wait.remaining?.as_secs().div_ceil(60).max(1);
+        Some(get_string_with_args(
+            self.locale,
+            "lock_screen.wait_before_retry",
+            &[("minutes", &minutes.to_string())],
+        ))
     }
 
     fn password_input(&self) -> Component {
@@ -99,7 +120,7 @@ impl LockScreenEngine {
             value: self.entered_pin.clone(),
             placeholder: None,
             max_length: Some(128),
-            validation_error: None,
+            validation_error: self.wait_message(),
             input_type: InputType::Password,
             a11y: Some(A11y {
                 label: Some(get_string(self.locale, "lock_screen.password_entry_a11y")),
@@ -179,6 +200,10 @@ impl WorkflowEngine for LockScreenEngine {
                 self.biometric_passed = true;
                 true
             }
+            EngineUpdate::UnlockWait(unlock_wait) => {
+                self.unlock_wait = unlock_wait;
+                true
+            }
             _ => false,
         }
     }
@@ -222,19 +247,34 @@ impl WorkflowEngine for LockScreenEngine {
                 }
             }
             UserAction::ActionPressed { action_id } if action_id == "auth_failed" => {
-                self.record_failed_attempt();
                 self.entered_pin.zeroize();
                 self.entered_pin.clear();
                 // Said on the field itself, so the failure is identified in
                 // text and read with the field (WCAG 3.3.1, #429).
                 let wrong = get_string(self.locale, "lock_screen.wrong_password");
-                let message = match self.remaining_attempts_message() {
-                    Some(remaining) => format!("{wrong} {remaining}"),
+                let message = match self
+                    .wait_message()
+                    .or_else(|| self.remaining_attempts_message())
+                {
+                    Some(then) => format!("{wrong} {then}"),
                     None => wrong,
                 };
                 ActionResult::ValidationError {
                     component_id: "pin".into(),
                     message,
+                }
+            }
+            // Refused during the wait, before any check: the wait is the
+            // answer, not a wrong password.
+            UserAction::ActionPressed { action_id } if action_id == "auth_wait" => {
+                self.entered_pin.zeroize();
+                self.entered_pin.clear();
+                match self.wait_message() {
+                    Some(message) => ActionResult::ValidationError {
+                        component_id: "pin".into(),
+                        message,
+                    },
+                    None => ActionResult::UpdateScreen(self.current_screen()),
                 }
             }
             _ => ActionResult::UpdateScreen(self.current_screen()),

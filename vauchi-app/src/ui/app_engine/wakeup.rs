@@ -5,7 +5,7 @@
 //! When the app wakes and syncs: the heartbeat's next `ScheduleWakeup`, the
 //! platform scheduler's sync tick, the live-session checks that set the
 //! cadence, and the step that advances those sessions (ADR-044 Am2a, #603).
-use super::AppEngine;
+use super::{AppEngine, AppScreen};
 use crate::notification_types::PendingNotification;
 use crate::ui::WorkflowEngine;
 
@@ -102,6 +102,11 @@ impl AppEngine {
     /// together in the canonical command batch.
     pub fn on_wakeup(&mut self) -> Vec<PendingNotification> {
         let before = self.current_screen();
+        if self.on_the_lock_screen() && self.refresh_unlock_wait() {
+            // The minutes of the unlock wait moved on, or it ended: the
+            // field says so in place of the answer to the last try.
+            self.validation_error = None;
+        }
         self.end_sessions_from_another_auth_mode();
         self.run_pending_restore();
         self.sync_if_due();
@@ -148,6 +153,11 @@ impl AppEngine {
         // first (vauchi/private#273).
         if self.restore_pending() {
             return vauchi_core::Command::schedule_wakeup(0, 1, 1, Some(0));
+        }
+        // The lock screen says the unlock wait in whole minutes: wake when
+        // the number it shows changes, or the wait ends.
+        if let Some(secs) = self.unlock_wait_changes_in() {
+            return vauchi_core::Command::schedule_wakeup(secs, secs, 1, None);
         }
         if self.multi_stage_session_active() {
             // The frame currently on screen names its own dwell, so the
@@ -268,6 +278,21 @@ impl AppEngine {
             self.extend_pending_commands(tick_cmds);
         }
         self.release_ble_session_behind_a_terminal_chrome();
+    }
+
+    fn on_the_lock_screen(&self) -> bool {
+        self.is_locked() && self.screen == AppScreen::Lock
+    }
+
+    /// Seconds until the whole minutes the lock screen shows of the unlock
+    /// wait change, or the wait ends; `None` without a wait.
+    fn unlock_wait_changes_in(&self) -> Option<u32> {
+        if !self.on_the_lock_screen() {
+            return None;
+        }
+        let remaining = self.vauchi.unlock_wait().ok()?.remaining?.as_secs();
+        let changes_in = remaining.checked_sub(1)? % 60 + 1;
+        u32::try_from(changes_in).ok()
     }
 }
 

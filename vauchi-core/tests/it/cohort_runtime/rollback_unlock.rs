@@ -57,6 +57,31 @@ fn a_put_back_profile_with_an_app_password_opens_and_is_refused_at_the_real_unlo
     );
 }
 
+/// The right password the guard refuses is not a wrong attempt
+/// (vauchi/private#1593, review and red-team Kimi F3): it leaves no count
+/// in the file, so a profile reopened for the reset is not met with a wait.
+// @internal
+#[test]
+fn the_real_password_the_guard_refuses_is_not_counted_as_a_wrong_attempt() {
+    let mut world = warmed();
+    put_back_one_round(&mut world);
+
+    let unlocked = named(world.clients[ALICE].authenticate(APP_PASSWORD));
+
+    let mut counted = None;
+    world.with_closed(ALICE, |dir| {
+        counted = rusqlite::Connection::open(dir.join("vauchi.db"))
+            .unwrap()
+            .query_row(
+                "SELECT failed_unlock_count FROM identity WHERE id = 1",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok();
+    });
+    assert_eq!((unlocked, counted), (Err(REFUSED.to_owned()), Some(0)));
+}
+
 /// The refused real password opens nothing, for any caller of Core: no
 /// identity, card or contact can be read after it, the real password and a
 /// biometric unlock are refused again, and an emergency wipe still shreds

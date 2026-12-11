@@ -32,6 +32,7 @@
 //! | Two exchange sessions scanning each other's QR | [`qr_sessions::scan_each_other`] |
 //! | A sealed card-update envelope | [`card_update::seal_update`], [`card_update::seal_update_default`] |
 //! | A relay HTTP response stub | [`mock_relay::CannedResponse`] (feature `network-http`) |
+//! | A clock corrected in the middle of a call | [`moving_clock::MovingClock`] |
 //! | Contact-count / card-field assertions | [`helpers::assert_contact_count`], [`helpers::assert_card_has_field`] |
 //!
 //! Guardrail: keep helpers per-concept. Do not grow a god-builder that
@@ -63,6 +64,7 @@ mod mailbox_store;
 pub mod meeting;
 pub mod mock_relay;
 mod mock_relay_wire;
+pub mod moving_clock;
 #[allow(dead_code)]
 pub mod per_device;
 #[allow(dead_code)]

@@ -112,8 +112,8 @@ impl OrdinaryIdentity {
 
     /// `ORDINARY_TAG || format (1) || name_len (4) || name || signing public
     /// key (32) || exchange public key (32) || device id (32) || device
-    /// exchange secret (32) || device number (4) || device_name_len (4) ||
-    /// device_name || group secret (32)`, sized up front so no unwiped copy
+    /// exchange secret (32) || device number (4) || created_at (8) ||
+    /// device_name_len (4) || device_name || group secret (32)`, sized up front so no unwiped copy
     /// of a secret is left behind (vauchi/private#1216).
     pub(super) fn to_storage_bytes(&self) -> Zeroizing<Vec<u8>> {
         let name = self.display_name.as_bytes();
@@ -129,6 +129,7 @@ impl OrdinaryIdentity {
             32,
             32,
             4,
+            8,
             4,
             device_name.len(),
             32,
@@ -142,6 +143,7 @@ impl OrdinaryIdentity {
         buf.extend_from_slice(self.device_info.device_id());
         buf.extend_from_slice(exchange_secret.as_slice());
         buf.extend_from_slice(&self.device_info.device_number().to_le_bytes());
+        buf.extend_from_slice(&self.device_info.created_at().to_le_bytes());
         buf.extend_from_slice(&(device_name.len() as u32).to_le_bytes());
         buf.extend_from_slice(device_name);
         buf.extend_from_slice(&self.group_secret);
@@ -150,7 +152,7 @@ impl OrdinaryIdentity {
 
     /// Reads what [`Self::to_storage_bytes`] writes; any other input,
     /// another format byte included, is refused whole.
-    pub(super) fn from_storage_bytes(data: &[u8], now: u64) -> Result<Self, IdentityError> {
+    pub(super) fn from_storage_bytes(data: &[u8]) -> Result<Self, IdentityError> {
         let mut reader = crate::byte_reader::ByteReader::new(data);
         let failed = || IdentityError::RestoreFailed;
 
@@ -166,6 +168,7 @@ impl OrdinaryIdentity {
         let device_id: [u8; 32] = reader.array().ok_or_else(failed)?;
         let exchange_secret = Zeroizing::new(reader.array::<32>().ok_or_else(failed)?);
         let device_number = DeviceNumber::read_le(&mut reader).ok_or_else(failed)?;
+        let created_at = u64::from_le_bytes(reader.array().ok_or_else(failed)?);
         let device_name = String::from_utf8(reader.prefixed().ok_or_else(failed)?.to_vec())
             .map_err(|_| failed())?;
         let group_secret = Zeroizing::new(reader.array::<32>().ok_or_else(failed)?);
@@ -183,7 +186,7 @@ impl OrdinaryIdentity {
                 device_number,
                 X25519KeyPair::from_bytes(*exchange_secret),
                 device_name,
-                now,
+                created_at,
             ),
         })
     }

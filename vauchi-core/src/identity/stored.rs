@@ -72,7 +72,7 @@ impl StoredIdentity {
     /// read as a root.
     pub fn from_storage_bytes(data: &[u8], now: u64) -> Result<Self, IdentityError> {
         if data.starts_with(&ORDINARY_TAG) {
-            OrdinaryIdentity::from_storage_bytes(data, now)
+            OrdinaryIdentity::from_storage_bytes(data)
                 .map(|identity| Self::Ordinary(Box::new(identity)))
         } else {
             Identity::from_storage_bytes(data, now).map(|identity| Self::Root(Box::new(identity)))

@@ -254,6 +254,8 @@ mod field_visibility_label_tests;
 mod file_picker_import_result_tests;
 mod file_picker_wiring_tests;
 mod fingerprint_verify_engine_tests;
+#[cfg(all(feature = "notice-core", feature = "testing"))]
+mod first_sync_refusal_tests;
 mod follow_system_colors_tests;
 mod form_dialog_i18n_tests;
 mod gdpr_i18n_tests;

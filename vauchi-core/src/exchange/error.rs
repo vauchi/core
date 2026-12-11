@@ -285,14 +285,11 @@ impl ExchangeError {
             Self::SnapshotTooLarge => {
                 "Your address book is too large to copy in one link. Shorten long notes or remove old items and try again."
             }
-            Self::BleCardTooLarge { .. } => {
-                "Your card is too large to send by Bluetooth. Remove some fields or the picture, or use Hover."
-            }
-            Self::DeviceRegistryUnavailable => {
-                "Glance is not available in this version of the app. Use Hover or Link instead."
-            }
-
-            Self::InvalidSignature
+            // The app words BleCardTooLarge and DeviceRegistryUnavailable from
+            // its locale files, in the person's language (vauchi/private#1572).
+            Self::BleCardTooLarge { .. }
+            | Self::DeviceRegistryUnavailable
+            | Self::InvalidSignature
             | Self::IdentityMismatch
             | Self::DeviceKeyRefused
             | Self::UnsupportedDeviceNumber

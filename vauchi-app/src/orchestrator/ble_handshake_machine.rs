@@ -52,6 +52,8 @@
 //! `writeDescriptor(ENABLE_NOTIFICATION_VALUE)`. T3.1 retires the
 //! `subscribe_notify` delegate method outright.
 
+use super::ble_failure_text::ble_failure_text;
+use crate::i18n::Locale;
 use vauchi_core::Command;
 use vauchi_core::crypto::X25519KeyPair;
 use vauchi_core::exchange::{
@@ -244,6 +246,8 @@ pub struct BleHandshakeMachine {
     /// the latch moved to the accepted offer; never used by the stale-link
     /// gate (vauchi/private#706).
     inbound_candidate: Option<(String, BleLinkDirection)>,
+    /// The language a failure reason the person reads is written in.
+    locale: Locale,
 }
 
 impl BleHandshakeMachine {
@@ -278,6 +282,7 @@ impl BleHandshakeMachine {
             link_device: None,
             link_direction: None,
             inbound_candidate: None,
+            locale: Locale::ENGLISH,
         }
     }
 
@@ -312,6 +317,7 @@ impl BleHandshakeMachine {
             link_device: None,
             link_direction: None,
             inbound_candidate: None,
+            locale: Locale::ENGLISH,
         }
     }
 
@@ -323,6 +329,12 @@ impl BleHandshakeMachine {
         device_key: vauchi_core::crypto::SigningKeyPair,
     ) {
         self.inner.carry_registry(registry, device_key);
+    }
+
+    /// Write the failure reasons the person reads in `locale` (English
+    /// unless set).
+    pub fn set_locale(&mut self, locale: Locale) {
+        self.locale = locale;
     }
 
     /// Current observable phase.
@@ -514,7 +526,7 @@ impl BleHandshakeMachine {
                 };
                 (BleMachineEvent::None, vec![cmd])
             }
-            Err(e) => self.mark_offer_failed("Failed to create key offer", e),
+            Err(e) => self.mark_refused("Failed to create key offer", e),
         }
     }
 
@@ -732,7 +744,7 @@ impl BleHandshakeMachine {
                         self.phase = BleMachinePhase::Transferring;
                         (BleMachineEvent::TransferringStarted, cmds)
                     }
-                    Err(e) => self.mark_offer_failed("Failed to process key offer", e),
+                    Err(e) => self.mark_refused("Failed to process key offer", e),
                 }
             }
             _ => {
@@ -861,7 +873,7 @@ impl BleHandshakeMachine {
                         self.phase = BleMachinePhase::Verifying;
                         (BleMachineEvent::VerifyingStarted, cmds)
                     }
-                    Err(e) => self.mark_failed(format!("Failed to process key ack: {e:?}")),
+                    Err(e) => self.mark_refused("Failed to process key ack", e),
                 }
             }
             BleRole::Responder => {
@@ -874,8 +886,7 @@ impl BleHandshakeMachine {
                 {
                     Ok(reveal) => reveal,
                     Err(e) => {
-                        return self
-                            .mark_failed(format!("Failed to process committed payload: {e:?}"));
+                        return self.mark_refused("Failed to process committed payload", e);
                     }
                 };
                 // Send our reveal so the initiator can finalize, then
@@ -902,7 +913,7 @@ impl BleHandshakeMachine {
                             vec![reveal_cmd],
                         )
                     }
-                    Err(e) => self.mark_failed(format!("Responder completion failed: {e:?}")),
+                    Err(e) => self.mark_refused("Responder completion failed", e),
                 }
             }
         }
@@ -914,22 +925,20 @@ impl BleHandshakeMachine {
                 self.phase = BleMachinePhase::Completed;
                 (BleMachineEvent::Completed(Box::new(result)), Vec::new())
             }
-            Err(e) => self.mark_failed(format!("Exchange verification failed: {e:?}")),
+            Err(e) => self.mark_refused("Exchange verification failed", e),
         }
     }
 
-    /// A card too large to send is the person's to fix, so its reason, shown
-    /// on the failure screen, says how (vauchi/private#1572).
-    fn mark_offer_failed(
+    /// The failure screen shows the reason as its detail, so a refusal the
+    /// person can act on or should know is put in words (vauchi/private#1572).
+    fn mark_refused(
         &mut self,
         step: &str,
         error: ExchangeError,
     ) -> (BleMachineEvent, Vec<Command>) {
-        match error {
-            ExchangeError::BleCardTooLarge { .. } => {
-                self.mark_failed(error.user_message().to_string())
-            }
-            other => self.mark_failed(format!("{step}: {other:?}")),
+        match ble_failure_text(&error, self.locale) {
+            Some(text) => self.mark_failed(text),
+            None => self.mark_failed(format!("{step}: {error:?}")),
         }
     }
 

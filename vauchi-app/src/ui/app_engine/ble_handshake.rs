@@ -43,6 +43,7 @@
 //!   cabi screen-rendering helpers.
 
 use super::{AppEngine, AppScreen};
+use crate::orchestrator::ble_failure_text::ble_failure_text;
 use crate::orchestrator::ble_handshake_machine::{
     BleHandshakeMachine, BleMachineEvent, BleMachinePhase, BleOobBinding, BleRole, decide_ble_role,
 };
@@ -85,13 +86,16 @@ impl AppEngine {
             return;
         }
         let glance = oob.is_some() || self.on_glance_screen();
+        let locale = self.render_context.resolved_locale();
         let bootstrap = match self.ble_exchange_bootstrap(glance) {
             Ok(bootstrap) => bootstrap,
             Err(refusal) => {
                 tracing::warn!("BLE: cannot start — {refusal}");
+                let reason = ble_failure_text(&refusal, locale)
+                    .unwrap_or_else(|| refusal.user_message().to_owned());
                 self.engine
                     .apply_update(crate::ui::EngineUpdate::BleForceFailure {
-                        reason: Some(refusal.user_message().to_string()),
+                        reason: Some(reason),
                     });
                 return;
             }
@@ -113,6 +117,7 @@ impl AppEngine {
                 oob,
             ),
         };
+        machine.set_locale(locale);
         if let Some((registry, device_key)) = bootstrap {
             machine.carry_registry(&registry, device_key);
         }

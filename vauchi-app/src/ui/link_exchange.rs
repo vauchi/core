@@ -425,6 +425,9 @@ fn failure_detail(reason: &str, locale: Locale) -> String {
         "decrypt_error" => "link_exchange.reason_decrypt_error",
         "self_exchange" => "link_exchange.reason_self_exchange",
         "contact_limit" => "link_exchange.reason_contact_limit",
+        "card_too_large" => "exchange.link.card_too_large",
+        "card_unsigned" => "exchange.link.device_not_set_up",
+        "card_refused" => "exchange.link.devices_not_set_up",
         "cancelled" => "link_exchange.reason_cancelled",
         _ => "link_exchange.reason_generic",
     };

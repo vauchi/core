@@ -9,17 +9,12 @@ use vauchi_core::exchange::mode::ExchangeMode;
 use vauchi_core::identity::{DeviceNumber, Identity};
 use vauchi_core::platform::{BleAdvertisementObservation, BleServiceUuid, Command, Event};
 
+/// An engine on a stored identity, as every installed app has: with the
+/// notice core a BLE exchange carries this device's registry, proved by a
+/// device key that is made only for a stored identity (vauchi/private#1572).
 fn engine() -> AppEngine {
     let mut vauchi = Vauchi::in_memory().unwrap();
-    vauchi
-        .set_identity(Identity::from_device_link(
-            [0; 32],
-            "Alice".into(),
-            DeviceNumber::first_device(),
-            "test".into(),
-            1,
-        ))
-        .unwrap();
+    vauchi.create_identity("Alice").unwrap();
     let mut engine = AppEngine::new(vauchi);
     engine.navigate_to(AppScreen::Exchange);
     let _ = engine.select_exchange_mode_for_testing(ExchangeMode::Magic);

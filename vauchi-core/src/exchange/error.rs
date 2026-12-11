@@ -209,6 +209,12 @@ pub enum ExchangeError {
     #[error("BLE device registry is invalid")]
     BleDeviceRegistryInvalid,
 
+    /// Our own device registry fails the check the peer would run on it, so
+    /// it is not sent: one of our devices is listed before it is set up
+    /// (vauchi/private#1572).
+    #[error("this device's own registry fails the peer's check")]
+    OwnDeviceRegistryInvalid,
+
     /// The peer sent no device registry, so card updates could not reach it
     /// (vauchi/private#1572).
     #[error("peer sent no device registry")]
@@ -285,10 +291,12 @@ impl ExchangeError {
             Self::SnapshotTooLarge => {
                 "Your address book is too large to copy in one link. Shorten long notes or remove old items and try again."
             }
-            // The app words BleCardTooLarge and DeviceRegistryUnavailable from
-            // its locale files, in the person's language (vauchi/private#1572).
+            // The app words BleCardTooLarge, DeviceRegistryUnavailable and
+            // OwnDeviceRegistryInvalid from its locale files, in the person's
+            // language (vauchi/private#1572).
             Self::BleCardTooLarge { .. }
             | Self::DeviceRegistryUnavailable
+            | Self::OwnDeviceRegistryInvalid
             | Self::InvalidSignature
             | Self::IdentityMismatch
             | Self::DeviceKeyRefused

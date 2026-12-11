@@ -168,7 +168,13 @@ pub(crate) fn seal_plaintext(
     let plaintext = within_limit(encode(&card, &own.json, proof.as_bytes().to_vec())?)?;
     // The peer opens our card after we may have completed: a refusal there
     // would leave the exchange saved on one phone only (vauchi/private#1572).
-    open_plaintext(&plaintext, our_identity, from_initiator, transcript)?;
+    // A registry refused here is ours, not the peer's, and is named so.
+    open_plaintext(&plaintext, our_identity, from_initiator, transcript).map_err(|error| {
+        match error {
+            ExchangeError::BleDeviceRegistryInvalid => ExchangeError::OwnDeviceRegistryInvalid,
+            other => other,
+        }
+    })?;
     Ok(plaintext)
 }
 

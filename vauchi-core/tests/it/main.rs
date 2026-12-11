@@ -90,6 +90,7 @@ mod ble_handshake_tests;
 mod ble_integration_tests;
 mod ble_payload_tests;
 mod ble_proptest;
+mod ble_registry_bootstrap_tests;
 mod ble_state_serde_tests;
 mod block_contact_adr056_tests;
 mod block_contact_api_tests;

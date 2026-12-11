@@ -1,0 +1,504 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Glance carries the sender's signed device registry and a device proof
+//! bound to the handshake, so the receiver can address it as cohort peers
+//! (vauchi/private#1572). These tests forge the sender's encrypted card
+//! from the transmitted handshake bytes and the layout below, and check
+//! what the receiver refuses.
+//!
+//! Plaintext: postcard `(card bytes, registry json, device proof)`.
+//! Proof: the signer device's signature over
+//! `vauchi-ble-device-proof-v5 || sender role || transcript ||
+//! SHA-256(registry json) || SHA-256(card bytes)`, where the transcript is
+//! `SHA-256(vauchi-ble-transcript-v5 || offer[1..113] || ack[1..113])`:
+//! identity, exchange key, ephemeral and nonce of the initiator, then of
+//! the responder.
+
+#![cfg(feature = "notice-core")]
+
+use sha2::{Digest, Sha256};
+use vauchi_core::Vauchi;
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::ContactCard;
+use vauchi_core::crypto::SigningKeyPair;
+use vauchi_core::crypto::encryption::encrypt_with_ad;
+use vauchi_core::crypto::ratchet::DoubleRatchetState;
+use vauchi_core::exchange::ble_chunking::MAX_TOTAL_CHUNKS;
+use vauchi_core::exchange::{
+    BLE_CHUNK_OVERHEAD, BLE_DEFAULT_USABLE, BLE_MIN_MTU, BleCardPayload, BleChunker,
+    BleExchangeResult, BleHandshakeSession, ExchangeError, X25519KeyPair,
+};
+use vauchi_core::identity::RegistryBroadcast;
+use vauchi_core::{ContactField, FieldType, SymmetricKey};
+
+use crate::common::avatars::max_size_avatar;
+use crate::common::helpers::create_vauchi_with_identity;
+
+const PROOF_DOMAIN: &[u8] = b"vauchi-ble-device-proof-v5";
+const TRANSCRIPT_DOMAIN: &[u8] = b"vauchi-ble-transcript-v5";
+const FROM_INITIATOR: u8 = 1;
+const KEYS_END: usize = 1 + 32 + 32 + 32 + 16;
+const ATT_HEADER: usize = 3;
+
+fn now(profile: &Vauchi) -> u64 {
+    profile.storage().clock().unix_seconds()
+}
+
+fn card_of(profile: &Vauchi) -> BleCardPayload {
+    let identity = profile.identity().unwrap();
+    BleCardPayload::new(
+        *identity.signing_public_key(),
+        identity.display_name().to_string(),
+        *identity.exchange_keypair().public_key(),
+        vec![("email".into(), "glance@example.test".into())],
+        None,
+    )
+}
+
+fn registry_of(profile: &Vauchi) -> (RegistryBroadcast, SigningKeyPair) {
+    let identity = profile.identity().unwrap();
+    let store = profile.storage().device();
+    let registry = store.own_device_registry(identity).unwrap();
+    let device_key = store.load_or_create_device_signing_key(identity).unwrap();
+    let broadcast = RegistryBroadcast::signed_by_device(
+        &registry,
+        identity.signing_keypair(),
+        *identity.device_id(),
+        &device_key,
+        now(profile),
+    );
+    (broadcast, device_key)
+}
+
+/// A handshake up to the point where the responder waits for the
+/// initiator's committed card.
+struct Handshake {
+    initiator: BleHandshakeSession,
+    responder: BleHandshakeSession,
+    offer: Vec<u8>,
+    ack: Vec<u8>,
+}
+
+fn handshake(initiator: BleHandshakeSession, responder: &Vauchi) -> Handshake {
+    let mut initiator = initiator;
+    let mut session = BleHandshakeSession::new_responder(
+        responder.identity().unwrap(),
+        card_of(responder),
+        now(responder),
+    );
+    let offer = initiator.create_key_offer().unwrap();
+    let (ack, responder_card) = session.process_key_offer(&offer, now(responder)).unwrap();
+    initiator
+        .process_key_ack(&ack, &responder_card, now(responder))
+        .unwrap();
+    Handshake {
+        initiator,
+        responder: session,
+        offer,
+        ack,
+    }
+}
+
+fn glance(initiator: &Vauchi, responder: &Vauchi) -> Handshake {
+    let session = BleHandshakeSession::new_initiator(
+        initiator.identity().unwrap(),
+        card_of(initiator),
+        now(initiator),
+    );
+    handshake(session, responder)
+}
+
+fn proof_message(
+    from_initiator: bool,
+    offer: &[u8],
+    ack: &[u8],
+    registry_json: &str,
+    card_bytes: &[u8],
+) -> Vec<u8> {
+    let transcript =
+        Sha256::digest([TRANSCRIPT_DOMAIN, &offer[1..KEYS_END], &ack[1..KEYS_END]].concat());
+    let role = if from_initiator { FROM_INITIATOR } else { 2 };
+    [
+        PROOF_DOMAIN,
+        &[role],
+        transcript.as_slice(),
+        Sha256::digest(registry_json.as_bytes()).as_slice(),
+        Sha256::digest(card_bytes).as_slice(),
+    ]
+    .concat()
+}
+
+fn plaintext(card: &BleCardPayload, registry_json: &str, proof: &[u8]) -> Vec<u8> {
+    postcard::to_allocvec(&(card.to_bytes().unwrap(), registry_json, proof.to_vec())).unwrap()
+}
+
+/// Seals `plaintext` as the initiator's card, sends it to the responder and
+/// lets the responder complete.
+fn deliver_as_initiator(
+    handshake: &mut Handshake,
+    plaintext: &[u8],
+) -> Result<BleExchangeResult, ExchangeError> {
+    let aad = [
+        &handshake.offer[1..33],
+        &handshake.ack[1..33],
+        &handshake.offer[KEYS_END..KEYS_END + 8],
+    ]
+    .concat();
+    let key = handshake.initiator.session_key().unwrap();
+    let sealed = encrypt_with_ad(key, plaintext, &aad).unwrap();
+    let commitment = Sha256::digest(&sealed);
+    handshake
+        .responder
+        .process_committed_payload(commitment.as_slice(), &sealed)?;
+    handshake.responder.complete_exchange(&[])
+}
+
+/// The initiator's card with `registry_json`, proved by `device_key` over
+/// the transcript `offer` and `ack` name.
+fn proved(
+    card: &BleCardPayload,
+    registry_json: &str,
+    device_key: &SigningKeyPair,
+    offer: &[u8],
+    ack: &[u8],
+) -> Vec<u8> {
+    let card_bytes = card.to_bytes().unwrap();
+    let proof = device_key.sign(&proof_message(true, offer, ack, registry_json, &card_bytes));
+    plaintext(card, registry_json, proof.as_bytes())
+}
+
+fn assert_refused_as(result: Result<BleExchangeResult, ExchangeError>, error: &str) {
+    match result {
+        Err(refusal) => assert_eq!(format!("{refusal:?}"), error),
+        Ok(done) => panic!(
+            "expected {error}; the responder completed with {}",
+            done.remote_card.display_name
+        ),
+    }
+}
+
+fn pair() -> (Vauchi, Vauchi) {
+    (
+        create_vauchi_with_identity("Alice"),
+        create_vauchi_with_identity("Bob"),
+    )
+}
+
+// @internal
+#[test]
+fn a_version_4_key_offer_is_refused() {
+    let (alice, bob) = pair();
+    let mut initiator =
+        BleHandshakeSession::new_initiator(alice.identity().unwrap(), card_of(&alice), now(&alice));
+    let offer = initiator.create_key_offer().unwrap();
+    let mut old = offer.clone();
+    old[0] = 4;
+    let responder =
+        || BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+
+    let refused = responder().process_key_offer(&old, now(&bob));
+
+    assert!(
+        matches!(refused, Err(ExchangeError::InvalidProtocolVersion)),
+        "a version 4 offer must be refused, got {refused:?}"
+    );
+    assert!(
+        responder().process_key_offer(&offer, now(&bob)).is_ok(),
+        "the same offer at the current version is taken"
+    );
+}
+
+// @internal
+#[test]
+fn a_version_4_key_ack_is_refused() {
+    let (alice, bob) = pair();
+    let mut initiator =
+        BleHandshakeSession::new_initiator(alice.identity().unwrap(), card_of(&alice), now(&alice));
+    let mut responder =
+        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    let offer = initiator.create_key_offer().unwrap();
+    let (mut ack, card) = responder.process_key_offer(&offer, now(&bob)).unwrap();
+    ack[0] = 4;
+
+    let refused = initiator.process_key_ack(&ack, &card, now(&alice));
+
+    assert!(
+        matches!(refused, Err(ExchangeError::InvalidProtocolVersion)),
+        "a version 4 ack must be refused, got {refused:?}"
+    );
+}
+
+// @internal
+#[test]
+fn a_glance_card_proved_over_this_session_is_taken_with_its_registry() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let mut hs = glance(&alice, &bob);
+    let card = proved(
+        &card_of(&alice),
+        &registry.to_json(),
+        &device_key,
+        &hs.offer,
+        &hs.ack,
+    );
+
+    let result = deliver_as_initiator(&mut hs, &card).expect("a proved card is taken");
+
+    assert_eq!(result.remote_card.display_name, "Alice");
+}
+
+// @internal
+#[test]
+fn a_glance_registry_over_8192_bytes_is_refused() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let padded = format!("{:<8193}", registry.to_json());
+    let mut hs = glance(&alice, &bob);
+    let card = proved(&card_of(&alice), &padded, &device_key, &hs.offer, &hs.ack);
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
+// @internal
+#[test]
+fn a_glance_registry_signed_by_another_identity_is_refused() {
+    let (alice, bob) = pair();
+    let mallory = create_vauchi_with_identity("Mallory");
+    let (registry, device_key) = registry_of(&mallory);
+    let mut hs = glance(&alice, &bob);
+    let card = proved(
+        &card_of(&alice),
+        &registry.to_json(),
+        &device_key,
+        &hs.offer,
+        &hs.ack,
+    );
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
+// @internal
+#[test]
+fn a_glance_proof_by_a_device_outside_the_registry_is_refused() {
+    let (alice, bob) = pair();
+    let (registry, _) = registry_of(&alice);
+    let mut hs = glance(&alice, &bob);
+    let card = proved(
+        &card_of(&alice),
+        &registry.to_json(),
+        &SigningKeyPair::generate(),
+        &hs.offer,
+        &hs.ack,
+    );
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
+// @internal
+#[test]
+fn a_glance_proof_from_another_session_is_refused() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let earlier = glance(&alice, &bob);
+    let mut hs = glance(&alice, &bob);
+    let card = proved(
+        &card_of(&alice),
+        &registry.to_json(),
+        &device_key,
+        &earlier.offer,
+        &earlier.ack,
+    );
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
+// The displayer pins nothing of the dialer but the QR nonce echo, so a
+// dialer may claim any identity with its own exchange key (Security Claims
+// S8). Carol's registry is public to her contacts; her device's signature
+// over this session is not.
+// @internal
+#[test]
+fn a_dialer_claiming_someone_elses_identity_is_refused_by_the_displayer() {
+    let bob = create_vauchi_with_identity("Bob");
+    let carol = create_vauchi_with_identity("Carol");
+    let (carol_registry, _) = registry_of(&carol);
+    let carol_pk = *carol.identity().unwrap().signing_public_key();
+    let mallory_exchange = X25519KeyPair::generate();
+    let claimed = BleCardPayload::new(
+        carol_pk,
+        "Carol".into(),
+        *mallory_exchange.public_key(),
+        vec![],
+        None,
+    );
+    let nonce = [0x6e; 16];
+    let mut dialer = BleHandshakeSession::new_initiator_from_key(
+        carol_pk,
+        mallory_exchange,
+        claimed.clone(),
+        now(&bob),
+    );
+    dialer.set_oob_nonce(nonce);
+    let mut displayer =
+        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    displayer.require_oob_nonce(nonce);
+    let offer = dialer.create_key_offer().unwrap();
+    let (ack, bob_card) = displayer.process_key_offer(&offer, now(&bob)).unwrap();
+    dialer.process_key_ack(&ack, &bob_card, now(&bob)).unwrap();
+    let mut hs = Handshake {
+        initiator: dialer,
+        responder: displayer,
+        offer,
+        ack,
+    };
+    let card = proved(
+        &claimed,
+        &carol_registry.to_json(),
+        &SigningKeyPair::generate(),
+        &hs.offer,
+        &hs.ack,
+    );
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
+fn hold(
+    profile: &Vauchi,
+    peer: &Vauchi,
+    name: &str,
+    registry: &RegistryBroadcast,
+) -> Result<bool, vauchi_core::VauchiError> {
+    let peer_pk = *peer.identity().unwrap().signing_public_key();
+    let shared = SymmetricKey::generate();
+    let contact = Contact::from_exchange(peer_pk, ContactCard::new(name), shared.clone(), 0);
+    let ratchet =
+        DoubleRatchetState::initialize_initiator(&shared, *X25519KeyPair::generate().public_key())
+            .unwrap();
+    profile.save_exchanged_cohort_contact(&contact, &ratchet, true, registry, true)
+}
+
+// @internal
+#[test]
+fn a_glance_registry_older_than_the_held_one_saves_nothing() {
+    let (alice, bob) = pair();
+    let (older, _) = registry_of(&alice);
+    let identity = alice.identity().unwrap();
+    let device_key = alice
+        .storage()
+        .device()
+        .load_or_create_device_signing_key(identity)
+        .unwrap();
+    let mut registry = alice
+        .storage()
+        .device()
+        .own_device_registry(identity)
+        .unwrap();
+    registry
+        .set_notice_cohort(identity.device_id(), Some(2), identity.signing_keypair())
+        .unwrap();
+    let newer = RegistryBroadcast::signed_by_device(
+        &registry,
+        identity.signing_keypair(),
+        *identity.device_id(),
+        &device_key,
+        now(&alice),
+    );
+    hold(&bob, &alice, "Alice", &newer).unwrap();
+
+    let again = hold(&bob, &alice, "Alice renamed", &older);
+
+    assert!(
+        matches!(again, Err(vauchi_core::VauchiError::Storage(_))),
+        "an older registry is refused, got {again:?}"
+    );
+    let contacts = bob.list_contacts().unwrap();
+    assert_eq!(contacts.len(), 1);
+    assert_eq!(contacts[0].display_name(), "Alice", "the held card stays");
+    let held = bob
+        .storage()
+        .device()
+        .load_contact_device_registry(contacts[0].id())
+        .unwrap()
+        .expect("the newer registry stays held");
+    assert_eq!(held.version(), newer.version());
+}
+
+fn largest_accepted_card() -> BleCardPayload {
+    let profile = create_vauchi_with_identity("Alice");
+    for n in 0.. {
+        let field = ContactField::new(FieldType::Custom, &format!("{n:064}"), &"v".repeat(1000), 0);
+        if profile.add_own_field(field).is_err() {
+            break;
+        }
+    }
+    profile.set_own_avatar(&max_size_avatar()).unwrap();
+    let card = profile.own_card().unwrap().unwrap();
+    let identity = profile.identity().unwrap();
+    BleCardPayload::new(
+        *identity.signing_public_key(),
+        card.display_name().to_string(),
+        *identity.exchange_keypair().public_key(),
+        card.fields()
+            .iter()
+            .map(|f| (f.label().to_string(), f.value().to_string()))
+            .collect(),
+        card.avatar().map(<[u8]>::to_vec),
+    )
+}
+
+fn chunks(sealed: &[u8], mtu_usable: usize) -> usize {
+    usize::from(BleChunker::new(sealed, mtu_usable).total_chunks())
+}
+
+// Measured before the v5 wire change: the largest card the app takes
+// (200 fields of 1000 bytes with 64-character labels, an 8192-byte
+// picture) as BLE ciphertext, alone and with an 8192-byte registry and its
+// proof. A transfer is refused above MAX_TOTAL_CHUNKS chunks.
+// @internal
+#[test]
+fn the_largest_card_the_app_takes_does_not_fit_a_glance_transfer() {
+    let card = largest_accepted_card();
+    let key = SymmetricKey::generate();
+    let alone = encrypt_with_ad(&key, &card.to_bytes().unwrap(), b"aad").unwrap();
+    let with_registry =
+        encrypt_with_ad(&key, &plaintext(&card, &"r".repeat(8192), &[0; 64]), b"aad").unwrap();
+    let minimum = BLE_MIN_MTU - ATT_HEADER;
+    assert_eq!(BLE_DEFAULT_USABLE - BLE_CHUNK_OVERHEAD, 174);
+    assert_eq!(minimum - BLE_CHUNK_OVERHEAD, 113);
+
+    assert_eq!(card.fields.len(), 200);
+    assert_eq!(
+        (
+            alone.len(),
+            chunks(&alone, BLE_DEFAULT_USABLE),
+            chunks(&alone, minimum)
+        ),
+        (214_321, 1_232, 1_897)
+    );
+    assert_eq!(
+        (
+            with_registry.len(),
+            chunks(&with_registry, BLE_DEFAULT_USABLE),
+            chunks(&with_registry, minimum)
+        ),
+        (222_583, 1_280, 1_970)
+    );
+    assert!(chunks(&alone, BLE_DEFAULT_USABLE) > MAX_TOTAL_CHUNKS);
+}

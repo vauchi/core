@@ -108,6 +108,32 @@ fn test_query_under_50ms_with_1000_contacts() {
     );
 }
 
+/// The name search behind `Vauchi::search_contacts` (ContactManager: the
+/// hidden filter and name overrides on top of the stored list) finishes
+/// over 1000 encrypted contacts in under 50 ms (private#1567).
+// @internal
+#[test]
+#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Runs in the `--ignored` nightly slow-test job (private#1567)."]
+fn test_app_search_under_50ms_with_1000_contacts() {
+    let vauchi = vauchi_core::Vauchi::in_memory().unwrap();
+    save_numbered_users(vauchi.storage(), 1000);
+
+    let start = Instant::now();
+    let results = vauchi.search_contacts("User 05").unwrap();
+    let elapsed = start.elapsed();
+
+    assert_eq!(
+        results.len(),
+        100,
+        "Search for 'User 05' should match exactly 100 contacts (0500-0599)"
+    );
+    assert_within(
+        "Vauchi::search_contacts over 1000",
+        elapsed,
+        Duration::from_millis(50),
+    );
+}
+
 /// Paginate 500 contacts in pages of 50 — each page under 100ms.
 // @internal
 #[test]

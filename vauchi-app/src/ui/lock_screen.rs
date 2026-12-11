@@ -285,6 +285,16 @@ impl WorkflowEngine for LockScreenEngine {
                     message,
                 }
             }
+            // Core could not count or check the try: no word on the
+            // password, which was not checked.
+            UserAction::ActionPressed { action_id } if action_id == "auth_error" => {
+                self.entered_pin.zeroize();
+                self.entered_pin.clear();
+                ActionResult::ValidationError {
+                    component_id: "pin".into(),
+                    message: get_string(self.locale, "error.generic"),
+                }
+            }
             // Refused during the wait, before any check: the wait is the
             // answer, not a wrong password.
             UserAction::ActionPressed { action_id } if action_id == "auth_wait" => {

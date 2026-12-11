@@ -192,12 +192,22 @@ impl AppEngine {
                     action_id: "auth_wait".into(),
                 })
             }
-            Err(_) => {
+            Err(vauchi_core::VauchiError::InvalidState(refusal))
+                if refusal == "invalid password" =>
+            {
                 // The lock engine says the attempts Core counted, and the
                 // wait they set, and clears the entered PIN.
                 self.refresh_unlock_wait();
                 self.engine.handle_action(UserAction::ActionPressed {
                     action_id: "auth_failed".into(),
+                })
+            }
+            // Core could not count or check the try (a storage failure):
+            // the password was not found wrong (vauchi/private#1593).
+            Err(_) => {
+                self.refresh_unlock_wait();
+                self.engine.handle_action(UserAction::ActionPressed {
+                    action_id: "auth_error".into(),
                 })
             }
         }

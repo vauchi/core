@@ -18,8 +18,8 @@ pub(super) struct ContactVisibilityView {
 /// Builds the screen from YOUR entries (#428: it listed the contact's own
 /// fields). Each switch is `get_effective_field_visibility`, the rule that
 /// filters what the contact receives; the reason follows that rule's order:
-/// a per-contact switch, then the contact's groups, then groups the contact
-/// is not in, then the all-contacts setting.
+/// a per-contact switch, then a Nobody toggle, then the contact's groups,
+/// then groups the contact is not in, then the all-contacts setting.
 pub(super) fn contact_visibility_view(
     vauchi: &Vauchi,
     contact_id: &str,
@@ -44,10 +44,18 @@ pub(super) fn contact_visibility_view(
             let selected = vauchi
                 .get_effective_field_visibility(contact_id, field_id)
                 .unwrap_or(false);
-            let via_own_group = contact_groups.iter().find(|g| g.is_field_visible(field_id));
+            // A Nobody toggle outranks every group (vauchi/private#1604), so
+            // no group explains such a field: it reads as hidden.
+            let nobody = matches!(
+                card.field_visibility().get(field_id),
+                vauchi_core::visibility::FieldVisibility::Nobody
+            );
+            let via_own_group = contact_groups
+                .iter()
+                .find(|g| !nobody && g.is_field_visible(field_id));
             let granting: Vec<&str> = all_groups
                 .iter()
-                .filter(|g| g.is_field_visible(field_id))
+                .filter(|g| !nobody && g.is_field_visible(field_id))
                 .map(|g| g.name())
                 .collect();
             let reason = match (overrides.get(field_id), via_own_group) {

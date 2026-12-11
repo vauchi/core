@@ -201,6 +201,9 @@ impl AppEngine {
             card,
             Some(binding),
         );
+        if !self.ble_handshake_session_active() {
+            return; // refused to start; the failure screen says why
+        }
         self.glance_dial = Some(GlanceDial {
             device_id: device_id.to_string(),
             redials: 0,

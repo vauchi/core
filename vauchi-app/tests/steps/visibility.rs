@@ -131,7 +131,7 @@ fn add_bare_to_label(world: &mut VauchiWorld, contact: String, group: String) {
         world.groups.insert(group.clone(), id.clone());
         id
     };
-    world.vauchi.add_contact_to_group(&gid, &cid).unwrap();
+    vauchi_core_testkit::scenarios::visibility_labels::add_to_label(&world.vauchi, &gid, &cid);
 }
 
 #[when(expr = "I remove contact {string} from group {string}")]
@@ -147,7 +147,7 @@ fn remove_from_group(world: &mut VauchiWorld, contact: String, group: String) {
 fn remove_bare_from_label(world: &mut VauchiWorld, contact: String, group: String) {
     let cid = world.contact_id(&contact);
     let gid = world.group_id(&group);
-    world.vauchi.remove_contact_from_group(&gid, &cid).unwrap();
+    vauchi_core_testkit::scenarios::visibility_labels::remove_from_label(&world.vauchi, &gid, &cid);
 }
 
 fn open_group_deletion(world: &mut VauchiWorld, name: &str) {

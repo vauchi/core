@@ -281,22 +281,27 @@ fn have_custom_visibility_rules_for_dave(world: &mut VauchiWorld) {
         .unwrap();
 }
 
-/// Removes a named contact by looking up their ID in world.contacts.
+/// Removes a named contact who had visibility rules, noting which.
 #[when(expr = "I remove {word} from my contacts")]
 fn remove_from_my_contacts(world: &mut VauchiWorld, name: String) {
     let id = world.contact_id(&name);
-    world.vauchi.remove_contact(&id).unwrap();
+    world.label_notes.deleted = Some(
+        vauchi_core_testkit::scenarios::visibility_labels::delete_contact(
+            &world.vauchi,
+            &name,
+            &id,
+        ),
+    );
     world.contacts.remove(&name);
 }
 
-/// Verifies the named contact no longer appears in the contact list.
+/// The removed contact is gone, and with it every group membership and
+/// override it had.
 #[then("all visibility rules for Dave should be deleted")]
 fn all_visibility_rules_deleted(world: &mut VauchiWorld) {
-    let contacts = world.vauchi.list_contacts().unwrap();
-    assert!(
-        !contacts.iter().any(|c| c.display_name() == "Dave"),
-        "Dave should not be in the contact list after removal"
-    );
+    let deleted = super::visibility_labels::deleted(world);
+    assert_eq!(deleted.name(), "Dave", "another contact was removed");
+    deleted.assert_no_rules_left(&world.vauchi);
 }
 
 /// Blocks a contact identified by a bare name (no quotes in the step text).

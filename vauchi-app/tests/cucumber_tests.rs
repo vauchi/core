@@ -100,6 +100,11 @@ pub struct VauchiWorld {
     /// The file the scenario's own profile lives in, so a step can read it as
     /// someone holding the device would.
     pub profile_file: Box<vauchi_core_testkit::scenarios::duress_mode::at_rest::OnDisk>,
+    /// Contacts' own devices, a second own device and the groups and entries
+    /// the last Visibility Labels step named.
+    pub label_notes: Box<vauchi_core_testkit::scenarios::visibility_labels::Notes>,
+    /// What the app answered the last form save with.
+    pub last_action: Option<vauchi_app::ui::ActionResult>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -160,6 +165,8 @@ impl VauchiWorld {
             contact_fingerprint: None,
             duress: Box::default(),
             profile_file,
+            label_notes: Box::default(),
+            last_action: None,
         }
     }
 
@@ -388,7 +395,10 @@ fn run_the_features() {
     // 180 since the reworded Backup Format Versioning is on features main:
     // two of the three pass again, and the version 3 scenario is gone with
     // the API it described (vauchi/private#1500).
-    const MIN_WIRED_SCENARIOS: usize = 180;
+    // 201 since 2026-12-11: 19 Visibility Labels scenarios run on the test-kit
+    // and app flows their integration tests share; the passing count on features
+    // main was 182 before them (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 201;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

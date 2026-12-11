@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use vauchi_core::api::Vauchi;
 use vauchi_core::api::app_password::{AppPasswordConfig, PasswordHashRun, password_hash_runs};
+use vauchi_core::api::{Vauchi, VauchiEvent};
 
 use crate::unlock_wait_tests::{DURESS_PIN, Profile, WRONG, failed_unlocks_on_file};
 
@@ -265,4 +265,71 @@ fn every_credential_answered_alike_changes_the_same_cells_on_every_install() {
         "writes differ from {:?}'s: {uneven:?}",
         Install::PasswordOnly
     );
+}
+
+fn answer(vauchi: &mut Vauchi, pin: &str, biometric_passed: bool) -> String {
+    match vauchi.authenticate_at_lock(pin, biometric_passed, true) {
+        Ok(mode) => format!("{mode:?}"),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// Review Codex F1, red team Codex F1: a refused try before the biometric
+/// pass leaves what the sealed profile heard as a refused try on an
+/// install without biometric duress does.
+// @internal
+#[test]
+fn a_try_before_the_biometric_pass_writes_what_the_seal_heard_alike() {
+    let left: Vec<(String, BTreeSet<String>)> =
+        [Install::PasswordOnly, Install::DuressPinWithBiometricUnlock]
+            .into_iter()
+            .map(|install| {
+                let (profile, mut vauchi) = installed(install);
+                vauchi
+                    .sealed_engine_for_testing()
+                    .expect("sealed")
+                    .dispatch_event(VauchiEvent::IncomingUpdate {
+                        contact_id: "bob".into(),
+                    });
+                let before = snapshot(&profile.db());
+                let answered = answer(&mut vauchi, WRONG, false);
+                (answered, cells_changed(&before, &snapshot(&profile.db())))
+            })
+            .collect();
+
+    assert!(
+        left[0].1.contains("identity.failed_unlock_count"),
+        "the refused try was not counted: {left:?}"
+    );
+    assert_eq!(left[1], left[0]);
+}
+
+/// Red team Codex F3: during a wait, a try before the biometric pass on a
+/// profile whose password record cannot be read gets the answer a try on
+/// an install without biometric duress gets.
+// @internal
+#[test]
+fn an_unreadable_password_record_during_a_wait_gets_one_answer_on_every_install() {
+    let left: Vec<(String, (i64, i64))> =
+        [Install::PasswordOnly, Install::DuressPinWithBiometricUnlock]
+            .into_iter()
+            .map(|install| {
+                let (profile, mut vauchi) = installed(install);
+                for _ in 0..5 {
+                    assert_eq!(answer(&mut vauchi, WRONG, true), REFUSED);
+                }
+                rusqlite::Connection::open(profile.db())
+                    .expect("the file")
+                    .execute(
+                        "UPDATE identity SET password_hash_encrypted = X'00' WHERE id = 1",
+                        [],
+                    )
+                    .expect("spoil the password record");
+                let answered = answer(&mut vauchi, WRONG, false);
+                (answered, failed_unlocks_on_file(&profile.db()))
+            })
+            .collect();
+
+    assert_eq!(left[0].1.0, 5, "precondition: five counted: {left:?}");
+    assert_eq!(left[1], left[0]);
 }

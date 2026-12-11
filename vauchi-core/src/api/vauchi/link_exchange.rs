@@ -310,7 +310,7 @@ impl ProfileEngine {
     ) -> Result<Vec<u8>, OwnCardFault> {
         let signed = self.signed_card(exchange_keypair, card, binding)?;
         if signed.len() <= MAX_BLOB_BYTES {
-            parse_link_card_payload(&signed, binding).map_err(|error| OwnCardFault::Refused {
+            parse_link_card_payload(&signed, binding).map_err(|error| OwnCardFault::Failed {
                 detail: error.to_string(),
             })?;
         }
@@ -318,7 +318,9 @@ impl ProfileEngine {
     }
 
     /// Our card signed for `binding`, carrying this device's registry so
-    /// the peer can send it card updates (vauchi/private#1572).
+    /// the peer can send it card updates (vauchi/private#1572). The registry
+    /// is checked as the peer checks it first, so a refusal of it is told
+    /// apart from any other (#1585).
     #[cfg(feature = "notice-core")]
     fn signed_card(
         &self,
@@ -329,9 +331,23 @@ impl ProfileEngine {
         let identity = self.identity().ok_or_else(no_identity)?;
         let (registry, device_key) =
             self.cohort_exchange_bootstrap()
-                .map_err(|error| OwnCardFault::Unsigned {
-                    detail: error.to_string(),
+                .map_err(|error| match error {
+                    VauchiError::Exchange(crate::exchange::ExchangeError::OwnDeviceNotSynced) => {
+                        OwnCardFault::Unsigned {
+                            detail: error.to_string(),
+                        }
+                    }
+                    other => OwnCardFault::Failed {
+                        detail: other.to_string(),
+                    },
                 })?;
+        crate::exchange::registry_bootstrap::open(
+            registry.to_json().as_bytes(),
+            identity.signing_public_key(),
+        )
+        .map_err(|_| OwnCardFault::Refused {
+            detail: crate::exchange::ExchangeError::OwnDeviceRegistryInvalid.to_string(),
+        })?;
         Ok(serialize_link_card_payload_with_registry(
             identity.signing_keypair(),
             exchange_keypair.public_key(),
@@ -436,11 +452,12 @@ fn own_card_failure(fault: &OwnCardFault) -> &'static str {
         OwnCardFault::TooLarge { .. } => "card_too_large",
         OwnCardFault::Unsigned { .. } => "card_unsigned",
         OwnCardFault::Refused { .. } => "card_refused",
+        OwnCardFault::Failed { .. } => "card_failed",
     }
 }
 
 fn no_identity() -> OwnCardFault {
-    OwnCardFault::Unsigned {
+    OwnCardFault::Failed {
         detail: VauchiError::IdentityNotInitialized.to_string(),
     }
 }

@@ -261,17 +261,21 @@ pub fn build_escrow_deposit(keys: &EscrowKeys, encrypted_card: Vec<u8>) -> Vec<C
     }]
 }
 
-/// Why our own card does not go into the escrow: the person's to fix or
-/// this device's to finish, never the peer's (vauchi/private#1572).
+/// Why our own card does not go into the escrow: this side's, never the
+/// peer's (vauchi/private#1572).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OwnCardFault {
     /// Sealed, the card is over the relay's deposit limit.
     TooLarge { size: usize, max: usize },
-    /// Nothing could sign the card: no identity, or no registry to carry
-    /// yet, as on a device before its first sync.
+    /// This device has not finished its first sync, so it has no registry
+    /// its peers accept to carry.
     Unsigned { detail: String },
-    /// Signed, the card is one the peer's parse refuses.
+    /// The registry the card would carry is one the peer refuses: one of
+    /// this person's devices is listed before it is set up.
     Refused { detail: String },
+    /// Anything else kept the card from being signed or from passing the
+    /// peer's parse: no identity, a storage or key failure (#1585).
+    Failed { detail: String },
 }
 
 /// The sealed card, refused when the relay would refuse its deposit: the

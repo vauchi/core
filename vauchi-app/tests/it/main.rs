@@ -275,6 +275,8 @@ mod hover_audio_check_tests;
 mod hover_audio_turns_tests;
 #[cfg(feature = "testing")]
 mod hover_engines;
+#[cfg(all(feature = "notice-core", feature = "testing"))]
+mod hover_refusal_tests;
 #[cfg(feature = "testing")]
 mod identity_deletion_purge_tests;
 mod inline_confirm_action_id_tests;

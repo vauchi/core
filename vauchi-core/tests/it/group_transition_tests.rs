@@ -252,7 +252,7 @@ fn test_transition_does_not_migrate_hidden_fields() {
 /// What each contact gets of a field toggled Nobody that the only group
 /// lists, before and after that group is deleted: the toggle outranks the
 /// group (vauchi/private#1604), so deleting the group shows it to nobody.
-// @scenario: visibility_control :: Delete last group does not migrate hidden fields
+// @internal
 #[test]
 fn deleting_the_last_group_keeps_a_field_toggled_nobody_from_every_contact() {
     let wb = create_vauchi_with_identity("Alice");

@@ -26,8 +26,10 @@ pub mod backup;
 #[cfg(not(feature = "testing"))]
 mod backup;
 pub mod device;
+mod ordinary;
 pub mod password;
 pub mod password_config;
+mod stored;
 
 pub use backup::IdentityBackup;
 pub use device::{
@@ -36,6 +38,8 @@ pub use device::{
     Reconciled, RegisteredDevice, RegistryBroadcast, check_identity_collision,
     classify_device_type, draw_restored_device_number,
 };
+pub use ordinary::OrdinaryIdentity;
+pub use stored::StoredIdentity;
 
 use crate::crypto::X25519KeyPair;
 use crate::crypto::{
@@ -57,6 +61,10 @@ pub enum IdentityError {
     BackupFailed,
     #[error("Invalid backup or wrong password")]
     RestoreFailed,
+    /// This device is an ordinary device of the identity: it holds no
+    /// seed (vauchi/private#1392).
+    #[error("This device does not hold the identity's seed")]
+    NotRoot,
 }
 
 /// Identity-only backup version byte: Argon2id + XChaCha20-Poly1305, the

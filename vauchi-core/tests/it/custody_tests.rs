@@ -65,7 +65,7 @@ fn an_ordinary_identity_round_trips_through_storage_and_is_not_a_root() {
 
     storage
         .identity()
-        .save_stored(&StoredIdentity::Ordinary(ordinary))
+        .save_stored(&StoredIdentity::Ordinary(Box::new(ordinary)))
         .unwrap();
     let bytes = storage.identity().load_identity().unwrap().unwrap();
     let stored = StoredIdentity::from_storage_bytes(&bytes, 0).unwrap();
@@ -93,7 +93,7 @@ fn an_ordinary_identity_round_trips_through_storage_and_is_not_a_root() {
 #[test]
 fn an_ordinary_blob_does_not_decode_as_a_root_identity() {
     let (ordinary, _) = adopt(&root());
-    let bytes = StoredIdentity::Ordinary(ordinary).to_storage_bytes();
+    let bytes = StoredIdentity::Ordinary(Box::new(ordinary)).to_storage_bytes();
 
     assert!(matches!(
         Identity::from_storage_bytes(&bytes, 0),
@@ -138,7 +138,7 @@ fn saving_an_ordinary_identity_keeps_the_mask_public_values() {
 
     storage
         .identity()
-        .save_stored(&StoredIdentity::Ordinary(ordinary))
+        .save_stored(&StoredIdentity::Ordinary(Box::new(ordinary)))
         .unwrap();
 
     let values = storage.mask_public_values().load().unwrap().unwrap();
@@ -154,7 +154,7 @@ fn saving_a_root_through_the_stored_form_writes_the_root_blob() {
 
     storage
         .identity()
-        .save_stored(&StoredIdentity::Root(root()))
+        .save_stored(&StoredIdentity::Root(Box::new(root())))
         .unwrap();
 
     let bytes = storage.identity().load_identity().unwrap().unwrap();

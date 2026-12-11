@@ -59,10 +59,18 @@ impl Storage {
     /// Makes the mask's public values those of `identity`, the real one,
     /// and of this database's user-presence enrolment.
     pub fn keep_mask_public_values(&self, identity: &Identity) -> Result<(), StorageError> {
-        self.mask_public_values().save(&MaskPublicValues::new(
-            *identity.signing_public_key(),
-            identity.display_name(),
-        ))?;
+        self.keep_mask_public_values_of(*identity.signing_public_key(), identity.display_name())
+    }
+
+    /// As [`Self::keep_mask_public_values`], from the identity's signing
+    /// public key and name, which an ordinary device holds too.
+    pub(crate) fn keep_mask_public_values_of(
+        &self,
+        signing_public_key: [u8; 32],
+        display_name: &str,
+    ) -> Result<(), StorageError> {
+        self.mask_public_values()
+            .save(&MaskPublicValues::new(signing_public_key, display_name))?;
         self.keep_mask_presence_digest(self.ux().load_user_presence_digest()?.as_ref())
     }
 

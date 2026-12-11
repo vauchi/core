@@ -19,6 +19,7 @@ mod aead_tag_byte_tests;
 mod auth_session_tests;
 mod cohort_client_tests;
 mod common;
+mod contact_actions_scenario_tests;
 mod contact_import_scenario_tests;
 mod contact_move_tests;
 mod contacts_management_scenario_tests;

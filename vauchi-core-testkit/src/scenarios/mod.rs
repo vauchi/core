@@ -6,6 +6,7 @@
 
 pub mod ble_payload;
 pub mod card_fields;
+pub mod contact_actions;
 pub mod contact_fingerprint;
 pub mod contacts_management;
 pub mod crypto_choices;

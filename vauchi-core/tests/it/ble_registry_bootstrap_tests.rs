@@ -574,7 +574,9 @@ fn chunks(sealed: &[u8], mtu_usable: usize) -> usize {
 // Measured before the v5 wire change: the largest card the app takes
 // (200 fields of 1000 bytes with 64-character labels, an 8192-byte
 // picture) as BLE ciphertext, alone and with an 8192-byte registry and its
-// proof. A transfer is refused above MAX_TOTAL_CHUNKS chunks.
+// proof. A transfer is refused above MAX_TOTAL_CHUNKS chunks. The card's
+// CRC16 is a postcard varint of one to three bytes, so the length moves
+// by up to two bytes between runs; the chunk counts do not.
 // @internal
 #[test]
 fn the_largest_card_the_app_takes_does_not_fit_a_glance_transfer() {
@@ -588,21 +590,22 @@ fn the_largest_card_the_app_takes_does_not_fit_a_glance_transfer() {
     assert_eq!(minimum - BLE_CHUNK_OVERHEAD, 113);
 
     assert_eq!(card.fields.len(), 200);
-    assert_eq!(
-        (
-            alone.len(),
-            chunks(&alone, BLE_DEFAULT_USABLE),
-            chunks(&alone, minimum)
-        ),
-        (214_321, 1_232, 1_897)
+    assert!(
+        (214_319..=214_321).contains(&alone.len()),
+        "{}",
+        alone.len()
     );
     assert_eq!(
+        (chunks(&alone, BLE_DEFAULT_USABLE), chunks(&alone, minimum)),
+        (1_232, 1_897)
+    );
+    assert_eq!(with_registry.len(), alone.len() + 3 + 2 + 8_192 + 1 + 64);
+    assert_eq!(
         (
-            with_registry.len(),
             chunks(&with_registry, BLE_DEFAULT_USABLE),
             chunks(&with_registry, minimum)
         ),
-        (222_583, 1_280, 1_970)
+        (1_280, 1_970)
     );
     assert!(chunks(&alone, BLE_DEFAULT_USABLE) > MAX_TOTAL_CHUNKS);
 }

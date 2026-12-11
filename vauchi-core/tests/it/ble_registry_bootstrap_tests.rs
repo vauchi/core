@@ -36,6 +36,7 @@ use vauchi_core::{ContactField, FieldType, SymmetricKey};
 
 use crate::common::avatars::max_size_avatar;
 use crate::common::helpers::create_vauchi_with_identity;
+use crate::common::own_devices::own_devices;
 
 const PROOF_DOMAIN: &[u8] = b"vauchi-ble-device-proof-v5";
 const TRANSCRIPT_DOMAIN: &[u8] = b"vauchi-ble-transcript-v5";
@@ -684,4 +685,68 @@ fn the_largest_card_the_app_takes_does_not_fit_a_glance_transfer() {
         (1_280, 1_970)
     );
     assert!(chunks(&alone, BLE_DEFAULT_USABLE) > MAX_TOTAL_CHUNKS);
+}
+
+/// `profile`'s session carrying the registry the app would give it.
+fn carrying(profile: &Vauchi, initiator: bool) -> BleHandshakeSession {
+    let identity = profile.identity().unwrap();
+    let mut session = if initiator {
+        BleHandshakeSession::new_initiator(identity, card_of(profile), now(profile))
+    } else {
+        BleHandshakeSession::new_responder(identity, card_of(profile), now(profile))
+    };
+    let (registry, device_key) = profile.cohort_exchange_bootstrap().unwrap();
+    session.carry_registry(&registry, device_key);
+    session
+}
+
+/// Runs a whole exchange: whether each side completed, and the first
+/// refusal.
+fn ends(
+    mut initiator: BleHandshakeSession,
+    mut responder: BleHandshakeSession,
+    now: u64,
+) -> (bool, bool, Option<ExchangeError>) {
+    let steps = (|| {
+        let offer = initiator.create_key_offer()?;
+        let (ack, their_card) = responder.process_key_offer(&offer, now)?;
+        let (commitment, our_card) = initiator.process_key_ack(&ack, &their_card, now)?;
+        responder.process_committed_payload(&commitment, &our_card)
+    })();
+    let reveal = match steps {
+        Ok(reveal) => reveal,
+        Err(refusal) => return (false, false, Some(refusal)),
+    };
+    let initiated = initiator.complete_exchange(&reveal);
+    let responded = responder.complete_exchange(&[]);
+    (
+        initiated.is_ok(),
+        responded.is_ok(),
+        initiated.err().or(responded.err()),
+    )
+}
+
+// The responder opens the initiator's card last, after the initiator has
+// completed, so a registry it refuses there would leave a first Glance saved
+// on one phone and failed on the other (critics' review, vauchi/private#1572).
+// A sibling listed before it has a device key (`to_registered` gives none)
+// makes an honest registry the receiver refuses.
+// @internal
+#[test]
+fn a_first_glance_with_a_registry_the_peer_refuses_ends_the_same_on_both_phones() {
+    let alice = own_devices(1).remove(0);
+    let bob = create_vauchi_with_identity("Bob");
+    let (solo, other) = pair();
+
+    let control = ends(carrying(&solo, true), carrying(&other, false), now(&other));
+    let refused = ends(carrying(&alice, true), carrying(&bob, false), now(&bob));
+
+    assert_eq!(
+        (control.0, control.1, control.2.map(|e| format!("{e:?}"))),
+        (true, true, None)
+    );
+    assert_eq!(
+        (refused.0, refused.1, refused.2.map(|e| format!("{e:?}"))),
+        (false, false, Some("BleDeviceRegistryInvalid".to_owned()))
+    );
 }

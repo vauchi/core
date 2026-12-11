@@ -91,7 +91,9 @@ impl AppPasswordConfig {
     /// Verifies a password attempt against the stored hashes.
     ///
     /// Both the normal and the duress hash are always checked, even if the
-    /// first matches. Without a duress PIN the second check runs against
+    /// first matches. The one exception is an input Argon2id refuses before
+    /// any work, a password over `u32::MAX` bytes: the first hash refuses
+    /// it on every install alike, and it is answered as no match. Without a duress PIN the second check runs against
     /// a fixed salt and hash and is masked so it can
     /// never match: an install without a duress PIN takes as long as one
     /// with it. Returns `AuthResult::Normal` if the normal password
@@ -160,7 +162,6 @@ impl AppPasswordConfig {
     }
 }
 
-/// Generates a cryptographically random 16-byte salt.
 /// The salt of the second hash when no duress PIN is set. A public
 /// constant: its output is only compared, masked to never match, and then
 /// dropped, so nothing about the password or the install leaves the check.
@@ -169,6 +170,7 @@ const NO_DURESS_SALT: [u8; 16] = *b"vauchi:noduress!";
 /// What the second hash is compared with when no duress PIN is set.
 const NO_DURESS_HASH: [u8; 32] = [0; 32];
 
+/// Generates a cryptographically random 16-byte salt.
 fn generate_salt() -> VauchiResult<[u8; 16]> {
     Ok(crate::crypto::random_bytes())
 }

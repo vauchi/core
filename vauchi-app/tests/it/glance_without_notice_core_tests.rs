@@ -74,6 +74,7 @@ fn a_glance_scanner_that_cannot_start_does_not_dial_the_peer() {
     );
 }
 
+#[cfg(feature = "testing")]
 fn camera_or_radio_starts(engine: &mut AppEngine) -> usize {
     engine
         .drain_pending_commands()

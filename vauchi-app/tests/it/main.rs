@@ -232,7 +232,13 @@ mod exchange_ble_chrome_i18n_tests;
 mod exchange_ble_invariants_proptest;
 mod exchange_ble_rich_success_tests;
 mod exchange_cancel_navigation_tests;
-#[cfg(all(feature = "notice-core", feature = "testing", feature = "network-http"))]
+// Link runs a real exchange only with storage (`build_link_initiator`).
+#[cfg(all(
+    feature = "notice-core",
+    feature = "testing",
+    feature = "network-http",
+    feature = "storage"
+))]
 mod exchange_card_filter_tests;
 mod exchange_card_source_tests;
 mod exchange_flow_i18n_tests;

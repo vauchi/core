@@ -98,18 +98,16 @@ impl ProfileEngine {
         Ok(())
     }
 
-    /// Whether the stored row is an ordinary device's (vauchi/private#1392),
-    /// which this engine does not load yet: creating an identity over it
-    /// would destroy the device. A row that is no identity at all, such as
-    /// the placeholder `setup_app_password` writes, is not one.
+    /// An ordinary device's row (vauchi/private#1392), which this engine
+    /// does not load yet; the placeholder `setup_app_password` writes is not.
     fn stores_an_ordinary_device(&self) -> bool {
-        matches!(
-            self.storage.identity().load_identity(),
-            Ok(Some(bytes)) if matches!(
-                StoredIdentity::from_storage_bytes(&bytes, self.clock.unix_seconds()),
+        let row = self.storage.identity().load_identity().ok().flatten();
+        row.is_some_and(|bytes| {
+            matches!(
+                StoredIdentity::from_storage_bytes(&bytes, 0),
                 Ok(StoredIdentity::Ordinary(_))
             )
-        )
+        })
     }
 
     /// A new identity has no mail older than itself, so it starts reading

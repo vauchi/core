@@ -34,18 +34,22 @@ quint_expect identity_moves.qnt as_specified violation run no_contact_follows_a_
 # identity_moves_sentinels <main> <prefix|none>: of all the sentinel
 # traces, the instance's own (named by prefix) pass and every other fails;
 # in as_specified (none) all fail. So each sentinel trace needs its own
-# bent rule, and a second rule bent in an instance shows here.
+# bent rule, and a second rule bent in an instance shows here. quint
+# reports each trace once, passed or failed, so the check counts by name:
+# its own passed and the others failed is the whole verdict, and the
+# self-tests' stub, which gives a sentinel both, meets it.
 identity_moves_sentinels() {
     prover_runs=$((prover_runs + 1))
     im_model=vauchi-app/verification/identity_moves.qnt
     im_all=$(grep -c '^  run sentinel_' "$im_model") || true
     im_mine=$(grep -c "^  run sentinel_$2" "$im_model") || true
+    im_others=$((im_all - im_mine))
     im_out=$(HOME=${quint_home:?set by ci/formal-verification.sh} quint test --backend=typescript --main="$1" --match='^sentinel_' "$im_model" 2>&1) || true
-    im_ok=$(printf '%s\n' "$im_out" | grep -cE '^ +ok ') || true
     im_own=$(printf '%s\n' "$im_out" | grep -cE "^ +ok .*::sentinel_$2") || true
-    im_failed=$(printf '%s\n' "$im_out" | grep -cE '^ +[0-9]+\) .* failed after') || true
-    echo "identity_moves.qnt $1 sentinels: $im_ok passed, $im_own of its own $im_mine; $im_failed failed; $im_all in all"
-    if [ "$im_own" != "$im_mine" ] || [ "$im_ok" != "$im_own" ] || [ $((im_ok + im_failed)) != "$im_all" ] ||
+    im_others_failed=$(printf '%s\n' "$im_out" | grep -E '^ +[0-9]+\) .*::sentinel_.* failed after' |
+        grep -cvF "::sentinel_$2") || true
+    echo "identity_moves.qnt $1 sentinels: $im_own of its own $im_mine passed; $im_others_failed of the other $im_others failed"
+    if [ "$im_own" != "$im_mine" ] || [ "$im_others_failed" != "$im_others" ] ||
         { [ "$2" != none ] && [ "$im_mine" = 0 ]; }; then
         printf '%s\n' "$im_out" | grep -iE '^ +ok |failed after|error' || true
         echo "FAIL: identity_moves.qnt sentinel traces in $1 are not exactly its own" >&2

@@ -301,12 +301,10 @@ expect_runs test:e2e-tui-journey merged_result=no detached=no merge_train=yes ma
 # car it runs build:tests' archive; main and tags keep their rules.
 expect_runs check:journey-fixtures merged_result=no detached=no merge_train=yes main=yes tag=yes schedule=yes
 # vauchi-app's suite runs in the car only, as do the other archive jobs on
-# .validation-rust. The notice-core leg runs in no tag pipeline either: a
-# tag build carries notice-core since vauchi/private#1568, but the leg runs
-# the archive build:tests makes, and build:tests also builds dev-logging,
-# which the dev-build guard refuses there (private#794, #1473).
+# .validation-rust. It runs with notice-core on, so it also runs the cohort
+# arms that test:app-notice-core ran until vauchi/private#1568; that job is
+# gone, and ci/tests/notice-core-hosts.test.sh refuses a second run.
 expect_runs test:app merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
-expect_runs test:app-notice-core merged_result=no detached=no merge_train=yes main=no tag=no schedule=no
 
 # ── nothing waits on a job its pipeline does not have ────────────────
 ask needs - main > "$work/needs"

@@ -6,10 +6,11 @@
 # The hosts' reset for a profile the notice rollback guard refuses is built
 # only with the notice-core feature (vauchi/private#1492), so one platform
 # and one cabi test archive must build it: test:dev-logging runs both. The
-# app's cohort arms are built only with it too (vauchi/private#1375), so one
-# vauchi-app archive builds it, and test:app-notice-core runs that archive
-# (vauchi/private#1473). They are built in build:tests, which must run in no
-# tag pipeline: its cabi and platform archives also build dev-logging,
+# app's cohort arms are built only with it too (vauchi/private#1375): the
+# one archive of vauchi-app's suite builds it, and test:app runs that
+# archive, the only job that does, so each cohort test runs once
+# (vauchi/private#1473, #1568). They are built in build:tests, which must run
+# in no tag pipeline: its cabi and platform archives also build dev-logging,
 # which implies dev-build, and a tag build refuses that (private#794).
 #
 # A release build carries the cohort path (vauchi/private#1568, SC-81):
@@ -33,11 +34,13 @@
 # - a release script or job that passes --no-default-features or its own
 #   feature list to vauchi-cabi or vauchi-platform
 # - a feature array written with single quotes or across a comment line
-# - a job renamed from build:tests or test:app-notice-core: the check then
-#   fails as missing, but whether test:dev-logging still runs the host
-#   archives is not checked
-# - test:app-notice-core's rules, which come from the included
-#   .validation-rust: ci/tests/train-lane-once.test.sh pins where it runs
+# - a job renamed from build:tests or test:app: the check then fails as
+#   missing, but whether test:dev-logging still runs the host archives is
+#   not checked
+# - test:app's rules, which come from the included .validation-rust:
+#   ci/tests/train-lane-once.test.sh pins where it runs
+# - a second run of vauchi-app's suite in a job of an included file, or one
+#   that names the archive through a variable
 # - a leg weakened on purpose (`--no-run`, `--no-tests=pass`, `--lib`,
 #   `|| true`, `allow_failure:`, the archive overwritten, a second producer
 #   in another job, the command folded behind `echo`): this guards against
@@ -168,20 +171,31 @@ tag_rules() { # rules
     '
 }
 
-# Whether a script line is `command` itself: after the list dash and an
-# opening quote, it begins with it, so an echo of its text does not count.
-runs() { # script lines, command
-    printf '%s\n' "$1" | awk -v cmd="$2" -v q="'" '
+# The script lines as the shell runs them: after the list dash and an
+# opening quote, so an echo of a command's text does not begin with it.
+commands() { # script lines
+    printf '%s\n' "$1" | awk -v q="'" '
         {
             line = $0
             sub(/^[[:space:]]*/, "", line)
             if (substr(line, 1, 1) == "-") { line = substr(line, 2); sub(/^[[:space:]]*/, "", line) }
             if (substr(line, 1, 1) == "\"" || substr(line, 1, 1) == q) line = substr(line, 2)
-            if (index(line, cmd) == 1) found = 1
+            print line
         }
-        END { exit !found }
     '
 }
+
+# Whether a script line is `command` itself.
+runs() { # script lines, command
+    commands "$1" | awk -v cmd="$2" 'index($0, cmd) == 1 { found = 1 } END { exit !found }'
+}
+
+# The names of the top-level jobs and templates in `config`.
+jobs_of() { # config
+    awk '/^[^[:space:]#][^[:space:]]*:[[:space:]]*$/ { sub(/:[[:space:]]*$/, ""); print }' "$1"
+}
+
+app_run='cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app.tar.zst'
 
 check() { # ci-config
     config=$1
@@ -199,10 +213,32 @@ check() { # ci-config
         'the cabi dev-logging archive builds notice-core'
     expect build:tests 'cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core ' \
         'the platform dev-logging archive builds notice-core'
-    expect build:tests 'cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app-notice-core.tar.zst"' \
-        'the app notice-core archive builds notice-core'
-    expect test:app-notice-core 'cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app-notice-core.tar.zst' \
-        'test:app-notice-core runs the app notice-core archive'
+    expect build:tests 'cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app.tar.zst"' \
+        'the app archive builds notice-core'
+    expect test:app "$app_run" 'test:app runs the app archive'
+
+    # Each leg of vauchi-app without --test archives its whole suite, and
+    # every archive of it is run: two would run each test twice.
+    suites=$(commands "$(section "$(job_block "$config" build:tests)" script)" |
+        awk '/^cargo nextest archive -p vauchi-app / && !/ --test / { n++ } END { print n + 0 }')
+    if [ "$suites" -eq 1 ]; then
+        echo "ok: build:tests archives vauchi-app's suite once"
+    else
+        echo "FAIL: build:tests archives vauchi-app's suite once"
+        failed=1
+    fi
+    others=""
+    for job in $(jobs_of "$config"); do
+        if [ "$job" != test:app ] && runs "$(section "$(job_block "$config" "$job")" script)" "$app_run"; then
+            others="$others $job"
+        fi
+    done
+    if [ -z "$others" ]; then
+        echo "ok: no job but test:app runs the app archive"
+    else
+        echo "FAIL: no job but test:app runs the app archive:$others"
+        failed=1
+    fi
 
     if ! rules=$(resolved_rules "$config"); then
         echo "FAIL: build:tests rules cannot be verified: $rules"
@@ -334,13 +370,16 @@ caught rule-without-if 'FAIL: build:tests may run in a tag pipeline'
 caught empty-branch 'FAIL: build:tests may run in a tag pipeline'
 caught echoed-archives 'FAIL: the cabi dev-logging archive builds notice-core'
 caught echoed-archives 'FAIL: the platform dev-logging archive builds notice-core'
-caught app-archive-removed 'FAIL: the app notice-core archive builds notice-core'
-caught app-archive-commented 'FAIL: the app notice-core archive builds notice-core'
-caught app-archive-echoed 'FAIL: the app notice-core archive builds notice-core'
-caught app-archive-in-tag-job 'FAIL: the app notice-core archive builds notice-core'
+caught app-archive-removed 'FAIL: the app archive builds notice-core'
+caught app-archive-removed "FAIL: build:tests archives vauchi-app's suite once"
+caught app-archive-commented 'FAIL: the app archive builds notice-core'
+caught app-archive-echoed 'FAIL: the app archive builds notice-core'
+caught app-archive-in-tag-job 'FAIL: the app archive builds notice-core'
 caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-indented-rules 'FAIL: build:tests may run in a tag pipeline'
-caught app-archive-not-run 'FAIL: test:app-notice-core runs the app notice-core archive'
+caught app-archive-not-run 'FAIL: test:app runs the app archive'
+caught app-suite-twice "FAIL: build:tests archives vauchi-app's suite once"
+caught app-archive-run-twice 'FAIL: no job but test:app runs the app archive: test:app-notice-core'
 caught dev-only-cohort "FAIL: vauchi-app's notice-core builds the core's and implies no dev-build"
 caught dev-only-cohort 'FAIL: vauchi-app turns notice-core on by default'
 caught dev-only-cohort 'FAIL: vauchi-cabi turns notice-core on by default'

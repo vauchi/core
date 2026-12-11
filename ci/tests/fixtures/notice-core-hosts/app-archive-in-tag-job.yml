@@ -4,7 +4,7 @@
 #
 # The app archive is moved out of build:tests into a job of its own whose
 # rules hold in a tag pipeline. notice-core builds there now
-# (vauchi/private#1568), but test:app-notice-core runs the archive
+# (vauchi/private#1568), but test:app runs the archive
 # build:tests leaves on the host, which this job does not make.
 build:tests:
   rules:
@@ -14,12 +14,12 @@ build:tests:
     - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
     - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
 
-build:app-notice-core:
+build:app:
   rules:
     - if: $CI_COMMIT_TAG
   script:
-    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app-notice-core.tar.zst"
+    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app.tar.zst"
 
-test:app-notice-core:
+test:app:
   script:
-    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app-notice-core.tar.zst
+    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app.tar.zst

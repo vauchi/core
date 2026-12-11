@@ -210,6 +210,7 @@ QUINT_MODELS="
 vauchi-app/verification/guardian_succession.qnt
 vauchi-app/verification/guardian_history.qnt
 vauchi-app/verification/guardian_voting.qnt
+vauchi-app/verification/identity_moves.qnt
 vauchi-app/verification/device_link_machines.qnt
 "
 QUINT_EXTENDED="

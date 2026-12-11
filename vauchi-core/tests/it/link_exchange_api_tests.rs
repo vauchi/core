@@ -446,6 +446,27 @@ fn a_device_before_its_first_sync_is_told_so_and_not_cancelled() {
     assert_alice_fails_alone(&alice, &bob, "card_unsigned");
 }
 
+// A card this device cannot sign for another reason than its first sync (a
+// saved device list it cannot use, a storage or key failure) is not
+// reported as one: telling the person to sync would send them to the wrong
+// fix (vauchi/private#1585).
+// @internal
+#[test]
+fn a_sender_whose_device_list_cannot_be_used_is_not_told_to_sync() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a) = user_at(&mock, "Alice");
+    let (bob, _b) = user_at(&mock, "Bob");
+    let another = vauchi_core::identity::Identity::create("Mallory", 0);
+    alice
+        .storage()
+        .device()
+        .save_device_registry(&another.initial_device_registry())
+        .unwrap();
+
+    assert_alice_fails_alone(&alice, &bob, "card_failed");
+}
+
 // A card whose sealed deposit the relay would refuse fails at the sender,
 // saying why (vauchi/private#1572).
 // @internal

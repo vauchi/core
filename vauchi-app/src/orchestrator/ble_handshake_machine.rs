@@ -57,7 +57,7 @@ use vauchi_core::crypto::X25519KeyPair;
 use vauchi_core::exchange::{
     BLE_CHUNK_OVERHEAD, BLE_DEFAULT_USABLE, BleCardPayload, BleChunker, BleExchangeResult,
     BleHandshakeSession, BleHandshakeState, BleReassembler, CHAR_DATA_NOTIFY, CHAR_DATA_WRITE,
-    CHAR_HANDSHAKE_NOTIFY, CHAR_HANDSHAKE_WRITE, KEY_ACK_SIZE, KEY_OFFER_SIZE,
+    CHAR_HANDSHAKE_NOTIFY, CHAR_HANDSHAKE_WRITE, ExchangeError, KEY_ACK_SIZE, KEY_OFFER_SIZE,
 };
 use vauchi_core::platform::BleLinkDirection;
 
@@ -514,7 +514,7 @@ impl BleHandshakeMachine {
                 };
                 (BleMachineEvent::None, vec![cmd])
             }
-            Err(e) => self.mark_failed(format!("Failed to create key offer: {e:?}")),
+            Err(e) => self.mark_offer_failed("Failed to create key offer", e),
         }
     }
 
@@ -732,7 +732,7 @@ impl BleHandshakeMachine {
                         self.phase = BleMachinePhase::Transferring;
                         (BleMachineEvent::TransferringStarted, cmds)
                     }
-                    Err(e) => self.mark_failed(format!("Failed to process key offer: {e:?}")),
+                    Err(e) => self.mark_offer_failed("Failed to process key offer", e),
                 }
             }
             _ => {
@@ -915,6 +915,21 @@ impl BleHandshakeMachine {
                 (BleMachineEvent::Completed(Box::new(result)), Vec::new())
             }
             Err(e) => self.mark_failed(format!("Exchange verification failed: {e:?}")),
+        }
+    }
+
+    /// A card too large to send is the person's to fix, so its reason, shown
+    /// on the failure screen, says how (vauchi/private#1572).
+    fn mark_offer_failed(
+        &mut self,
+        step: &str,
+        error: ExchangeError,
+    ) -> (BleMachineEvent, Vec<Command>) {
+        match error {
+            ExchangeError::BleCardTooLarge { .. } => {
+                self.mark_failed(error.user_message().to_string())
+            }
+            other => self.mark_failed(format!("{step}: {other:?}")),
         }
     }
 

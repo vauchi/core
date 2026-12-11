@@ -25,9 +25,11 @@ pub struct Peer {
     /// Alice's card as the peer held it after each card update it ever
     /// applied, in order.
     cards: Vec<ContactCard>,
-    /// Card updates and alerts in the last delivery.
+    /// Card updates and alerts in the last delivery, and every payload it
+    /// carried as sent.
     last_cards: usize,
     last_alerts: usize,
+    last_payloads: Vec<Vec<u8>>,
 }
 
 impl Peer {
@@ -35,14 +37,33 @@ impl Peer {
     /// `standing_in_for`: it keeps its groups and overrides, so it sees each
     /// entry as the stand-in did, and catches up on Alice's card.
     pub fn bring_online(owner: &Vauchi, name: &str, standing_in_for: Option<&str>) -> Self {
+        let mut peer = Self::linked(owner, name);
+        if let Some(stand_in) = standing_in_for {
+            take_over_rules(owner, name, stand_in, &peer.id_at_owner);
+            owner.remove_contact(stand_in).unwrap();
+        }
+        owner.mark_own_card_repropagate().unwrap();
+        peer.receive(owner);
+        peer
+    }
+
+    /// A contact Alice exchanges with now: `before_first_card` gets the id
+    /// Alice holds it under, then the first card goes out and arrives.
+    pub fn exchange(owner: &Vauchi, name: &str, before_first_card: impl FnOnce(&str)) -> Self {
+        let mut peer = Self::linked(owner, name);
+        before_first_card(&peer.id_at_owner);
+        owner
+            .queue_initial_card_for_contact(&peer.id_at_owner)
+            .unwrap();
+        peer.receive(owner);
+        peer
+    }
+
+    fn linked(owner: &Vauchi, name: &str) -> Self {
         let device = create_vauchi_with_identity(name);
         // Alice is the ratchet initiator: a responder cannot send before it hears.
         let linked = link_contacts(&device, owner, "Alice");
-        if let Some(stand_in) = standing_in_for {
-            take_over_rules(owner, name, stand_in, &linked.host_contact_id);
-            owner.remove_contact(stand_in).unwrap();
-        }
-        let mut peer = Self {
+        Self {
             name: name.to_string(),
             device,
             id_at_owner: linked.host_contact_id,
@@ -51,10 +72,8 @@ impl Peer {
             cards: Vec::new(),
             last_cards: 0,
             last_alerts: 0,
-        };
-        owner.mark_own_card_repropagate().unwrap();
-        peer.receive(owner);
-        peer
+            last_payloads: Vec::new(),
+        }
     }
 
     pub fn id_at_owner(&self) -> &str {
@@ -84,20 +103,89 @@ impl Peer {
         self.held_before = self.held();
         owner.run_owed_repropagation().unwrap();
         let (device, owner_at_peer) = (&self.device, self.owner_at_peer.as_str());
-        let (mut cards, mut alerts) = (Vec::new(), 0);
+        let (mut cards, mut alerts, mut payloads) = (Vec::new(), 0, Vec::new());
         deliver_each(
             owner,
             &self.id_at_owner,
             device,
             owner_at_peer,
-            |outcome| match outcome {
-                ReceiveOutcome::CardDelta => cards.push(Self::card(device, owner_at_peer)),
-                ReceiveOutcome::Alert(_) => alerts += 1,
-                _ => {}
+            |payload, outcome| {
+                payloads.push(payload.to_vec());
+                match outcome {
+                    ReceiveOutcome::CardDelta => cards.push(Self::card(device, owner_at_peer)),
+                    ReceiveOutcome::Alert(_) => alerts += 1,
+                    _ => {}
+                }
             },
         );
         (self.last_cards, self.last_alerts) = (cards.len(), alerts);
+        self.last_payloads = payloads;
         self.cards.extend(cards);
+    }
+
+    /// Alice's next sync tick queues an update for the peer, and the peer
+    /// still holds something other than what Alice now sends it.
+    pub fn assert_update_waiting(&self, owner: &Vauchi) {
+        owner.run_owed_repropagation().unwrap();
+        let waiting = owner
+            .storage()
+            .pending()
+            .get_pending_updates(&self.id_at_owner)
+            .unwrap();
+        assert!(!waiting.is_empty(), "no update waits for {}", self.name);
+        let held = self.held();
+        let card = owner.own_card().unwrap().expect("Alice has no card");
+        let stale = card.fields().iter().any(|field| {
+            owner
+                .get_effective_field_visibility(&self.id_at_owner, field.id())
+                .unwrap()
+                != held.contains(field.value())
+        });
+        assert!(stale, "{} already holds what Alice sends", self.name);
+    }
+
+    /// A card update arrived, and none of what was sent carries the value of
+    /// any of Alice's entries in the clear.
+    pub fn assert_received_encrypted(&self, owner: &Vauchi) {
+        self.assert_received_an_update();
+        let card = owner.own_card().unwrap().expect("Alice has no card");
+        let values: Vec<&str> = card.fields().iter().map(|field| field.value()).collect();
+        assert_no_payload_carries(&self.name, &self.last_payloads, &values);
+    }
+
+    /// Cards did arrive, and neither what was sent nor any card it made
+    /// on the peer carries the entry's id, label or value.
+    pub fn assert_sent_nothing_of(&self, owner: &Vauchi, entry: &str) {
+        assert!(!self.cards.is_empty(), "{} received no card", self.name);
+        let card = owner.own_card().unwrap().expect("Alice has no card");
+        let field = card
+            .fields()
+            .iter()
+            .find(|field| field.label() == entry)
+            .unwrap_or_else(|| panic!("Alice's card has no entry labelled {entry:?}"));
+        let traces = [field.id(), field.label(), field.value()];
+        assert_no_payload_carries(&self.name, &self.last_payloads, &traces);
+        for (n, received) in self.cards.iter().enumerate() {
+            let text = format!("{received:?}");
+            for trace in traces {
+                assert!(
+                    !text.contains(trace),
+                    "{}'s card update {n} carries {trace:?} of {entry:?}",
+                    self.name
+                );
+            }
+        }
+    }
+
+    /// A card update arrived, and the entry is not among what the peer holds.
+    pub fn assert_does_not_hold(&self, owner: &Vauchi, entry: &str) {
+        self.assert_received_an_update();
+        self.assert_holds_what_alice_sends(owner);
+        assert!(
+            !self.held().contains(&entry_value(owner, entry)),
+            "{} holds {entry:?}",
+            self.name
+        );
     }
 
     /// Alerts in the last delivery.
@@ -293,6 +381,20 @@ pub fn assert_cards_carry_no_group(
             assert!(
                 !rest.contains(id.as_str()),
                 "{who}'s card update {n} carries the id of Alice's group {name:?}"
+            );
+        }
+    }
+}
+
+/// No payload sent to `who` carries any of `traces` in the clear.
+pub fn assert_no_payload_carries(who: &str, payloads: &[Vec<u8>], traces: &[&str]) {
+    for payload in payloads {
+        for trace in traces {
+            assert!(
+                !payload
+                    .windows(trace.len())
+                    .any(|window| window == trace.as_bytes()),
+                "an update to {who} carries {trace:?} in the clear"
             );
         }
     }

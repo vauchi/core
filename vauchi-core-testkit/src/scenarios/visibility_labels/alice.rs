@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use vauchi_core::{ContactField, Vauchi};
+use vauchi_core::{ContactField, FieldType, Vauchi};
 
 use super::peer::Peer;
 use super::{BACKGROUND_CONTACTS, BACKGROUND_ENTRIES, add_offline_contact, create_label};
@@ -22,13 +22,18 @@ pub struct Alice {
 
 impl Alice {
     pub fn background() -> Self {
+        Self::with(&BACKGROUND_ENTRIES, &BACKGROUND_CONTACTS)
+    }
+
+    /// Alice with these entries on her card and these offline contacts.
+    pub fn with(entries: &[(FieldType, &str, &str)], contacts: &[&str]) -> Self {
         let vauchi = create_vauchi_with_identity("Alice");
-        for (kind, label, value) in BACKGROUND_ENTRIES {
+        for (kind, label, value) in entries {
             vauchi
-                .add_own_field(ContactField::new(kind, label, value, 0))
+                .add_own_field(ContactField::new(kind.clone(), label, value, 0))
                 .unwrap();
         }
-        let contacts = BACKGROUND_CONTACTS
+        let contacts = contacts
             .iter()
             .map(|name| (name.to_string(), add_offline_contact(&vauchi, name)))
             .collect();
@@ -63,6 +68,16 @@ impl Alice {
     pub fn bring_online(&mut self, name: &str) {
         let stand_in = self.contacts.get(name).cloned();
         let peer = Peer::bring_online(&self.vauchi, name, stand_in.as_deref());
+        self.contacts
+            .insert(name.to_string(), peer.id_at_owner().to_string());
+        self.peers.insert(name.to_string(), peer);
+    }
+
+    /// A new contact exchanges with Alice; `before_first_card` gets its id
+    /// before her first card goes out.
+    pub fn exchange(&mut self, name: &str, before_first_card: impl FnOnce(&Vauchi, &str)) {
+        let vauchi = &self.vauchi;
+        let peer = Peer::exchange(vauchi, name, |id| before_first_card(vauchi, id));
         self.contacts
             .insert(name.to_string(), peer.id_at_owner().to_string());
         self.peers.insert(name.to_string(), peer);

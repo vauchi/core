@@ -11,12 +11,17 @@ use std::collections::BTreeSet;
 use vauchi_core::{Contact, ContactCard, FieldType, SymmetricKey, Vauchi};
 
 mod alice;
+mod control;
 mod deletion;
 mod devices;
 mod overrides;
 mod peer;
 
 pub use alice::Alice;
+pub use control::{
+    CONTROL_CONTACTS, CONTROL_ENTRIES, assert_contact_sees, assert_entry_count, hide_from_only,
+    set_contact_sees, show_all,
+};
 pub use deletion::{DeletedContact, delete_contact};
 pub use devices::{
     assert_same_label_names, assert_same_members, assert_same_shown_entries, labels_on_device_a,
@@ -26,7 +31,7 @@ pub use overrides::{
     assert_follows_defaults, assert_follows_labels_only, clear_overrides, set_overrides,
     set_overrides_against_rules,
 };
-pub use peer::{Peer, assert_cards_carry_no_group};
+pub use peer::{Peer, assert_cards_carry_no_group, assert_no_payload_carries};
 
 /// The feature's Background: five entries on Alice's card.
 pub const BACKGROUND_ENTRIES: [(FieldType, &str, &str); 5] = [
@@ -333,6 +338,20 @@ impl Notes {
     /// id Alice now holds the contact under.
     pub fn bring_online(&mut self, owner: &Vauchi, name: &str, stand_in: Option<&str>) -> String {
         let peer = Peer::bring_online(owner, name, stand_in);
+        let id = peer.id_at_owner().to_string();
+        self.peers.insert(name.to_string(), peer);
+        id
+    }
+
+    /// A new contact exchanges with Alice; returns the id Alice holds it
+    /// under. `before_first_card` gets that id before her first card goes out.
+    pub fn exchange(
+        &mut self,
+        owner: &Vauchi,
+        name: &str,
+        before_first_card: impl FnOnce(&str),
+    ) -> String {
+        let peer = Peer::exchange(owner, name, before_first_card);
         let id = peer.id_at_owner().to_string();
         self.peers.insert(name.to_string(), peer);
         id

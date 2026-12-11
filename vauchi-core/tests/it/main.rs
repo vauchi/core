@@ -750,6 +750,7 @@ mod vcard_import_tests;
 mod vcard_tests;
 mod vcard_vauchi_marker_tests;
 mod version_tests;
+mod visibility_control_scenario_tests;
 mod visibility_control_tests;
 mod visibility_delivery_tests;
 mod visibility_e2e_tests;

@@ -86,6 +86,20 @@ pub fn meet(guardian: &Vauchi, phone: &Vauchi, guardian_initiates: bool) -> (Str
 /// Delivers what `from` queued for `to_id` into `to` (from `from_id`) and
 /// returns what `to` made of it.
 pub fn deliver(from: &Vauchi, to_id: &str, to: &Vauchi, from_id: &str) -> Vec<ReceiveOutcome> {
+    let mut outcomes = Vec::new();
+    deliver_each(from, to_id, to, from_id, |outcome| outcomes.push(outcome));
+    outcomes
+}
+
+/// As [`deliver`], handing each outcome over as soon as its update is
+/// applied, so the caller can look at `to` after every one of them.
+pub fn deliver_each(
+    from: &Vauchi,
+    to_id: &str,
+    to: &Vauchi,
+    from_id: &str,
+    mut each: impl FnMut(ReceiveOutcome),
+) {
     let pending = from.storage().pending().get_pending_updates(to_id).unwrap();
     for update in &pending {
         from.storage()
@@ -93,16 +107,15 @@ pub fn deliver(from: &Vauchi, to_id: &str, to: &Vauchi, from_id: &str) -> Vec<Re
             .mark_update_sent(&update.id)
             .unwrap();
     }
-    pending
-        .iter()
-        .map(|update| {
+    for update in &pending {
+        each(
             process_single_card_update(
                 to.identity().unwrap(),
                 to.storage(),
                 from_id,
                 &update.payload,
             )
-            .unwrap()
-        })
-        .collect()
+            .unwrap(),
+        );
+    }
 }

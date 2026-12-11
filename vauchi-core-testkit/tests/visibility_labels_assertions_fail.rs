@@ -9,6 +9,7 @@
 mod common;
 
 use common::assert_refuses_with;
+use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core_testkit::scenarios::visibility_labels::{self as labels, Alice, Peer};
 
 // @internal
@@ -151,7 +152,10 @@ fn what_never_reached_the_peer_or_was_already_there_is_refused() {
         "Bob never held \"Personal Phone\"",
     );
     bob.receive(&alice.vauchi);
-    assert_refuses_with(|| bob.assert_received_an_update(), "Bob received no update");
+    assert_refuses_with(
+        || bob.assert_received_an_update(),
+        "Bob received no card update",
+    );
     assert_refuses_with(
         || bob.assert_newly_holds(&alice.vauchi, "Personal Phone"),
         "Bob held \"Personal Phone\" already",
@@ -185,9 +189,55 @@ fn an_alert_alone_is_not_a_card_update() {
 
     bob.receive(&alice.vauchi);
 
+    assert_eq!(bob.alerts(), 1, "the alert did not arrive");
     assert_refuses_with(
         || bob.assert_received_an_update(),
         "Bob received no card update",
+    );
+}
+
+/// Alice's own card as Bob received it, her groups as (name, id).
+fn alices_card_and_groups(names: &[&str]) -> (ContactCard, Vec<(String, String)>) {
+    let mut alice = Alice::background();
+    let groups = names
+        .iter()
+        .map(|name| (name.to_string(), alice.label(name)))
+        .collect();
+    (alice.vauchi.own_card().unwrap().unwrap(), groups)
+}
+
+// @internal
+#[test]
+fn a_group_name_carried_by_an_earlier_update_is_refused() {
+    let (own, groups) = alices_card_and_groups(&["Family"]);
+    let mut renamed = own.clone();
+    renamed.set_display_name("Family").unwrap();
+    labels::assert_cards_carry_no_group("Bob", std::slice::from_ref(&own), &own, &groups);
+
+    assert_refuses_with(
+        || labels::assert_cards_carry_no_group("Bob", &[renamed, own.clone()], &own, &groups),
+        "Bob's card update 0 carries Alice's group name \"Family\"",
+    );
+}
+
+// @internal
+#[test]
+fn a_group_id_or_an_entry_alice_does_not_have_is_refused() {
+    let (own, groups) = alices_card_and_groups(&["Family"]);
+    let mut with_id = own.clone();
+    with_id.set_bio(&groups[0].1).unwrap();
+    assert_refuses_with(
+        || labels::assert_cards_carry_no_group("Bob", &[with_id], &own, &groups),
+        "Bob's card update 0 carries the id of Alice's group \"Family\"",
+    );
+
+    let mut with_entry = own.clone();
+    with_entry
+        .add_field(ContactField::new(FieldType::Custom, "Note", "Family", 0))
+        .unwrap();
+    assert_refuses_with(
+        || labels::assert_cards_carry_no_group("Bob", &[with_entry], &own, &groups),
+        "Bob's card update 0 carries \"Note\", which is no entry of Alice's",
     );
 }
 

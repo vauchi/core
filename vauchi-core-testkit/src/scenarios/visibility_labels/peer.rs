@@ -6,12 +6,13 @@
 
 use std::collections::BTreeSet;
 
-use vauchi_core::Vauchi;
+use vauchi_core::api::ReceiveOutcome;
+use vauchi_core::{ContactCard, Vauchi};
 
 use super::entry_value;
 use crate::helpers::create_vauchi_with_identity;
 use crate::linked_peer::link_contacts;
-use crate::meeting::deliver;
+use crate::meeting::deliver_each;
 
 /// A contact's own device, exchanged with Alice, holding Alice's card as it
 /// reached it.
@@ -21,7 +22,12 @@ pub struct Peer {
     id_at_owner: String,
     owner_at_peer: String,
     held_before: BTreeSet<String>,
-    received: usize,
+    /// Alice's card as the peer held it after each card update it ever
+    /// applied, in order.
+    cards: Vec<ContactCard>,
+    /// Card updates and alerts in the last delivery.
+    last_cards: usize,
+    last_alerts: usize,
 }
 
 impl Peer {
@@ -45,7 +51,9 @@ impl Peer {
             id_at_owner: linked.host_contact_id,
             owner_at_peer: linked.peer_contact_id,
             held_before: BTreeSet::new(),
-            received: 0,
+            cards: Vec::new(),
+            last_cards: 0,
+            last_alerts: 0,
         };
         owner.mark_own_card_repropagate().unwrap();
         peer.receive(owner);
@@ -56,27 +64,53 @@ impl Peer {
         &self.id_at_owner
     }
 
-    fn held(&self) -> BTreeSet<String> {
-        self.device
-            .get_contact(&self.owner_at_peer)
+    fn card(device: &Vauchi, owner_at_peer: &str) -> ContactCard {
+        device
+            .get_contact(owner_at_peer)
             .unwrap()
             .expect("the peer does not hold Alice")
             .card()
+            .clone()
+    }
+
+    fn held(&self) -> BTreeSet<String> {
+        Self::card(&self.device, &self.owner_at_peer)
             .fields()
             .iter()
             .map(|field| field.value().to_string())
             .collect()
     }
 
-    /// The next sync tick on Alice's side, and what it sent arriving.
+    /// The next sync tick on Alice's side, and what it sent arriving one
+    /// update at a time.
     pub fn receive(&mut self, owner: &Vauchi) {
         self.held_before = self.held();
         owner.run_owed_repropagation().unwrap();
-        self.received = deliver(owner, &self.id_at_owner, &self.device, &self.owner_at_peer).len();
+        let (device, owner_at_peer) = (&self.device, self.owner_at_peer.as_str());
+        let (mut cards, mut alerts) = (Vec::new(), 0);
+        deliver_each(
+            owner,
+            &self.id_at_owner,
+            device,
+            owner_at_peer,
+            |outcome| match outcome {
+                ReceiveOutcome::CardDelta => cards.push(Self::card(device, owner_at_peer)),
+                ReceiveOutcome::Alert(_) => alerts += 1,
+                _ => {}
+            },
+        );
+        (self.last_cards, self.last_alerts) = (cards.len(), alerts);
+        self.cards.extend(cards);
     }
 
+    /// Alerts in the last delivery.
+    pub fn alerts(&self) -> usize {
+        self.last_alerts
+    }
+
+    /// The last delivery changed Alice's card on the peer.
     pub fn assert_received_an_update(&self) {
-        assert!(self.received > 0, "{} received no update", self.name);
+        assert!(self.last_cards > 0, "{} received no card update", self.name);
     }
 
     pub fn assert_holds(&self, owner: &Vauchi, entry: &str) {
@@ -112,30 +146,22 @@ impl Peer {
         );
     }
 
-    /// Something of Alice's arrived, and none of it names one of her groups.
+    /// A card update arrived, and no card the peer ever received from Alice
+    /// carried one of her groups.
     pub fn assert_received_no_label_name(&self, owner: &Vauchi) {
         self.assert_received_an_update();
-        let alice = format!(
-            "{:?}",
-            self.device
-                .get_contact(&self.owner_at_peer)
-                .unwrap()
-                .unwrap()
-        );
-        let names: Vec<String> = owner
+        let groups: Vec<(String, String)> = owner
             .list_groups()
             .unwrap()
             .iter()
-            .map(|g| g.name().to_string())
+            .map(|g| (g.name().to_string(), g.id().to_string()))
             .collect();
-        assert!(!names.is_empty(), "Alice has no groups");
-        for name in &names {
-            assert!(
-                !alice.contains(name.as_str()),
-                "{} holds Alice's group name {name:?}",
-                self.name
-            );
-        }
+        assert_cards_carry_no_group(
+            &self.name,
+            &self.cards,
+            &owner.own_card().unwrap().expect("Alice has no card"),
+            &groups,
+        );
     }
 
     /// The peer's device knows no group, though Alice's card reached it.
@@ -146,5 +172,50 @@ impl Peer {
             "{} holds groups",
             self.name
         );
+    }
+}
+
+/// No card in `cards` carries one of Alice's `groups` (name, id): each entry
+/// on it is one of `own`'s, and nothing outside `own`'s own content names a
+/// group or holds its id. A group named like something Alice shares is no
+/// leak; a name carried by one update and dropped by the next is.
+pub fn assert_cards_carry_no_group(
+    who: &str,
+    cards: &[ContactCard],
+    own: &ContactCard,
+    groups: &[(String, String)],
+) {
+    assert!(!cards.is_empty(), "{who} received no card");
+    assert!(!groups.is_empty(), "Alice has no groups");
+    let mut own_content: Vec<&str> = vec![own.display_name()];
+    own_content.extend(own.bio());
+    for field in own.fields() {
+        own_content.extend([field.id(), field.label(), field.value()]);
+    }
+    own_content.retain(|text| !text.is_empty());
+    own_content.sort_by_key(|text| std::cmp::Reverse(text.len()));
+    for (n, card) in cards.iter().enumerate() {
+        for field in card.fields() {
+            assert!(
+                own.fields().iter().any(|mine| mine.id() == field.id()
+                    && mine.label() == field.label()
+                    && mine.value() == field.value()),
+                "{who}'s card update {n} carries {:?}, which is no entry of Alice's",
+                field.label()
+            );
+        }
+        let rest = own_content
+            .iter()
+            .fold(format!("{card:?}"), |rest, text| rest.replace(text, ""));
+        for (name, id) in groups {
+            assert!(
+                !rest.contains(name.as_str()),
+                "{who}'s card update {n} carries Alice's group name {name:?}"
+            );
+            assert!(
+                !rest.contains(id.as_str()),
+                "{who}'s card update {n} carries the id of Alice's group {name:?}"
+            );
+        }
     }
 }

@@ -948,18 +948,21 @@ const MIGRATIONS: [Migration; 132] = [
     Migration {
         version: 132,
         name: "failed_unlocks",
-        action: MigrationAction::Sql(MIGRATION_V132_FAILED_UNLOCKS),
+        action: MigrationAction::Callback(migrate_v132_failed_unlocks),
     },
 ];
 
 /// v132 (vauchi/private#1593): the wrong unlock attempts since the last
 /// unlock and the time of the last one, so the wait they set survives a
 /// restart. Plain integers: one statement moves them, and they say nothing
-/// a person with the file could not learn by trying.
-const MIGRATION_V132_FAILED_UNLOCKS: &str = "
-ALTER TABLE identity ADD COLUMN failed_unlock_count INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE identity ADD COLUMN failed_unlock_at INTEGER NOT NULL DEFAULT 0;
-";
+/// a person with the file could not learn by trying. Checked first, like
+/// v99, because SQLite has no `ADD COLUMN IF NOT EXISTS`.
+fn migrate_v132_failed_unlocks(conn: &Connection, _key: &SymmetricKey) -> Result<(), StorageError> {
+    for column in ["failed_unlock_count", "failed_unlock_at"] {
+        add_column_if_not_exists(conn, "identity", column, "INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
+}
 
 /// v131 (vauchi/private#1559): the notices a device read from the fast
 /// tier, one sealed row a period, kept for the look-back of an own-device

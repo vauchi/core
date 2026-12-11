@@ -132,20 +132,23 @@ pub(crate) fn check_fits(
         .to_bytes()
         .map_err(|_| ExchangeError::SerializationFailed)?;
     let (json, proof_len) = own.map_or(("", 0), |own| (own.json.as_str(), PROOF_LEN));
-    let size = encode(&card, json, vec![0; proof_len])?
-        .len()
-        .saturating_add(SEAL_OVERHEAD);
+    within_limit(encode(&card, json, vec![0; proof_len])?).map(|_| ())
+}
+
+fn within_limit(plaintext: Vec<u8>) -> Result<Vec<u8>, ExchangeError> {
+    let size = plaintext.len().saturating_add(SEAL_OVERHEAD);
     if size > BLE_MAX_SEALED_CARD_BYTES {
         return Err(ExchangeError::BleCardTooLarge {
             size,
             max: BLE_MAX_SEALED_CARD_BYTES,
         });
     }
-    Ok(())
+    Ok(plaintext)
 }
 
 /// Our plaintext, with the registry proved over `transcript` when we carry
-/// one.
+/// one; refused when it would not reach the peer, whatever was carried
+/// since the offer was checked.
 pub(crate) fn seal_plaintext(
     card: &BleCardPayload,
     own: Option<&OwnRegistry>,
@@ -156,12 +159,12 @@ pub(crate) fn seal_plaintext(
         .to_bytes()
         .map_err(|_| ExchangeError::SerializationFailed)?;
     let Some(own) = own else {
-        return encode(&card, "", Vec::new());
+        return within_limit(encode(&card, "", Vec::new())?);
     };
     let proof = own
         .device_key
         .sign(&proof_message(from_initiator, transcript, &own.json, &card));
-    encode(&card, &own.json, proof.as_bytes().to_vec())
+    within_limit(encode(&card, &own.json, proof.as_bytes().to_vec())?)
 }
 
 /// Opens the peer's plaintext: its card, and its registry when it carries

@@ -386,8 +386,10 @@ impl ProfileEngine {
         contact_id: &str,
         field_id: &str,
     ) -> VauchiResult<bool> {
-        let own_card = self.storage.own_card().load()?;
-        self.field_visible_to_contact(contact_id, own_card.as_ref(), field_id)
+        self.storage.with_read_transaction(|| {
+            let own_card = self.storage.own_card().load()?;
+            self.field_visible_to_contact(contact_id, own_card.as_ref(), field_id)
+        })
     }
 
     /// `get_effective_field_visibility` for a given own card: engine paths
@@ -395,6 +397,19 @@ impl ProfileEngine {
     /// read belongs to that card — the real one for a real repropagation,
     /// the duress copy for its cover (vauchi/private#811).
     pub(crate) fn field_visible_to_contact(
+        &self,
+        contact_id: &str,
+        own_card: Option<&crate::card::ContactCard>,
+        field_id: &str,
+    ) -> VauchiResult<bool> {
+        // One read snapshot: membership and grants change together in one
+        // group write, and must not be read from either side of it.
+        self.storage.with_read_transaction(|| {
+            self.field_visible_in_snapshot(contact_id, own_card, field_id)
+        })
+    }
+
+    fn field_visible_in_snapshot(
         &self,
         contact_id: &str,
         own_card: Option<&crate::card::ContactCard>,

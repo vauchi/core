@@ -30,6 +30,7 @@ mod ordinary;
 pub mod password;
 pub mod password_config;
 mod stored;
+pub mod succession;
 
 pub use backup::IdentityBackup;
 pub use device::{

@@ -729,7 +729,8 @@ fn ends(
 // completed, so a registry it refuses there would leave a first Glance saved
 // on one phone and failed on the other (critics' review, vauchi/private#1572).
 // A sibling listed before it has a device key (`to_registered` gives none)
-// makes an honest registry the receiver refuses.
+// makes an honest registry the receiver refuses. The sender refuses it
+// first, as its own, so it is told apart from a peer's that does not verify.
 // @internal
 #[test]
 fn a_first_glance_with_a_registry_the_peer_refuses_ends_the_same_on_both_phones() {
@@ -746,7 +747,7 @@ fn a_first_glance_with_a_registry_the_peer_refuses_ends_the_same_on_both_phones(
     );
     assert_eq!(
         (refused.0, refused.1, refused.2.map(|e| format!("{e:?}"))),
-        (false, false, Some("BleDeviceRegistryInvalid".to_owned()))
+        (false, false, Some("OwnDeviceRegistryInvalid".to_owned()))
     );
 }
 

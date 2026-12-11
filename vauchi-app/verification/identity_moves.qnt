@@ -41,10 +41,11 @@
 // Checked (Quint 0.33.0 through ci/formal-verification.sh, as listed in
 // identity_moves.checks.sh; 2026-12-11):
 //   quint test --main=as_specified --match='^<group>_', one run for each
-//     of row1 to row8, heal, bound, sibling, limit, attacker and removal,
-//     each of which must select a trace: the eight rows of E12, both
-//     heals, the bound, D12's items in both orders and a replay, the
-//     limits, what the thief can and cannot do, and what a removal takes;
+//     of row1 to row8, heal, bound, sibling, limit, attacker, removal and
+//     plain, each of which must select a trace: the eight rows of E12,
+//     both heals, the bound, D12's items in both orders and a replay, the
+//     limits, what the thief can and cannot do, what a removal takes, and
+//     a QR exchange with a blocked contact;
 //     each trace that reaches its end checks text_invariants
 //   quint run --backend=typescript --max-steps=40 --max-samples=20000 --seed=7
 //     --main=as_specified --invariant=text_invariants   no violation found
@@ -464,8 +465,10 @@ module identity_moves {
   }
 
   // A QR, Glance, NFC or Link exchange: no broadcast, so no commitment and
-  // no chain (D8). It still refuses a retired key (D11). Its new key goes
-  // to a sibling in an item with no chain and no broadcast (D12).
+  // no chain (D8). It still refuses a retired key (D11), and fails with a
+  // contact either phone blocked, as every exchange does (In-Person
+  // Exchange E8). Its new key goes to a sibling in an item with no chain
+  // and no broadcast (D12).
   action qrExchange(p: str, q: str): bool = {
     val pp = s.ph.get(p)
     val qq = s.ph.get(q)
@@ -482,6 +485,8 @@ module identity_moves {
       qq.ident != NONE,
       pp.ident != qq.ident,
       SKIP_RETIRED_CHECK or not(pp.retired.contains(qq.ident) or qq.retired.contains(pp.ident)),
+      not(pp.store.keys().contains(qq.ident) and pp.store.get(qq.ident).blocked),
+      not(qq.store.keys().contains(pp.ident) and qq.store.get(pp.ident).blocked),
       s' = {
         ...setPhone(setPhone(s, p, plain(pp, qq.ident)), q, plain(qq, pp.ident)),
         items: s.items.union(qrItems(p, qq.ident)).union(qrItems(q, pp.ident)),
@@ -571,11 +576,16 @@ module identity_moves {
   pure def unpinned(st: State, c: str, k: int): Set[(str, int, int)] =
     st.pins.filter(x => not(x._1 == c and x._2 == k))
 
-  // An identity revocation received: only a tombstone remains (D8).
+  // An identity revocation received: only a tombstone remains (D8). It is
+  // signed by the key it revokes (C): the owner sends it for a key it has
+  // left, or whoever holds a copy of that key does. A revocation of a key
+  // an install still lives on is the deletion path's, after which that
+  // identity is not used again, so it is not one of the steps here.
   action revoke(c: str, k: int): bool = {
     val r = s.ph.get(c)
     all {
       r.store.keys().contains(k),
+      held(s).contains(k) or not(PHONES.exists(n => s.ph.get(n).ident == k)),
       s' = {
         ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)) }),
         pins: unpinned(s, c, k),
@@ -918,7 +928,7 @@ module identity_moves {
       .expect(text_invariants)
 
   run row4_revoked_before_the_move =
-    pinned.then(revoke("A", KEY_O)).then(rootMove("O")).then(hover("O", "A", Both))
+    pinned.then(rootMove("O")).then(revoke("A", KEY_O)).then(hover("O", "A", Both))
       .expect(and {
         s.last.kind == "complete",
         not(s.last.heldB),
@@ -1169,6 +1179,20 @@ module identity_moves {
       .then(attackerHover("A", { id: KEY_X, F: commit(KEY_X), chain: List({ key: KEY_X, fol: commit(KEY_X_NEXT) }) }))
       .expect(and { s.last.kind == "refused", s.last.reason == "", s.ph.get("A").store.keys() == Set(11) })
       .expect(text_invariants)
+
+  // 7. A revocation is signed by the key it revokes: the thief cannot
+  // revoke the 11 the owner still lives on (row4_revoked_before_the_move
+  // revokes a key the owner left).
+  run attacker_revokes_only_a_key_the_owner_left =
+    row1_pinned_one_move_behind
+      .expect(s.ph.get("A").store.keys() == Set(11))
+      .then(revoke("A", 11).fail())
+
+  // A QR exchange with a contact the phone blocked fails (E8).
+  run plain_qr_with_a_blocked_contact_fails =
+    init.then(qrExchange("O", "A")).then(block("A", KEY_O))
+      .expect(and { s.ph.get("A").store.get(KEY_O).blocked, text_invariants })
+      .then(qrExchange("O", "A").fail())
 
   // 6. Limit: an entry pinned in person on the commitment of a key whose
   // move A already applied is skipped by step 1 for good. Here the thief,

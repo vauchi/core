@@ -65,6 +65,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   Callers that own an exclusive profile directory must explicitly declare
   it with `VauchiConfig::with_profile_directory` before requesting directory
   cleanup. Directory ownership is checked against the actual database path.
+- The exchange constructors that take a card are public only with the
+  `testing` feature, or in a build without `network-rustls`
+  (vauchi/private#1602): `ExchangeSession::new_qr`, `resume_qr`,
+  `new_usb` and `new_nfc`, `BleCardPayload::new`,
+  `MultiStageSession::for_identity`, `serialize_link_card_payload` and
+  `serialize_link_card_payload_with_registry`. A shell starts each
+  exchange from the groups picked, through `Vauchi::qr_exchange_session`,
+  `usb_exchange_session`, `ble_card_payload`,
+  `multi_stage_exchange_session` and `start_link_exchange_for`, so it
+  cannot send a field the owner did not pick. A consumer calling one of
+  the constructors without `testing` stops compiling.
 
 ### Removed
 
@@ -107,6 +118,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   vauchi/private#1066). A stored plaintext relay URL is no longer used
   at launch; the built-in relay stays in place. A consumer passing
   `http://` or `ws://` to a non-loopback relay now gets an error.
+- Every exchange mode sends the own card cut to the groups the owner
+  picked for that exchange, by the rule card updates follow, and a field
+  set to Nobody stays out even when a group lists it
+  (vauchi/private#1602, #1604). Deleting the last group leaves a Nobody
+  field hidden. A Link files the new contact in the groups picked,
+  records the card it sent so a later revocation reaches the peer, and
+  signs the card the owner's choice allows when it is signed.
 
 ## [0.99.0] — 2026-11-04
 

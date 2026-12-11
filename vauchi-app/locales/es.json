@@ -1659,6 +1659,7 @@
   "lock_screen.unlock_button": "Desbloquear",
   "lock_screen.unlock_face_button": "Desbloquear con Face ID",
   "lock_screen.unlock_fingerprint_button": "Desbloquear con huella digital",
+  "lock_screen.wait_before_retry": "Demasiados intentos incorrectos. Inténtelo de nuevo en {minutes} min.",
   "lock_screen.wrong_password": "Contraseña incorrecta.",
   "menu.exchange_card": "Intercambiar tarjeta de contacto",
   "menu.file": "Archivo",

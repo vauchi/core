@@ -24,6 +24,7 @@ pub use devices::{
 };
 pub use overrides::{
     assert_follows_defaults, assert_follows_labels_only, clear_overrides, set_overrides,
+    set_overrides_against_rules,
 };
 pub use peer::{Peer, assert_cards_carry_no_group};
 

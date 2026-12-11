@@ -322,7 +322,7 @@ fn labels_stay_mine(world: &mut VauchiWorld) {
 
 #[given(expr = "I have custom per-contact visibility for {word}")]
 fn custom_overrides(world: &mut VauchiWorld, name: String) {
-    labels::set_overrides(&world.vauchi, &world.contact_id(&name));
+    labels::set_overrides_against_rules(&world.vauchi, &world.contact_id(&name));
 }
 
 #[when(regex = r"^I clear (\w+)'s per-contact overrides$")]

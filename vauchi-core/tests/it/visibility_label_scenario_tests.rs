@@ -150,7 +150,7 @@ fn eve_leaving_the_group_loses_its_entry() {
 fn clearing_daves_overrides_leaves_his_groups_and_the_defaults() {
     let alice = Alice::background();
     let dave = alice.contact("Dave");
-    labels::set_overrides(&alice.vauchi, &dave);
+    labels::set_overrides_against_rules(&alice.vauchi, &dave);
 
     labels::clear_overrides(&alice.vauchi, &dave);
 

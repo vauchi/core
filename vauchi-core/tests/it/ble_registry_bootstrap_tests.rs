@@ -353,6 +353,57 @@ fn a_card_and_registry_over_the_transfer_limit_are_refused_before_sending() {
     assert!(matches!(responder.state(), BleHandshakeState::Idle));
 }
 
+fn note_card(profile: &Vauchi, note_len: usize) -> BleCardPayload {
+    let identity = profile.identity().unwrap();
+    BleCardPayload::new(
+        *identity.signing_public_key(),
+        identity.display_name().to_string(),
+        *identity.exchange_keypair().public_key(),
+        vec![("note".into(), "n".repeat(note_len))],
+        None,
+    )
+}
+
+// The offer checks the card against the transfer limit; a registry attached
+// after it must not take the card past the limit unseen (critics' review,
+// vauchi/private#1572).
+// @internal
+#[test]
+fn a_registry_attached_after_the_offer_cannot_take_the_card_past_the_limit() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_of(&alice);
+    let (mut sender, offer) = (0..)
+        .map(|cut| {
+            BleHandshakeSession::new_initiator(
+                alice.identity().unwrap(),
+                note_card(&alice, 28_928 - cut),
+                now(&alice),
+            )
+        })
+        .find_map(|mut session| {
+            session
+                .create_key_offer()
+                .ok()
+                .map(|offer| (session, offer))
+        })
+        .unwrap();
+    sender.carry_registry(&registry, device_key);
+    let mut responder =
+        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    let (ack, bob_card) = responder.process_key_offer(&offer, now(&bob)).unwrap();
+
+    let sealed = sender.process_key_ack(&ack, &bob_card, now(&alice));
+
+    assert!(
+        matches!(
+            sealed,
+            Err(ExchangeError::BleCardTooLarge { size, max: 28_928 }) if size > 28_928
+        ),
+        "sealed card bytes: {:?}",
+        sealed.map(|(_, card)| card.len())
+    );
+}
+
 // @internal
 #[test]
 fn a_glance_registry_over_8192_bytes_is_refused() {

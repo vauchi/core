@@ -51,7 +51,7 @@ fn engine_with_card_and_group() -> (AppEngine, String) {
     (AppEngine::new(vauchi), work_id)
 }
 
-fn payload_labels(engine: &AppEngine) -> Vec<String> {
+fn payload_labels(engine: &mut AppEngine) -> Vec<String> {
     let (_id, _exchange_keypair, card) = engine
         .build_ble_session_inputs()
         .expect("identity + card present");
@@ -63,12 +63,12 @@ fn payload_labels(engine: &AppEngine) -> Vec<String> {
 fn ble_payload_shares_visible_toggled_base_when_no_group_selected() {
     // No selection → curated base: the Visible-toggled unassigned Phone
     // ships; Work-assigned Email stays out (field-centric, 2026-07-10).
-    let (engine, _work) = engine_with_card_and_group();
+    let (mut engine, _work) = engine_with_card_and_group();
     engine
         .vauchi
         .set_own_field_public(&own_field_id(&engine.vauchi, "Phone"))
         .expect("toggle Phone visible");
-    assert_eq!(payload_labels(&engine), vec!["Phone".to_string()]);
+    assert_eq!(payload_labels(&mut engine), vec!["Phone".to_string()]);
 }
 
 // @internal
@@ -78,7 +78,7 @@ fn ble_payload_filtered_to_selected_group_visible_fields() {
     // transmitted BLE payload (the privacy fix).
     let (mut engine, work) = engine_with_card_and_group();
     engine.pending_exchange_groups = vec![work];
-    let labels = payload_labels(&engine);
+    let labels = payload_labels(&mut engine);
     assert_eq!(
         labels,
         vec!["Email".to_string()],
@@ -97,7 +97,7 @@ fn ble_payload_empty_when_selected_group_exposes_nothing() {
         .create_group("Empty")
         .expect("create empty group");
     engine.pending_exchange_groups = vec![empty.id().to_string()];
-    let labels = payload_labels(&engine);
+    let labels = payload_labels(&mut engine);
     assert!(
         labels.is_empty(),
         "empty group → share nothing, got {labels:?}"

@@ -90,15 +90,7 @@ impl AppEngine {
             Ok(bootstrap) => bootstrap,
             Err(refusal) => {
                 tracing::warn!("BLE: cannot start — {refusal}");
-                let reason = ble_failure_text(&refusal, locale)
-                    .unwrap_or_else(|| refusal.user_message().to_owned());
-                self.engine
-                    .apply_update(crate::ui::EngineUpdate::BleForceFailure {
-                        reason: Some(reason),
-                    });
-                // Ends the exchange as a failed handshake does, so observers
-                // that do not render this dispatch redraw (#1585).
-                self.pending_ble_terminal_invalidation = true;
+                self.end_ble_exchange_not_started(&refusal);
                 return;
             }
         };
@@ -322,13 +314,14 @@ impl AppEngine {
     /// Derive this device's BLE handshake inputs from the live identity
     /// and the card Core cuts to the groups picked: `(identity signing key,
     /// exchange keypair, card payload)`. `None` when there is no identity
-    /// yet or the payload cannot be built (the caller skips session
-    /// creation). The card's `exchange_key` must equal the
+    /// yet, or when the payload cannot be built, which ends the exchange on
+    /// the failure screen (the caller skips session creation either way).
+    /// The card's `exchange_key` must equal the
     /// returned keypair's public key, so both come from
     /// `identity.exchange_keypair()` — documented to agree with
     /// `exchange_public_key`.
     pub(super) fn build_ble_session_inputs(
-        &self,
+        &mut self,
     ) -> Option<([u8; 32], X25519KeyPair, BleCardPayload)> {
         let identity = self.vauchi.identity()?;
         let identity_key = *identity.signing_public_key();
@@ -344,9 +337,30 @@ impl AppEngine {
             )
             .map_err(|error| {
                 tracing::error!(%error, "BLE card payload not built; no session");
-            })
-            .ok()?;
-        Some((identity_key, exchange_keypair, ble_card))
+                ExchangeError::InvalidState(error.to_string())
+            });
+        match ble_card {
+            Ok(ble_card) => Some((identity_key, exchange_keypair, ble_card)),
+            Err(refusal) => {
+                self.end_ble_exchange_not_started(&refusal);
+                None
+            }
+        }
+    }
+
+    /// Ends a BLE exchange that could not start on the failure screen, in
+    /// the owner's words where the refusal has its own sentence.
+    fn end_ble_exchange_not_started(&mut self, refusal: &ExchangeError) {
+        let locale = self.render_context.resolved_locale();
+        let reason =
+            ble_failure_text(refusal, locale).unwrap_or_else(|| refusal.user_message().to_owned());
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::BleForceFailure {
+                reason: Some(reason),
+            });
+        // Ends the exchange as a failed handshake does, so observers
+        // that do not render this dispatch redraw (#1585).
+        self.pending_ble_terminal_invalidation = true;
     }
 
     /// The role-tiebreak token this device advertises on the BLE exchange

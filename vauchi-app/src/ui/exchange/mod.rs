@@ -17,7 +17,6 @@ pub mod ble_engine;
 pub(crate) mod ceremony;
 pub mod direct_engine;
 pub(crate) mod field_preview;
-pub(crate) mod group_filter;
 pub(crate) mod mode_selection;
 pub(crate) mod nfc;
 pub mod nfc_engine;
@@ -84,7 +83,8 @@ pub struct ExchangeConfig {
     pub card_snapshot: Option<vauchi_core::contact_card::ContactCard>,
     /// Owner's groups (with their `visible_fields`), used to resolve which
     /// fields the selected exchange group(s) may see — fed to
-    /// [`group_filter::resolve_exchange_allow`] so the field preview matches
+    /// Core's [`vauchi_core::contact::labels::shared_field_ids`] so the
+    /// field preview matches
     /// the card the BLE payload actually transmits. Empty = no group data
     /// (share all). See `2026-06-08-exchange-card-not-group-filtered`.
     #[serde(default)]
@@ -651,7 +651,7 @@ impl ExchangeEngine {
         // Visible-toggled base; groups selected → exactly their union
         // (empty = share nothing). One resolver shared with the BLE payload
         // and the success summary, so the three cannot diverge.
-        let visible_field_ids = group_filter::resolve_exchange_allow(
+        let visible_field_ids = vauchi_core::contact::labels::shared_field_ids(
             &self.selected_groups,
             &self.config.available_group_data,
             card.field_visibility(),

@@ -30,7 +30,7 @@ pub(super) struct FieldPreviewConfig {
     /// points at.
     pub display_name: String,
     /// Field IDs to share — exactly this set, always resolved by
-    /// `group_filter::resolve_exchange_allow` (an empty set shares nothing;
+    /// Core's `shared_field_ids` (an empty set shares nothing;
     /// fields default hidden under the field-centric model).
     pub visible_field_ids: HashSet<String>,
     /// Candidate display names for this exchange: the base name

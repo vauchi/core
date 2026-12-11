@@ -24,13 +24,13 @@ pub(crate) struct ExchangeCard(ContactCard);
 
 impl ExchangeCard {
     /// The own card cut to what the picked groups may see, by the rule of
-    /// [`super::group_filter::resolve_exchange_allow`] (no group picked:
+    /// [`vauchi_core::contact::labels::shared_field_ids`] (no group picked:
     /// the fields toggled Everyone that no group governs). `None` without
     /// an own card.
     pub(crate) fn picked(vauchi: &vauchi_core::api::Vauchi, group_ids: &[String]) -> Option<Self> {
         let card = vauchi.own_card().ok().flatten()?;
         let groups = vauchi.list_groups().unwrap_or_default();
-        let allow = super::group_filter::resolve_exchange_allow(
+        let allow = vauchi_core::contact::labels::shared_field_ids(
             group_ids,
             &groups,
             card.field_visibility(),

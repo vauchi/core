@@ -8,10 +8,12 @@
 //! Groups are local-only - they are never transmitted to contacts, only synced
 //! across your own devices.
 
+mod audience;
 mod group;
 mod manager;
 mod resolved_presentation;
 
+pub use audience::shared_field_ids;
 pub use group::Group;
 pub use manager::GroupManager;
 pub use resolved_presentation::ResolvedPresentation;

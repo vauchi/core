@@ -128,9 +128,8 @@ fn selecting_group_hides_non_group_fields_in_preview() {
 // NOTE (M2 S7): the "continue with zero groups → preview shows all" case
 // was removed — under the unified Skip/Continue button an empty selection
 // takes the skip path and no preview renders (the preview is a selection
-// refinement, never a gate). The share-all resolver semantics that case
-// pinned stay covered at the unit level:
-// `group_filter::tests::no_groups_selected_returns_none_share_all`.
+// refinement, never a gate). What an empty selection shares is covered in
+// Core: `group_audience_tests::no_group_shares_the_visible_toggled_base_only`.
 
 // @internal
 #[test]

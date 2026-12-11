@@ -172,6 +172,31 @@ pub(crate) fn seal_plaintext(
     Ok(plaintext)
 }
 
+/// The peer's card and registry, as [`open_plaintext`] gives them; a
+/// session that carries a registry refuses a peer that sends none, so its
+/// contact is never saved where card updates cannot reach it
+/// (vauchi/private#1572).
+///
+/// The initiator opens the responder's card before it reveals its own, so
+/// its refusal ends the exchange on both phones. The responder opens the
+/// initiator's card last: a bare initiator meeting a carrying responder has
+/// completed by then and keeps the contact. Accepted because only a build
+/// without the notice core is bare, and no release build lacks it (ADR-081,
+/// core!2578).
+pub(crate) fn open_peer(
+    bytes: &[u8],
+    sender_identity: &[u8; 32],
+    from_initiator: bool,
+    transcript: &[u8; 32],
+    we_carry_one: bool,
+) -> Result<(BleCardPayload, Option<RegistryBroadcast>), ExchangeError> {
+    let (card, registry) = open_plaintext(bytes, sender_identity, from_initiator, transcript)?;
+    if we_carry_one && registry.is_none() {
+        return Err(ExchangeError::DeviceRegistryMissing);
+    }
+    Ok((card, registry))
+}
+
 /// Opens the peer's plaintext: its card, and its registry when it carries
 /// one, signed by `sender_identity` and proved over `transcript`.
 pub(crate) fn open_plaintext(

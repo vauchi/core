@@ -866,8 +866,13 @@ impl BleHandshakeSession {
         let their_plaintext =
             encryption::decrypt_with_ad(&session_key, their_encrypted_card, &their_aad)
                 .map_err(|_| ExchangeError::BleDecryptionFailed)?;
-        let (their_card, their_registry) =
-            ble_envelope::open_plaintext(&their_plaintext, &their_identity, false, &transcript)?;
+        let (their_card, their_registry) = ble_envelope::open_peer(
+            &their_plaintext,
+            &their_identity,
+            false,
+            &transcript,
+            self.own_registry.is_some(),
+        )?;
 
         if !their_card.verify_crc16() {
             return Err(ExchangeError::BleDecryptionFailed);
@@ -1029,8 +1034,13 @@ impl BleHandshakeSession {
             let transcript = self
                 .transcript
                 .ok_or_else(|| ExchangeError::InvalidState("No transcript".into()))?;
-            let (card, registry) =
-                ble_envelope::open_plaintext(&plaintext, &their_identity, true, &transcript)?;
+            let (card, registry) = ble_envelope::open_peer(
+                &plaintext,
+                &their_identity,
+                true,
+                &transcript,
+                self.own_registry.is_some(),
+            )?;
 
             if !card.verify_crc16() {
                 return Err(ExchangeError::BleDecryptionFailed);

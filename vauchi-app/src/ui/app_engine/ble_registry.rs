@@ -54,9 +54,10 @@ impl AppEngine {
     }
 
     /// Saves the contact with the registry the peer proved over the
-    /// handshake, so card updates can reach its devices; a peer that sent
-    /// none is refused (vauchi/private#1572). `true`: BLE has no step
-    /// before the peer saved, as it had none before.
+    /// handshake, so card updates can reach its devices. The session, which
+    /// carries ours, has already refused a peer that sent none
+    /// (`ble_envelope::open_peer`, vauchi/private#1572). `true`: BLE has no
+    /// step before the peer saved, as it had none before.
     #[cfg(feature = "notice-core")]
     pub(super) fn save_ble_contact(
         &self,

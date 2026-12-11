@@ -284,8 +284,7 @@ fn a_glance_device_proof_rebuilds_from_the_transmitted_bytes() {
         BleHandshakeSession::new_initiator(alice.identity().unwrap(), card_of(&alice), now(&alice));
     let device_pk = *device_key.public_key().as_bytes();
     sender.carry_registry(&registry, device_key);
-    let mut receiver =
-        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    let mut receiver = carrying(&bob, false);
     let offer = sender.create_key_offer().unwrap();
     let (ack, bob_card) = receiver.process_key_offer(&offer, now(&bob)).unwrap();
     let (commitment, sealed) = sender
@@ -389,8 +388,7 @@ fn a_registry_attached_after_the_offer_cannot_take_the_card_past_the_limit() {
         })
         .unwrap();
     sender.carry_registry(&registry, device_key);
-    let mut responder =
-        BleHandshakeSession::new_responder(bob.identity().unwrap(), card_of(&bob), now(&bob));
+    let mut responder = carrying(&bob, false);
     let (ack, bob_card) = responder.process_key_offer(&offer, now(&bob)).unwrap();
 
     let sealed = sender.process_key_ack(&ack, &bob_card, now(&alice));

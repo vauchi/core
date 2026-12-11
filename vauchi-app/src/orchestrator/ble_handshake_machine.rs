@@ -270,20 +270,7 @@ impl BleHandshakeMachine {
             now,
         );
         apply_oob(&mut inner, oob);
-        Self {
-            inner,
-            role: BleRole::Initiator,
-            reassembler: None,
-            pending_intermediate: None,
-            pending_encrypted_card: None,
-            mtu_usable: BLE_DEFAULT_USABLE,
-            phase: BleMachinePhase::Preparing,
-            cancelled: false,
-            link_device: None,
-            link_direction: None,
-            inbound_candidate: None,
-            locale: Locale::ENGLISH,
-        }
+        Self::driving(inner, BleRole::Initiator)
     }
 
     /// Construct a responder machine. No I/O — the KeyOffer ingress
@@ -305,9 +292,13 @@ impl BleHandshakeMachine {
             now,
         );
         apply_oob(&mut inner, oob);
+        Self::driving(inner, BleRole::Responder)
+    }
+
+    fn driving(inner: BleHandshakeSession, role: BleRole) -> Self {
         Self {
             inner,
-            role: BleRole::Responder,
+            role,
             reassembler: None,
             pending_intermediate: None,
             pending_encrypted_card: None,

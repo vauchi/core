@@ -2,13 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Searching the contacts list by a field value, not only by name.
+//! Searching the contacts list by a field value, not only by name, and
+//! filtering it by group.
 
-use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine};
+use crate::common::presentation_flow::{filter_contact_list, search_contact_list};
+use vauchi_app::ui::AppEngine;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::{Contact, Identity, SymmetricKey, Vauchi};
 
-fn save(vauchi: &Vauchi, name: &str, fields: &[(FieldType, &str, &str)]) {
+fn save(vauchi: &Vauchi, name: &str, fields: &[(FieldType, &str, &str)]) -> String {
     let mut card = ContactCard::new(name);
     for (kind, label, value) in fields {
         card.add_field(ContactField::new(kind.clone(), label, value, 0))
@@ -21,24 +23,7 @@ fn save(vauchi: &Vauchi, name: &str, fields: &[(FieldType, &str, &str)]) {
         0,
     );
     vauchi.storage().contacts().save_contact(&contact).unwrap();
-}
-
-/// (name, subtitle) of each row the contacts list shows.
-fn rows(result: ActionResult) -> Vec<(String, Option<String>)> {
-    let ActionResult::UpdateScreen(screen) = result else {
-        panic!("a search re-renders the list, got {result:?}");
-    };
-    screen
-        .components
-        .into_iter()
-        .find_map(|c| match c {
-            Component::List { id, items, .. } if id == "contacts" => Some(items),
-            _ => None,
-        })
-        .unwrap()
-        .into_iter()
-        .map(|item| (item.name, item.subtitle))
-        .collect()
+    contact.id().to_string()
 }
 
 // @scenario: contacts_management :: Search contacts by field value
@@ -59,15 +44,31 @@ fn searching_a_phone_number_lists_its_contact_with_that_number_shown() {
         &[(FieldType::Phone, "Mobile", "+41 79 555-9876")],
     );
     let mut engine = AppEngine::new(vauchi);
-    engine.navigate_to(AppScreen::Contacts);
 
-    let result = engine.handle_action(UserAction::SearchChanged {
-        component_id: "contact_search".into(),
-        query: "555-1234".into(),
-    });
+    let rows = search_contact_list(&mut engine, "555-1234");
 
     assert_eq!(
-        rows(result),
+        rows,
         vec![("Bob".to_string(), Some("+41 79 555-1234".to_string()))]
     );
+}
+
+// @scenario: contacts_management :: Filter contacts by group
+#[test]
+fn filtering_by_work_lists_its_members_and_no_one_else() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let bob = save(&vauchi, "Bob", &[]);
+    let carol = save(&vauchi, "Carol", &[]);
+    save(&vauchi, "Dave", &[]);
+    let work = vauchi.create_group("Work").unwrap().id().to_string();
+    let friends = vauchi.create_group("Friends").unwrap().id().to_string();
+    vauchi.add_contact_to_group(&work, &bob).unwrap();
+    vauchi.add_contact_to_group(&friends, &carol).unwrap();
+    let mut engine = AppEngine::new(vauchi);
+
+    let rows = filter_contact_list(&mut engine, &work);
+
+    let names: Vec<&str> = rows.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Bob"]);
 }

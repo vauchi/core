@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! The screen assertions the Visibility Labels steps lean on fail when the
-//! behaviour they name is missing (CC-27).
+//! The screen assertions the Visibility Labels and Contacts Management steps
+//! lean on fail when the behaviour they name is missing (CC-27).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -14,8 +14,9 @@ use vauchi_core::contact_card::{ContactField, FieldType};
 use vauchi_core_testkit::scenarios::visibility_labels::add_offline_contact;
 
 use crate::common::presentation_flow::{
-    assert_told_groups_missed, assert_viewer_count_stated, assert_viewers_are_who_core_sends_to,
-    open_entry, save_form, share_new_entry_with, show_entry_from_group_screen, start_adding_phone,
+    ask_to_delete_contact, assert_told_groups_missed, assert_viewer_count_stated,
+    assert_viewers_are_who_core_sends_to, open_entry, save_form, share_new_entry_with,
+    show_entry_from_group_screen, start_adding_phone,
 };
 
 fn assert_refuses_with(check: impl FnOnce(), expected: &str) {
@@ -156,5 +157,19 @@ fn a_viewer_listed_twice_in_place_of_another_is_refused() {
     assert_refuses_with(
         || assert_viewers_are_who_core_sends_to(&engine, &screen, &field_id),
         "Core sends to",
+    );
+}
+
+// @internal
+#[test]
+fn asking_to_delete_a_contact_the_app_only_archives_is_refused() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Ada").unwrap();
+    add_offline_contact(&vauchi, "Dave");
+    let mut engine = AppEngine::new(vauchi);
+
+    assert_refuses_with(
+        || ask_to_delete_contact(&mut engine, "Dave"),
+        "Dave's detail offers no \"Delete Contact\"",
     );
 }

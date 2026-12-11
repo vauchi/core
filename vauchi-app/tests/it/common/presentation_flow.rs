@@ -463,3 +463,79 @@ pub fn flip_entry_switch(engine: &mut AppEngine, contact_id: &str, field_id: &st
         contact_id: contact_id.to_string(),
     });
 }
+
+// ── The contact list ────────────────────────────────────────────
+
+/// (name, the line under it) of each row the contact list shows.
+pub fn contact_list_rows(screen: &ScreenModel) -> Vec<(String, Option<String>)> {
+    screen
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            Component::List { id, items, .. } if id == "contacts" => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .map(|item| (item.name.clone(), item.subtitle.clone()))
+        .collect()
+}
+
+fn re_rendered_rows(result: ActionResult) -> Vec<(String, Option<String>)> {
+    let ActionResult::UpdateScreen(screen) = result else {
+        panic!("the contact list did not re-render, got {result:?}");
+    };
+    contact_list_rows(&screen)
+}
+
+/// Types `query` into the contact list's search; returns the rows it shows.
+pub fn search_contact_list(engine: &mut AppEngine, query: &str) -> Vec<(String, Option<String>)> {
+    engine.navigate_to(AppScreen::Contacts);
+    re_rendered_rows(engine.handle_action(UserAction::SearchChanged {
+        component_id: "contact_search".into(),
+        query: query.into(),
+    }))
+}
+
+/// Taps the group's filter on the contact list; returns the rows it shows.
+pub fn filter_contact_list(
+    engine: &mut AppEngine,
+    group_id: &str,
+) -> Vec<(String, Option<String>)> {
+    engine.navigate_to(AppScreen::Contacts);
+    re_rendered_rows(engine.handle_action(UserAction::ActionPressed {
+        action_id: format!("filter_group:{group_id}"),
+    }))
+}
+
+/// Opens the contact from the list and taps Delete Contact under its
+/// actions: the app asks to confirm before it deletes anything.
+pub fn ask_to_delete_contact(engine: &mut AppEngine, name: &str) {
+    engine.navigate_to(AppScreen::Contacts);
+    let list = engine.initial_commands().expect("compose the contact list");
+    let detail = engine
+        .dispatch(presentation::select_row(&list, name))
+        .expect("open the contact");
+    let mut tap = |commands: &[Command], label: &str| {
+        // The surface opened last answers taps; an earlier one is inactive.
+        let (surface_id, interaction_id) = commands
+            .iter()
+            .rev()
+            .find_map(|command| contextual_action(std::slice::from_ref(command), label))
+            .unwrap_or_else(|| panic!("{name}'s detail offers no {label:?}"));
+        engine
+            .dispatch(Event::ActionActivated {
+                surface_id,
+                interaction_id,
+            })
+            .unwrap_or_else(|e| panic!("tap {label:?}: {e:?}"))
+    };
+    let menu = tap(&detail, "Actions");
+    let asked = tap(&menu, "Delete Contact");
+    assert!(
+        presentation::on_surface(&asked, |node| {
+            matches!(node, vauchi_core::PresentationNode::Confirmation { .. }).then_some(())
+        })
+        .is_some(),
+        "deleting {name} was not confirmed first"
+    );
+}

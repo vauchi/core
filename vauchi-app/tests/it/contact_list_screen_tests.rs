@@ -5,7 +5,8 @@
 //! The contacts screen as the shells receive it: its empty state, and
 //! backing out of deleting a contact.
 
-use crate::event_path_support::{action, activate, confirmation, row, surfaces};
+use crate::common::presentation_flow::ask_to_delete_contact;
+use crate::event_path_support::{activate, confirmation, surfaces};
 use vauchi_app::ui::{AppEngine, AppScreen};
 use vauchi_core::api::Vauchi;
 use vauchi_core::contact::ImportSource;
@@ -69,13 +70,9 @@ fn cancelling_a_contact_deletion_keeps_the_contact() {
             0,
         ))
         .unwrap();
-    let (mut engine, list) = contacts_screen(vauchi);
-    let (surface_id, dave) = row(&list, "Dave");
-    let detail = activate(&mut engine, surface_id, &dave);
-    let (surface_id, actions) = action(&detail, "Actions").expect("Actions");
-    let menu = activate(&mut engine, surface_id, &actions);
-    let (surface_id, delete) = action(&menu, "Delete Contact").expect("Delete Contact");
-    let asked = activate(&mut engine, surface_id, &delete);
+    let (mut engine, _) = contacts_screen(vauchi);
+    ask_to_delete_contact(&mut engine, "Dave");
+    let asked = engine.initial_commands().unwrap();
     let (surface_id, _, cancel) = confirmation(&asked).expect("deletion is confirmed first");
 
     let after = activate(&mut engine, surface_id, &cancel);

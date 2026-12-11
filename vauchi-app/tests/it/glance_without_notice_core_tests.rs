@@ -42,3 +42,32 @@ fn glance_refuses_to_start_without_a_device_registry() {
         "a radio-only mode still starts in this build"
     );
 }
+
+// @internal
+#[test]
+fn a_glance_scanner_that_cannot_start_does_not_dial_the_peer() {
+    let mut displayer = engine_on(ExchangeMode::Glance);
+    let mut scanner = engine_on(ExchangeMode::Glance);
+    let code = displayer.begin_glance_display().unwrap();
+    scanner.apply_glance_scan(&code).unwrap();
+    let _ = scanner.drain_pending_commands();
+
+    scanner.handle_glance_discovery("displayer-device", &displayer.ble_attempt_token());
+
+    let dials = scanner
+        .drain_pending_commands()
+        .into_iter()
+        .filter(|command| {
+            matches!(command, vauchi_core::Command::BleConnect { device_id, .. }
+                if device_id == "displayer-device")
+        })
+        .count();
+    assert_eq!(
+        (
+            dials,
+            scanner.ble_handshake_session_active(),
+            scanner.current_screen().screen_id
+        ),
+        (0, false, "exchange_failed".to_owned())
+    );
+}

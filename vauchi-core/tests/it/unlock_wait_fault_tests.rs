@@ -121,6 +121,33 @@ fn a_clear_the_file_refuses_leaves_an_open_profile_as_it_was() {
     );
 }
 
+/// Review F2 on the other way to Normal: a biometric unlock whose clear the
+/// file refuses leaves an open profile as it was.
+// @internal
+#[test]
+fn a_clear_the_file_refuses_after_a_biometric_unlock_leaves_the_profile_as_it_was() {
+    let clock = fake_clock();
+    let (disk, mut vauchi) = OnDisk::guarded(clock, false);
+    assert!(!vauchi.is_sealed(), "precondition: the seal never ran");
+    let _ = vauchi.authenticate(WRONG);
+    let before = vauchi.auth_mode();
+    assert_ne!(before, AuthMode::Normal, "precondition: locked");
+    disk.refuse_updates_of_the_count("NEW.failed_unlock_count = 0 AND OLD.failed_unlock_count > 0");
+
+    let unlocked = vauchi
+        .biometric_unlock_check()
+        .map(|outcome| format!("{outcome:?}"))
+        .unwrap_or_else(|error| error.to_string());
+
+    assert_eq!(
+        (
+            unlocked.contains("the disk refused the write"),
+            vauchi.auth_mode()
+        ),
+        (true, before)
+    );
+}
+
 /// Review F5: whether a try waits is decided once, before the seal opens.
 /// A correction that sets the clock back after that first read restarts
 /// the wait in the file, but cannot refuse the try the seal opened for.

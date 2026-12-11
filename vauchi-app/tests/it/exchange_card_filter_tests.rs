@@ -425,6 +425,64 @@ fn a_link_opened_again_after_one_completed_reaches_a_new_peer() {
     );
 }
 
+/// How Alice leaves an exchange she picked Work for.
+#[derive(Debug, Clone, Copy)]
+enum Exit {
+    /// Back out of a Bump exchange before any peer.
+    Cancelled,
+    /// Complete a Link with Bob, then leave its success screen.
+    LinkCompleted,
+}
+
+/// What a peer stores of Alice from a Link she opens without the picker,
+/// after leaving an exchange she picked Work for by `exit`.
+fn direct_link_after(exit: Exit) -> Option<Labels> {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice_profile, a) = at_relay(&mock, "Alice");
+    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let (carol_profile, c) = at_relay(&mock, "Carol");
+    let _dirs = [a, b, c];
+    let work = dress_alice(&alice_profile);
+    let mut alice = engine_with(alice_profile, true);
+    let mut bob = engine_with(bob_profile, false);
+    let mut carol = engine_with(carol_profile, false);
+    match exit {
+        Exit::Cancelled => {
+            alice_starts(&mut alice, ExchangeMode::Bump, Some(&work));
+        }
+        Exit::LinkCompleted => {
+            alice_starts(&mut alice, ExchangeMode::Link, Some(&work));
+            run_link(&mut alice, &mut bob);
+            assert_eq!(stored_by(&bob), Some(labels(&[WORK_ONLY])));
+        }
+    }
+    let _ = alice.navigate_to(AppScreen::MyInfo);
+
+    let _ = alice.navigate_to(AppScreen::LinkExchange);
+    run_link(&mut alice, &mut carol);
+    stored_by(&carol)
+}
+
+/// The groups picked for an exchange end with it: a Link opened without
+/// the picker afterwards shares no group (round-20 review Codex F2 on the
+/// app). One run per way out of the picked exchange.
+// @internal
+#[test]
+fn a_link_opened_without_the_picker_shares_no_group_picked_before() {
+    let exits = [Exit::Cancelled, Exit::LinkCompleted];
+    let seen: Vec<_> = exits
+        .iter()
+        .map(|exit| (*exit, direct_link_after(*exit)))
+        .collect();
+    let wanted: Vec<_> = exits
+        .iter()
+        .map(|exit| (*exit, Some(labels(&[EVERYONE]))))
+        .collect();
+
+    assert_eq!(format!("{seen:?}"), format!("{wanted:?}"));
+}
+
 /// What a card update would carry to the contact each mode made. With Work
 /// picked, an update adds the Everyone field to what
 /// the exchange sent (vauchi/private#1604, the owner's to decide), never

@@ -409,6 +409,28 @@ fn a_glance_proof_by_a_device_outside_the_registry_is_refused() {
     );
 }
 
+// The card-update writer addresses cohort 1 only (ADR-081), so a contact
+// saved with a registry signed from another cohort never receives an update.
+// @internal
+#[test]
+fn a_glance_registry_signed_outside_the_addressed_cohort_is_refused() {
+    let (alice, bob) = pair();
+    let (registry, device_key) = registry_in_cohort(&alice, Some(2));
+    let mut hs = glance(&alice, &bob);
+    let card = proved(
+        &card_of(&alice),
+        &registry.to_json(),
+        &device_key,
+        &hs.offer,
+        &hs.ack,
+    );
+
+    assert_refused_as(
+        deliver_as_initiator(&mut hs, &card),
+        "BleDeviceRegistryInvalid",
+    );
+}
+
 // @internal
 #[test]
 fn a_glance_proof_from_another_session_is_refused() {

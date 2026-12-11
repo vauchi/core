@@ -420,23 +420,34 @@ fn a_glance_registry_over_8192_bytes_is_refused() {
     );
 }
 
+/// The responder's answer to the initiator's card carrying `registry`,
+/// proved over this session by `device_key`.
+fn deliver_proved(
+    initiator: &Vauchi,
+    responder: &Vauchi,
+    registry: &RegistryBroadcast,
+    device_key: &SigningKeyPair,
+) -> Result<BleExchangeResult, ExchangeError> {
+    let mut hs = glance(initiator, responder);
+    let card = proved(
+        &card_of(initiator),
+        &registry.to_json(),
+        device_key,
+        &hs.offer,
+        &hs.ack,
+    );
+    deliver_as_initiator(&mut hs, &card)
+}
+
 // @internal
 #[test]
 fn a_glance_registry_signed_by_another_identity_is_refused() {
     let (alice, bob) = pair();
     let mallory = create_vauchi_with_identity("Mallory");
     let (registry, device_key) = registry_of(&mallory);
-    let mut hs = glance(&alice, &bob);
-    let card = proved(
-        &card_of(&alice),
-        &registry.to_json(),
-        &device_key,
-        &hs.offer,
-        &hs.ack,
-    );
 
     assert_refused_as(
-        deliver_as_initiator(&mut hs, &card),
+        deliver_proved(&alice, &bob, &registry, &device_key),
         "BleDeviceRegistryInvalid",
     );
 }
@@ -446,17 +457,9 @@ fn a_glance_registry_signed_by_another_identity_is_refused() {
 fn a_glance_proof_by_a_device_outside_the_registry_is_refused() {
     let (alice, bob) = pair();
     let (registry, _) = registry_of(&alice);
-    let mut hs = glance(&alice, &bob);
-    let card = proved(
-        &card_of(&alice),
-        &registry.to_json(),
-        &SigningKeyPair::generate(),
-        &hs.offer,
-        &hs.ack,
-    );
 
     assert_refused_as(
-        deliver_as_initiator(&mut hs, &card),
+        deliver_proved(&alice, &bob, &registry, &SigningKeyPair::generate()),
         "BleDeviceRegistryInvalid",
     );
 }
@@ -468,17 +471,9 @@ fn a_glance_proof_by_a_device_outside_the_registry_is_refused() {
 fn a_glance_registry_signed_outside_the_addressed_cohort_is_refused() {
     let (alice, bob) = pair();
     let (registry, device_key) = registry_in_cohort(&alice, Some(2));
-    let mut hs = glance(&alice, &bob);
-    let card = proved(
-        &card_of(&alice),
-        &registry.to_json(),
-        &device_key,
-        &hs.offer,
-        &hs.ack,
-    );
 
     assert_refused_as(
-        deliver_as_initiator(&mut hs, &card),
+        deliver_proved(&alice, &bob, &registry, &device_key),
         "BleDeviceRegistryInvalid",
     );
 }

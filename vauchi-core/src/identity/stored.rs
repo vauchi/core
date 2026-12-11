@@ -3,9 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! The identity a device stores: a root, which holds the seed, or an
-//! ordinary device, which does not (vauchi/private#1392). Only [`root`]
-//! reaches the seed and what derives from it. A root's blob is the one
-//! Core wrote before custody, byte for byte.
+//! ordinary device, which does not (vauchi/private#1392). Code that needs
+//! the seed asks [`root`], which an ordinary device refuses. This type does
+//! not hide a root's seed: the `Root` variant is public, and a root's blob
+//! from [`StoredIdentity::to_storage_bytes`] carries it, as
+//! [`Identity::to_storage_bytes`] does. A root's blob is the one Core wrote
+//! before custody, byte for byte.
 //!
 //! [`root`]: StoredIdentity::root
 

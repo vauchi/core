@@ -4,9 +4,8 @@
 
 //! Custody (vauchi/private#1392, design 2026-12-11 "Custody" and "One
 //! format revision" → Stored): a stored identity is a root, which holds the
-//! seed, or an ordinary device, which holds none; only `root()` reaches the
-//! seed and what derives from it. The root's stored blob is the one
-//! `origin/main` wrote.
+//! seed, or an ordinary device, which holds none; `root()` refuses an
+//! ordinary device. The root's stored blob is the one `origin/main` wrote.
 
 use vauchi_core::crypto::ShreddingMasterKey;
 use vauchi_core::identity::{DeviceNumber, IdentityError, OrdinaryIdentity, StoredIdentity};

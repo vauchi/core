@@ -25,8 +25,9 @@ const MAX_DEVICE_NAME_BYTES: usize = 1024;
 
 /// A device of an identity that holds the identity's public keys only.
 pub struct OrdinaryIdentity {
-    /// What this device's notice group id derives from, where a root
-    /// derives it from the seed.
+    /// What this device's notice group id is to derive from, where a root
+    /// derives it from the seed. Nothing reads it yet: step 8 of
+    /// vauchi/private#1392 wires it into the notice code.
     group_secret: [u8; 32],
     signing_public_key: [u8; 32],
     exchange_public_key: [u8; 32],
@@ -119,7 +120,8 @@ impl OrdinaryIdentity {
         self.device_info.device_id()
     }
 
-    /// The secret this device's notice group id derives from.
+    /// The secret this device's notice group id is to derive from once
+    /// step 8 of vauchi/private#1392 wires it; nothing reads it yet.
     pub fn group_secret(&self) -> &[u8; 32] {
         &self.group_secret
     }

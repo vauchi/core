@@ -24,6 +24,9 @@ const ORDINARY_FORMAT: u8 = 1;
 const MAX_DEVICE_NAME_BYTES: usize = 1024;
 
 /// A device of an identity that holds the identity's public keys only.
+/// The derive wipes every field but the device info on drop; the device
+/// exchange key inside it zeroizes itself (dalek's `StaticSecret`).
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct OrdinaryIdentity {
     /// What this device's notice group id is to derive from, where a root
     /// derives it from the seed. Nothing reads it yet: step 8 of
@@ -32,18 +35,9 @@ pub struct OrdinaryIdentity {
     signing_public_key: [u8; 32],
     exchange_public_key: [u8; 32],
     display_name: String,
+    #[zeroize(skip)]
     device_info: DeviceInfo,
 }
-
-impl Drop for OrdinaryIdentity {
-    fn drop(&mut self) {
-        self.group_secret.zeroize();
-    }
-}
-
-// The device exchange key zeroizes itself (dalek's `StaticSecret`); the
-// group secret is wiped by `Drop` above.
-impl ZeroizeOnDrop for OrdinaryIdentity {}
 
 impl OrdinaryIdentity {
     /// Makes this device an ordinary device of the identity whose public

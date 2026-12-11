@@ -437,6 +437,34 @@ if [ -z "$lane_line" ] || [ -z "$sibling_line" ] || [ "$lane_line" -le "$sibling
 fi
 pass "filtered multistage + sibling model uses background lane and skips others"
 
+# 12i. A model in both sets runs its traces and sentinels in `models` and its
+#      sampled invariants in `extended`, each once (private#1098).
+: > "$qlog"
+status=0
+out=$(FORMAL_SET=models FORMAL_HOME="$home" \
+    FORMAL_CHANGED_FILES="vauchi-app/verification/identity_moves.checks.sh" \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "identity_moves in the models set exited $status"
+grep -qF -- '--match=^sentinel_' "$qlog" || fail "the models set did not check the identity-move sentinels"
+grep -qF -- '--match=^row1_' "$qlog" || fail "the models set did not run the identity-move traces"
+if grep -qF -- '--invariant=text_invariants' "$qlog"; then
+    fail "the models set sampled the identity-move invariants, which belong to the extended set"
+fi
+: > "$qlog"
+status=0
+out=$(FORMAL_SET=extended FORMAL_HOME="$home" \
+    FORMAL_CHANGED_FILES="vauchi-app/verification/identity_moves.checks.sh" \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "identity_moves in the extended set exited $status"
+[ "$(grep -c -- '--invariant=text_invariants' "$qlog")" = 1 ] ||
+    fail "the extended set did not sample the identity-move invariants exactly once"
+if grep -qF -- '--match=' "$qlog"; then
+    fail "the extended set ran identity-move traces the models set already runs"
+fi
+pass "identity_moves runs its traces in models and its sampled invariants in extended"
+
 # 13. .gitlab-ci.yml enables FORMAL_CHANGED_ONLY on both models jobs.
 job_block() {
     awk -v job="$1" '

@@ -395,6 +395,36 @@ fn no_exchange_mode_sends_a_field_the_owner_did_not_choose_to_share() {
     assert_eq!(seen, wanted);
 }
 
+/// Opening Link again after one completed shows a link that works: the
+/// first one's engine, kept from before, showed its old link and code
+/// while a new exchange waited behind it.
+// @internal
+#[test]
+fn a_link_opened_again_after_one_completed_reaches_a_new_peer() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice_profile, a) = at_relay(&mock, "Alice");
+    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let (carol_profile, c) = at_relay(&mock, "Carol");
+    let _dirs = [a, b, c];
+    dress_alice(&alice_profile);
+    let mut alice = engine_with(alice_profile, true);
+    let mut bob = engine_with(bob_profile, false);
+    let mut carol = engine_with(carol_profile, false);
+    alice_starts(&mut alice, ExchangeMode::Link, None);
+    run_link(&mut alice, &mut bob);
+    let first = stored_by(&bob);
+    let _ = alice.navigate_to(AppScreen::MyInfo);
+
+    let _ = alice.navigate_to(AppScreen::LinkExchange);
+    run_link(&mut alice, &mut carol);
+
+    assert_eq!(
+        (first, stored_by(&carol)),
+        (Some(labels(&[EVERYONE])), Some(labels(&[EVERYONE])))
+    );
+}
+
 /// What a card update would carry to the contact each mode made. With Work
 /// picked, an update adds the Everyone field to what
 /// the exchange sent (vauchi/private#1604, the owner's to decide), never

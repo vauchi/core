@@ -18,7 +18,8 @@ pub(super) type BleBootstrap = (RegistryBroadcast, SigningKeyPair);
 
 impl AppEngine {
     /// The device registry a BLE exchange carries, so the peer can send this
-    /// device card updates (vauchi/private#1572).
+    /// device card updates (vauchi/private#1572). An exchange refusal keeps
+    /// its type, so the failure screen can put it in words (#1585).
     #[cfg(feature = "notice-core")]
     pub(super) fn ble_exchange_bootstrap(
         &self,
@@ -27,7 +28,10 @@ impl AppEngine {
         self.vauchi
             .cohort_exchange_bootstrap()
             .map(Some)
-            .map_err(|error| ExchangeError::InvalidState(error.to_string()))
+            .map_err(|error| match error {
+                vauchi_core::VauchiError::Exchange(error) => error,
+                other => ExchangeError::InvalidState(other.to_string()),
+            })
     }
 
     /// A build without the notice core makes no device registry, so a Glance

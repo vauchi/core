@@ -16,6 +16,7 @@ pub(crate) fn ble_failure_text(error: &ExchangeError, locale: Locale) -> Option<
         ExchangeError::DeviceRegistryUnavailable => "exchange.ble.glance_unavailable",
         ExchangeError::BleDeviceRegistryInvalid => "exchange.ble.peer_unverified",
         ExchangeError::OwnDeviceRegistryInvalid => "exchange.ble.devices_not_set_up",
+        ExchangeError::OwnDeviceNotSynced => "exchange.link.device_not_set_up",
         ExchangeError::DeviceRegistryMissing => return Some(error.user_message().to_owned()),
         _ => return None,
     };

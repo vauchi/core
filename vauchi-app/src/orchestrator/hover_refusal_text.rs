@@ -19,6 +19,7 @@ pub(crate) fn hover_refusal_text(error: &VauchiError, locale: Locale) -> String 
         ExchangeError::OwnDeviceRegistryInvalid => {
             get_string(locale, "exchange.link.devices_not_set_up")
         }
+        ExchangeError::OwnDeviceNotSynced => get_string(locale, "exchange.link.device_not_set_up"),
         other => other.user_message().to_owned(),
     }
 }

@@ -215,6 +215,11 @@ pub enum ExchangeError {
     #[error("this device's own registry fails the peer's check")]
     OwnDeviceRegistryInvalid,
 
+    /// This device has not finished its first sync, so it has no device
+    /// registry its peers accept and cannot exchange (vauchi/private#1585).
+    #[error("this device must complete its first sync before exchanging contacts")]
+    OwnDeviceNotSynced,
+
     /// The peer sent no device registry, so card updates could not reach it
     /// (vauchi/private#1572).
     #[error("peer sent no device registry")]
@@ -291,12 +296,13 @@ impl ExchangeError {
             Self::SnapshotTooLarge => {
                 "Your address book is too large to copy in one link. Shorten long notes or remove old items and try again."
             }
-            // The app words BleCardTooLarge, DeviceRegistryUnavailable and
-            // OwnDeviceRegistryInvalid from its locale files, in the person's
-            // language (vauchi/private#1572).
+            // The app words BleCardTooLarge, DeviceRegistryUnavailable,
+            // OwnDeviceRegistryInvalid and OwnDeviceNotSynced from its locale
+            // files, in the person's language (vauchi/private#1572, #1585).
             Self::BleCardTooLarge { .. }
             | Self::DeviceRegistryUnavailable
             | Self::OwnDeviceRegistryInvalid
+            | Self::OwnDeviceNotSynced
             | Self::InvalidSignature
             | Self::IdentityMismatch
             | Self::DeviceKeyRefused

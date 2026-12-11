@@ -486,9 +486,7 @@ impl ProfileEngine {
             let registry = self.enroll_own_notice_cohort(identity)?;
             let own_device = registry.find_device(identity.device_id());
             if own_device.is_some_and(|device| device.pending) {
-                return Err(VauchiError::InvalidState(
-                    "this device must complete its first sync before exchanging contacts".into(),
-                ));
+                return Err(crate::exchange::ExchangeError::OwnDeviceNotSynced.into());
             }
             let device_key = self
                 .storage

@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The rule before vauchi/private#1568: notice-core implies dev-build, so a
-# tag build refuses it and no release carries the cohort path. Written
-# across lines, so the check must read past the first.
+# The rule before vauchi/private#1568: notice-core is off by default and
+# implies dev-build, so a tag build refuses it and no release carries the
+# cohort path. Written across lines, so the check must read past the first.
 
 [package]
 name = "vauchi-app"

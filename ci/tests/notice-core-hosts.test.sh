@@ -16,8 +16,10 @@
 # release bindings build vauchi-cabi and vauchi-platform with their default
 # features (scripts/build-bindings.sh, ci/package.yml), a build without
 # notice-core refuses every sync, and a tag build refuses dev-build. So the
-# manifests must hold that notice-core implies no dev-build, that both
-# binding crates turn it on by default, and that dev-logging and
+# manifests must hold that notice-core implies no dev-build, that vauchi-app
+# turns it on by default for the Rust shells that build it with its default
+# features, that both binding crates turn it on by default as well (they
+# take vauchi-app without its defaults), and that dev-logging and
 # dev-local-content still imply dev-build.
 #
 # Run with no argument, it checks .gitlab-ci.yml and the manifests, and
@@ -259,6 +261,7 @@ check_manifests() { # vauchi-app, vauchi-cabi, vauchi-platform manifests
 
     holds "vauchi-app's notice-core builds the core's and implies no dev-build" \
         builds_cohort_in_release "$1"
+    holds 'vauchi-app turns notice-core on by default' lists "$1" default notice-core
     holds 'vauchi-cabi turns notice-core on by default' cohort_by_default "$2"
     holds 'vauchi-platform turns notice-core on by default' cohort_by_default "$3"
     holds "vauchi-app's dev-local-content implies dev-build" \
@@ -339,6 +342,7 @@ caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-indented-rules 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-not-run 'FAIL: test:app-notice-core runs the app notice-core archive'
 caught dev-only-cohort "FAIL: vauchi-app's notice-core builds the core's and implies no dev-build"
+caught dev-only-cohort 'FAIL: vauchi-app turns notice-core on by default'
 caught dev-only-cohort 'FAIL: vauchi-cabi turns notice-core on by default'
 caught dev-only-cohort 'FAIL: vauchi-platform turns notice-core on by default'
 caught dev-features-released "FAIL: vauchi-app's dev-local-content implies dev-build"

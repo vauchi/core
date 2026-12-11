@@ -8,6 +8,7 @@
 # so a weakened lemma or invariant cannot pass unnoticed.
 #
 # Usage: [FORMAL_SET=code|models|gate|extended|all] \
+#        [FORMAL_PROVER=tamarin|quint|all] \
 #        [FORMAL_CHANGED_ONLY=1] [FORMAL_CHANGED_FILES=...] \
 #        ci/formal-verification.sh
 #        (from the core repo root)
@@ -24,6 +25,11 @@
 # resolved. Nightly schedules, release tags, and local runs execute the
 # full set. `gate` is both `code` and `models`; `extended` is the slow
 # Bluetooth and multi-stage Apalache models (private#842); `all` is both.
+#
+# FORMAL_PROVER keeps `models` and `extended` to one prover's models,
+# `tamarin` or `quint` (default `all`, both). The models set took the whole
+# hour of one job, so CI runs it as two, one per prover, in parallel
+# (private#1597).
 set -eu
 
 FORMAL_SET=${FORMAL_SET:-all}
@@ -40,6 +46,18 @@ wants() {
         gate) [ "$1" = code ] || [ "$1" = models ] ;;
         *) [ "$FORMAL_SET" = "$1" ] ;;
     esac
+}
+FORMAL_PROVER=${FORMAL_PROVER:-all}
+case "$FORMAL_PROVER" in
+    tamarin | quint) set_label="$FORMAL_SET, $FORMAL_PROVER" ;;
+    all) set_label=$FORMAL_SET ;;
+    *)
+        echo "FAIL: FORMAL_PROVER must be tamarin, quint or all, not '$FORMAL_PROVER'" >&2
+        exit 2
+        ;;
+esac
+proves() {
+    [ "$FORMAL_PROVER" = all ] || [ "$FORMAL_PROVER" = "$1" ]
 }
 
 KANI_VERSION=0.68.0
@@ -360,24 +378,24 @@ active_quint_models=""
 active_quint_extended=""
 if wants models; then
     for m in $TAMARIN_MODELS; do
-        if model_selected "$m"; then
+        if proves tamarin && model_selected "$m"; then
             active_tamarin_models="$active_tamarin_models $m"
         fi
     done
     for m in $QUINT_MODELS; do
-        if model_selected "$m"; then
+        if proves quint && model_selected "$m"; then
             active_quint_models="$active_quint_models $m"
         fi
     done
 fi
 if wants extended; then
     for m in $TAMARIN_EXTENDED; do
-        if model_selected "$m"; then
+        if proves tamarin && model_selected "$m"; then
             active_tamarin_extended="$active_tamarin_extended $m"
         fi
     done
     for m in $QUINT_EXTENDED; do
-        if model_selected "$m"; then
+        if proves quint && model_selected "$m"; then
             active_quint_extended="$active_quint_extended $m"
         fi
     done
@@ -394,10 +412,10 @@ fi
 
 if { wants models || wants extended; } && [ "$run_all_models" = "0" ]; then
     if [ "$need_tamarin" = "0" ] && [ "$need_quint" = "0" ]; then
-        echo "formal verification OK ($FORMAL_SET: no changed models in set)"
+        echo "formal verification OK ($set_label: no changed models in set)"
         exit 0
     fi
-    echo "formal-verification: changed-only mode ($FORMAL_SET):$active_tamarin_models$active_tamarin_extended$active_quint_models$active_quint_extended"
+    echo "formal-verification: changed-only mode ($set_label):$active_tamarin_models$active_tamarin_extended$active_quint_models$active_quint_extended"
 fi
 
 # ── Tamarin ───────────────────────────────────────────────────────────
@@ -539,7 +557,8 @@ if [ -n "$active_tamarin_models" ]; then
             # The multi-stage runs take as long as all the other models together
             # and the job has one hour (private#1296, job 18202419158), so they
             # run beside the others. Their output is printed, and their verdict
-            # taken, after the last Quint model of this set.
+            # taken, after the last other model of this set: the last Quint
+            # model, or in the Tamarin job (private#1597) the last Tamarin one.
             multistage_log=$(mktemp)
             (
                 run_model_checks "vauchi-core/verification/multistage_exchange.checks.sh"
@@ -650,4 +669,4 @@ if [ -n "$active_quint_extended" ]; then
         run_model_checks "${m%.qnt}.checks.sh"
     done
 fi
-echo "formal verification OK ($FORMAL_SET)"
+echo "formal verification OK ($set_label)"

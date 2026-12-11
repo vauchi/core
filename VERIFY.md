@@ -12,15 +12,16 @@ to run them, and what they do not cover.
 
 Open the
 [scheduled pipelines on `main`](https://gitlab.com/vauchi/core/-/pipelines?ref=main&source=schedule)
-and look at three jobs in the newest one:
+and look at four jobs in the newest one:
 
 | Job | What it runs |
 | --- | --- |
 | `test:formal-code` | Kani proofs of the parsers, and the key-wipe tests under Miri |
-| `test:formal-models` | Tamarin protocol models and the Quint machines |
+| `test:formal-models-tamarin` | Tamarin protocol models |
+| `test:formal-models-quint` | The Quint machines |
 | `test:formal-extended` | The slow ones: Bluetooth handshake lemmas, Apalache on two machines |
 
-All three run every night on `main`, where a failure turns the pipeline
+All four run every night on `main`, where a failure turns the pipeline
 red. The code and model jobs also run, and block, on every merge request
 that changes what they check.
 
@@ -54,10 +55,11 @@ docker run --rm -v "$PWD":/core -w /core rust:1.93.1-bookworm \
 
 `FORMAL_SET` picks the set: `models` (Tamarin and Quint), `code` (Kani
 and the wipe tests), `extended` (the slow models), or `all` (the default,
-`code` and `models`). CI's own timings: about twenty minutes for
-`models`, sixteen for `code`. From a fresh clone with the command above,
-`models` took 18 minutes on 8 CPUs and ended `formal verification OK
-(models)` (2026-11-09).
+`code` and `models`). `FORMAL_PROVER=tamarin` or `quint` keeps a set to
+one prover's models, as CI's two models jobs do. CI's own timings:
+about twenty minutes for `models`, sixteen for `code`. From a fresh
+clone with the command above, `models` took 18 minutes on 8 CPUs and
+ended `formal verification OK (models)` (2026-11-09).
 
 ## Run one model
 

@@ -188,7 +188,7 @@ if [ -n "$models_paths" ]; then
     wanted=$(printf '%s\n' "$models_paths" | grep . | sort -u)
     got=$(trigger_paths "$mr_rule" | sort -u)
     [ "$wanted" = "$got" ] ||
-        fail "the workflow's fail-fast rule must name exactly the two models jobs' paths; jobs: $(echo $wanted) workflow: $(echo $got)"
+        fail "the workflow's fail-fast rule must name exactly the two models jobs' paths; jobs: $(printf '%s\n' "$wanted" | tr '\n' ' ')workflow: $(printf '%s\n' "$got" | tr '\n' ' ')"
 fi
 
 nightly_rule=$(first_rule '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH')

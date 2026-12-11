@@ -109,7 +109,8 @@ module identity_moves {
   // The last exchange, for the properties that speak of one: kind is
   // "complete" (a chain exchange both phones finalized), "plain" (both
   // finalized, no chain), "partial" (a lost last frame or a failed save),
-  // "refused" (row 8) or "none" (any other step). reason and rkey are a
+  // "refused" (row 8, or the attacker's payload refused, with a and b
+  // both the receiver) or "none" (any other step). reason and rkey are a
   // refusal's reason and key, also for the attacker's exchanges.
   type Last = {
     kind: str,
@@ -508,9 +509,11 @@ module identity_moves {
       r.ident != NONE,
       forgeable(s, pl),
       s' = {
-        ...(if (plan.ok) written(s, c, plan, pl, t, true) else s),
+        ...(if (plan.ok) written(s, c, plan, pl, t, true) else unwritten(s, c, plan)),
         nextShared: t + 1,
-        last: { ...NO_EX, b: c, reason: plan.why, rkey: plan.wkey },
+        last:
+          if (plan.ok) { ...NO_EX, b: c, reason: plan.why, rkey: plan.wkey }
+          else { ...NO_EX, kind: "refused", a: c, b: c, preA: r, preB: r, reason: plan.why, rkey: plan.wkey },
       },
     }
   }
@@ -844,7 +847,7 @@ module identity_moves {
   val witness_past_the_bound = not(s.last.kind == "complete" and s.last.behind > CHAIN_MAX)
   val witness_one_side_finalized = not(s.last.kind == "partial")
   val witness_chain_exchange_refused =
-    not(s.last.kind == "refused" and (s.last.preA.chain.length() > 0 or s.last.preB.chain.length() > 0))
+    not(s.last.kind == "refused" and s.last.a != s.last.b and (s.last.preA.chain.length() > 0 or s.last.preB.chain.length() > 0))
 
   // Every invariant above that the text keeps; each trace below ends in it.
   val text_invariants = and {
@@ -987,6 +990,15 @@ module identity_moves {
         past_the_bound_is_a_new_contact,
         s.ph.get("A").store.keys() == Set(KEY_O, 13),
       })
+      .expect(text_invariants)
+
+  // 5. The receiver refuses a chain longer than the bound (E12 check 2);
+  // the sender's cut is not what keeps it out. The thief replays three of
+  // the owner's moves under the 13 the owner has left.
+  run bound_a_chain_over_the_bound_is_refused =
+    pinned.then(rootMove("O")).then(rootMove("O")).then(rootMove("O")).then(rootMove("O"))
+      .then(attackerHover("A", { id: 13, F: commit(14), chain: List({ key: 11, fol: commit(12) }, { key: 12, fol: commit(13) }, { key: 13, fol: commit(14) }) }))
+      .expect(and { s.last.kind == "refused", s.ph.get("A").store.keys() == Set(KEY_O), s.ph.get("A").kept == Map() })
       .expect(text_invariants)
 
   // D12: A's item brings A2 along; a replay of it changes nothing.
@@ -1155,7 +1167,7 @@ module identity_moves {
   run attacker_broken_chain_is_a_plain_refusal =
     row1_pinned_one_move_behind
       .then(attackerHover("A", { id: KEY_X, F: commit(KEY_X), chain: List({ key: KEY_X, fol: commit(KEY_X_NEXT) }) }))
-      .expect(and { s.last.reason == "", s.ph.get("A").store.keys() == Set(11) })
+      .expect(and { s.last.kind == "refused", s.last.reason == "", s.ph.get("A").store.keys() == Set(11) })
       .expect(text_invariants)
 
   // 6. Limit: an entry pinned in person on the commitment of a key whose
@@ -1295,6 +1307,15 @@ module identity_moves {
       .then(attackerHover("A", { id: KEY_X, F: commit(12), chain: List() }))
       .then(hover("O", "A", Both))
       .expect(and { s.last.kind == "refused", not(refused_exchange_changes_nothing) })
+
+  // The same for the attacker's payload: its move for 11 moves A's 10 on,
+  // and the next step refuses at A's own 3, which holds another
+  // commitment.
+  run sentinel_write_plan_on_an_attacker_refusal =
+    pinned.then(rootMove("O")).then(rootMove("O"))
+      .then(attackerHover("A", { id: KEY_X, F: commit(5), chain: List() }))
+      .then(attackerHover("A", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List({ key: 11, fol: commit(KEY_X) }, { key: KEY_X, fol: commit(KEY_X_NEXT) }) }))
+      .expect(and { s.last.kind == "refused", s.ph.get("A").kept.keys() == Set(11), not(refused_exchange_changes_nothing) })
 
   run sentinel_one_move_per_exchange =
     pinned.then(rootMove("O")).then(rootMove("O")).then(hover("O", "A", Both))

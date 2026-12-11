@@ -5,8 +5,8 @@
 //! Drive the app through actions and inputs from its current presentation.
 
 use vauchi_app::ui::{
-    ActionResult, AppEngine, AppScreen, Component, ScreenModel, ToggleItem, UserAction,
-    WorkflowEngine,
+    ActionListItem, ActionResult, AppEngine, AppScreen, Component, ScreenModel, ToggleItem,
+    UserAction, WorkflowEngine,
 };
 use vauchi_core::{ActionSpec, Command, Event, SurfaceId};
 use vauchi_core_testkit::scenarios::presentation;
@@ -208,6 +208,13 @@ fn toggle_list(screen: &ScreenModel, list: &str) -> Vec<ToggleItem> {
 
 /// (label, detail) for each row of an action list.
 pub fn action_rows(screen: &ScreenModel, list: &str) -> Vec<(String, Option<String>)> {
+    action_items(screen, list)
+        .into_iter()
+        .map(|item| (item.label, item.detail))
+        .collect()
+}
+
+pub fn action_items(screen: &ScreenModel, list: &str) -> Vec<ActionListItem> {
     screen
         .components
         .iter()
@@ -216,7 +223,7 @@ pub fn action_rows(screen: &ScreenModel, list: &str) -> Vec<(String, Option<Stri
             _ => None,
         })
         .flatten()
-        .map(|item| (item.label.clone(), item.detail.clone()))
+        .cloned()
         .collect()
 }
 
@@ -268,46 +275,89 @@ pub fn entry_group_switches(screen: &ScreenModel) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The entry screen lists exactly the contacts Core sends the entry to,
-/// each with a reason naming a group of theirs that grants it, or all
-/// contacts.
+/// The entry screen lists each contact Core sends the entry to exactly
+/// once and no one else, each with a reason that is true for that contact:
+/// a group of theirs that shows the entry, a grant for them alone, or the
+/// card's setting for all, which no longer reaches anyone once a group
+/// shows the entry.
 pub fn assert_viewers_are_who_core_sends_to(
     engine: &AppEngine,
     screen: &ScreenModel,
     field_id: &str,
 ) {
     let vauchi = engine.vauchi();
-    let mut expected = Vec::new();
+    // A field any group shows is closed to the card's setting for all.
+    let shown_to_all = vauchi
+        .own_card()
+        .expect("own card loads")
+        .is_some_and(|card| card.is_field_shown(field_id))
+        && !vauchi
+            .list_groups()
+            .expect("groups load")
+            .iter()
+            .any(|g| g.is_field_visible(field_id));
+    let mut expected = std::collections::BTreeMap::new();
     for contact in vauchi.list_contacts().expect("contacts load") {
-        if vauchi
-            .get_effective_field_visibility(contact.id(), field_id)
+        let id = contact.id();
+        if !vauchi
+            .get_effective_field_visibility(id, field_id)
             .expect("effective visibility")
         {
-            let granting: Vec<String> = vauchi
-                .get_groups_for_contact(contact.id())
-                .expect("groups load")
-                .iter()
-                .filter(|g| g.is_field_visible(field_id))
-                .map(|g| format!("via {}", g.name()))
-                .collect();
-            expected.push((contact.display_name().to_string(), granting));
+            continue;
         }
-    }
-    let rows = action_rows(screen, "visible_contacts");
-    assert_eq!(
-        rows.len(),
-        expected.len(),
-        "the screen lists {rows:?}, Core sends to {expected:?}"
-    );
-    for (name, reason) in &rows {
-        let (_, granting) = expected
+        let groups = vauchi.get_groups_for_contact(id).expect("groups load");
+        let mut reasons: Vec<Option<String>> = groups
             .iter()
-            .find(|(n, _)| n == name)
-            .unwrap_or_else(|| panic!("{name} is listed but Core does not send to them"));
-        let reason = reason.as_deref().unwrap_or_default();
+            .filter(|g| g.is_field_visible(field_id))
+            .map(|g| Some(format!("via {}", g.name())))
+            .collect();
+        let alone = vauchi
+            .get_contact_visibility_overrides(id)
+            .expect("overrides load")
+            .get(field_id)
+            == Some(&true);
+        if alone {
+            reasons.push(None);
+        }
+        if shown_to_all {
+            reasons.push(Some("All contacts".to_string()));
+        }
+        expected.insert(
+            id.to_string(),
+            (contact.display_name().to_string(), reasons),
+        );
+    }
+    let rows = action_items(screen, "visible_contacts");
+    let mut listed: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    listed.sort_unstable();
+    let names = |ids: &[&str]| -> Vec<String> {
+        ids.iter()
+            .map(|id| {
+                expected
+                    .get(*id)
+                    .map_or(id.to_string(), |(name, _)| name.clone())
+            })
+            .collect()
+    };
+    let sent: Vec<&str> = expected.keys().map(String::as_str).collect();
+    assert_eq!(
+        listed,
+        sent,
+        "the screen lists {:?}, Core sends to {:?}",
+        names(&listed),
+        names(&sent)
+    );
+    for row in &rows {
+        let (name, reasons) = &expected[&row.id];
+        assert_eq!(
+            &row.label, name,
+            "the row for {name} is labelled {:?}",
+            row.label
+        );
         assert!(
-            granting.iter().any(|g| g == reason) || reason == "All contacts",
-            "{name}'s reason {reason:?} names none of {granting:?}"
+            reasons.contains(&row.detail),
+            "{name}'s reason {:?} is not one of {reasons:?}",
+            row.detail
         );
     }
 }

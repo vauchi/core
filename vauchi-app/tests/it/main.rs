@@ -234,6 +234,7 @@ mod exchange_ble_rich_success_tests;
 mod exchange_cancel_navigation_tests;
 #[cfg(all(feature = "notice-core", feature = "testing", feature = "network-http"))]
 mod exchange_card_filter_tests;
+mod exchange_card_source_tests;
 mod exchange_flow_i18n_tests;
 mod exchange_group_filter_preview_tests;
 mod exchange_group_selection_actions_tests;

@@ -221,3 +221,22 @@ fn the_exchange_that_makes_ten_thousand_contacts_succeeds() {
     contacts::assert_listed_once(&alice.vauchi, "Eve", &eve);
     contacts::assert_contact_count(&alice.vauchi, 10_000);
 }
+
+// @internal
+#[test]
+#[ignore = "vauchi/private#1584: an in-person exchange saves a contact past the 10,000 limit"]
+fn the_exchange_past_ten_thousand_contacts_is_refused() {
+    let alice = alice_with(&[]);
+    contacts::fill_contacts(&alice.vauchi, 10_000);
+
+    let eve = contacts::exchange_with_new_contact(&alice.vauchi, "Eve");
+
+    assert!(
+        matches!(
+            eve,
+            Err(vauchi_core::api::VauchiError::ContactLimitReached(10_000))
+        ),
+        "got {eve:?}"
+    );
+    contacts::assert_contact_count(&alice.vauchi, 10_000);
+}

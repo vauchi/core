@@ -6,8 +6,10 @@
 //! integration tests: groups as the contact list shows them, personal
 //! notes, and the name and picture Alice shows for a contact.
 
-use vauchi_core::Vauchi;
+use std::collections::BTreeSet;
+
 use vauchi_core::contact::display::DisplayNamePreference;
+use vauchi_core::{Contact, ContactCard, ContactField, FieldType, SymmetricKey, Vauchi};
 
 /// A 1x1 lossless WebP picture.
 pub const WEBP_PIXEL: [u8; 34] = [
@@ -157,3 +159,102 @@ pub fn assert_custom_avatar(owner: &Vauchi, name: &str, contact_id: &str) {
         "{name}'s custom picture is not WebP"
     );
 }
+
+/// An exchanged contact whose card holds these entries; returns its id.
+pub fn add_contact_with_entries(
+    owner: &Vauchi,
+    name: &str,
+    entries: &[(FieldType, &str, &str)],
+) -> String {
+    let mut card = ContactCard::new(name);
+    for (kind, label, value) in entries {
+        card.add_field(ContactField::new(kind.clone(), label, value, 0))
+            .unwrap();
+    }
+    let mut public_key = [0u8; 32];
+    for (slot, byte) in public_key.iter_mut().zip(name.bytes().chain(*b"-card")) {
+        *slot = byte;
+    }
+    let contact = Contact::from_exchange(public_key, card, SymmetricKey::generate(), 0);
+    let id = contact.id().to_string();
+    owner.add_contact(contact).unwrap();
+    id
+}
+
+fn suggested(owner: &Vauchi, first: &str, second: &str) -> bool {
+    owner.find_duplicates().unwrap().iter().any(|pair| {
+        (pair.id1 == first && pair.id2 == second) || (pair.id1 == second && pair.id2 == first)
+    })
+}
+
+/// Alice is offered the two contacts as duplicates of each other.
+pub fn assert_suggested(owner: &Vauchi, (a, a_id): (&str, &str), (b, b_id): (&str, &str)) {
+    assert!(
+        suggested(owner, a_id, b_id),
+        "{a} and {b} are not suggested as duplicates"
+    );
+}
+
+/// Alice is no longer offered the two contacts as duplicates.
+pub fn assert_not_suggested(owner: &Vauchi, (a, a_id): (&str, &str), (b, b_id): (&str, &str)) {
+    assert!(
+        !suggested(owner, a_id, b_id),
+        "{a} and {b} are suggested as duplicates"
+    );
+}
+
+/// The entry values on each contact's card, before a merge.
+pub fn entry_values(owner: &Vauchi, ids: &[&str]) -> BTreeSet<String> {
+    ids.iter()
+        .flat_map(|id| {
+            owner
+                .get_contact(id)
+                .unwrap()
+                .unwrap_or_else(|| panic!("no contact {id}"))
+                .card()
+                .fields()
+                .iter()
+                .map(|field| field.value().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Of the two, only the kept contact is listed.
+pub fn assert_only_kept(
+    owner: &Vauchi,
+    (kept, kept_id): (&str, &str),
+    (gone, gone_id): (&str, &str),
+) {
+    assert_listed_once(owner, kept, kept_id);
+    let listed = owner
+        .list_contacts()
+        .unwrap()
+        .iter()
+        .filter(|contact| contact.id() == gone_id)
+        .count();
+    assert_eq!(listed, 0, "{gone} is still listed");
+}
+
+/// The contact's card holds exactly these entry values.
+pub fn assert_entry_values(
+    owner: &Vauchi,
+    name: &str,
+    contact_id: &str,
+    values: &BTreeSet<String>,
+) {
+    assert_eq!(&entry_values(owner, &[contact_id]), values, "{name}'s card");
+}
+
+/// Two cards of one person, sharing an email address, each with an entry
+/// the other lacks.
+pub const DUPLICATE_ENTRIES: [[(FieldType, &str, &str); 2]; 2] = [
+    [
+        (FieldType::Email, "Email", "bob@smith.example"),
+        (FieldType::Phone, "Mobile", "+41 79 111 11 11"),
+    ],
+    [
+        (FieldType::Email, "Email", "bob@smith.example"),
+        (FieldType::Website, "Blog", "https://smith.example"),
+    ],
+];

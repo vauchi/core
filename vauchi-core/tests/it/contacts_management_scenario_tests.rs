@@ -157,3 +157,54 @@ fn a_webp_picture_alice_sets_for_bob_is_kept_as_webp() {
 
     contacts::assert_custom_avatar(&alice.vauchi, "Bob", &bob);
 }
+
+// @scenario: contacts_management :: Merge duplicate contacts
+#[test]
+fn merging_robert_into_bob_keeps_bob_with_every_entry_of_both() {
+    let alice = alice_with(&[]);
+    let bob = contacts::add_contact_with_entries(
+        &alice.vauchi,
+        "Bob Smith",
+        &contacts::DUPLICATE_ENTRIES[0],
+    );
+    let robert = contacts::add_contact_with_entries(
+        &alice.vauchi,
+        "Robert Smith",
+        &contacts::DUPLICATE_ENTRIES[1],
+    );
+    contacts::assert_suggested(
+        &alice.vauchi,
+        ("Bob Smith", &bob),
+        ("Robert Smith", &robert),
+    );
+    let values = contacts::entry_values(&alice.vauchi, &[&bob, &robert]);
+
+    alice.vauchi.merge_contacts(&bob, &robert).unwrap();
+
+    contacts::assert_only_kept(
+        &alice.vauchi,
+        ("Bob Smith", &bob),
+        ("Robert Smith", &robert),
+    );
+    contacts::assert_entry_values(&alice.vauchi, "Bob Smith", &bob, &values);
+}
+
+// @scenario: contacts_management :: Dismiss duplicate suggestion
+#[test]
+fn a_dismissed_pair_stays_two_contacts_and_is_not_offered_again() {
+    let alice = alice_with(&[]);
+    let bob =
+        contacts::add_contact_with_entries(&alice.vauchi, "Bob", &contacts::DUPLICATE_ENTRIES[0]);
+    let robert = contacts::add_contact_with_entries(
+        &alice.vauchi,
+        "Robert",
+        &contacts::DUPLICATE_ENTRIES[1],
+    );
+    contacts::assert_suggested(&alice.vauchi, ("Bob", &bob), ("Robert", &robert));
+
+    alice.vauchi.dismiss_duplicate(&bob, &robert).unwrap();
+
+    contacts::assert_listed_once(&alice.vauchi, "Bob", &bob);
+    contacts::assert_listed_once(&alice.vauchi, "Robert", &robert);
+    contacts::assert_not_suggested(&alice.vauchi, ("Bob", &bob), ("Robert", &robert));
+}

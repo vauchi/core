@@ -156,3 +156,42 @@ fn a_contact_without_a_custom_picture_is_refused() {
         "Bob has no custom picture",
     );
 }
+
+const SAME_EMAIL: [(FieldType, &str, &str); 1] = [(FieldType::Email, "Email", "bob@smith.example")];
+
+// @internal
+#[test]
+fn a_pair_not_offered_or_offered_still_is_refused() {
+    let alice = alice_with(&["Carol"]);
+    let carol = alice.contact("Carol");
+    let bob = contacts::add_contact_with_entries(&alice.vauchi, "Bob", &SAME_EMAIL);
+    let robert = contacts::add_contact_with_entries(&alice.vauchi, "Robert", &SAME_EMAIL);
+
+    assert_refuses_with(
+        || contacts::assert_suggested(&alice.vauchi, ("Bob", &bob), ("Carol", &carol)),
+        "Bob and Carol are not suggested as duplicates",
+    );
+    assert_refuses_with(
+        || contacts::assert_not_suggested(&alice.vauchi, ("Bob", &bob), ("Robert", &robert)),
+        "Bob and Robert are suggested as duplicates",
+    );
+}
+
+// @internal
+#[test]
+fn a_merge_that_kept_both_or_lost_an_entry_is_refused() {
+    let alice = alice_with(&[]);
+    let bob = contacts::add_contact_with_entries(&alice.vauchi, "Bob", &SAME_EMAIL);
+    let robert = contacts::add_contact_with_entries(&alice.vauchi, "Robert", &SAME_EMAIL);
+    let mut values = contacts::entry_values(&alice.vauchi, &[&bob, &robert]);
+
+    assert_refuses_with(
+        || contacts::assert_only_kept(&alice.vauchi, ("Bob", &bob), ("Robert", &robert)),
+        "Robert is still listed",
+    );
+    values.insert("lost@smith.example".to_string());
+    assert_refuses_with(
+        || contacts::assert_entry_values(&alice.vauchi, "Bob", &bob, &values),
+        "Bob's card",
+    );
+}

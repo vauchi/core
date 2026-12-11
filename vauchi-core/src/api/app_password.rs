@@ -164,6 +164,8 @@ fn generate_salt() -> VauchiResult<[u8; 16]> {
 ///
 /// Parameters: m=64MB, t=3, p=4 (OWASP recommended).
 fn hash_password(password: &str, salt: &[u8]) -> VauchiResult<[u8; 32]> {
+    #[cfg(any(test, feature = "testing"))]
+    hashes_for_testing::note_a_hash();
     let params = argon2::Params::new(ARGON2_M_COST, ARGON2_T_COST, ARGON2_P_COST, Some(32))
         .map_err(|e| VauchiError::Crypto(format!("argon2 params: {}", e)))?;
 
@@ -175,4 +177,42 @@ fn hash_password(password: &str, salt: &[u8]) -> VauchiResult<[u8; 32]> {
         .map_err(|e| VauchiError::Crypto(format!("argon2 hash: {}", e)))?;
 
     Ok(hash)
+}
+
+#[cfg(any(test, feature = "testing"))]
+pub use hashes_for_testing::{on_password_hash_for_testing, password_hashes_run};
+
+/// What a test sees of the app password's Argon2id runs on its thread: how
+/// many ran, and a hook that runs as each starts, so a test can stop the
+/// app in the middle of a check (vauchi/private#1593).
+#[cfg(any(test, feature = "testing"))]
+mod hashes_for_testing {
+    use std::cell::{Cell, RefCell};
+
+    type Hook = Box<dyn Fn()>;
+
+    thread_local! {
+        static RUN: Cell<u64> = const { Cell::new(0) };
+        static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn note_a_hash() {
+        RUN.with(|run| run.set(run.get() + 1));
+        HOOK.with(|hook| {
+            if let Some(hook) = hook.borrow().as_ref() {
+                hook();
+            }
+        });
+    }
+
+    /// The app password hashes run on this thread so far.
+    pub fn password_hashes_run() -> u64 {
+        RUN.with(Cell::get)
+    }
+
+    /// Runs `hook` as each app password hash on this thread starts; `None`
+    /// removes it.
+    pub fn on_password_hash_for_testing(hook: Option<Hook>) {
+        HOOK.with(|slot| *slot.borrow_mut() = hook);
+    }
 }

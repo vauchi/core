@@ -80,6 +80,8 @@ mod resync;
 mod sealed_events;
 mod sealed_profile;
 mod sealing;
+mod unlock_wait;
+pub use unlock_wait::{UNLOCK_ATTEMPTS_BEFORE_A_WAIT, UnlockWait};
 mod search;
 mod security;
 mod setup;

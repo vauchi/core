@@ -42,6 +42,7 @@ pub(super) fn is_permanent_item_rejection(err: &VauchiError) -> bool {
         VauchiError::IdentityNotInitialized
         | VauchiError::Configuration(_)
         | VauchiError::SendDeferred
+        | VauchiError::UnlockWait { .. }
         | VauchiError::Network(_)
         | VauchiError::Exchange(_)
         | VauchiError::Crypto(_) => false,

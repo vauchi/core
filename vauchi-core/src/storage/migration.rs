@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 131] = [
+const MIGRATIONS: [Migration; 132] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -945,7 +945,21 @@ const MIGRATIONS: [Migration; 131] = [
         name: "notice_look_back",
         action: MigrationAction::Sql(MIGRATION_V131_NOTICE_LOOK_BACK),
     },
+    Migration {
+        version: 132,
+        name: "failed_unlocks",
+        action: MigrationAction::Sql(MIGRATION_V132_FAILED_UNLOCKS),
+    },
 ];
+
+/// v132 (vauchi/private#1593): the wrong unlock attempts since the last
+/// unlock and the time of the last one, so the wait they set survives a
+/// restart. Plain integers: one statement moves them, and they say nothing
+/// a person with the file could not learn by trying.
+const MIGRATION_V132_FAILED_UNLOCKS: &str = "
+ALTER TABLE identity ADD COLUMN failed_unlock_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE identity ADD COLUMN failed_unlock_at INTEGER NOT NULL DEFAULT 0;
+";
 
 /// v131 (vauchi/private#1559): the notices a device read from the fast
 /// tier, one sealed row a period, kept for the look-back of an own-device

@@ -74,7 +74,8 @@ impl super::Vauchi {
     /// Argon2id work, and neither the answer nor its time shows that duress
     /// is set. The real setup decides, as for
     /// [`Self::biometric_unlock_check`], so a lock after a duress session
-    /// behaves the same.
+    /// behaves the same. That PIN counts as a wrong attempt whatever it
+    /// matches, and never clears the count (vauchi/private#1593).
     pub fn authenticate_at_lock(
         &mut self,
         password: &str,
@@ -86,6 +87,7 @@ impl super::Vauchi {
             && !biometric_passed
             && real.storage.identity().duress_unlock()? == Some(DuressUnlock::Biometric);
         if waits_for_the_pass {
+            real.count_an_unlock_attempt()?;
             if let Some(config) = real.password_config()? {
                 let _same_work_as_a_wrong_pin = config.verify(password);
             }

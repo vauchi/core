@@ -75,7 +75,7 @@ pub use genesis_limit::{
 };
 pub(crate) use guardian_backup::designator_tag;
 pub use guardian_backup::{GuardianBackupStore, KeptPiece};
-pub use identity::IdentityStore;
+pub use identity::{FailedUnlocks, IdentityStore};
 pub use kept_blobs::KeptBlobStore;
 pub use labels::LabelStore;
 pub use mask_public_values::{MaskPublicValues, MaskPublicValuesStore};

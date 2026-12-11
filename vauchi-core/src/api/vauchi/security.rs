@@ -144,16 +144,19 @@ impl ProfileEngine {
         let config = self
             .password_config()?
             .ok_or_else(|| VauchiError::InvalidState("no password configured".into()))?;
+        self.count_an_unlock_attempt()?;
 
         match config.verify(password) {
             AuthResult::Normal => {
                 self.enter_auth_mode(AuthMode::Normal);
                 self.check_notice_state_at_real_unlock()?;
+                self.clear_failed_unlocks()?;
                 Ok(AuthMode::Normal)
             }
             AuthResult::Duress => {
                 self.enter_auth_mode(AuthMode::Duress);
                 self.seed_duress_own_card()?;
+                self.clear_failed_unlocks()?;
                 Ok(AuthMode::Duress)
             }
             AuthResult::Invalid => Err(VauchiError::InvalidState("invalid password".into())),
@@ -197,6 +200,7 @@ impl ProfileEngine {
         );
         if outcome == BiometricUnlockOutcome::Unlocked {
             self.check_notice_state_at_real_unlock()?;
+            self.clear_failed_unlocks()?;
         }
         Ok(outcome)
     }

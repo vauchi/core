@@ -174,6 +174,14 @@ pub enum VauchiError {
     /// 2026-11-10).
     #[error("credential below the password strength rule: {0:?}")]
     WeakCredential(crate::emergency::WeakCredential),
+
+    /// The unlock waits after wrong attempts, and this one was refused
+    /// before any credential was checked (vauchi/private#1593).
+    #[error("unlock waits {remaining_secs} more seconds")]
+    UnlockWait {
+        /// Seconds until an unlock is taken again.
+        remaining_secs: u64,
+    },
 }
 
 impl VauchiError {

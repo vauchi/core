@@ -313,6 +313,81 @@ impl IdentityStore<'_> {
             &crate::crypto::random_bytes(),
         )
     }
+    /// The wrong unlock attempts recorded since the last unlock, or `None`
+    /// when the row holds values no count reads from. A profile without
+    /// an identity row has none.
+    pub fn load_failed_unlocks(&self) -> Result<Option<FailedUnlocks>, StorageError> {
+        let values = self.conn.query_row(
+            "SELECT failed_unlock_count, failed_unlock_at FROM identity WHERE id = 1",
+            [],
+            |row| Ok((row.get::<_, i64>(0), row.get::<_, i64>(1))),
+        );
+        let (count, at) = match values {
+            Ok(values) => values,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(Some(FailedUnlocks::NONE)),
+            Err(e) => return Err(StorageError::Database(e)),
+        };
+        let (Ok(Ok(count)), Ok(Ok(at))) = (count.map(u32::try_from), at.map(u64::try_from)) else {
+            return Ok(None);
+        };
+        Ok(Some(FailedUnlocks { count, at }))
+    }
+    /// Replaces `seen` with `next` in one statement, and reports whether
+    /// the row still held `seen`; `seen` is `None` for a row holding
+    /// values no count reads from. Two handles on one file that both read
+    /// a record cannot both replace it, so neither loses the other's
+    /// attempt.
+    pub fn replace_failed_unlocks(
+        &self,
+        seen: Option<FailedUnlocks>,
+        next: FailedUnlocks,
+    ) -> Result<bool, StorageError> {
+        let next_at = i64::try_from(next.at)
+            .map_err(|_| StorageError::InvalidData("unlock time out of range".into()))?;
+        let changed = match seen {
+            Some(seen) => self.conn.execute(
+                "UPDATE identity SET failed_unlock_count = ?1, failed_unlock_at = ?2 \
+                 WHERE id = 1 AND failed_unlock_count IS ?3 AND failed_unlock_at IS ?4",
+                params![
+                    next.count,
+                    next_at,
+                    seen.count,
+                    i64::try_from(seen.at).unwrap_or(i64::MAX)
+                ],
+            )?,
+            None => self.conn.execute(
+                "UPDATE identity SET failed_unlock_count = ?1, failed_unlock_at = ?2 \
+                 WHERE id = 1 AND NOT (typeof(failed_unlock_count) = 'integer' \
+                 AND failed_unlock_count BETWEEN 0 AND 4294967295 \
+                 AND typeof(failed_unlock_at) = 'integer' AND failed_unlock_at >= 0)",
+                params![next.count, next_at],
+            )?,
+        };
+        Ok(changed == 1)
+    }
+    /// Clears the wrong unlock attempts: an unlock completed.
+    pub fn clear_failed_unlocks(&self) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE identity SET failed_unlock_count = 0, failed_unlock_at = 0 WHERE id = 1",
+            [],
+        )?;
+        Ok(())
+    }
+}
+
+/// The wrong unlock attempts since the last unlock, and the Unix time in
+/// seconds of the last one (vauchi/private#1593).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FailedUnlocks {
+    /// Wrong attempts since the last unlock.
+    pub count: u32,
+    /// When the last one was made, in Unix seconds.
+    pub at: u64,
+}
+
+impl FailedUnlocks {
+    /// No wrong attempt since the last unlock.
+    pub const NONE: Self = Self { count: 0, at: 0 };
 }
 
 /// Seal flag: a duress PIN is set.

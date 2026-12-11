@@ -186,8 +186,9 @@ pub use vauchi::{
     BiometricUnlockOutcome, DeviceInfo, DeviceLinkResult, DeviceRemoval, DuressUnlock,
     ExchangeQrData, GroupDraft, HandBackRestoreStatus, ImportResult, ImportWarning,
     InPersonHandBack, LinkAdoptOutcome, ProfileEngine, RecoveryClaimContact, RecoveryReadiness,
-    RekeyAnswerTaken, RekeyDelivery, RekeyWait, SearchFacets, SetupProgress, Vauchi, VauchiBuilder,
-    VauchiSyncOutcome, WeakCredential, guardian_backups_are_delivered, validate_duress_pin,
+    RekeyAnswerTaken, RekeyDelivery, RekeyWait, SearchFacets, SetupProgress,
+    UNLOCK_ATTEMPTS_BEFORE_A_WAIT, UnlockWait, Vauchi, VauchiBuilder, VauchiSyncOutcome,
+    WeakCredential, guardian_backups_are_delivered, validate_duress_pin,
 };
 #[cfg(feature = "network-http")]
 pub use vauchi::{

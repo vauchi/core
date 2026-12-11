@@ -10,8 +10,9 @@
 //! sealed engine raises its events on one of its own (`sealed_events.rs`).
 //! Every method reached through the foreground answers from the stand-in: the
 //! boundary is the object, not a check in each method (ADR-080). Only the
-//! methods here and the unlocks, wipes and syncs of `mask_foreground.rs`,
-//! `duress_policy.rs` and `duress_worker.rs` reach the sealed engine.
+//! methods here, the unlocks, wipes and syncs of `mask_foreground.rs`,
+//! `duress_policy.rs` and `duress_worker.rs`, and the unlock wait of
+//! `unlock_wait.rs` reach the sealed engine.
 
 use super::{AuthMode, ProfileEngine, Vauchi};
 use crate::api::{VauchiError, VauchiResult};

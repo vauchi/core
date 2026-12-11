@@ -25,14 +25,13 @@
 
 use std::sync::Arc;
 
+use crate::common::link_payload::signed_link_card;
 use proptest::prelude::*;
 use vauchi_core::api::*;
 use vauchi_core::crypto::{DoubleRatchetState, SymmetricKey};
 use vauchi_core::exchange::X25519KeyPair;
 use vauchi_core::exchange::key_order;
-use vauchi_core::exchange::link_mode::{
-    LinkExchangeBinding, derive_link_shared_key, serialize_link_card_payload,
-};
+use vauchi_core::exchange::link_mode::{LinkExchangeBinding, derive_link_shared_key};
 use vauchi_core::exchange::ratchet_bootstrap::bootstrap_exchange_ratchet;
 use vauchi_core::network::{MockTransport, RelayClientConfig, TransportConfig};
 use vauchi_core::rng::OsSecureRng;
@@ -168,8 +167,8 @@ fn link_persisted_ratchet_interoperates_with_helper_built_peer() {
     let bob_payload = {
         let identity = bob.identity().expect("bob identity");
         let card = vauchi_core::contact_card::ContactCard::new(identity.display_name());
-        serialize_link_card_payload(
-            identity.signing_keypair(),
+        signed_link_card(
+            &bob,
             bob_exchange_keypair.public_key(),
             "https://relay.bob.example",
             &card,

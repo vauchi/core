@@ -12,8 +12,9 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use crate::common::link_payload::signed_link_card;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
-use vauchi_core::exchange::link_mode::{LinkExchangeBinding, serialize_link_card_payload};
+use vauchi_core::exchange::link_mode::LinkExchangeBinding;
 use vauchi_core::exchange::multistage::confirmation::Holding;
 use vauchi_core::exchange::multistage::session::MultiStageSession;
 use vauchi_core::exchange::multistage::types::ProtocolState;
@@ -277,8 +278,8 @@ fn ble_contact(
 
 fn link_payload(profile: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair) {
     let keys = X25519KeyPair::generate();
-    let payload = serialize_link_card_payload(
-        profile.identity().unwrap().signing_keypair(),
+    let payload = signed_link_card(
+        profile,
         keys.public_key(),
         relay_url,
         &profile.own_card().unwrap().unwrap(),
@@ -381,7 +382,6 @@ fn a_contact_made_by_glance_receives_a_card_update() {
 
 // @scenario: sync_updates :: Update propagates to online contacts
 #[test]
-#[ignore = "red on d1cf1aa10: a Link contact gets no device registry, so no cohort peer (vauchi/private#1572)"]
 fn a_contact_made_by_link_receives_a_card_update() {
     let mut world = world();
     let relay_url = world.relays.application.url();

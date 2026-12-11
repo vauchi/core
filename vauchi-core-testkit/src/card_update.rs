@@ -88,3 +88,25 @@ pub fn seal_update_default(
 ) -> Vec<u8> {
     seal_update(sender, recipient_id_at_sender, old_card, new_card, 1)
 }
+
+/// [`seal_update_default`], also signed by the sender's device key as the
+/// app signs it, for a recipient that pinned the sender's devices at the
+/// exchange and so takes only device-signed deltas (SC-62).
+pub fn seal_device_signed_update(
+    sender: &Vauchi,
+    recipient_id_at_sender: &str,
+    old_card: &ContactCard,
+    new_card: &ContactCard,
+) -> Vec<u8> {
+    let identity = sender.identity().expect("sender has an identity");
+    let mut delta = CardDelta::compute(old_card, new_card, 0);
+    delta.set_version(1);
+    delta.sign(identity, &recipient_pk(sender, recipient_id_at_sender));
+    let device_key = sender
+        .storage()
+        .device()
+        .load_or_create_device_signing_key(identity)
+        .expect("sender's device key");
+    delta.sign_by_device(*identity.device_id(), &device_key);
+    seal_delta(sender, recipient_id_at_sender, &delta)
+}

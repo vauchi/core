@@ -61,9 +61,14 @@ fn payload_round_trips_with_all_bootstrap_fields() {
         exchange_pubkey,
         relay_url,
         card,
+        registry,
     } = parse_link_card_payload(&payload, &EXCHANGE).expect("payload parses");
 
-    assert_eq!(payload[0], 3);
+    assert_eq!(payload[0], 4);
+    assert!(
+        registry.is_none(),
+        "a payload built without a registry carries none"
+    );
     assert_eq!(identity_pubkey, identity);
     assert_eq!(exchange_pubkey, exchange_public);
     assert_eq!(relay_url, "https://relay.example");

@@ -282,11 +282,12 @@ fn held_without_a_registry(bob: &Vauchi, alice: &Vauchi) -> (String, SymmetricKe
     (contact.id().to_string(), shared)
 }
 
-// A repeat Link of a held contact updates its card and saves the registry,
-// as a repeat Glance does, and keeps the key: an exchange never rekeys.
+// A repeat Link of a held contact saves only the registry: its card, key
+// and ratchet stay, so the completion screen's "nothing was changed" stays
+// true (vauchi/private#1285), and an exchange never rekeys.
 // @internal
 #[test]
-fn a_repeat_link_of_a_held_contact_takes_the_card_and_registry_and_keeps_the_key() {
+fn a_repeat_link_of_a_held_contact_takes_the_registry_and_keeps_card_and_key() {
     let (alice, bob) = pair();
     let (id, shared) = held_without_a_registry(&bob, &alice);
     let ratchet_before = bob
@@ -307,7 +308,7 @@ fn a_repeat_link_of_a_held_contact_takes_the_card_and_registry_and_keeps_the_key
     let held = bob.get_contact(&id).unwrap().unwrap();
     assert_eq!(again, id);
     assert_eq!(bob.list_contacts().unwrap().len(), 1);
-    assert_eq!(held.card().display_name(), "Alice Again");
+    assert_eq!(held.card().display_name(), "Alice");
     assert_eq!(
         held.shared_key().map(|key| *key.as_bytes()),
         Some(*shared.as_bytes())

@@ -16,9 +16,12 @@ use crate::exchange::X25519KeyPair;
 use crate::exchange::link_initiator::{
     LinkInitiatorFailureReason, LinkInitiatorSession, LinkInitiatorState,
 };
+#[cfg(not(feature = "notice-core"))]
+use crate::exchange::link_mode::serialize_link_card_payload;
+#[cfg(feature = "notice-core")]
+use crate::exchange::link_mode::serialize_link_card_payload_with_registry;
 use crate::exchange::link_mode::{
     LinkExchangeBinding, initiator_generate_named, parse_exchange_deep_link, responder_open,
-    serialize_link_card_payload,
 };
 use crate::exchange::link_pake::LinkCode;
 use crate::exchange::link_responder::{
@@ -268,8 +271,9 @@ impl ProfileEngine {
                 {
                     match self.signed_card(&exchange.exchange_keypair, &exchange.card, &binding) {
                         Some(signed) => session.deposit_card(&signed),
-                        // The identity was removed mid-exchange: nothing can
-                        // sign our card, so the exchange ends here.
+                        // Nothing can sign our card (the identity was removed
+                        // mid-exchange, or this device has no registry to
+                        // carry yet), so the exchange ends here.
                         None => session.cancel(),
                     }
                 }
@@ -292,6 +296,30 @@ impl ProfileEngine {
         }
     }
 
+    /// Our card signed for `binding`, carrying this device's registry so
+    /// the peer can send it card updates (vauchi/private#1572).
+    #[cfg(feature = "notice-core")]
+    fn signed_card(
+        &self,
+        exchange_keypair: &X25519KeyPair,
+        card: &ContactCard,
+        binding: &LinkExchangeBinding,
+    ) -> Option<Vec<u8>> {
+        let identity = self.identity()?;
+        let (registry, device_key) = self.cohort_exchange_bootstrap().ok()?;
+        Some(serialize_link_card_payload_with_registry(
+            identity.signing_keypair(),
+            exchange_keypair.public_key(),
+            self.relay_server_url(),
+            card,
+            binding,
+            &registry,
+            &device_key,
+        ))
+    }
+
+    /// A build without the notice core has no registry to carry.
+    #[cfg(not(feature = "notice-core"))]
     fn signed_card(
         &self,
         exchange_keypair: &X25519KeyPair,

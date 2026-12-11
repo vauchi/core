@@ -184,11 +184,13 @@ impl ProfileEngine {
     /// from the first message). Both sides hold both keys, so the role can
     /// be derived from identity ordering alone — no flow-role plumbing.
     ///
-    /// Idempotent: re-receiving the same peer (contact id = `hex(identity
-    /// pubkey)`) returns the existing contact and keeps its ratchet rather
-    /// than re-keying an in-flight channel. Enforces the per-identity
-    /// contact limit. Rejects the degenerate self-exchange (our own
-    /// bootstrap). Returns the contact id.
+    /// Re-receiving a held peer (contact id = `hex(identity pubkey)`)
+    /// saves only the registry it carried: the contact's card, key and
+    /// ratchet stay as they are rather than re-keying an in-flight channel.
+    /// Enforces the per-identity contact limit. Rejects the degenerate
+    /// self-exchange (our own bootstrap) and, in a build that carries a
+    /// device registry, a peer that carries none (vauchi/private#1572).
+    /// Returns the contact id.
     pub fn complete_link_exchange(
         &self,
         card_bytes: &[u8],
@@ -200,9 +202,9 @@ impl ProfileEngine {
     }
 
     /// [`Self::complete_link_exchange`], and whether the contact was
-    /// already held. A held contact is left exactly as it is, so the caller
-    /// must not tell its person that anything was added or updated
-    /// (vauchi/private#1285).
+    /// already held. A held contact gains only the registry, which its
+    /// person does not see, so the caller must not tell its person that
+    /// anything was added or updated (vauchi/private#1285).
     pub(crate) fn complete_link_exchange_reporting(
         &self,
         card_bytes: &[u8],
@@ -222,6 +224,7 @@ impl ProfileEngine {
             exchange_pubkey,
             relay_url,
             card,
+            registry,
         } = payload;
 
         let our_identity = *self
@@ -239,11 +242,18 @@ impl ProfileEngine {
             return Err(VauchiError::Exchange(ExchangeError::SelfExchange));
         }
 
+        // A contact without the peer's registry could never be sent its
+        // card updates; this build sends ours, so it takes none without.
+        if cfg!(feature = "notice-core") && registry.is_none() {
+            return Err(VauchiError::Exchange(ExchangeError::DeviceRegistryMissing));
+        }
+
         let contact_id = hex::encode(identity_pubkey);
 
-        // Idempotent: keep the existing contact and its ratchet — re-keying
-        // would desync an already-established channel.
-        if self.storage.contacts().load_contact(&contact_id)?.is_some() {
+        // Keep the existing key and ratchet — re-keying would desync an
+        // already-established channel.
+        if let Some(held) = self.storage.contacts().load_contact(&contact_id)? {
+            self.save_held_link_registry(&held, registry.as_ref())?;
             return Ok((contact_id, true));
         }
 
@@ -268,7 +278,6 @@ impl ProfileEngine {
             Some(relay_url),
             now,
         );
-        self.add_contact(contact)?;
 
         // Deterministic role + init via the shared seam (consolidation
         // Step 2b): the helper owns the smaller-identity rule and the
@@ -287,11 +296,32 @@ impl ProfileEngine {
                 )),
             )
             .map_err(|e| VauchiError::Crypto(format!("link ratchet bootstrap: {e:?}")))?;
-        self.save_exchange_ratchet(&contact_id, &ratchet, is_initiator)?;
-        // The initiator's first send is what gives the responder a sending
-        // chain, so both sides owe a repropagation pass (see `finish_exchange`).
-        self.mark_own_card_repropagate()?;
+        // Contact, registry, pins, ratchet and the repropagation marker
+        // commit together, as for an in-person exchange.
+        self.save_exchanged_contact_bootstrapped(
+            &contact,
+            &ratchet,
+            is_initiator,
+            registry.as_ref(),
+        )?;
 
         Ok((contact_id, false))
+    }
+
+    /// A repeat Link of a held contact saves the registry it carried, with
+    /// its pins, so card updates can reach the peer's devices. The card,
+    /// key and ratchet stay as the first exchange made them, whatever state
+    /// the contact is in, so the completion screen's "nothing was changed"
+    /// stays true (vauchi/private#1285, #1572).
+    fn save_held_link_registry(
+        &self,
+        held: &Contact,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<()> {
+        let registry_cover = self
+            .storage
+            .with_transaction(|| self.save_exchange_registry(held, registry))?;
+        self.finish_staged_sync_item(registry_cover);
+        Ok(())
     }
 }

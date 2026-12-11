@@ -18,9 +18,10 @@
 use crate::common;
 
 use common::helpers::create_vauchi_with_card;
+use common::link_payload::signed_link_card;
 use vauchi_core::contact::statistics::compute_statistics;
 use vauchi_core::exchange::X25519KeyPair;
-use vauchi_core::exchange::link_mode::{LinkExchangeBinding, serialize_link_card_payload};
+use vauchi_core::exchange::link_mode::LinkExchangeBinding;
 use vauchi_core::{ContactField, ExchangeTransport, FieldType, Vauchi};
 
 /// The link and escrow handshake both sides share.
@@ -38,8 +39,8 @@ fn deposit_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32])
     let identity_pubkey = *identity.signing_public_key();
     let exchange_keypair = X25519KeyPair::generate();
     let card = v.own_card().expect("own_card ok").expect("own card exists");
-    let payload = serialize_link_card_payload(
-        identity.signing_keypair(),
+    let payload = signed_link_card(
+        v,
         exchange_keypair.public_key(),
         relay_url,
         &card,
@@ -122,8 +123,12 @@ fn link_exchange_yields_live_updatable_contacts_on_both_sides() {
         .unwrap();
     let new_card = sender.own_card().unwrap().unwrap();
 
-    let encrypted =
-        common::card_update::seal_update_default(sender, recipient_in_sender, &old_card, &new_card);
+    let encrypted = common::card_update::seal_device_signed_update(
+        sender,
+        recipient_in_sender,
+        &old_card,
+        &new_card,
+    );
     vauchi_core::api::process_single_card_update(
         receiver.identity().unwrap(),
         receiver.storage(),

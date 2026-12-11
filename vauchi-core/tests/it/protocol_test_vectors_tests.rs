@@ -904,11 +904,13 @@ fn write_test_vectors_when_asked() {
              32-byte nonce, base64url without padding; handshake gate, presence slot \
              and epk slot are hex(SHA-256(nonce || label)); escrow gate and slots are \
              hex(SHA-256(HKDF(DH, info))) and the card key HKDF(DH, card_key_info) with \
-             DH = X25519(responder ephemeral, initiator ephemeral); the v3 payload is \
-             0x03 || signature(64) || JSON body, the Ed25519 signature over \
-             bootstrap_domain || nonce || initiator ephemeral || responder ephemeral \
-             || JSON body; link_shared_key = HKDF(X25519(x3dh_i, x3dh_r), \
-             link_shared_key_info)."
+             DH = X25519(responder ephemeral, initiator ephemeral); the v4 payload is \
+             0x04 || signature(64) || JSON body || device proof(64), the Ed25519 \
+             signature over bootstrap_domain || nonce || initiator ephemeral || \
+             responder ephemeral || JSON body, the body carrying the registry JSON, \
+             and the device proof the registry's signing device's Ed25519 signature \
+             over device_proof_domain || signature || that signed message; \
+             link_shared_key = HKDF(X25519(x3dh_i, x3dh_r), link_shared_key_info)."
                 .into(),
         ],
         identity: compute_identity(seed(0x01)),

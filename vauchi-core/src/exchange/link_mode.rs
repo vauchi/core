@@ -26,24 +26,36 @@ use crate::crypto::signing::{Signature, SigningKeyPair, verify_signature};
 use crate::crypto::x25519::X25519KeyPair;
 use crate::exchange::escrow::{EscrowKeys, EscrowRole};
 use crate::exchange::link_pake::{LINK_PAKE_MESSAGE_LEN, LinkCode, LinkPake, LinkPakeError};
+use crate::exchange::registry_bootstrap;
+use crate::identity::RegistryBroadcast;
+use crate::identity::device::MAX_REGISTRY_BROADCAST_JSON_BYTES;
 use crate::platform::Command;
+use vauchi_protocol::escrow::MAX_BLOB_BYTES;
 
 /// Payload version for the symmetric, updatable exchange (ADR-050): the
-/// depositor's identity key, card, fresh exchange key and relay
-/// routing, signed by the identity key for this exchange — so both sides
-/// derive the same `shared_key` and establish a live update channel, not a
-/// frozen import. v2 signed only the exchange key and relay URL, so a
-/// rewritten card or a payload from another exchange still verified (#942).
+/// depositor's identity key, card, fresh exchange key, relay routing and
+/// device registry, signed by the identity key for this exchange — so both
+/// sides derive the same `shared_key` and establish a live update channel,
+/// not a frozen import. v2 signed only the exchange key and relay URL, so a
+/// rewritten card or a payload from another exchange still verified (#942);
+/// v3 carried no registry, so its contact could not be sent card updates
+/// (vauchi/private#1572).
 ///
-/// Format: `[3][signature: 64][json body]`.
-const CARD_PAYLOAD_VERSION: u8 = 3;
+/// Format: `[4][signature: 64][json body][device proof: 64]`, the proof
+/// present when the body carries a registry.
+const CARD_PAYLOAD_VERSION: u8 = 4;
 
 /// Domain-separation prefix for the link-mode bootstrap signature
 /// (ADR-002/007). Signed over `[domain][nonce][initiator_epk]
 /// [responder_epk][json body]`: the body is the only variable field and
 /// comes last, so the layout is unambiguous without length prefixes, and
 /// signing its exact bytes needs no canonical re-serialisation.
-const LINK_BOOTSTRAP_DOMAIN: &[u8] = b"vauchi-link-bootstrap-v3";
+const LINK_BOOTSTRAP_DOMAIN: &[u8] = b"vauchi-link-bootstrap-v4";
+
+/// Domain of the device proof: the registry's signing device signs
+/// `[domain][identity signature][identity-signed message]`, as Hover's
+/// payload does, so the proof binds this payload and this exchange.
+const LINK_DEVICE_PROOF_DOMAIN: &[u8] = b"vauchi-link-device-proof-v4";
 
 const SIGNATURE_LEN: usize = 64;
 
@@ -630,6 +642,9 @@ pub struct LinkCardPayload {
     pub relay_url: String,
     /// The peer's card.
     pub card: ContactCard,
+    /// The peer's device registry, signed by its identity and proved by
+    /// the device that signed it; `None` when the peer carried none.
+    pub registry: Option<RegistryBroadcast>,
 }
 
 /// Serde body of a payload (the bytes after the signature).
@@ -642,6 +657,8 @@ struct CardPayloadBody {
     exchange_pubkey: [u8; 32],
     relay_url: String,
     card: ContactCard,
+    /// The sender's `RegistryBroadcast` JSON; empty when it carries none.
+    registry: String,
 }
 
 /// Build the domain-separated message the bootstrap signature covers.
@@ -656,11 +673,12 @@ fn bootstrap_signing_message(binding: &LinkExchangeBinding, body: &[u8]) -> Vec<
     .concat()
 }
 
-/// Serialize a link-mode card payload (ADR-050): identity key + card, plus
-/// the depositor's fresh exchange key and relay routing, signed by the
-/// identity key for `binding` so the peer can verify the bootstrap.
+/// Serialize a link-mode card payload (ADR-050) that carries no device
+/// registry: identity key + card, plus the depositor's fresh exchange key
+/// and relay routing, signed by the identity key for `binding`. A receiver
+/// that carries a registry of its own refuses it (vauchi/private#1572).
 ///
-/// Format: `[3][signature: 64][json of CardPayloadBody]`.
+/// Format: `[4][signature: 64][json of CardPayloadBody]`.
 pub fn serialize_link_card_payload(
     signing_keypair: &SigningKeyPair,
     exchange_pubkey: &[u8; 32],
@@ -668,24 +686,94 @@ pub fn serialize_link_card_payload(
     card: &ContactCard,
     binding: &LinkExchangeBinding,
 ) -> Vec<u8> {
+    signed_payload(
+        signing_keypair,
+        exchange_pubkey,
+        relay_url,
+        card,
+        binding,
+        String::new(),
+    )
+    .0
+}
+
+/// [`serialize_link_card_payload`] carrying `registry`, proved by
+/// `device_key` (the device that signed it): the identity signs the body
+/// with the registry, then the device signs
+/// `[LINK_DEVICE_PROOF_DOMAIN][identity signature][identity-signed message]`,
+/// appended (vauchi/private#1572).
+///
+/// Format: `[4][signature: 64][json of CardPayloadBody][device proof: 64]`.
+pub fn serialize_link_card_payload_with_registry(
+    signing_keypair: &SigningKeyPair,
+    exchange_pubkey: &[u8; 32],
+    relay_url: &str,
+    card: &ContactCard,
+    binding: &LinkExchangeBinding,
+    registry: &RegistryBroadcast,
+    device_key: &SigningKeyPair,
+) -> Vec<u8> {
+    let (mut payload, message) = signed_payload(
+        signing_keypair,
+        exchange_pubkey,
+        relay_url,
+        card,
+        binding,
+        registry.to_json(),
+    );
+    let proof = device_key.sign(&device_proof_message(&payload[1..=SIGNATURE_LEN], &message));
+    payload.extend_from_slice(proof.as_bytes());
+    payload
+}
+
+/// `[4][signature][body]` and the message the signature covers.
+fn signed_payload(
+    signing_keypair: &SigningKeyPair,
+    exchange_pubkey: &[u8; 32],
+    relay_url: &str,
+    card: &ContactCard,
+    binding: &LinkExchangeBinding,
+    registry: String,
+) -> (Vec<u8>, Vec<u8>) {
     let body = CardPayloadBody {
         identity_pubkey: *signing_keypair.public_key().as_bytes(),
         exchange_pubkey: *exchange_pubkey,
         relay_url: relay_url.to_string(),
         card: card.clone(),
+        registry,
     };
     let body = serde_json::to_vec(&body).expect("card payload serialization should not fail");
-    let signature = signing_keypair.sign(&bootstrap_signing_message(binding, &body));
-    [&[CARD_PAYLOAD_VERSION][..], signature.as_bytes(), &body].concat()
+    let message = bootstrap_signing_message(binding, &body);
+    let signature = signing_keypair.sign(&message);
+    (
+        [&[CARD_PAYLOAD_VERSION][..], signature.as_bytes(), &body].concat(),
+        message,
+    )
+}
+
+fn device_proof_message(identity_signature: &[u8], signed_message: &[u8]) -> Vec<u8> {
+    [LINK_DEVICE_PROOF_DOMAIN, identity_signature, signed_message].concat()
+}
+
+fn malformed(reason: &str) -> LinkModeError {
+    LinkModeError::MalformedCardPayload(reason.to_string())
 }
 
 /// Parse a link-mode card payload signed for `binding`. Only the current
 /// version is accepted, and its signature is verified against the embedded
-/// identity key; any failure is a rejection (fail-closed).
+/// identity key; a carried registry must be signed by that identity and
+/// proved, over this payload, by the device that signed it. Any failure is
+/// a rejection (fail-closed).
 pub fn parse_link_card_payload(
     data: &[u8],
     binding: &LinkExchangeBinding,
 ) -> Result<LinkCardPayload, LinkModeError> {
+    if data.len() > MAX_BLOB_BYTES {
+        return Err(LinkModeError::MalformedCardPayload(format!(
+            "{} bytes, over the {MAX_BLOB_BYTES}-byte escrow limit",
+            data.len()
+        )));
+    }
     let rest = match data.split_first() {
         Some((&CARD_PAYLOAD_VERSION, rest)) => rest,
         Some((other, _)) => {
@@ -693,34 +781,68 @@ pub fn parse_link_card_payload(
                 "unsupported version byte: {other}"
             )));
         }
-        None => {
-            return Err(LinkModeError::MalformedCardPayload(
-                "empty payload".to_string(),
-            ));
-        }
+        None => return Err(malformed("empty payload")),
     };
-    let Some((signature, body_bytes)) = rest.split_first_chunk::<SIGNATURE_LEN>() else {
+    let Some((signature, body_and_proof)) = rest.split_first_chunk::<SIGNATURE_LEN>() else {
         return Err(LinkModeError::MalformedCardPayload(format!(
             "payload shorter than its {SIGNATURE_LEN}-byte signature"
         )));
     };
-    let body: CardPayloadBody = serde_json::from_slice(body_bytes)
-        .map_err(|e| LinkModeError::MalformedCardPayload(e.to_string()))?;
+    // The body is one JSON object; whatever follows it is the device proof.
+    let mut bodies =
+        serde_json::Deserializer::from_slice(body_and_proof).into_iter::<CardPayloadBody>();
+    let body = match bodies.next() {
+        Some(Ok(body)) => body,
+        Some(Err(e)) => return Err(LinkModeError::MalformedCardPayload(e.to_string())),
+        None => return Err(malformed("empty body")),
+    };
+    let (body_bytes, proof) = body_and_proof.split_at(bodies.byte_offset());
+    let message = bootstrap_signing_message(binding, body_bytes);
     if !verify_signature(
         &body.identity_pubkey,
-        &bootstrap_signing_message(binding, body_bytes),
+        &message,
         &Signature::from_bytes(*signature),
     ) {
-        return Err(LinkModeError::MalformedCardPayload(
-            "bootstrap signature verification failed".to_string(),
-        ));
+        return Err(malformed("bootstrap signature verification failed"));
     }
+    let registry = proved_registry(&body, signature, &message, proof)?;
     Ok(LinkCardPayload {
         identity_pubkey: body.identity_pubkey,
         exchange_pubkey: body.exchange_pubkey,
         relay_url: body.relay_url,
         card: body.card,
+        registry,
     })
+}
+
+/// The body's registry, opened for its identity and proved by `proof`
+/// over this payload; a body without one must end the payload.
+fn proved_registry(
+    body: &CardPayloadBody,
+    signature: &[u8],
+    message: &[u8],
+    proof: &[u8],
+) -> Result<Option<RegistryBroadcast>, LinkModeError> {
+    if body.registry.is_empty() {
+        return match proof {
+            [] => Ok(None),
+            _ => Err(malformed("bytes after a body without a registry")),
+        };
+    }
+    if body.registry.len() > MAX_REGISTRY_BROADCAST_JSON_BYTES {
+        return Err(malformed("device registry refused"));
+    }
+    let registry = registry_bootstrap::open(body.registry.as_bytes(), &body.identity_pubkey)
+        .ok()
+        .flatten()
+        .ok_or_else(|| malformed("device registry refused"))?;
+    registry_bootstrap::verify_device_proof(
+        &registry,
+        &device_proof_message(signature, message),
+        proof,
+    )
+    .map_err(|_| malformed("device proof did not verify"))?;
+    Ok(Some(registry))
 }
 
 /// Derive the persistent shared communication key for a link-mode exchange

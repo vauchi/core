@@ -19,10 +19,10 @@ use vauchi_core::exchange::escrow::{EscrowKeys, EscrowRole};
 use vauchi_core::exchange::key_order::is_initiator;
 use vauchi_core::exchange::link_mode::{
     LinkExchangeBinding, derive_link_shared_key, initiator_generate_named, parse_link_card_payload,
-    parse_link_url, serialize_link_card_payload,
+    parse_link_url, serialize_link_card_payload_with_registry,
 };
 use vauchi_core::exchange::{ExchangeEvent, ExchangeSession, ExchangeState, MockProximityVerifier};
-use vauchi_core::identity::{DeviceNumber, Identity};
+use vauchi_core::identity::{DeviceNumber, Identity, RegistryBroadcast};
 
 use super::protocol_test_vectors_tests::{hex32, load, seed};
 
@@ -35,7 +35,8 @@ const LINK_ESCROW_GATE_INFO: &str = "vauchi-escrow-pake-gate-v1";
 const LINK_ESCROW_SLOT_INIT_INFO: &str = "vauchi-escrow-pake-slot-init-v1";
 const LINK_ESCROW_SLOT_RESP_INFO: &str = "vauchi-escrow-pake-slot-resp-v1";
 const LINK_ESCROW_CARD_KEY_INFO: &str = "vauchi-escrow-pake-card-key-v1";
-const LINK_BOOTSTRAP_DOMAIN: &str = "vauchi-link-bootstrap-v3";
+const LINK_BOOTSTRAP_DOMAIN: &str = "vauchi-link-bootstrap-v4";
+const LINK_DEVICE_PROOF_DOMAIN: &str = "vauchi-link-device-proof-v4";
 const LINK_SHARED_KEY_INFO: &str = "vauchi-link-shared-key-v1";
 const VECTOR_NOW: u64 = 1_793_100_000;
 
@@ -70,9 +71,10 @@ pub(crate) struct QrSymmetricVector {
 }
 
 /// One link exchange end to end: the link, the three nonce-derived slots,
-/// the escrow gate, slots and card key from the ephemeral DH, the signed v2
-/// card payload and the shared key the two fresh exchange keys give (Link and
-/// Relay-Mediated Exchange A1 to A10).
+/// the escrow gate, slots and card key from the ephemeral DH, the signed v4
+/// card payload with its device registry and device proof, and the shared
+/// key the two fresh exchange keys give (Link and Relay-Mediated Exchange
+/// A1 to A10).
 #[derive(Serialize, Deserialize)]
 pub(crate) struct LinkExchangeVector {
     url: String,
@@ -106,13 +108,38 @@ pub(crate) struct LinkExchangeVector {
     relay_url: String,
     card_id: String,
     card_display_name: String,
-    initiator_payload_v3: String,
+    initiator_device_seed: String,
+    initiator_registry: String,
+    initiator_payload_v4: String,
     bootstrap_signature: String,
+    device_proof_domain: String,
+    device_proof: String,
     link_shared_key_info: String,
     link_shared_key: String,
 }
 
 // ── Mutual QR exchange ────────────────────────────────────────────────
+
+/// The identity's registry, its one device in cohort 1, signed by that
+/// device's key from `device_seed` at [`VECTOR_NOW`].
+fn vector_registry(
+    identity: &Identity,
+    device_seed: [u8; 32],
+) -> (RegistryBroadcast, vauchi_core::crypto::SigningKeyPair) {
+    let device_key = vauchi_core::crypto::SigningKeyPair::from_seed(&device_seed);
+    let mut registry = identity.initial_device_registry_naming(*device_key.public_key().as_bytes());
+    registry
+        .set_notice_cohort(identity.device_id(), Some(1), identity.signing_keypair())
+        .expect("cohort");
+    let broadcast = RegistryBroadcast::signed_by_device(
+        &registry,
+        identity.signing_keypair(),
+        *identity.device_id(),
+        &device_key,
+        VECTOR_NOW,
+    );
+    (broadcast, device_key)
+}
 
 fn vector_identity(seed_byte: u8, name: &str) -> Identity {
     Identity::from_device_link(
@@ -341,6 +368,7 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
     );
 
     let identity = vector_identity(0x73, "Vector Link");
+    let (registry, device_key) = vector_registry(&identity, seed(0x77));
     let exchange_i = X25519KeyPair::from_bytes(seed(0x74));
     let exchange_r = X25519KeyPair::from_bytes(seed(0x75));
     let relay_url = "https://relay.vauchi.app";
@@ -350,14 +378,17 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
         initiator_epk: *initiator.public_key(),
         responder_epk: *responder.public_key(),
     };
-    let payload = serialize_link_card_payload(
+    let payload = serialize_link_card_payload_with_registry(
         identity.signing_keypair(),
         exchange_i.public_key(),
         relay_url,
         &card,
         &binding,
+        &registry,
+        &device_key,
     );
     let signature = payload[1..65].to_vec();
+    let device_proof = payload[payload.len() - 64..].to_vec();
     let link_shared_key =
         derive_link_shared_key(&exchange_i, exchange_r.public_key()).expect("shared");
 
@@ -391,8 +422,12 @@ pub(crate) fn compute_link_exchange() -> LinkExchangeVector {
         relay_url: relay_url.to_string(),
         card_id: card.id().to_string(),
         card_display_name: "Vector".to_string(),
-        initiator_payload_v3: hex::encode(&payload),
+        initiator_device_seed: hex::encode(seed(0x77)),
+        initiator_registry: registry.to_json(),
+        initiator_payload_v4: hex::encode(&payload),
         bootstrap_signature: hex::encode(signature),
+        device_proof_domain: LINK_DEVICE_PROOF_DOMAIN.to_string(),
+        device_proof: hex::encode(device_proof),
         link_shared_key_info: LINK_SHARED_KEY_INFO.to_string(),
         link_shared_key: hex::encode(link_shared_key.as_bytes()),
     }
@@ -466,21 +501,25 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
         hex::encode(identity.signing_public_key()),
         v.initiator_identity_public
     );
+    let (registry, device_key) = vector_registry(&identity, hex32(&v.initiator_device_seed));
+    assert_eq!(registry.to_json(), v.initiator_registry);
     let exchange_i = X25519KeyPair::from_bytes(hex32(&v.initiator_x3dh_secret));
     let binding = LinkExchangeBinding {
         nonce,
         initiator_epk: hex32(&v.initiator_public),
         responder_epk: hex32(&v.responder_public),
     };
-    let payload = serialize_link_card_payload(
+    let payload = serialize_link_card_payload_with_registry(
         identity.signing_keypair(),
         exchange_i.public_key(),
         &v.relay_url,
         &vector_card(),
         &binding,
+        &registry,
+        &device_key,
     );
-    assert_eq!(hex::encode(&payload), v.initiator_payload_v3);
-    assert_eq!(payload[0], 0x03);
+    assert_eq!(hex::encode(&payload), v.initiator_payload_v4);
+    assert_eq!(payload[0], 0x04);
     let parsed_payload = parse_link_card_payload(&payload, &binding).expect("payload parses");
     assert_eq!(
         hex::encode(parsed_payload.identity_pubkey),
@@ -492,17 +531,32 @@ fn link_exchange_vector_matches_the_url_slots_escrow_payload_and_shared_key() {
     );
     assert_eq!(parsed_payload.relay_url, v.relay_url);
     assert_eq!(parsed_payload.card.id(), v.card_id);
+    assert_eq!(
+        parsed_payload.registry.map(|carried| carried.to_json()),
+        Some(v.initiator_registry.clone())
+    );
     // The signature is Ed25519 over domain || nonce || initiator epk ||
-    // responder epk || the JSON body that follows it in the payload.
+    // responder epk || the JSON body that follows it in the payload, which
+    // carries the registry; the device proof after the body is the
+    // registry's device signing proof_domain || signature || that message.
+    let body = &payload[65..payload.len() - 64];
+    let body_json: serde_json::Value = serde_json::from_slice(body).expect("body json");
+    assert_eq!(body_json["registry"], v.initiator_registry.as_str());
     let mut message = v.bootstrap_domain.as_bytes().to_vec();
     message.extend_from_slice(&nonce);
     message.extend_from_slice(&binding.initiator_epk);
     message.extend_from_slice(&binding.responder_epk);
-    message.extend_from_slice(&payload[65..]);
+    message.extend_from_slice(body);
     assert_eq!(hex::encode(&payload[1..65]), v.bootstrap_signature);
     assert_eq!(
         hex::encode(identity.signing_keypair().sign(&message).as_bytes()),
         v.bootstrap_signature
+    );
+    let proof_input = [v.device_proof_domain.as_bytes(), &payload[1..65], &message].concat();
+    assert_eq!(hex::encode(&payload[payload.len() - 64..]), v.device_proof);
+    assert_eq!(
+        hex::encode(device_key.sign(&proof_input).as_bytes()),
+        v.device_proof
     );
     let mut tampered = payload.clone();
     let last = tampered.len() - 1;

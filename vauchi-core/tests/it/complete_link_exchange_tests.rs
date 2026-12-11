@@ -14,9 +14,10 @@
 //!
 //! Record: `_private/docs/problems/2026-06-03-link-symmetric-exchange-wiring/`.
 
+use crate::common::link_payload::signed_link_card;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::exchange::X25519KeyPair;
-use vauchi_core::exchange::link_mode::{LinkExchangeBinding, serialize_link_card_payload};
+use vauchi_core::exchange::link_mode::LinkExchangeBinding;
 use vauchi_core::{ExchangeTransport, Vauchi, VauchiError};
 
 fn vauchi_with_identity(name: &str) -> Vauchi {
@@ -40,8 +41,8 @@ fn build_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32]) {
     let identity_pubkey = *identity.signing_public_key();
     let exchange_keypair = X25519KeyPair::generate();
     let card = ContactCard::new(identity.display_name());
-    let payload = serialize_link_card_payload(
-        identity.signing_keypair(),
+    let payload = signed_link_card(
+        v,
         exchange_keypair.public_key(),
         relay_url,
         &card,
@@ -51,12 +52,13 @@ fn build_v2(v: &Vauchi, relay_url: &str) -> (Vec<u8>, X25519KeyPair, [u8; 32]) {
 }
 
 /// The payload with its card's display name rewritten and its signature
-/// left as it was: `[version][signature: 64][json body]`.
+/// left as it was: `[version][signature: 64][json body][device proof: 64]`.
 fn with_card_renamed(payload: &[u8], name: &str) -> Vec<u8> {
-    let (head, body) = payload.split_at(65);
+    let (head, rest) = payload.split_at(65);
+    let (body, proof) = rest.split_at(rest.len() - 64);
     let mut body: serde_json::Value = serde_json::from_slice(body).expect("payload body json");
     body["card"]["display_name"] = serde_json::json!(name);
-    [head, &serde_json::to_vec(&body).expect("body json")].concat()
+    [head, &serde_json::to_vec(&body).expect("body json"), proof].concat()
 }
 
 // @claim: S9

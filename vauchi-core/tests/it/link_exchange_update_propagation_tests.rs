@@ -9,11 +9,12 @@
 //! the initiator's next sync then primes the responder's sending chain,
 //! exactly as the QR/BLE path does in `finish_exchange`.
 
+use crate::common::link_payload::signed_link_card;
 use vauchi_core::Vauchi;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::exchange::X25519KeyPair;
 use vauchi_core::exchange::key_order::is_initiator;
-use vauchi_core::exchange::link_mode::{LinkExchangeBinding, serialize_link_card_payload};
+use vauchi_core::exchange::link_mode::LinkExchangeBinding;
 
 /// The link and escrow handshake both sides share.
 const EXCHANGE: LinkExchangeBinding = LinkExchangeBinding {
@@ -32,8 +33,8 @@ fn link_payload(v: &Vauchi) -> (Vec<u8>, X25519KeyPair) {
     let identity = v.identity().expect("identity exists");
     let exchange_keypair = X25519KeyPair::generate();
     let card = ContactCard::new(identity.display_name());
-    let payload = serialize_link_card_payload(
-        identity.signing_keypair(),
+    let payload = signed_link_card(
+        v,
         exchange_keypair.public_key(),
         "https://relay.example",
         &card,

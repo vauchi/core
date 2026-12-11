@@ -94,6 +94,12 @@ fn disabling_the_duress_pin_leaves_the_rows_shaped_as_without_one() {
             "a disabled duress PIN still unlocks"
         );
     }
+    // The file counts each wrong try (vauchi/private#1593), so the other
+    // install makes the same one.
+    assert!(
+        without.open().authenticate(DURESS_PIN).is_err(),
+        "a PIN never set unlocks"
+    );
 
     for table in ["identity", "duress_content"] {
         assert_eq!(

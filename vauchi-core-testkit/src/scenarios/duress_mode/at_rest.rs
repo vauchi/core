@@ -196,6 +196,12 @@ pub fn assert_a_duress_session_and_disabling_leave_them_alike(installs: &TwoInst
             "a disabled duress PIN still unlocks"
         );
     }
+    // The file counts each wrong try (vauchi/private#1593), so the other
+    // install makes the same one.
+    assert!(
+        installs.without.open().authenticate(DURESS_PIN).is_err(),
+        "a PIN never set unlocks"
+    );
     for table in TABLES_THAT_COULD_GIVE_DURESS_AWAY {
         assert_same_shape(installs, table, "a disabled duress PIN tells itself apart");
     }

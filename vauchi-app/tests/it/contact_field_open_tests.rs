@@ -8,112 +8,24 @@
 //! row's opaque activation, dispatch it, and read the link the engine asks the
 //! shell to open.
 
-use vauchi_app::ui::{
-    ActionResult, AppEngine, AppScreen, PreparedSurface, UserAction, WorkflowEngine,
-};
-use vauchi_core::api::Vauchi;
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
-use vauchi_core::exchange::capability::{DeviceCapabilities, Platform};
-use vauchi_core::{ActionSpec, Command, Event, ImportSource, PresentationNode, SurfaceId};
+use vauchi_core::contact_card::{ContactField, FieldType};
+use vauchi_core::exchange::capability::Platform;
+
+use crate::common::presentation_flow::field_openings;
 
 const ADDRESS: &str = "Bahnhofstrasse 1, 8001 Zürich";
 const ENCODED: &str = "Bahnhofstrasse+1%2C+8001+Z%C3%BCrich";
 
-struct ContactScreen {
-    engine: AppEngine,
-    surface_id: SurfaceId,
-    prepared: PreparedSurface,
-}
-
-/// A contact holding one field, open on `platform`.
-fn contact_screen(platform: Platform, field: ContactField) -> (ContactScreen, String) {
-    let mut vauchi = Vauchi::in_memory().unwrap();
-    vauchi.create_identity("Alice").unwrap();
-    let field_id = field.id().to_string();
-    let mut card = ContactCard::new("Bob");
-    card.add_field(field).unwrap();
-    let contact =
-        Contact::from_import("contact-bob".into(), card, ImportSource::VcardFile, None, 0);
-    let contact_id = contact.id().to_string();
-    vauchi.add_contact(contact).unwrap();
-
-    let mut engine = AppEngine::new(vauchi);
-    engine.set_device_capabilities(DeviceCapabilities {
-        platform,
-        ..Default::default()
-    });
-    engine.navigate_to(AppScreen::ContactDetail { contact_id });
-    let surface_id = SurfaceId::new("contact.test").unwrap();
-    let prepared = PreparedSurface::from_screen(surface_id.clone(), 1, &engine.current_screen())
-        .expect("the contact screen projects to a generic surface");
-    (
-        ContactScreen {
-            engine,
-            surface_id,
-            prepared,
-        },
-        field_id,
-    )
-}
-
-impl ContactScreen {
-    fn field_row(&self, field_id: &str) -> (Option<ActionSpec>, Vec<ActionSpec>) {
-        fn walk(
-            nodes: &[PresentationNode],
-            list_id: &str,
-        ) -> Option<(Option<ActionSpec>, Vec<ActionSpec>)> {
-            nodes.iter().find_map(|node| match node {
-                PresentationNode::List { id, rows, .. } if id.as_str() == list_id => {
-                    let row = rows.first().expect("a field list holds its field's row");
-                    Some((row.activation.clone(), row.secondary_actions.clone()))
-                }
-                PresentationNode::Group { children, .. } => walk(children, list_id),
-                _ => None,
-            })
-        }
-        let Command::ReplaceSurface { surface } = self.prepared.command() else {
-            panic!("the contact screen projects atomically");
-        };
-        walk(&surface.nodes, &format!("field_{field_id}"))
-            .unwrap_or_else(|| panic!("no row for field `{field_id}`"))
-    }
-
-    /// The link the engine asks the shell to open when `action` is tapped.
-    fn open(&mut self, action: &ActionSpec) -> String {
-        let user_action: UserAction = self
-            .prepared
-            .reduce(Event::ActionActivated {
-                surface_id: self.surface_id.clone(),
-                interaction_id: action.interaction_id.clone(),
-            })
-            .expect("the row's action reduces to an engine action");
-        match self.engine.handle_action(user_action) {
-            ActionResult::OpenUrl { url } => url,
-            other => panic!("`{}` must open a link, got {other:?}", action.label),
-        }
-    }
-}
-
 /// Tap the field's row: its label and the link it opens.
 fn tap(platform: Platform, field: ContactField) -> (String, String) {
-    let (mut screen, field_id) = contact_screen(platform, field);
-    let activation = screen
-        .field_row(&field_id)
+    field_openings(platform, field)
         .0
-        .expect("the field's row is tappable");
-    let url = screen.open(&activation);
-    (activation.label, url)
+        .expect("the field's row is tappable")
 }
 
 /// Every extra choice on the field's row: its label and the link it opens.
 fn choices(platform: Platform, field: ContactField) -> Vec<(String, String)> {
-    let (mut screen, field_id) = contact_screen(platform, field);
-    let secondary = screen.field_row(&field_id).1;
-    secondary
-        .iter()
-        .map(|action| (action.label.clone(), screen.open(action)))
-        .collect()
+    field_openings(platform, field).1
 }
 
 fn address() -> ContactField {
@@ -256,12 +168,9 @@ fn a_field_with_nothing_to_open_is_not_tappable() {
         ContactField::new(FieldType::Custom, "Note", "likes tea", 0),
         ContactField::new(FieldType::Birthday, "Birthday", "1990-05-01", 0),
     ] {
-        let (screen, field_id) = contact_screen(Platform::Android, field);
-        let (activation, secondary) = screen.field_row(&field_id);
-        assert!(activation.is_none(), "{field_id} has no link, so no tap");
-        assert!(
-            secondary.is_empty(),
-            "{field_id} has no link, so no choices"
-        );
+        let label = field.label().to_string();
+        let (activation, secondary) = field_openings(Platform::Android, field);
+        assert!(activation.is_none(), "{label} has no link, so no tap");
+        assert!(secondary.is_empty(), "{label} has no link, so no choices");
     }
 }

@@ -5,10 +5,14 @@
 //! Drive the app through actions and inputs from its current presentation.
 
 use vauchi_app::ui::{
-    ActionListItem, ActionResult, AppEngine, AppScreen, Component, ScreenModel, ToggleItem,
-    UserAction, WorkflowEngine,
+    ActionListItem, ActionResult, AppEngine, AppScreen, Component, PreparedSurface, ScreenModel,
+    ToggleItem, UserAction, WorkflowEngine,
 };
-use vauchi_core::{ActionSpec, Command, Event, SurfaceId};
+use vauchi_core::api::Vauchi;
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::{ContactCard, ContactField};
+use vauchi_core::exchange::capability::{DeviceCapabilities, Platform};
+use vauchi_core::{ActionSpec, Command, Event, ImportSource, PresentationNode, SurfaceId};
 use vauchi_core_testkit::scenarios::presentation;
 
 fn contextual_action(
@@ -564,4 +568,72 @@ pub fn contact_detail_texts(engine: &mut AppEngine, name: &str) -> Vec<String> {
         .dispatch(presentation::select_row(&list, name))
         .expect("open the contact");
     screen_strings(&engine.current_screen())
+}
+
+/// A link the app asks the shell to open, with the label of the action
+/// that opens it.
+pub type Opening = (String, String);
+
+/// What a field of Bob's opens on `platform`, the way a shell drives it:
+/// the contact screen is projected, each of the field row's actions is
+/// reduced and dispatched, and the link the engine asks for is read. The
+/// first is the row's own tap, `None` when the row is not tappable; then
+/// every extra choice the row offers.
+pub fn field_openings(platform: Platform, field: ContactField) -> (Option<Opening>, Vec<Opening>) {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let field_id = field.id().to_string();
+    let mut card = ContactCard::new("Bob");
+    card.add_field(field).unwrap();
+    let contact =
+        Contact::from_import("contact-bob".into(), card, ImportSource::VcardFile, None, 0);
+    let contact_id = contact.id().to_string();
+    vauchi.add_contact(contact).unwrap();
+
+    let mut engine = AppEngine::new(vauchi);
+    engine.set_device_capabilities(DeviceCapabilities {
+        platform,
+        ..Default::default()
+    });
+    engine.navigate_to(AppScreen::ContactDetail { contact_id });
+    let surface_id = SurfaceId::new("contact.test").unwrap();
+    let prepared = PreparedSurface::from_screen(surface_id.clone(), 1, &engine.current_screen())
+        .expect("the contact screen projects to a generic surface");
+    let (tap, choices) = field_row(&prepared, &field_id);
+    let mut open = |action: &ActionSpec| -> Opening {
+        let user_action: UserAction = prepared
+            .reduce(Event::ActionActivated {
+                surface_id: surface_id.clone(),
+                interaction_id: action.interaction_id.clone(),
+            })
+            .expect("the row's action reduces to an engine action");
+        match engine.handle_action(user_action) {
+            ActionResult::OpenUrl { url } => (action.label.clone(), url),
+            other => panic!("`{}` must open a link, got {other:?}", action.label),
+        }
+    };
+    let tap = tap.as_ref().map(&mut open);
+    let choices = choices.iter().map(&mut open).collect();
+    (tap, choices)
+}
+
+fn field_row(prepared: &PreparedSurface, field_id: &str) -> (Option<ActionSpec>, Vec<ActionSpec>) {
+    fn walk(
+        nodes: &[PresentationNode],
+        list_id: &str,
+    ) -> Option<(Option<ActionSpec>, Vec<ActionSpec>)> {
+        nodes.iter().find_map(|node| match node {
+            PresentationNode::List { id, rows, .. } if id.as_str() == list_id => {
+                let row = rows.first().expect("a field list holds its field's row");
+                Some((row.activation.clone(), row.secondary_actions.clone()))
+            }
+            PresentationNode::Group { children, .. } => walk(children, list_id),
+            _ => None,
+        })
+    }
+    let Command::ReplaceSurface { surface } = prepared.command() else {
+        panic!("the contact screen projects atomically");
+    };
+    walk(&surface.nodes, &format!("field_{field_id}"))
+        .unwrap_or_else(|| panic!("no row for field `{field_id}`"))
 }

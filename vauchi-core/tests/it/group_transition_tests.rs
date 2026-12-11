@@ -8,7 +8,7 @@
 //! on ContactCard (transition to no-group mode). When the first group is
 //! created, field_visibility are preserved for the user to explicitly reassign.
 
-use vauchi_core::{ContactField, FieldType, Vauchi};
+use vauchi_core::{Contact, ContactCard, ContactField, FieldType, SymmetricKey, Vauchi};
 
 fn create_vauchi_with_identity(name: &str) -> Vauchi {
     let mut wb: Vauchi = Vauchi::in_memory().unwrap();
@@ -246,5 +246,47 @@ fn test_transition_does_not_migrate_hidden_fields() {
     assert!(
         !card.is_field_shown(&phone_id),
         "hidden phone should NOT be migrated to field_visibility"
+    );
+}
+
+/// What each contact gets of a field toggled Nobody that the only group
+/// lists, before and after that group is deleted: the toggle outranks the
+/// group (vauchi/private#1604), so deleting the group shows it to nobody.
+// @scenario: visibility_control :: Delete last group does not migrate hidden fields
+#[test]
+fn deleting_the_last_group_keeps_a_field_toggled_nobody_from_every_contact() {
+    let wb = create_vauchi_with_identity("Alice");
+    wb.add_own_field(ContactField::new(FieldType::Email, "Email", "a@co.com", 0))
+        .unwrap();
+    let field_id = wb.own_card().unwrap().unwrap().fields()[0].id().to_string();
+    wb.set_own_field_private(&field_id).unwrap();
+    let group = wb.create_group("Friends").unwrap().id().to_string();
+    wb.set_group_field_visibility(&group, &field_id, true)
+        .unwrap();
+    let contacts: Vec<String> = [[7u8; 32], [8u8; 32]]
+        .into_iter()
+        .map(|key| {
+            let contact =
+                Contact::from_exchange(key, ContactCard::new("peer"), SymmetricKey::generate(), 0);
+            let id = contact.id().to_owned();
+            wb.add_contact(contact).unwrap();
+            id
+        })
+        .collect();
+    wb.add_contact_to_group(&group, &contacts[0]).unwrap();
+    let seen = |wb: &Vauchi| -> Vec<bool> {
+        contacts
+            .iter()
+            .map(|id| wb.get_effective_field_visibility(id, &field_id).unwrap())
+            .collect()
+    };
+
+    let before = seen(&wb);
+    wb.delete_group(&group).unwrap();
+
+    assert_eq!(
+        (before, seen(&wb)),
+        (vec![false, false], vec![false, false]),
+        "(group member, ungrouped contact) before and after the delete"
     );
 }

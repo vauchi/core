@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# A test-only feature that implies no dev-build in the release bindings'
+# default: test-kdf weakens Argon2id, and nothing about dev-build sees it.
+
+[dependencies]
+vauchi-core = { workspace = true, default-features = false, features = ["network-rustls", "network-http"] }
+vauchi-app = { workspace = true, default-features = false, features = ["network-rustls", "network-http"] }
+
+[features]
+default = ["content-updates", "notice-core", "test-kdf"]
+content-updates = ["vauchi-app/content-updates"]
+dev-local-content = ["vauchi-app/dev-local-content"]
+notice-core = ["vauchi-app/notice-core"]
+test-kdf = ["vauchi-core/test-kdf"]
+dev-logging = ["dep:tracing-subscriber", "vauchi-app/dev-build"]

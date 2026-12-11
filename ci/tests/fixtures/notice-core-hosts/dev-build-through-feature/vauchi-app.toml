@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# notice-core names no dev-build itself, but another feature it turns on
+# does: every default build reaches dev-build, which a tag build refuses
+# (critics of vauchi/private#1568).
+
+[dependencies]
+vauchi-core = { workspace = true, default-features = false }
+
+[features]
+default = ["storage", "network-rustls", "content-updates", "notice-core"]
+storage = ["vauchi-core/storage"]
+content-updates = []
+network-rustls = ["vauchi-core/network-rustls", "storage"]
+network-http = ["vauchi-core/network-http"]
+dev-local-content = ["content-updates", "dev-build"]
+dev-build = []
+cohort-support = ["dev-build"]
+notice-core = ["vauchi-core/notice-core", "network-http", "cohort-support"]

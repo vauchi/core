@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The C ABI's notice-core also asks vauchi-app for dev-local-content, which
+# implies dev-build there: the release CABI is refused in a tag build.
+
+[dependencies]
+vauchi-core = { workspace = true, default-features = false, features = ["storage", "network-rustls", "network-http"] }
+vauchi-app = { workspace = true, default-features = false, features = ["network-rustls", "network-http", "content-updates"] }
+
+[features]
+default = ["notice-core"]
+dev-logging = ["dep:tracing-subscriber", "vauchi-app/dev-build"]
+notice-core = ["vauchi-app/notice-core", "vauchi-app/dev-local-content"]

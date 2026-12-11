@@ -387,5 +387,16 @@ caught dev-only-cohort 'FAIL: vauchi-platform turns notice-core on by default'
 caught dev-features-released "FAIL: vauchi-app's dev-local-content implies dev-build"
 caught dev-features-released "FAIL: vauchi-cabi's dev-logging implies dev-build"
 caught dev-features-released "FAIL: vauchi-platform's dev-logging implies dev-build"
+# The critics' cases of vauchi/private#1568.
+caught dev-build-through-feature "FAIL: vauchi-app's default reaches no dev-build"
+caught dev-build-through-feature "FAIL: vauchi-cabi's default reaches no dev-build"
+caught dev-build-through-app "FAIL: vauchi-cabi's default reaches no dev-build"
+caught dev-build-in-default "FAIL: vauchi-app's default reaches no dev-build"
+caught test-feature-in-default "FAIL: vauchi-platform's default turns on only release features: vauchi-core/test-kdf vauchi-platform/test-kdf"
+caught cohort-without-http "FAIL: vauchi-app's default builds the cohort runtime"
+caught app-run-twice-in-job "FAIL: vauchi-app's whole suite runs once, in test:app: test:app test:app"
+caught app-suite-package-spelling "FAIL: build:tests archives vauchi-app's suite once"
+caught app-suite-package-spelling "FAIL: vauchi-app's whole suite runs once, in test:app: test:app-again test:app"
+caught app-suite-variable 'FAIL: every test archive names its package literally: build:tests'
 
 exit "$status"

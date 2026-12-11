@@ -110,7 +110,56 @@ impl Peer {
         assert!(self.last_cards > 0, "{} received no card update", self.name);
     }
 
+    /// The peer holds exactly what Core sends it: no entry Alice keeps from
+    /// it, none she sends missing, nothing that is not hers. Every check on
+    /// what a peer holds starts here.
+    pub fn assert_holds_what_alice_sends(&self, owner: &Vauchi) {
+        let held = self.held();
+        let card = owner.own_card().unwrap().expect("Alice has no card");
+        for field in card.fields() {
+            let sent = owner
+                .get_effective_field_visibility(&self.id_at_owner, field.id())
+                .unwrap();
+            let holds = held.contains(field.value());
+            assert!(
+                sent || !holds,
+                "{} holds {:?}, which Alice does not send",
+                self.name,
+                field.label()
+            );
+            assert!(
+                holds || !sent,
+                "{} lacks {:?}, which Alice sends",
+                self.name,
+                field.label()
+            );
+        }
+        for value in &held {
+            assert!(
+                card.fields().iter().any(|field| field.value() == value),
+                "{} holds {value:?}, which is no entry of Alice's",
+                self.name
+            );
+        }
+    }
+
+    /// The peer holds the named entries and no other.
+    pub fn assert_holds_exactly(&self, owner: &Vauchi, entries: &[&str]) {
+        self.assert_holds_what_alice_sends(owner);
+        let wanted: BTreeSet<String> = entries
+            .iter()
+            .map(|entry| entry_value(owner, entry))
+            .collect();
+        assert_eq!(
+            self.held(),
+            wanted,
+            "{} does not hold exactly {entries:?}",
+            self.name
+        );
+    }
+
     pub fn assert_holds(&self, owner: &Vauchi, entry: &str) {
+        self.assert_holds_what_alice_sends(owner);
         let value = entry_value(owner, entry);
         assert!(
             self.held().contains(&value),
@@ -130,6 +179,7 @@ impl Peer {
     }
 
     pub fn assert_no_longer_holds(&self, owner: &Vauchi, entry: &str) {
+        self.assert_holds_what_alice_sends(owner);
         let value = entry_value(owner, entry);
         assert!(
             self.held_before.contains(&value),

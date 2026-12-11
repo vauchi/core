@@ -291,7 +291,33 @@ fn a_peer_holding_an_entry_alice_no_longer_sends_it_is_refused() {
 
     assert_refuses_with(
         || bob.assert_holds(&alice.vauchi, "Personal Phone"),
-        "Bob holds \"Home Address\", which Alice does not send him",
+        "Bob holds \"Home Address\", which Alice does not send",
+    );
+    assert_refuses_with(
+        || bob.assert_holds_exactly(&alice.vauchi, &["Personal Phone"]),
+        "Bob holds \"Home Address\", which Alice does not send",
+    );
+}
+
+// @internal
+#[test]
+fn a_peer_holding_one_entry_more_than_named_is_refused() {
+    let mut alice = Alice::background();
+    let family = alice.label("Family");
+    labels::add_to_label(&alice.vauchi, &family, &alice.contact("Bob"));
+    labels::show_to_label(&alice.vauchi, &family, "Personal Phone");
+    labels::show_to_all(&alice.vauchi, "Work Phone");
+    labels::show_to_all(&alice.vauchi, "Home Address");
+
+    let bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
+
+    bob.assert_holds_exactly(
+        &alice.vauchi,
+        &["Personal Phone", "Work Phone", "Home Address"],
+    );
+    assert_refuses_with(
+        || bob.assert_holds_exactly(&alice.vauchi, &["Personal Phone", "Work Phone"]),
+        "Bob does not hold exactly [\"Personal Phone\", \"Work Phone\"]",
     );
 }
 

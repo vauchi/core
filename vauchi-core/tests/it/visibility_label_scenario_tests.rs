@@ -108,8 +108,7 @@ fn bob_receives_his_groups_entry_and_the_entry_shown_to_all() {
 
     let bob = alice.peer("Bob");
     bob.assert_received_an_update();
-    bob.assert_holds(&alice.vauchi, "Personal Phone");
-    bob.assert_holds(&alice.vauchi, "Work Phone");
+    bob.assert_holds_exactly(&alice.vauchi, &["Personal Phone", "Work Phone"]);
 }
 
 // @scenario: visibility_labels :: Adding contact to label grants visibility

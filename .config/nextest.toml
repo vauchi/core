@@ -46,3 +46,11 @@ test-group = "sqlite-concurrency"
 filter = "binary(it) & (test(=cohort_runtime_tests::heal_readable::a_contact_readable_again_a_week_or_more_later_holds_the_card_after_two_writer_sessions) | test(=cohort_runtime_tests::long_absence_heal::a_reader_back_after_13_days_holds_the_recent_edit) | test(=cohort_runtime_tests::review_claims::c1_not_yet_is_retried_within_seconds_at_a_four_hour_boundary))"
 threads-required = "num-test-threads"
 slow-timeout = { period = "60s", terminate-after = 6 }
+
+# Five look-back tests take 100 to 120 s on the shared runner when it is
+# quiet and passed the 180 s limit when a second pipeline ran beside
+# them (vauchi/private#1562, train of core!2588). They keep running in
+# parallel; only their limit moves to 360 s.
+[[profile.default.overrides]]
+filter = "binary(it) & (test(=own_device_look_back_tests::a_moved_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh) | test(=own_device_look_back_tests::a_refresh_dropped_just_outside_the_week_heals_at_the_weekly_refresh) | test(=own_device_look_back_tests::a_refresh_kept_just_inside_the_week_opens_the_pair) | test(=own_device_look_back_tests::a_refresh_the_tick_drops_at_the_week_s_end_does_not_open_the_pair) | test(=own_device_look_back_tests::an_unreadable_row_holding_the_refresh_leaves_the_pair_to_the_weekly_refresh))"
+slow-timeout = { period = "60s", terminate-after = 6 }

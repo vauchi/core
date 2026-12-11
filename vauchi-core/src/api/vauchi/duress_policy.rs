@@ -87,12 +87,23 @@ impl super::Vauchi {
             && !biometric_passed
             && real.storage.identity().duress_unlock()? == Some(DuressUnlock::Biometric);
         if waits_for_the_pass {
-            real.count_an_unlock_attempt()?;
-            if let Some(config) = real.password_config()? {
-                let _same_work_as_a_wrong_pin = config.verify(password);
-            }
-            return Err(VauchiError::InvalidState("invalid password".into()));
+            self.real_engine().count_an_unlock_that_can_be_checked()?;
+            return self.opened_by(|vauchi| vauchi.refuse_an_early_pin(password), |_| false);
         }
         self.authenticate(password)
+    }
+
+    /// An early PIN takes [`Self::authenticate`]'s steps, counted the same
+    /// way before the seal opens and checked with the seal open, and is
+    /// then refused whatever it matched: what it reads, writes and answers
+    /// does not show that duress is set (vauchi/private#1594).
+    fn refuse_an_early_pin(&mut self, password: &str) -> VauchiResult<super::AuthMode> {
+        let real = self.real_engine_mut();
+        real.refuse_an_untrusted_profile()?;
+        let config = real
+            .password_config()?
+            .ok_or_else(|| VauchiError::InvalidState("no password configured".into()))?;
+        let _same_work_as_a_wrong_pin = config.verify(password);
+        Err(VauchiError::InvalidState("invalid password".into()))
     }
 }

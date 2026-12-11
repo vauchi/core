@@ -51,6 +51,17 @@ pub(super) struct StagedExchange {
     registry_cover: Option<(String, crate::sync::SyncItem)>,
 }
 
+impl StagedExchange {
+    /// A held contact's registry and nothing else.
+    pub(super) fn registry_only(registry_cover: Option<(String, crate::sync::SyncItem)>) -> Self {
+        Self {
+            first_contact_name: None,
+            contact_event: None,
+            registry_cover,
+        }
+    }
+}
+
 impl ProfileEngine {
     pub(super) fn save_exchange_registry(
         &self,

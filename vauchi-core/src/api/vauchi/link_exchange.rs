@@ -265,17 +265,16 @@ impl ProfileEngine {
     /// that has just derived its escrow keys gets our card signed for the
     /// exchange binding (#942).
     fn apply_and_follow(&self, exchange: &mut LinkExchange, event: Event) {
+        let own_card = |binding: &LinkExchangeBinding| {
+            self.checked_own_card(&exchange.exchange_keypair, &exchange.card, binding)
+        };
         let follow_ups = match &mut exchange.role {
             Role::Initiator(session) => {
                 session.apply_hardware_event(event);
                 if let Some(binding) = session.binding().copied()
                     && matches!(session.current_state(), LinkInitiatorState::AwaitingCard)
                 {
-                    match self.checked_own_card(
-                        &exchange.exchange_keypair,
-                        &exchange.card,
-                        &binding,
-                    ) {
+                    match own_card(&binding) {
                         Ok(signed) => session.deposit_card(&signed),
                         Err(fault) => session.refuse_own_card(fault),
                     }
@@ -285,12 +284,7 @@ impl ProfileEngine {
             Role::Responder(session) => {
                 session.apply_hardware_event(event);
                 if matches!(session.current_state(), LinkResponderState::AwaitingCard) {
-                    let binding = *session.binding();
-                    match self.checked_own_card(
-                        &exchange.exchange_keypair,
-                        &exchange.card,
-                        &binding,
-                    ) {
+                    match own_card(session.binding()) {
                         Ok(signed) => session.deposit_card(&signed),
                         Err(fault) => session.refuse_own_card(fault),
                     }

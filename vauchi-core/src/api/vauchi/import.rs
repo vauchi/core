@@ -15,6 +15,7 @@ use crate::rng::SecureRngExt;
 
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
+use super::exchange::StagedExchange;
 
 /// Reason a single vCard entry was skipped (G6 of the pure-renderer
 /// remediation — ADR tracks at `_private/docs/problems/2026-04-16-frontend-pure-renderer-violations/`).
@@ -253,13 +254,11 @@ impl ProfileEngine {
         // Whether the contact is held, and whether a new one fits under the
         // limit, are decided under the write lock that saves it, so a second
         // Link completing at once sees the first (vauchi/private#1572).
-        let linked = self.storage.with_transaction(|| {
+        let (already_held, staged) = self.storage.with_transaction(|| {
             // Keep the existing key and ratchet — re-keying would desync an
             // already-established channel.
             if let Some(held) = self.storage.contacts().load_contact(&contact_id)? {
-                return Ok(Linked::Held(
-                    self.held_link_registry(&held, registry.as_ref())?,
-                ));
+                return Ok((true, self.held_link_registry(&held, registry.as_ref())?));
             }
 
             // Enforce the per-identity contact limit (C3) — mirrors the import path.
@@ -305,24 +304,14 @@ impl ProfileEngine {
                 .map_err(|e| VauchiError::Crypto(format!("link ratchet bootstrap: {e:?}")))?;
             // Contact, registry, pins, ratchet and the repropagation marker
             // commit together, as for an in-person exchange.
-            Ok(Linked::New(self.stage_exchanged_contact(
-                &contact,
-                &ratchet,
-                is_initiator,
-                registry.as_ref(),
-            )?))
+            Ok((
+                false,
+                self.stage_exchanged_contact(&contact, &ratchet, is_initiator, registry.as_ref())?,
+            ))
         })?;
 
-        match linked {
-            Linked::Held(registry_cover) => {
-                self.finish_staged_sync_item(registry_cover);
-                Ok((contact_id, true))
-            }
-            Linked::New(staged) => {
-                self.finish_exchanged_contact(staged);
-                Ok((contact_id, false))
-            }
-        }
+        self.finish_exchanged_contact(staged);
+        Ok((contact_id, already_held))
     }
 
     /// A repeat Link of a held contact saves the registry it carried, with
@@ -336,16 +325,12 @@ impl ProfileEngine {
         &self,
         held: &Contact,
         registry: Option<&crate::identity::RegistryBroadcast>,
-    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
+    ) -> VauchiResult<StagedExchange> {
         if held.is_blocked() {
-            return Ok(None);
+            return Ok(StagedExchange::registry_only(None));
         }
-        self.save_exchange_registry(held, registry)
+        Ok(StagedExchange::registry_only(
+            self.save_exchange_registry(held, registry)?,
+        ))
     }
-}
-
-/// What a Link completion saved, to finish once its transaction commits.
-enum Linked {
-    Held(Option<(String, crate::sync::SyncItem)>),
-    New(super::exchange::StagedExchange),
 }

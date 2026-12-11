@@ -377,7 +377,7 @@ fn an_unrelated_event_leaves_the_exchange_waiting() {
 
 /// Alice's own card cannot be deposited: she fails saying why, before Bob
 /// could take a card he would refuse, and neither holds the other.
-fn alice_fails_alone(alice: &vauchi_core::Vauchi, bob: &vauchi_core::Vauchi, reason: &str) {
+fn assert_alice_fails_alone(alice: &vauchi_core::Vauchi, bob: &vauchi_core::Vauchi, reason: &str) {
     let [at_alice, at_bob] = exchange_over_a_link(alice, bob);
 
     assert_eq!(
@@ -416,7 +416,7 @@ fn a_sender_whose_registry_its_peer_would_refuse_fails_before_depositing() {
         .unwrap();
     store.save_device_registry(&registry).unwrap();
 
-    alice_fails_alone(&alice, &bob, "card_refused");
+    assert_alice_fails_alone(&alice, &bob, "card_refused");
 }
 
 // A device that has not finished its first sync has no registry to carry; it
@@ -443,7 +443,7 @@ fn a_device_before_its_first_sync_is_told_so_and_not_cancelled() {
     pending.lift_version_to(held.version() + 1, identity.signing_keypair());
     store.save_device_registry(&pending).unwrap();
 
-    alice_fails_alone(&alice, &bob, "card_unsigned");
+    assert_alice_fails_alone(&alice, &bob, "card_unsigned");
 }
 
 // A card whose sealed deposit the relay would refuse fails at the sender,
@@ -466,5 +466,5 @@ fn a_card_too_large_to_deposit_fails_at_the_sender() {
             .unwrap();
     }
 
-    alice_fails_alone(&alice, &bob, "card_too_large");
+    assert_alice_fails_alone(&alice, &bob, "card_too_large");
 }

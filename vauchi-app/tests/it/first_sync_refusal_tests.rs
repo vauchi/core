@@ -10,8 +10,10 @@
 
 use super::hover_engines::{engine_on_hover_with_profile, own_qr_data};
 use vauchi_app::ui::{AppEngine, AppScreen, Component, WorkflowEngine};
+use vauchi_core::Event;
 use vauchi_core::api::Vauchi;
 use vauchi_core::exchange::mode::ExchangeMode;
+use vauchi_core::platform::BleLinkDirection;
 use vauchi_core_testkit::helpers::offline;
 use vauchi_core_testkit::scenarios::duress_mode::worker::link_tablet;
 
@@ -51,13 +53,7 @@ fn hover_tells_a_device_before_its_first_sync_to_let_it_sync() {
 // @internal
 #[test]
 fn glance_tells_a_device_before_its_first_sync_to_let_it_sync() {
-    let mut engine = AppEngine::new(tablet_before_its_first_sync());
-    let _ = engine.navigate_to(AppScreen::Exchange);
-    let _ = engine.select_exchange_mode_for_testing(ExchangeMode::Glance);
-    assert!(matches!(
-        engine.current_app_screen(),
-        AppScreen::BleExchange { .. }
-    ));
+    let mut engine = tablet_on_glance();
 
     engine.start_ble_handshake_on_discovery(&[0u8; 32]);
 
@@ -65,4 +61,41 @@ fn glance_tells_a_device_before_its_first_sync_to_let_it_sync() {
         failure_shown(&engine),
         ("exchange_failed".to_owned(), Some(NOT_SET_UP.to_owned()))
     );
+}
+
+// The refusal ends the exchange on a connection from the other phone too,
+// and observers that do not render the dispatch's commands are told the
+// screen changed, as for any other end of a Bluetooth handshake.
+// @internal
+#[test]
+fn glance_refusing_a_connection_before_the_first_sync_invalidates_the_screen() {
+    let mut engine = tablet_on_glance();
+    let _ = engine.take_pending_presentation_invalidation();
+
+    let _ = engine.dispatch(Event::BleConnected {
+        device_id: "peer".into(),
+        direction: BleLinkDirection::Inbound,
+    });
+
+    assert_eq!(
+        (
+            failure_shown(&engine),
+            engine.take_pending_presentation_invalidation()
+        ),
+        (
+            ("exchange_failed".to_owned(), Some(NOT_SET_UP.to_owned())),
+            true
+        )
+    );
+}
+
+fn tablet_on_glance() -> AppEngine {
+    let mut engine = AppEngine::new(tablet_before_its_first_sync());
+    let _ = engine.navigate_to(AppScreen::Exchange);
+    let _ = engine.select_exchange_mode_for_testing(ExchangeMode::Glance);
+    assert!(matches!(
+        engine.current_app_screen(),
+        AppScreen::BleExchange { .. }
+    ));
+    engine
 }

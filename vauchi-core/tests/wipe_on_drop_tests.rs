@@ -123,6 +123,28 @@ fn an_identity_master_seed_is_all_zero_after_drop() {
     assert_eq!(left, [0u8; 32]);
 }
 
+/// An ordinary device holds no seed; the secret it holds instead, the one
+/// its notice group id derives from, is wiped with it (vauchi/private#1392).
+// @internal
+#[cfg(feature = "testing")]
+#[test]
+fn an_ordinary_identity_group_secret_is_all_zero_after_drop() {
+    use vauchi_core::identity::{DeviceNumber, OrdinaryIdentity};
+    let (ordinary, _) = OrdinaryIdentity::adopt(
+        [0x01; 32],
+        [0x02; 32],
+        "Alice",
+        DeviceNumber::from_u32(7),
+        "Laptop".into(),
+        0,
+    );
+    assert_ne!(*ordinary.group_secret(), [0u8; 32]);
+
+    let left: [u8; 32] = field_left_after_drop(ordinary, OrdinaryIdentity::GROUP_SECRET_OFFSET);
+
+    assert_eq!(left, [0u8; 32]);
+}
+
 // @internal
 #[cfg(feature = "testing")]
 #[test]

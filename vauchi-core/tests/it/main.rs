@@ -157,6 +157,7 @@ mod crypto_shredding_integration_tests;
 mod crypto_shredding_storage_tests;
 mod crypto_signing_tests;
 mod crypto_tests;
+mod custody_tests;
 #[cfg(feature = "diagnostic-scanner")]
 mod debug_session_tests;
 mod delay_window_advert_tests;

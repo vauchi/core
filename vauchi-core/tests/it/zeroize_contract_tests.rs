@@ -55,6 +55,8 @@ fn secret_type_contract() {
     >());
     assert!(has_zeroizing_drop::<vauchi_core::crypto::shamir::Share>());
     assert!(has_zeroizing_drop::<vauchi_core::BackupKeyShard>());
+    // vauchi/private#1392: an ordinary device's group secret.
+    assert!(has_zeroizing_drop::<vauchi_core::identity::OrdinaryIdentity>());
     // Added by vauchi/private#817: these derive ZeroizeOnDrop but were not
     // listed, so removing their derive went unnoticed.
     assert!(has_zeroizing_drop::<vauchi_core::BackupKey>());

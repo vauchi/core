@@ -73,6 +73,8 @@ mod gdpr_engine_tests;
 mod glance_displayed_code_tests;
 mod glance_failed_screen_tests;
 mod glance_manual_code_entry_tests;
+#[cfg(not(feature = "notice-core"))]
+mod glance_without_notice_core_tests;
 mod group_detail_engine_tests;
 mod groups_list_engine_tests;
 mod guardian_designation_hidden_tests;

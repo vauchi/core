@@ -315,6 +315,16 @@ impl BleHandshakeMachine {
         }
     }
 
+    /// Send `registry` with our card, proved by `device_key` over the
+    /// handshake (vauchi/private#1572). Set before the first message.
+    pub fn carry_registry(
+        &mut self,
+        registry: &vauchi_core::identity::RegistryBroadcast,
+        device_key: vauchi_core::crypto::SigningKeyPair,
+    ) {
+        self.inner.carry_registry(registry, device_key);
+    }
+
     /// Current observable phase.
     pub fn phase(&self) -> BleMachinePhase {
         self.phase.clone()

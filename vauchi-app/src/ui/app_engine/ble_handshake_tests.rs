@@ -586,6 +586,8 @@ fn glance_displayer_rejects_connector_without_nonce_echo() {
 }
 
 // @scenario: ble_exchange :: Glance matching binding completes for both peers
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_matching_binding_completes_and_persists() {
     // Happy path: the scanner echoes the displayer's nonce and pins its
@@ -652,6 +654,8 @@ fn glance_qr_shows_the_landing_url_and_the_peer_scans_it() {
 }
 
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn a_glance_qr_opened_from_the_camera_continues_the_exchange() {
     // A phone camera scans the displayer's QR and the OS opens the app with
@@ -678,6 +682,8 @@ fn a_glance_qr_opened_from_the_camera_continues_the_exchange() {
 }
 
 // @scenario: ble_exchange :: Filter devices by exchange token
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn a_glance_scanner_dials_only_the_peer_whose_code_it_scanned() {
     // Carol shows her own Glance code nearby; Bob scanned Alice's, so only
@@ -704,6 +710,8 @@ fn a_glance_scanner_dials_only_the_peer_whose_code_it_scanned() {
 }
 
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn a_glance_link_opened_while_glance_is_showing_starts_the_radio_again() {
     // The Pixel, still on the result screen of its last Glance exchange,
@@ -761,6 +769,8 @@ fn a_tampered_glance_qr_link_is_refused_without_starting_an_exchange() {
 }
 
 // @scenario: ble_exchange :: Glance symmetric one-sided-QR completes for both peers
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_orchestration_symmetric_happy_path_both_persist() {
     // Symmetric UX: both devices display a QR + advertise + scan. Bob scans
@@ -853,6 +863,8 @@ fn glance_orchestration_scanner_ignores_foreign_advertiser() {
 // "Nothing found" (vauchi/private#9, run GL-5a). The handshake still pins
 // the full identity, exchange key and nonce, so a prefix twin cannot finish.
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_scanner_connects_on_the_advertised_two_byte_prefix() {
     let mut alice = fresh_engine("Alice");
@@ -978,6 +990,8 @@ fn fallback_to_link_keeps_the_groups_picked_for_the_failed_attempt() {
 }
 
 // @scenario: ble_exchange :: Glance identity-spoofing advertiser is rejected at the handshake pin
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_orchestration_identity_spoofing_advertiser_rejected_at_handshake() {
     // Mallory advertises Alice's (public) identity to satisfy bob's
@@ -1040,6 +1054,7 @@ fn fallback_to_glance_keeps_the_groups_picked_for_the_failed_attempt() {
     assert_eq!(engine.pending_exchange_groups, vec![work]);
 }
 
+#[cfg(feature = "notice-core")]
 fn glance_scanner_dialing(alice: &mut AppEngine) -> AppEngine {
     let mut bob = fresh_engine("Bob");
     let alice_qr = alice.begin_glance_display().expect("alice QR");
@@ -1053,6 +1068,7 @@ fn glance_scanner_dialing(alice: &mut AppEngine) -> AppEngine {
     bob
 }
 
+#[cfg(feature = "notice-core")]
 fn dial_fails_before_a_link(engine: &mut AppEngine) {
     let _ = engine.handle_hardware_event(Event::BleDisconnected {
         device_id: "alice-device".into(),
@@ -1061,6 +1077,7 @@ fn dial_fails_before_a_link(engine: &mut AppEngine) {
     });
 }
 
+#[cfg(feature = "notice-core")]
 fn screen_id(engine: &AppEngine) -> String {
     crate::ui::engine::WorkflowEngine::current_screen(engine).screen_id
 }
@@ -1070,6 +1087,8 @@ fn screen_id(engine: &AppEngine) -> String {
 // only the scanner dials and the displayer never retries (vauchi/private#9,
 // run GXP-8c).
 // @scenario: contact_exchange.feature :: Glance redials a connection that never established
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_scanner_redials_when_its_dial_fails_before_a_link() {
     let mut alice = fresh_engine("Alice");
@@ -1086,6 +1105,8 @@ fn glance_scanner_redials_when_its_dial_fails_before_a_link() {
 }
 
 // @scenario: contact_exchange.feature :: Glance redials a connection that never established
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_scanner_gives_up_after_its_redials_are_spent() {
     let mut alice = fresh_engine("Alice");

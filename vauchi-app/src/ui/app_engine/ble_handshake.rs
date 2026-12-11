@@ -49,8 +49,13 @@ use crate::orchestrator::ble_handshake_machine::{
 use vauchi_core::Contact;
 use vauchi_core::Event;
 use vauchi_core::contact_card::ContactCard;
-use vauchi_core::crypto::X25519KeyPair;
-use vauchi_core::exchange::{BleCardPayload, BleExchangeResult};
+use vauchi_core::crypto::{DoubleRatchetState, SigningKeyPair, X25519KeyPair};
+use vauchi_core::exchange::{BleCardPayload, BleExchangeResult, ExchangeError};
+use vauchi_core::identity::RegistryBroadcast;
+
+/// The signed device registry a BLE exchange carries and the device key
+/// that proves it over the handshake.
+type BleBootstrap = (RegistryBroadcast, SigningKeyPair);
 
 /// Wraps the machine on `AppEngine`. Same shape as
 /// `multi_stage_exchange::MultiStageHolder`.
@@ -84,8 +89,20 @@ impl AppEngine {
         if self.ble_handshake_session.is_some() {
             return;
         }
+        let glance = oob.is_some() || self.on_glance_screen();
+        let bootstrap = match self.ble_exchange_bootstrap(glance) {
+            Ok(bootstrap) => bootstrap,
+            Err(refusal) => {
+                tracing::warn!("BLE: cannot start — {refusal}");
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::BleForceFailure {
+                        reason: Some(refusal.user_message().to_string()),
+                    });
+                return;
+            }
+        };
         let now = self.vauchi.clock().unix_seconds();
-        let machine = match role {
+        let mut machine = match role {
             BleRole::Initiator => BleHandshakeMachine::new_initiator(
                 identity_key,
                 identity_exchange_keypair,
@@ -101,7 +118,40 @@ impl AppEngine {
                 oob,
             ),
         };
+        if let Some((registry, device_key)) = bootstrap {
+            machine.carry_registry(&registry, device_key);
+        }
         self.ble_handshake_session = Some(BleHandshakeHolder { machine });
+    }
+
+    /// The device registry a BLE exchange carries, so the peer can send this
+    /// device card updates (vauchi/private#1572).
+    #[cfg(feature = "notice-core")]
+    fn ble_exchange_bootstrap(&self, _glance: bool) -> Result<Option<BleBootstrap>, ExchangeError> {
+        self.vauchi
+            .cohort_exchange_bootstrap()
+            .map(Some)
+            .map_err(|error| ExchangeError::InvalidState(error.to_string()))
+    }
+
+    /// A build without the notice core makes no device registry, so a Glance
+    /// contact could never receive its card updates: Glance does not start.
+    /// The radio-only modes keep the registry-less save, as Hover does here.
+    #[cfg(not(feature = "notice-core"))]
+    fn ble_exchange_bootstrap(&self, glance: bool) -> Result<Option<BleBootstrap>, ExchangeError> {
+        if glance {
+            return Err(ExchangeError::DeviceRegistryUnavailable);
+        }
+        Ok(None)
+    }
+
+    fn on_glance_screen(&self) -> bool {
+        matches!(
+            self.screen,
+            AppScreen::BleExchange {
+                mode: vauchi_core::exchange::mode::ExchangeMode::Glance
+            }
+        )
     }
 
     /// The chrome's terminal screens end the attempt. A stall failure or
@@ -476,14 +526,24 @@ impl AppEngine {
                 // hollow `BleExchangeFlow` no longer self-completes from
                 // BLE data bytes (P4), so the real machine's completion is
                 // what flips the UI to success.
-                let summary = persisted.as_ref().map(|(contact_id, group_names)| {
-                    Box::new(self.build_exchange_summary(contact_id, group_names.clone()))
-                });
-                if !self
-                    .engine
-                    .apply_update(crate::ui::EngineUpdate::BleForceSuccess { summary })
-                {
-                    tracing::warn!("BleForceSuccess not consumed by active engine");
+                // A contact not saved is a failed exchange, never a success
+                // screen over nothing (vauchi/private#1572).
+                let update = match persisted.as_ref() {
+                    Some((contact_id, group_names)) => crate::ui::EngineUpdate::BleForceSuccess {
+                        summary: Some(Box::new(
+                            self.build_exchange_summary(contact_id, group_names.clone()),
+                        )),
+                    },
+                    None => crate::ui::EngineUpdate::BleForceFailure {
+                        reason: Some(
+                            ExchangeError::DeviceRegistryMissing
+                                .user_message()
+                                .to_string(),
+                        ),
+                    },
+                };
+                if !self.engine.apply_update(update) {
+                    tracing::warn!("BLE terminal update not consumed by active engine");
                 }
                 persisted.is_some()
             }
@@ -586,10 +646,7 @@ impl AppEngine {
         // the old `add_contact` rejected the duplicate id and returned before
         // the ratchet was saved. Repeat-exchange decision 2026-06-27.
         self.exchange_was_reconnection = self.contact_already_held(contact.id());
-        if let Err(e) = self
-            .vauchi
-            .save_exchanged_contact(&contact, &ratchet, is_initiator)
-        {
+        if let Err(e) = self.save_ble_contact(&contact, &ratchet, is_initiator, result) {
             tracing::warn!("BLE: failed to persist exchanged contact/ratchet: {e}");
             return None;
         }
@@ -622,6 +679,41 @@ impl AppEngine {
         self.request_exchange_location(contact_id.clone());
         tracing::info!("[Exchange] contact persisted (ble)");
         Some((contact_id, group_names))
+    }
+
+    /// Saves the contact with the registry the peer proved over the
+    /// handshake, so card updates can reach its devices; a peer that sent
+    /// none is refused (vauchi/private#1572). `true`: BLE has no step
+    /// before the peer saved, as it had none before.
+    #[cfg(feature = "notice-core")]
+    fn save_ble_contact(
+        &self,
+        contact: &Contact,
+        ratchet: &DoubleRatchetState,
+        is_initiator: bool,
+        result: &BleExchangeResult,
+    ) -> Result<(), String> {
+        let registry = result
+            .remote_registry
+            .as_ref()
+            .ok_or_else(|| ExchangeError::DeviceRegistryMissing.to_string())?;
+        self.vauchi
+            .save_exchanged_cohort_contact(contact, ratchet, is_initiator, registry, true)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    #[cfg(not(feature = "notice-core"))]
+    fn save_ble_contact(
+        &self,
+        contact: &Contact,
+        ratchet: &DoubleRatchetState,
+        is_initiator: bool,
+        _result: &BleExchangeResult,
+    ) -> Result<(), String> {
+        self.vauchi
+            .save_exchanged_contact(contact, ratchet, is_initiator)
+            .map_err(|error| error.to_string())
     }
 }
 

@@ -12,6 +12,7 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::exchange::link_mode::{LinkExchangeBinding, serialize_link_card_payload};
 use vauchi_core::exchange::multistage::confirmation::Holding;
 use vauchi_core::exchange::multistage::session::MultiStageSession;
@@ -140,8 +141,9 @@ fn save_hover(profile: &Vauchi, session: &MultiStageSession) -> String {
     contact.id().to_string()
 }
 
-// Glance: the BLE handshake a Glance scan dials into, and what the app
-// saves when it completes (vauchi-app `ble_handshake.rs`,
+// Glance: the BLE handshake a Glance scan dials into, each side carrying
+// the registry the app gets from `cohort_exchange_bootstrap`, and what the
+// app saves when it completes (vauchi-app `ble_handshake.rs`,
 // `persist_ble_exchanged_contact`). The one-sided QR before it only picks
 // the peer to dial and binds its nonce; it saves nothing.
 
@@ -162,12 +164,26 @@ fn ble_card(profile: &Vauchi) -> BleCardPayload {
     )
 }
 
-fn meet_by_glance(alice: &Vauchi, bob: &Vauchi) -> Met {
+/// The two completed sides of one Glance: Alice dials, Bob displays.
+struct Glanced {
+    dialer: BleHandshakeSession,
+    at_alice: BleExchangeResult,
+    displayer: BleHandshakeSession,
+    at_bob: BleExchangeResult,
+}
+
+fn glance(alice: &Vauchi, bob: &Vauchi, with_registries: bool) -> Glanced {
     let at = now(alice);
     let mut dialer =
         BleHandshakeSession::new_initiator(alice.identity().unwrap(), ble_card(alice), at);
     let mut displayer =
         BleHandshakeSession::new_responder(bob.identity().unwrap(), ble_card(bob), at);
+    if with_registries {
+        let (registry, device_key) = alice.cohort_exchange_bootstrap().unwrap();
+        dialer.carry_registry(&registry, device_key);
+        let (registry, device_key) = bob.cohort_exchange_bootstrap().unwrap();
+        displayer.carry_registry(&registry, device_key);
+    }
     let offer = dialer.create_key_offer().unwrap();
     let (ack, displayer_card) = displayer.process_key_offer(&offer, at).unwrap();
     let (commitment, dialer_card) = dialer.process_key_ack(&ack, &displayer_card, at).unwrap();
@@ -176,13 +192,56 @@ fn meet_by_glance(alice: &Vauchi, bob: &Vauchi) -> Met {
         .unwrap();
     let at_alice = dialer.complete_exchange(&reveal).unwrap();
     let at_bob = displayer.complete_exchange(&[]).unwrap();
+    Glanced {
+        dialer,
+        at_alice,
+        displayer,
+        at_bob,
+    }
+}
+
+fn meet_by_glance(alice: &Vauchi, bob: &Vauchi) -> Met {
+    let met = glance(alice, bob, true);
     Met {
-        bob_at_alice: save_ble(alice, &dialer, &at_alice),
-        alice_at_bob: save_ble(bob, &displayer, &at_bob),
+        bob_at_alice: save_ble(alice, &met.dialer, &met.at_alice),
+        alice_at_bob: save_ble(bob, &met.displayer, &met.at_bob),
+    }
+}
+
+/// A Glance as the app ran and saved it before vauchi/private#1572: no
+/// registry carried, and the contact saved without one.
+fn meet_by_glance_before_the_fix(alice: &Vauchi, bob: &Vauchi) -> Met {
+    let met = glance(alice, bob, false);
+    let save = |profile: &Vauchi, session, result| {
+        let (contact, ratchet, is_initiator) = ble_contact(profile, session, result);
+        profile
+            .save_exchanged_contact(&contact, &ratchet, is_initiator)
+            .unwrap();
+        contact.id().to_string()
+    };
+    Met {
+        bob_at_alice: save(alice, &met.dialer, &met.at_alice),
+        alice_at_bob: save(bob, &met.displayer, &met.at_bob),
     }
 }
 
 fn save_ble(profile: &Vauchi, session: &BleHandshakeSession, result: &BleExchangeResult) -> String {
+    let (contact, ratchet, is_initiator) = ble_contact(profile, session, result);
+    let registry = result
+        .remote_registry
+        .as_ref()
+        .expect("a Glance peer's registry");
+    profile
+        .save_exchanged_cohort_contact(&contact, &ratchet, is_initiator, registry, true)
+        .unwrap();
+    contact.id().to_string()
+}
+
+fn ble_contact(
+    profile: &Vauchi,
+    session: &BleHandshakeSession,
+    result: &BleExchangeResult,
+) -> (Contact, DoubleRatchetState, bool) {
     let identity = profile.identity().unwrap();
     let shared = session
         .session_key()
@@ -207,10 +266,7 @@ fn save_ble(profile: &Vauchi, session: &BleHandshakeSession, result: &BleExchang
         at,
     );
     contact.set_reciprocity(Reciprocity::Pending);
-    profile
-        .save_exchanged_contact(&contact, &ratchet, is_initiator)
-        .unwrap();
-    contact.id().to_string()
+    (contact, ratchet, is_initiator)
 }
 
 // Link: each side completes the other's signed card payload with
@@ -259,8 +315,21 @@ fn work_values(bob: &Vauchi, alice_at_bob: &str) -> Vec<String> {
 /// names how many of the other's devices each writer addresses, so a red
 /// run says where the update stopped.
 fn assert_alice_edit_reaches_bob(world: &mut World, met: &Met) {
-    assert_eq!(work_values(&world.bob, &met.alice_at_bob), [BEFORE]);
-    let mut card = world.alice.own_card().unwrap().unwrap();
+    let World {
+        relays, alice, bob, ..
+    } = world;
+    assert_edit_reaches(relays, alice, bob, &met.bob_at_alice, &met.alice_at_bob);
+}
+
+fn assert_edit_reaches(
+    relays: &Relays,
+    writer: &mut Vauchi,
+    reader: &mut Vauchi,
+    reader_at_writer: &str,
+    writer_at_reader: &str,
+) {
+    assert_eq!(work_values(reader, writer_at_reader), [BEFORE]);
+    let mut card = writer.own_card().unwrap().unwrap();
     let field_id = card
         .fields()
         .iter()
@@ -268,28 +337,20 @@ fn assert_alice_edit_reaches_bob(world: &mut World, met: &Met) {
         .unwrap()
         .id()
         .to_string();
-    card.update_field_value(&field_id, AFTER, now(&world.alice))
+    card.update_field_value(&field_id, AFTER, now(writer))
         .unwrap();
-    world.alice.update_own_card(&card).unwrap();
-    let mark = world.relays.mark();
-    let alice_outcome = sync(&mut world.alice);
-    world.relays.deliver_since(mark);
-    let bob_outcome = sync(&mut world.bob);
+    writer.update_own_card(&card).unwrap();
+    let mark = relays.mark();
+    let writer_outcome = sync(writer);
+    relays.deliver_since(mark);
+    let reader_outcome = sync(reader);
     assert_eq!(
-        work_values(&world.bob, &met.alice_at_bob),
+        work_values(reader, writer_at_reader),
         [AFTER],
-        "Alice's writer addresses {} of Bob's devices, Bob's addresses {} of Alice's; \
-         Alice's sync: {alice_outcome:?}; Bob's sync: {bob_outcome:?}",
-        world
-            .alice
-            .notice_peer_devices(&met.bob_at_alice)
-            .unwrap()
-            .len(),
-        world
-            .bob
-            .notice_peer_devices(&met.alice_at_bob)
-            .unwrap()
-            .len(),
+        "the writer addresses {} of the reader's devices, the reader {} of the writer's; \
+         writer's sync: {writer_outcome:?}; reader's sync: {reader_outcome:?}",
+        writer.notice_peer_devices(reader_at_writer).unwrap().len(),
+        reader.notice_peer_devices(writer_at_reader).unwrap().len(),
     );
 }
 
@@ -303,7 +364,6 @@ fn a_contact_made_by_hover_receives_a_card_update() {
 
 // @scenario: sync_updates :: Update propagates to online contacts
 #[test]
-#[ignore = "red on d1cf1aa10: a Glance contact gets no device registry, so no cohort peer (vauchi/private#1572)"]
 fn a_contact_made_by_glance_receives_a_card_update() {
     let mut world = world();
     let met = meet_by_glance(&world.alice, &world.bob);
@@ -324,9 +384,32 @@ fn a_contact_made_by_link_receives_a_card_update() {
 #[test]
 fn a_contact_made_by_glance_and_met_again_by_hover_receives_a_card_update() {
     let mut world = world();
-    let by_glance = meet_by_glance(&world.alice, &world.bob);
+    let by_glance = meet_by_glance_before_the_fix(&world.alice, &world.bob);
     let by_hover = meet_by_hover(&world.alice, &world.bob);
     assert_eq!(by_hover.bob_at_alice, by_glance.bob_at_alice);
     assert_eq!(by_hover.alice_at_bob, by_glance.alice_at_bob);
     assert_alice_edit_reaches_bob(&mut world, &by_hover);
+}
+
+// A contact a Glance made before the registry was carried heals at the
+// next Glance: the held contact gains the registry (vauchi/private#1572).
+// @scenario: sync_updates :: Update propagates to online contacts
+#[test]
+fn a_contact_made_by_glance_before_the_fix_receives_updates_after_a_new_glance() {
+    let mut world = world();
+    let before = meet_by_glance_before_the_fix(&world.alice, &world.bob);
+    assert!(
+        world
+            .alice
+            .notice_peer_devices(&before.bob_at_alice)
+            .unwrap()
+            .is_empty(),
+        "before the fix a Glance contact has no cohort peer"
+    );
+
+    let again = meet_by_glance(&world.alice, &world.bob);
+
+    assert_eq!(again.bob_at_alice, before.bob_at_alice);
+    assert_eq!(again.alice_at_bob, before.alice_at_bob);
+    assert_alice_edit_reaches_bob(&mut world, &again);
 }

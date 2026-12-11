@@ -10,14 +10,15 @@
 //! action — instead of calling `apply_glance_scan` directly.
 
 use vauchi_app::ui::{
-    ActionResult, AppEngine, AppScreen, Component, GLANCE_CODE_INPUT_ID, QrMode, UserAction,
-    WorkflowEngine,
+    ActionResult, AppEngine, AppScreen, GLANCE_CODE_INPUT_ID, UserAction, WorkflowEngine,
 };
-use vauchi_core::Event;
+#[cfg(feature = "notice-core")]
+use vauchi_app::ui::{Component, QrMode};
 use vauchi_core::api::Vauchi;
 use vauchi_core::exchange::capability::types::DeviceCapabilities;
 use vauchi_core::exchange::mode::ExchangeMode;
-use vauchi_core::platform::BleLinkDirection;
+#[cfg(feature = "notice-core")]
+use vauchi_core::{Event, platform::BleLinkDirection};
 
 fn engine_named(name: &str, has_camera: bool) -> AppEngine {
     let mut vauchi = Vauchi::in_memory().expect("in-memory vauchi");
@@ -38,6 +39,7 @@ fn open_glance(engine: &mut AppEngine) {
     });
 }
 
+#[cfg(feature = "notice-core")]
 fn displayed_code(engine: &AppEngine) -> String {
     engine
         .current_screen()
@@ -65,6 +67,7 @@ fn enter_code(engine: &mut AppEngine, code: &str) -> ActionResult {
 }
 
 /// Route one side's pending BLE writes to the other as notifications.
+#[cfg(feature = "notice-core")]
 fn pump(from: &mut AppEngine, to: &mut AppEngine) -> usize {
     let mut routed = 0;
     for cmd in from.drain_pending_commands() {
@@ -82,6 +85,7 @@ fn pump(from: &mut AppEngine, to: &mut AppEngine) -> usize {
     routed
 }
 
+#[cfg(feature = "notice-core")]
 fn run_handshake(initiator: &mut AppEngine, responder: &mut AppEngine) {
     let ei = initiator.forward_ble_hardware_event(&Event::BleConnected {
         device_id: "responder".into(),
@@ -103,6 +107,8 @@ fn run_handshake(initiator: &mut AppEngine, responder: &mut AppEngine) {
 }
 
 // @scenario: contact_exchange.feature :: Glance without a camera accepts the peer code as text
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn camera_less_scanner_completes_glance_by_entering_the_displayed_code() {
     let mut alice = engine_named("Alice", true);

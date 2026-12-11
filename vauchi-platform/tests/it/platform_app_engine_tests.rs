@@ -785,6 +785,7 @@ fn replacing_event_listener_unregisters_previous() {
 
 /// Extract the payload of the first display-purpose `Qr` node in the
 /// re-composed command batch — the QR a shell would render on-screen.
+#[cfg(feature = "notice-core")]
 fn qr_data_from_batch(engine: &PlatformAppEngine) -> String {
     fn find_qr_payload(nodes: &[serde_json::Value]) -> Option<String> {
         nodes.iter().find_map(|node| {
@@ -1076,6 +1077,8 @@ fn qr_scanned_hardware_event_routes_to_session_when_on_multi_stage_screen() {
 }
 
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_scanning_a_peer_qr_connects_only_to_that_peer() {
     // The full exposure-closer live path (2026-06-10-ble-unauthenticated-peer-
@@ -1575,6 +1578,8 @@ fn ble_terminal_event_via_dispatch_json_fires_invalidation_like_the_typed_seam()
 }
 
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_discovery_via_dispatch_json_connects_to_the_scanned_peer_like_the_typed_seam() {
     // F1 dissolves via asymmetric connect: the Glance scanner connects only

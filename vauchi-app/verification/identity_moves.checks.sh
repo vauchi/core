@@ -17,7 +17,7 @@
 # One selection per row and per group: quint_trace fails a selection that
 # matches no trace, so a renamed row or group fails here instead of
 # dropping out of a wider pattern.
-for im_group in row1 row2 row3 row4 row5 row6 row7 row8 heal bound sibling limit attacker; do
+for im_group in row1 row2 row3 row4 row5 row6 row7 row8 heal bound sibling limit attacker removal; do
     quint_trace identity_moves.qnt as_specified "${im_group}_"
 done
 # Every invariant the text keeps, sampled (not exhaustive), the witnesses

@@ -41,11 +41,11 @@
 // Checked (Quint 0.33.0 through ci/formal-verification.sh, as listed in
 // identity_moves.checks.sh; 2026-12-11):
 //   quint test --main=as_specified --match='^<group>_', one run for each
-//     of row1 to row8, heal, bound, sibling, limit and attacker, each of
-//     which must select a trace: the eight rows of E12, both heals, the
-//     bound, D12's items in both orders and a replay, the limits, and what
-//     the thief can and cannot do; each trace that reaches its end checks
-//     text_invariants
+//     of row1 to row8, heal, bound, sibling, limit, attacker and removal,
+//     each of which must select a trace: the eight rows of E12, both
+//     heals, the bound, D12's items in both orders and a replay, the
+//     limits, what the thief can and cannot do, and what a removal takes;
+//     each trace that reaches its end checks text_invariants
 //   quint run --backend=typescript --max-steps=40 --max-samples=20000 --seed=7
 //     --main=as_specified --invariant=text_invariants   no violation found
 //     --invariant=witness_*                             violated (reached)
@@ -131,7 +131,9 @@ module identity_moves {
     fresh: int,
     nextShared: int,
     sheets: Set[int],
-    ownerNext: int -> int,
+    // Every (revealed key, its following key) an owner install made: a
+    // relation, since two recoveries from one sheet give one key two.
+    ownerNext: Set[(int, int)],
     ownerRetired: Set[int],
     honestMoves: Set[Move],
     ownerMoves: Set[Move],
@@ -163,7 +165,7 @@ module identity_moves {
 
   pure def held(st: State): Set[int] = ATTACKER_OWN.union(st.ownerRetired)
   pure def ownerKeys(st: State): Set[int] =
-    st.ownerNext.keys().union(st.ownerNext.keys().map(k => st.ownerNext.get(k)))
+    st.ownerNext.map(x => x._1).union(st.ownerNext.map(x => x._2))
 
   // ── Payloads (E12) and the chain bound (D6) ──
   pure def sent(c: List[Move]): List[Move] =
@@ -332,8 +334,8 @@ module identity_moves {
     {
       ...st,
       fresh: st.fresh + 1,
-      ownerNext: st.ownerNext.put(revealed, f),
-      ownerRetired: st.ownerRetired.union(st.ownerNext.keys().filter(k => st.ownerNext.get(k) == revealed)),
+      ownerNext: st.ownerNext.union(Set((revealed, f))),
+      ownerRetired: st.ownerRetired.union(st.ownerNext.filter(x => x._2 == revealed).map(x => x._1)),
       honestMoves: st.honestMoves.union(Set(mv)),
       ownerMoves: st.ownerMoves.union(Set(mv)),
       broadcasts: st.broadcasts.union(Set((revealed, commit(f)))),
@@ -561,6 +563,11 @@ module identity_moves {
     }
   }
 
+  // A contact c deletes forgets what was pinned on it, so that a contact
+  // saved later under the same key answers for its own pin only.
+  pure def unpinned(st: State, c: str, k: int): Set[(str, int, int)] =
+    st.pins.filter(x => not(x._1 == c and x._2 == k))
+
   // An identity revocation received: only a tombstone remains (D8).
   action revoke(c: str, k: int): bool = {
     val r = s.ph.get(c)
@@ -568,6 +575,7 @@ module identity_moves {
       r.store.keys().contains(k),
       s' = {
         ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)) }),
+        pins: unpinned(s, c, k),
         unsynced: s.unsynced or touchesSiblings(c),
         last: NO_EX,
       },
@@ -576,10 +584,11 @@ module identity_moves {
 
   // The keys of the kept moves that led to contact x: the move revealing
   // x, and back along the followings through keys no contact holds any
-  // more (the text keeps moves with their contact; the model keeps them
-  // by key, and a held key's move belongs to the contact under it).
+  // more, as far as they go: one step per kept move reaches the oldest
+  // (the text keeps moves with their contact; the model keeps them by
+  // key, and a held key's move belongs to the contact under it).
   pure def keptInto(r: Phone, x: int): Set[int] =
-    1.to(CHAIN_MAX + 2).fold(Set(x), (acc, i) => acc.union(r.kept.keys().filter(k =>
+    r.kept.keys().fold(Set(x), (acc, i) => acc.union(r.kept.keys().filter(k =>
       acc.contains(keyOf(r.kept.get(k))) and not(r.store.keys().contains(k)))))
       .intersect(r.kept.keys())
 
@@ -597,6 +606,7 @@ module identity_moves {
           kept: r.kept.keys().exclude(gone).mapBy(e => r.kept.get(e)),
         }),
         keptEver: s.keptEver.filter(x => not(x._1 == c and gone.contains(x._2))),
+        pins: unpinned(s, c, k),
         unsynced: s.unsynced or touchesSiblings(c),
         last: NO_EX,
       },
@@ -615,7 +625,7 @@ module identity_moves {
     fresh: FIRST_FRESH,
     nextShared: 1000,
     sheets: Set(11),
-    ownerNext: Map(KEY_O -> 11),
+    ownerNext: Set((KEY_O, 11)),
     ownerRetired: Set(),
     honestMoves: Set(),
     ownerMoves: Set(),
@@ -1007,6 +1017,14 @@ module identity_moves {
       .expect(s.last.kind == "refused")
       .expect(text_invariants)
 
+  // 6. When one of two recoveries from one sheet moves on, the key both
+  // revealed is one an install left, and the thief may hold it, while the
+  // other install still lives on it.
+  run attacker_holds_a_key_one_of_two_recoveries_left =
+    init.then(sheetMove("S1", 11)).then(sheetMove("S2", 11)).then(sheetMove("S1", 12))
+      .expect(and { s.ph.get("S2").ident == 11, held(s).contains(11) })
+      .expect(text_invariants)
+
   // 6. The old sheet after a root move: the root revealed 11 and showed a
   // new sheet for 12 (D6 step 3), but the old sheet still holds 11's seed.
   // A contact that applied the root's move refuses a second recovery from
@@ -1110,6 +1128,20 @@ module identity_moves {
         s.ph.get("A").store.keys() == Set(12),
         s.ph.get("A").store.get(12).commit == commit(13),
       })
+      .expect(text_invariants)
+
+  // 6. Removing a contact takes every move kept with it, however far back:
+  // B's entry under the thief's 4 followed the thief to 3, the owner's 11
+  // and four more of the owner's moves.
+  run removal_takes_every_move_kept_with_the_contact =
+    init.then(attackerHover("B", { id: KEY_X_NEXT, F: commit(KEY_X), chain: List() }))
+      .then(attackerHover("B", { id: KEY_X, F: commit(11), chain: List({ key: KEY_X, fol: commit(11) }) }))
+      .then(rootMove("O")).then(hover("O", "B", Both)).then(rootMove("O")).then(hover("O", "B", Both))
+      .then(rootMove("O")).then(hover("O", "B", Both)).then(rootMove("O")).then(hover("O", "B", Both))
+      .then(rootMove("O")).then(hover("O", "B", Both))
+      .expect(and { s.ph.get("B").store.keys() == Set(15), s.ph.get("B").kept.keys() == Set(KEY_X, 11, 12, 13, 14, 15) })
+      .then(remove("B", 15))
+      .expect(and { s.ph.get("B").store.keys() == Set(), s.ph.get("B").kept == Map() })
       .expect(text_invariants)
 
   // 7. The same reason is not open to a party without the key: with 11
@@ -1244,6 +1276,14 @@ module identity_moves {
 
   run sentinel_broadcast_replaces_commitment =
     pinned.then(rootMove("O")).then(broadcastPush("A", KEY_O, commit(KEY_X_NEXT)))
+      .expect(not(commitment_changes_only_by_a_move))
+
+  // A broadcast back to a commitment pinned on a removed contact under the
+  // same key is a change too.
+  run sentinel_broadcast_restores_a_removed_pin =
+    init.then(attackerHover("B", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List() })).then(remove("B", KEY_X))
+      .then(attackerHover("B", { id: KEY_X, F: commit(5), chain: List() }))
+      .then(broadcastPush("B", KEY_X, commit(KEY_X_NEXT)))
       .expect(not(commitment_changes_only_by_a_move))
 
   run sentinel_finalize_without_peer_confirm =

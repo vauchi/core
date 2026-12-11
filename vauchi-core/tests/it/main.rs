@@ -753,6 +753,7 @@ mod visibility_e2e_tests;
 mod visibility_effective_proptest;
 mod visibility_enforcement_tests;
 mod visibility_integration_tests;
+mod visibility_label_scenario_tests;
 mod visibility_label_sync_tests;
 mod visibility_label_tests;
 mod visibility_override_propagation_tests;

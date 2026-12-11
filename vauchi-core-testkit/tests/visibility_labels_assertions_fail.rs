@@ -1,0 +1,214 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Every Visibility Labels assertion the Gherkin steps lean on fails when the
+//! behaviour it names is missing (CC-27): each test breaks one property and
+//! expects the assertion's own message.
+
+mod common;
+
+use common::assert_refuses_with;
+use vauchi_core_testkit::scenarios::visibility_labels::{self as labels, Alice, Peer};
+
+// @internal
+#[test]
+fn a_group_missing_a_member_or_holding_a_stranger_is_refused() {
+    let mut alice = Alice::background();
+    let close = alice.label("Close Friends");
+    let (bob, carol) = (alice.contact("Bob"), alice.contact("Carol"));
+    labels::add_to_label(&alice.vauchi, &close, &bob);
+
+    assert_refuses_with(
+        || {
+            labels::assert_members_exactly(
+                &alice.vauchi,
+                &close,
+                &[("Bob", &bob), ("Carol", &carol)],
+            )
+        },
+        "does not hold exactly",
+    );
+    assert_refuses_with(
+        || labels::assert_member(&alice.vauchi, &close, "Carol", &carol),
+        "Carol is not a member",
+    );
+    assert_refuses_with(
+        || labels::assert_not_member(&alice.vauchi, &close, "Bob", &bob),
+        "Bob is a member",
+    );
+}
+
+// @internal
+#[test]
+fn an_entry_the_group_does_not_show_or_that_everyone_sees_is_refused() {
+    let mut alice = Alice::background();
+    let family = alice.label("Family");
+    labels::add_to_label(&alice.vauchi, &family, &alice.contact("Bob"));
+
+    assert_refuses_with(
+        || labels::assert_label_shows(&alice.vauchi, &family, "Personal Phone"),
+        "does not show \"Personal Phone\"",
+    );
+    labels::show_to_all(&alice.vauchi, "Work Phone");
+    assert_refuses_with(
+        || {
+            labels::assert_hidden_outside(
+                &alice.vauchi,
+                &[&family],
+                &alice.contacts(),
+                "Work Phone",
+            )
+        },
+        "sees \"Work Phone\"",
+    );
+    labels::show_to_label(&alice.vauchi, &family, "Personal Phone");
+    assert_refuses_with(
+        || labels::assert_label_does_not_show(&alice.vauchi, &family, "Personal Phone"),
+        "still shows \"Personal Phone\"",
+    );
+    assert_refuses_with(
+        || labels::assert_label_shows_exactly(&alice.vauchi, &family, &[("Personal phone", false)]),
+        "on \"Personal Phone\"",
+    );
+    assert_refuses_with(
+        || {
+            labels::assert_sees_what_label_shows(
+                &alice.vauchi,
+                "Eve",
+                &alice.contact("Eve"),
+                &family,
+            )
+        },
+        "Eve and \"Family\" disagree",
+    );
+}
+
+// @internal
+#[test]
+fn an_override_left_in_place_is_refused() {
+    let mut alice = Alice::background();
+    let friends = alice.label("Friends");
+    let carol = alice.contact("Carol");
+    labels::add_to_label(&alice.vauchi, &friends, &carol);
+    labels::set_overrides(&alice.vauchi, &carol);
+
+    assert_refuses_with(
+        || labels::assert_sees_union_of(&alice.vauchi, "Carol", &carol, &[&friends]),
+        "Carol sees \"Personal Phone\" other than her groups show it",
+    );
+    assert_refuses_with(
+        || labels::assert_follows_labels_only(&alice.vauchi, "Carol", &carol),
+        "Carol still has overrides",
+    );
+    assert_refuses_with(
+        || labels::assert_follows_defaults(&alice.vauchi, "Carol", &carol),
+        "Carol sees \"Personal Phone\" other than the card's setting",
+    );
+}
+
+// @internal
+#[test]
+fn a_contact_with_no_rules_cannot_stand_for_a_deletion_and_a_kept_one_is_refused() {
+    let mut alice = Alice::background();
+    let eve = alice.contact("Eve");
+    assert_refuses_with(
+        || {
+            labels::delete_contact(&alice.vauchi, "Eve", &eve);
+        },
+        "Eve had no visibility rules",
+    );
+
+    let friends = alice.label("Friends");
+    let dave = alice.contact("Dave");
+    labels::add_to_label(&alice.vauchi, &friends, &dave);
+    let deleted = labels::delete_contact(&alice.vauchi, "Dave", &dave);
+    alice.vauchi.add_contact_to_group(&friends, &dave).unwrap();
+    assert_refuses_with(
+        || deleted.assert_in_no_label(&alice.vauchi),
+        "Dave is a member",
+    );
+}
+
+// @internal
+#[test]
+fn what_never_reached_the_peer_or_was_already_there_is_refused() {
+    let mut alice = Alice::background();
+    let family = alice.label("Family");
+    labels::add_to_label(&alice.vauchi, &family, &alice.contact("Bob"));
+    labels::show_to_label(&alice.vauchi, &family, "Personal Phone");
+    let mut bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
+
+    assert_refuses_with(
+        || bob.assert_holds(&alice.vauchi, "Work Phone"),
+        "Bob does not hold \"Work Phone\"",
+    );
+    assert_refuses_with(
+        || bob.assert_no_longer_holds(&alice.vauchi, "Personal Phone"),
+        "Bob never held \"Personal Phone\"",
+    );
+    bob.receive(&alice.vauchi);
+    assert_refuses_with(|| bob.assert_received_an_update(), "Bob received no update");
+    assert_refuses_with(
+        || bob.assert_newly_holds(&alice.vauchi, "Personal Phone"),
+        "Bob held \"Personal Phone\" already",
+    );
+}
+
+// @internal
+#[test]
+fn a_group_named_like_an_entry_it_shows_is_seen_by_the_peer() {
+    let mut alice = Alice::background();
+    let named_like_the_phone = alice.label("+1-555-111-1111");
+    labels::add_to_label(&alice.vauchi, &named_like_the_phone, &alice.contact("Bob"));
+    labels::show_to_label(&alice.vauchi, &named_like_the_phone, "Personal Phone");
+
+    let bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
+
+    assert_refuses_with(
+        || bob.assert_received_no_label_name(&alice.vauchi),
+        "Bob holds Alice's group name \"+1-555-111-1111\"",
+    );
+}
+
+// @internal
+#[test]
+fn a_device_b_behind_device_a_is_refused() {
+    let alice = Alice::background();
+    labels::labels_on_device_a(&alice.vauchi, &alice.contacts());
+    let device_b = labels::link_device_b(&alice.vauchi);
+
+    let family = alice
+        .vauchi
+        .list_groups()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.name() == "Family")
+        .unwrap();
+    alice
+        .vauchi
+        .add_contact_to_group(family.id(), &alice.contact("Eve"))
+        .unwrap();
+    alice
+        .vauchi
+        .set_group_field_visibility(
+            family.id(),
+            &labels::entry_id(&alice.vauchi, "Work Email"),
+            true,
+        )
+        .unwrap();
+    labels::create_label(&alice.vauchi, "Later");
+
+    assert_refuses_with(
+        || labels::assert_same_members(&alice.vauchi, &device_b),
+        "\"Family\" holds other contacts on Device B",
+    );
+    assert_refuses_with(
+        || labels::assert_same_shown_entries(&alice.vauchi, &device_b),
+        "\"Family\" shows other entries on Device B",
+    );
+    assert_refuses_with(
+        || labels::assert_same_label_names(&alice.vauchi, &device_b),
+        "Device B's groups are not Device A's",
+    );
+}

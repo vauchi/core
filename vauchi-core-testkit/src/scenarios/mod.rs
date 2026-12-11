@@ -19,6 +19,7 @@ pub mod guardian_backup;
 pub mod identity_backup;
 pub mod identity_restore;
 pub mod offline_backup;
+pub mod own_card;
 pub mod presentation;
 pub mod restored_install;
 pub mod secure_channel;

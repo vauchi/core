@@ -104,6 +104,26 @@ out=$(STUB_MODEL_NOT_WELLFORMED=own_device_directions.spthy FORMAL_SET=models \
 printf '%s\n' "$out" | grep -qF 'FAIL: vauchi-core/verification/own_device_directions.spthy is not wellformed' ||
     fail "the model that is not wellformed is not named"
 
+# The Tamarin job runs the lane too (vauchi/private#1597): beside the other
+# Tamarin models, printed after the last of them, its failure the job's.
+last_of_tamarin='link_exchange.spthy -DCODE_IN_LINK:'
+status=0
+out=$(FORMAL_SET=models FORMAL_PROVER=tamarin FORMAL_HOME="$home" sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "the Tamarin models with every verdict met exit $status, not 0"
+lane_line=$(line_of "$last_of_the_lane" "$out")
+set_line=$(line_of "$last_of_tamarin" "$out")
+if [ -z "$lane_line" ] || [ -z "$set_line" ] || [ "$lane_line" -lt "$set_line" ]; then
+    fail "the Tamarin job does not print the lane after its last model (lane=$lane_line last=$set_line)"
+fi
+printf '%s\n' "$out" | grep -qF 'formal verification OK (models, tamarin)' ||
+    fail "a passing Tamarin job does not end with its OK line"
+status=0
+out=$(STUB_MODEL_WITHOUT_VERDICTS=multistage_exchange.spthy FORMAL_SET=models \
+    FORMAL_PROVER=tamarin FORMAL_HOME="$home" sh "$script" 2>&1) || status=$?
+[ "$status" != 0 ] || fail "a multi-stage run without its verdict leaves the Tamarin job at exit 0"
+printf '%s\n' "$out" | grep -qF 'FAIL: Tamarin lemma executable is not verified' ||
+    fail "the Tamarin job does not name the failed multi-stage lemma"
+
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed" >&2
     exit 1

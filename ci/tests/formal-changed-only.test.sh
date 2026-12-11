@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On merge requests, test:formal-models runs only the Tamarin and Quint models
+# On merge requests, test:formal-models-tamarin and test:formal-models-quint
+# (one job per prover, vauchi/private#1597) run only the Tamarin and Quint models
 # changed in the MR (including changes to a model's paired .checks.sh), while
 # falling back to the full suite whenever ci/formal-verification.sh itself
 # changes, any unrecognized file under */verification/ changes, git diff
@@ -442,15 +443,56 @@ if [ -z "$lane_line" ] || [ -z "$sibling_line" ] || [ "$lane_line" -le "$sibling
 fi
 pass "filtered multistage + sibling model uses background lane and skips others"
 
-# 13. .gitlab-ci.yml enables FORMAL_CHANGED_ONLY on test:formal-models.
-job_block=$(awk '
-    $0 == "test:formal-models:" { in_job = 1; next }
-    in_job && /^[^[:space:]#]/ { exit }
-    in_job { print }
-' "$ci_config")
-printf '%s\n' "$job_block" | grep -q 'FORMAL_CHANGED_ONLY:.*"1"' ||
-    fail "test:formal-models in $ci_config must set FORMAL_CHANGED_ONLY: \"1\""
-pass ".gitlab-ci.yml sets FORMAL_CHANGED_ONLY on test:formal-models"
+# 13. .gitlab-ci.yml enables FORMAL_CHANGED_ONLY on both models jobs.
+job_block() {
+    awk -v job="$1" '
+        $0 == job ":" { in_job = 1; next }
+        in_job && /^[^[:space:]#]/ { exit }
+        in_job { print }
+    ' "$ci_config"
+}
+models_jobs="test:formal-models-tamarin test:formal-models-quint"
+for job in $models_jobs; do
+    job_block "$job" | grep -q 'FORMAL_CHANGED_ONLY:.*"1"' ||
+        fail "$job in $ci_config must set FORMAL_CHANGED_ONLY: \"1\""
+done
+pass ".gitlab-ci.yml sets FORMAL_CHANGED_ONLY on both models jobs"
+
+# 14. The models jobs split the set by prover (vauchi/private#1597): each
+#     job's own script line, run with the stubs as on a schedule, makes
+#     prover calls that together are the calls of the whole models set,
+#     none of them in two jobs.
+full_calls=$home/full.calls
+jobs_calls=$home/jobs.calls
+: > "$tlog"
+: > "$qlog"
+status=0
+out=$(FORMAL_SET=models FORMAL_HOME="$home" \
+    STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+    sh "$script" 2>&1) || status=$?
+[ "$status" = 0 ] || fail "the whole models set exited $status"
+{ sed 's/^/tamarin /' "$tlog"; sed 's/^/quint /' "$qlog"; } | sort > "$full_calls"
+: > "$jobs_calls"
+for job in $models_jobs; do
+    line=$(job_block "$job" | sed -n 's/^    - \(FORMAL_SET=.* sh ci\/formal-verification\.sh\)$/\1/p')
+    if [ -z "$line" ]; then
+        fail "$job has no formal-verification script line"
+        continue
+    fi
+    : > "$tlog"
+    : > "$qlog"
+    status=0
+    out=$(FORMAL_HOME="$home" STUB_TAMARIN_LOG="$tlog" STUB_QUINT_LOG="$qlog" \
+        sh -c "$line" 2>&1) || status=$?
+    [ "$status" = 0 ] || fail "$job's script line exited $status"
+    [ -s "$tlog" ] || [ -s "$qlog" ] || fail "$job ran no prover"
+    { sed 's/^/tamarin /' "$tlog"; sed 's/^/quint /' "$qlog"; } >> "$jobs_calls"
+done
+sort -o "$jobs_calls" "$jobs_calls"
+if [ ! -s "$full_calls" ] || ! cmp -s "$full_calls" "$jobs_calls"; then
+    fail "the models jobs' prover calls are not the whole set's, each once ($(uniq -d "$jobs_calls" | wc -l) run twice, $(comm -23 "$full_calls" "$jobs_calls" | wc -l) missing, $(comm -13 "$full_calls" "$jobs_calls" | wc -l) extra)"
+fi
+pass "the two models jobs run the whole models set between them, each check once"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures check(s) failed" >&2

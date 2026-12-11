@@ -13,13 +13,14 @@
 # - test:formal-code runs the Kani harnesses and wipe tests, and its paths
 #   cover every harness file, the module it proves, the wipe tests,
 #   Cargo.lock and the script.
-# - test:formal-models runs the Tamarin and Quint gate, and its paths cover
-#   every model file and the script; models read no Rust, so Rust changes
-#   do not start it.
-# - both also run on the nightly schedule and on release tags.
+# - test:formal-models-tamarin and test:formal-models-quint run the gate,
+#   one prover each (vauchi/private#1597). Each one's paths cover every
+#   model file of its prover and the script, and no model of the other;
+#   models read no Rust, so Rust changes start neither.
+# - all three also run on the nightly schedule and on release tags.
 # - every Kani harness is named in the script, run or listed as run by
 #   hand, and every harness the script runs exists.
-# - a pipeline that runs test:formal-models keeps running when another job
+# - a pipeline that runs a models job keeps running when another job
 #   fails: the workflow turns off rust-base.yml's on_job_failure: all for a
 #   merge request changing the models' paths, the nightly and release tags,
 #   in rules that come before the ones they shadow (vauchi/private#1115).
@@ -124,16 +125,37 @@ model_files=$(find vauchi-core/verification vauchi-app/verification \
     -name '*.spthy' -o -name '*.qnt' 2>/dev/null | sort)
 [ -n "$model_files" ] || fail "no Tamarin or Quint model found under */verification"
 
-if check_job "test:formal-models" models; then
-    model_paths=$(trigger_paths "$(job_block test:formal-models)")
-    # shellcheck disable=SC2086 # word list of repository paths
-    require_covered test:formal-models "$model_paths" $model_files "$formal_script"
-    for p in $model_paths; do
+if job_block "test:formal-models" | grep -q .; then
+    fail "test:formal-models still exists; it runs as test:formal-models-tamarin and test:formal-models-quint"
+fi
+
+# One job per prover, so each fits its hour (vauchi/private#1597). A job
+# triggers on its own prover's models and the script, and not on the other
+# prover's models, nor on Rust.
+spthy_files=$(printf '%s\n' "$model_files" | grep '\.spthy$' || true)
+qnt_files=$(printf '%s\n' "$model_files" | grep '\.qnt$' || true)
+models_job() { # job prover own-files other-files
+    m_job=$1
+    check_job "$m_job" "models FORMAL_PROVER=$2" || return 0
+    m_paths=$(trigger_paths "$(job_block "$m_job" | sed -n '/^  rules:/,$p')")
+    # shellcheck disable=SC2086 # word lists of repository paths
+    require_covered "$m_job" "$m_paths" $3 "$formal_script"
+    for m_file in $4; do
+        if covered "$m_file" "$m_paths"; then
+            fail "$m_job triggers on $m_file, which the other prover's job checks"
+        fi
+    done
+    for p in $m_paths; do
         case "$p" in
-            *.rs | */src/*) fail "test:formal-models triggers on Rust ($p); the models read none" ;;
+            *.rs | */src/*) fail "$m_job triggers on Rust ($p); the models read none" ;;
         esac
     done
-fi
+    models_paths="$models_paths
+$m_paths"
+}
+models_paths=""
+models_job test:formal-models-tamarin tamarin "$spthy_files" "$qnt_files"
+models_job test:formal-models-quint quint "$qnt_files" "$spthy_files"
 
 # The first workflow rule whose `if:` line contains $1.
 first_rule() {
@@ -161,12 +183,12 @@ if printf '%s\n' "$mr_rule" | grep -q 'on_job_failure: none'; then
 else
     fail "the first merge request workflow rule must set on_job_failure: none, or a failing job cancels test:formal-models"
 fi
-if job_block test:formal-models | grep -q .; then
+if [ -n "$models_paths" ]; then
     # From the rules only: trigger_paths also matches the script line.
-    wanted=$(trigger_paths "$(job_block test:formal-models | sed -n '/^  rules:/,$p')" | sort -u)
+    wanted=$(printf '%s\n' "$models_paths" | grep . | sort -u)
     got=$(trigger_paths "$mr_rule" | sort -u)
     [ "$wanted" = "$got" ] ||
-        fail "the workflow's fail-fast rule must name exactly test:formal-models' paths; job: $(echo $wanted) workflow: $(echo $got)"
+        fail "the workflow's fail-fast rule must name exactly the two models jobs' paths; jobs: $(echo $wanted) workflow: $(echo $got)"
 fi
 
 nightly_rule=$(first_rule '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH')

@@ -694,6 +694,7 @@ impl BleHandshakeSession {
         let plaintext = ble_envelope::seal_plaintext(
             &self.our_card,
             self.own_registry.as_ref(),
+            &self.our_identity_key,
             false,
             &transcript,
         )?;
@@ -877,6 +878,7 @@ impl BleHandshakeSession {
         let our_plaintext = ble_envelope::seal_plaintext(
             &self.our_card,
             self.own_registry.as_ref(),
+            &self.our_identity_key,
             true,
             &transcript,
         )?;

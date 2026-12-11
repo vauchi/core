@@ -152,6 +152,7 @@ fn within_limit(plaintext: Vec<u8>) -> Result<Vec<u8>, ExchangeError> {
 pub(crate) fn seal_plaintext(
     card: &BleCardPayload,
     own: Option<&OwnRegistry>,
+    our_identity: &[u8; 32],
     from_initiator: bool,
     transcript: &[u8; 32],
 ) -> Result<Vec<u8>, ExchangeError> {
@@ -164,7 +165,11 @@ pub(crate) fn seal_plaintext(
     let proof = own
         .device_key
         .sign(&proof_message(from_initiator, transcript, &own.json, &card));
-    within_limit(encode(&card, &own.json, proof.as_bytes().to_vec())?)
+    let plaintext = within_limit(encode(&card, &own.json, proof.as_bytes().to_vec())?)?;
+    // The peer opens our card after we may have completed: a refusal there
+    // would leave the exchange saved on one phone only (vauchi/private#1572).
+    open_plaintext(&plaintext, our_identity, from_initiator, transcript)?;
+    Ok(plaintext)
 }
 
 /// Opens the peer's plaintext: its card, and its registry when it carries

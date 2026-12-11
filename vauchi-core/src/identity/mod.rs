@@ -65,6 +65,10 @@ pub enum IdentityError {
     /// seed (vauchi/private#1392).
     #[error("This device does not hold the identity's seed")]
     NotRoot,
+    /// An ordinary device's display or device name is empty or longer
+    /// than a backup admits (vauchi/private#1392).
+    #[error("A name is empty or too long")]
+    InvalidName,
 }
 
 /// Identity-only backup version byte: Argon2id + XChaCha20-Poly1305, the

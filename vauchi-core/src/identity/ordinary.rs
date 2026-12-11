@@ -10,6 +10,7 @@
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{DeviceInfo, DeviceNumber, IdentityError};
+use crate::card::MAX_DISPLAY_NAME_LENGTH;
 use crate::crypto::{PublicKey, ShreddingMasterKey, X25519KeyPair, random_bytes};
 use crate::text::normalize_text;
 
@@ -18,6 +19,9 @@ use crate::text::normalize_text;
 /// name is `u32::MAX` bytes long, so neither blob reads as the other.
 pub(super) const ORDINARY_TAG: [u8; 4] = [0xFF; 4];
 const ORDINARY_FORMAT: u8 = 1;
+/// The device name a backup snapshot admits for the identity
+/// (`backup/snapshot/validation.rs`).
+const MAX_DEVICE_NAME_BYTES: usize = 1024;
 
 /// A device of an identity that holds the identity's public keys only.
 pub struct OrdinaryIdentity {
@@ -44,7 +48,9 @@ impl OrdinaryIdentity {
     /// Makes this device an ordinary device of the identity whose public
     /// keys are given, drawing its device keys and group secret, and
     /// returns the storage master key drawn for it, which the caller stores
-    /// as a root stores the one it derives.
+    /// as a root stores the one it derives. Both names are bounded as a
+    /// backup snapshot bounds the identity's, so a backup admits them and
+    /// the blob's length fields hold them.
     pub fn adopt(
         signing_public_key: [u8; 32],
         exchange_public_key: [u8; 32],
@@ -52,12 +58,20 @@ impl OrdinaryIdentity {
         device_number: DeviceNumber,
         device_name: String,
         now: u64,
-    ) -> (Self, ShreddingMasterKey) {
+    ) -> Result<(Self, ShreddingMasterKey), IdentityError> {
+        let display_name = normalize_text(display_name);
+        if display_name.trim().is_empty()
+            || display_name.chars().count() > MAX_DISPLAY_NAME_LENGTH
+            || device_name.trim().is_empty()
+            || device_name.len() > MAX_DEVICE_NAME_BYTES
+        {
+            return Err(IdentityError::InvalidName);
+        }
         let identity = Self {
             group_secret: random_bytes(),
             signing_public_key,
             exchange_public_key,
-            display_name: normalize_text(display_name),
+            display_name,
             device_info: DeviceInfo::from_parts(
                 random_bytes(),
                 device_number,
@@ -66,7 +80,7 @@ impl OrdinaryIdentity {
                 now,
             ),
         };
-        (identity, ShreddingMasterKey::from_bytes(random_bytes()))
+        Ok((identity, ShreddingMasterKey::from_bytes(random_bytes())))
     }
 
     /// Byte offset of the group secret, so a test can read exactly those

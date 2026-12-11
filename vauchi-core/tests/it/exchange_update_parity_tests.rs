@@ -5,14 +5,14 @@
 //! The exchange and the card updates read one rule (vauchi/private#1602,
 //! #1604). An update reaches a contact through `field_visible_to_contact`
 //! (the cohort runtime's per-contact card), read here through its public
-//! reader `get_effective_field_visibility`; the exchange shares
-//! `shared_field_ids` of the groups picked.
+//! reader `get_effective_field_visibility`; the exchange shares what Core's
+//! QR, Cable and Bluetooth constructors build for the groups picked.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use proptest::prelude::*;
-use vauchi_core::contact::labels::shared_field_ids;
 use vauchi_core::contact_card::{ContactField, FieldType};
+use vauchi_core::exchange::UsbRole;
 use vauchi_core::{Contact, ContactCard, SymmetricKey, Vauchi};
 
 /// A field's toggle on the owner's card.
@@ -100,10 +100,40 @@ fn updated(vauchi: &Vauchi, contact_id: &str, field_ids: &[String]) -> HashSet<S
         .collect()
 }
 
+/// The field ids an exchange with `group_ids` picked sends, read from what
+/// Core's constructors build: the QR and Cable sessions' cards and the
+/// Bluetooth payload's fields, which must agree.
 fn exchanged(vauchi: &Vauchi, group_ids: &[String]) -> HashSet<String> {
-    let card = vauchi.own_card().unwrap().unwrap();
-    let groups = vauchi.list_groups().unwrap();
-    shared_field_ids(group_ids, &groups, card.field_visibility())
+    let own = vauchi.own_card().unwrap().unwrap();
+    let id_of: HashMap<&str, &str> = own
+        .fields()
+        .iter()
+        .map(|field| (field.label(), field.id()))
+        .collect();
+    let ids = |card: &ContactCard| -> HashSet<String> {
+        card.fields()
+            .iter()
+            .map(|field| field.id().to_owned())
+            .collect()
+    };
+    let qr = ids(vauchi.qr_exchange_session(group_ids).unwrap().our_card());
+    let cable = ids(vauchi
+        .usb_exchange_session(group_ids, UsbRole::Initiator)
+        .unwrap()
+        .our_card());
+    let bluetooth: HashSet<String> = vauchi
+        .ble_card_payload(group_ids, None)
+        .unwrap()
+        .fields
+        .iter()
+        .map(|(label, _)| id_of[label.as_str()].to_owned())
+        .collect();
+    assert_eq!(
+        (&cable, &bluetooth),
+        (&qr, &qr),
+        "the constructors disagree"
+    );
+    qr
 }
 
 /// The card of #1604: a field toggled Nobody that Work lists, a field

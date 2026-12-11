@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The chain of moves and the chain exchange (vauchi/private#1098 SC-77,
-// #1392 SC-85), as spec 8760cea states them (branch
+// #1392 SC-85), as spec 4ceacc4 states them (branch
 // issue/1098-model-findings, on issue/1098 at 9506f19):
 // Social Recovery D1, D6, D7, D8, D10, D11, D12; In-Person Exchange E12
 // (checks, saving and the eight-row table); Keys and Cards A4b (a
@@ -70,6 +70,7 @@ module identity_moves {
   const ONE_MOVE_PER_EXCHANGE: bool
   const LAND_ON_RETIRED: bool
   const LAST_ARRIVAL_WINS: bool
+  const ITEM_IGNORES_TOMBSTONE: bool
 
   pure val NONE = 0
   pure val TWO_SUCCESSORS = "two successors"
@@ -102,6 +103,8 @@ module identity_moves {
     store: int -> Entry,
     kept: int -> int,
     retired: Set[int],
+    // The keys whose identity revocation the phone received (C).
+    tombs: Set[int],
   }
   type Payload = { id: int, F: int, chain: List[Move] }
   type Item = { to: str, moves: List[Move], id: int, F: int, shared: int }
@@ -158,12 +161,15 @@ module identity_moves {
     delivered: Set[Item],
     unsynced: bool,
     split: bool,
+    // Whether a sibling's item made a contact under a key the sibling
+    // holds a revocation's tombstone for.
+    itemRevived: bool,
   }
 
   var s: State
 
   pure val NO_PHONE: Phone = {
-    ident: NONE, nextK: NONE, pw: false, chain: List(), store: Map(), kept: Map(), retired: Set(),
+    ident: NONE, nextK: NONE, pw: false, chain: List(), store: Map(), kept: Map(), retired: Set(), tombs: Set(),
   }
   pure val NO_ENTRY: Entry = { commit: NONE, shared: NONE, blocked: false }
   pure val NO_EX: Last = {
@@ -272,14 +278,16 @@ module identity_moves {
     else afterPlan(r, pl.chain.foldl(start(r), stepTwo), pl)
 
   // D12, checks 1 and 2: phase one over the payload's chain (no E12 check
-  // 2 bound), not the sibling's own or a retired id, then phase two over
-  // the moves the sibling does not keep with the same following.
+  // 2 bound), not the sibling's own id, a retired one or one it holds a
+  // revocation's tombstone for, then phase two over the moves the sibling
+  // does not keep with the same following.
   pure def checkItem(d: Phone, it: Item): Plan = {
     val pl = { id: it.id, F: it.F, chain: it.moves }
     val rest = it.moves.select(m => not(d.kept.keys().contains(m.key) and d.kept.get(m.key) == m.fol))
     if (not(phaseOne(pl, false))) refused(d, d)
     else if (it.id == d.ident) refused(d, d)
     else if (not(SKIP_RETIRED_CHECK) and d.retired.contains(it.id)) refused(d, d)
+    else if (not(ITEM_IGNORES_TOMBSTONE) and d.tombs.contains(it.id)) refused(d, d)
     else afterPlan(d, rest.foldl(start(d), stepTwo), pl)
   }
 
@@ -560,6 +568,7 @@ module identity_moves {
       s' = {
         ...(if (plan.ok) writtenAs(s, it.to, plan, pl, it.shared, false, saveItem(d, plan.w, pl, it.shared)) else s),
         delivered: s.delivered.union(Set(it)),
+        itemRevived: s.itemRevived or (plan.ok and d.tombs.contains(it.id)),
         split: s.split or Set(TWO_SUCCESSORS, TWO_CONTACTS).contains(plan.why),
         last: NO_EX,
       },
@@ -585,7 +594,8 @@ module identity_moves {
   pure def unpinned(st: State, c: str, k: int): Set[(str, int, int)] =
     st.pins.filter(x => not(x._1 == c and x._2 == k))
 
-  // An identity revocation received: only a tombstone remains (D8). It is
+  // An identity revocation received: only a tombstone remains (D8), which
+  // refuses the key's items (D12, check 1). It is
   // signed by the key it revokes (C): the owner sends it for a key it has
   // left, or whoever holds a copy of that key does. A revocation of a key
   // an install still lives on is the deletion path's, after which that
@@ -596,7 +606,7 @@ module identity_moves {
       r.store.keys().contains(k),
       held(s).contains(k) or not(PHONES.exists(n => s.ph.get(n).ident == k)),
       s' = {
-        ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)) }),
+        ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)), tombs: r.tombs.union(Set(k)) }),
         pins: unpinned(s, c, k),
         unsynced: s.unsynced or touchesSiblings(c),
         last: NO_EX,
@@ -660,6 +670,7 @@ module identity_moves {
     delivered: Set(),
     unsynced: false,
     split: false,
+    itemRevived: false,
   }
 
   // The step is split so that each part draws few values: Quint's
@@ -854,6 +865,19 @@ module identity_moves {
     }
   }
 
+  // 8. D12, check 1: no sibling's item brings back a contact whose identity
+  // revocation the sibling holds.
+  val no_item_revives_a_revoked_contact = not(s.itemRevived)
+
+  // 2. No phone retires a key an owner install lives on unless another
+  // install has left that key (two recoveries from one sheet): the thief
+  // cannot make a phone retire the owner's current key.
+  val retires_a_live_owner_key_only_once_left =
+    PHONES.forall(n => OWNER.forall(o => {
+      val k = s.ph.get(o).ident
+      not(s.ph.get(n).retired.contains(k)) or s.ownerRetired.contains(k)
+    }))
+
   // Witnesses, expected violated: the sampled runs reach the states the
   // properties speak of, so the invariants above are not vacuous.
   val witness_two_successors_refused = s.last.reason != TWO_SUCCESSORS
@@ -888,6 +912,8 @@ module identity_moves {
     past_the_bound_is_a_new_contact,
     two_successors_needs_two_signed_moves,
     siblings_agree_on_the_latest_key,
+    retires_a_live_owner_key_only_once_left,
+    no_item_revives_a_revoked_contact,
   }
 
   // ── Witness traces (`quint test --match=<prefix>`) ──
@@ -1300,6 +1326,15 @@ module identity_moves {
   action syncTo(d: str, t: int): bool =
     syncItem(s.items.filter(it => it.to == d and it.shared == t).fold({ to: "", moves: List(), id: NONE, F: NONE, shared: NONE }, (a, it) => it))
 
+  // 8. D12, check 1: A2 received the revocation of the 10 the owner left;
+  // A's item from before, delivered again, does not bring 10 back.
+  run sibling_item_under_a_revoked_key_drops =
+    init.then(hover("O", "A", Both)).then(syncTo("A2", 1000)).then(rootMove("O")).then(revoke("A2", KEY_O))
+      .expect(s.ph.get("A2").store.keys() == Set())
+      .then(syncTo("A2", 1000))
+      .expect(s.ph.get("A2").store.keys() == Set())
+      .expect(text_invariants)
+
   // 8. Limit (D12): S1 and S2 recover from sheet 11, so 11 has two
   // successors, and S1 moves on to 12. A2 met S1 at 12 first and A the
   // old root at 10; then A meets S1 and follows 11 to 12, and A2 meets S2
@@ -1407,17 +1442,22 @@ module identity_moves {
       .then(attackerHover("B", { id: KEY_X, F: commit(KEY_O), chain: List({ key: KEY_X_NEXT, fol: commit(KEY_X) }, { key: KEY_X, fol: commit(KEY_O) }) }))
       .expect(and { not(no_contact_under_a_retired_key), s.ph.get("B").store.keys() == Set(KEY_X) })
 
+  run sentinel_item_ignores_tombstone =
+    init.then(hover("O", "A", Both)).then(syncTo("A2", 1000)).then(rootMove("O")).then(revoke("A2", KEY_O))
+      .then(syncTo("A2", 1000))
+      .expect(and { s.ph.get("A2").store.keys() == Set(KEY_O), not(no_item_revives_a_revoked_contact) })
+
   run sentinel_last_arrival_wins =
     twoItems.then(syncItem(ITEM_A2_1003)).then(syncItem(ITEM_A2_1002))
       .expect(and { s.ph.get("A2").store.get(11).shared == 1002, not(siblings_agree_on_the_latest_key) })
 }
 
-// The text as it stands at spec 8760cea.
+// The text as it stands at spec 4ceacc4.
 module as_specified {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1426,7 +1466,7 @@ module skip_retired_check {
   import identity_moves(
     SKIP_RETIRED_CHECK = true, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1436,7 +1476,7 @@ module second_successor {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = true, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1445,7 +1485,7 @@ module broadcast_replaces {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = true,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1454,7 +1494,7 @@ module finalize_alone {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = true, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1463,7 +1503,7 @@ module partial_plan {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = true, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1472,7 +1512,7 @@ module one_move_only {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = true,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1482,7 +1522,7 @@ module land_on_retired {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = true, LAST_ARRIVAL_WINS = false
+    LAND_ON_RETIRED = true, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = false
   ).*
 }
 
@@ -1492,6 +1532,16 @@ module last_arrival_wins {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
     FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
-    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = true
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = true, ITEM_IGNORES_TOMBSTONE = false
+  ).*
+}
+
+// Sentinel: a sibling takes an item under a key it holds a revocation's
+// tombstone for (D12, check 1).
+module item_ignores_tombstone {
+  import identity_moves(
+    SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false, ITEM_IGNORES_TOMBSTONE = true
   ).*
 }

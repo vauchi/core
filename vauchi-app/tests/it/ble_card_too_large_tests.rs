@@ -5,7 +5,7 @@
 //! A card too large for a Bluetooth transfer is refused before sending, and
 //! the reason the failure screen shows tells the person what to do about it
 //! (vauchi/private#1572). The app shows the machine's failure reason as the
-//! screen's detail.
+//! screen's detail, so every refusal there is in words (#1585).
 
 use vauchi_app::orchestrator::ble_handshake_machine::{BleHandshakeMachine, BleMachineEvent};
 use vauchi_core::Command;
@@ -65,5 +65,28 @@ fn a_card_too_large_for_bluetooth_fails_with_what_to_do_on_either_side() {
     assert_eq!(
         [failure_reason(initiated), failure_reason(answered)],
         [guidance.to_owned(), guidance.to_owned()]
+    );
+}
+
+// A refusal with no sentence of its own shows the exchange's words for it,
+// never the error's name (vauchi/private#1585).
+// @internal
+#[test]
+fn an_offer_that_arrives_too_late_says_the_connection_timed_out() {
+    let mut initiator = machine("Alice", 10, true);
+    let mut responder = machine("Bob", 10, false);
+    let (_, offer) = initiator.on_connected("bob", BleLinkDirection::Outbound, NOW);
+    let Some(Command::BleWriteCharacteristic { uuid, data, .. }) = offer.into_iter().next() else {
+        panic!("a card that fits is offered");
+    };
+    let late = NOW + 61;
+    let _ = responder.on_connected("alice", BleLinkDirection::Inbound, late);
+
+    let (answered, _) =
+        responder.on_data_received("alice", BleLinkDirection::Inbound, &uuid, &data, late);
+
+    assert_eq!(
+        failure_reason(answered),
+        "The connection timed out. Please try again."
     );
 }

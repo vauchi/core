@@ -278,7 +278,11 @@ fuzz:nightly:
 # alone also runs the fixture regenerators, the keychain and live-device
 # tests and a test kept red on purpose (private#1090). One test at a time:
 # `test_storage_open_under_500ms` took 1.6 s beside the others and passes
-# alone (private#1445).
+# alone (private#1445). The budgets are for the code a user runs, so they
+# are timed in an optimized build, not the compiler's debug output; profile
+# ci times like release and builds in a fraction of its time (private#1567).
+# The property tests keep the test build for its debug assertions and for
+# test-kdf, which an optimized build refuses.
 test:slow:
   extends: [.linux-runner, .timeout-standard]
   stage: mutation
@@ -286,7 +290,10 @@ test:slow:
     - if: $CI_PIPELINE_SOURCE == "schedule"
   script:
     - >-
-      cargo test -p vauchi-core --features testing,test-kdf --test it --
+      cargo test --profile ci -p vauchi-core --features testing --test it --
       --ignored --test-threads=1 --nocapture
       performance_threshold_tests storage_pragma_tests
+    - >-
+      cargo test -p vauchi-core --features testing,test-kdf --test it --
+      --ignored --test-threads=1 --nocapture
       multistage_timing_proptest property_tests

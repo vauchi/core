@@ -283,6 +283,7 @@ mod exchange_invalidation_events_tests;
 mod exchange_key_agreement_tests;
 mod exchange_latency_budget_tests;
 mod exchange_latency_tests;
+mod exchange_mode_card_update_tests;
 mod exchange_mode_proptests;
 mod exchange_nfc_command_event_tests;
 mod exchange_proximity_enforcement_tests;

@@ -13,6 +13,7 @@
 
 use vauchi_app::ui::*;
 use vauchi_core::Command;
+use vauchi_core::api::UnlockWait;
 use vauchi_core::exchange::capability::types::{BiometricType, DeviceCapabilities};
 
 fn lock_input(screen: &ScreenModel) -> (&str, &InputType, &Option<String>) {
@@ -170,8 +171,12 @@ fn lock_screen_empty_submit_shows_validation() {
 fn lock_screen_failed_attempt_reports_on_the_field() {
     // Owner decision 2026-09-28 (#429): the failure and the attempts left
     // are the password field's error, so they are identified in text and
-    // read with the field (WCAG 3.3.1).
-    let mut engine = LockScreenEngine::new(3);
+    // read with the field (WCAG 3.3.1). Core counts the attempts
+    // (vauchi/private#1593).
+    let mut engine = LockScreenEngine::new(3).with_unlock_wait(UnlockWait {
+        failed_attempts: 1,
+        remaining: None,
+    });
     let result = engine.handle_action(UserAction::ActionPressed {
         action_id: "auth_failed".into(),
     });
@@ -189,14 +194,21 @@ fn lock_screen_failed_attempt_reports_on_the_field() {
 
 // @internal
 #[test]
-fn lock_screen_max_attempts_lockout() {
-    let mut engine = LockScreenEngine::new(3);
-    assert!(!engine.record_failed_attempt()); // 1 of 3
-    assert!(!engine.record_failed_attempt()); // 2 of 3
-    assert!(
-        engine.record_failed_attempt(),
-        "should lock out at max attempts"
-    ); // 3 of 3
+fn lock_screen_says_the_wait_core_sets_after_the_last_attempt() {
+    let mut engine = LockScreenEngine::new(3).with_unlock_wait(UnlockWait {
+        failed_attempts: 3,
+        remaining: Some(std::time::Duration::from_secs(30)),
+    });
+    let result = engine.handle_action(UserAction::ActionPressed {
+        action_id: "auth_failed".into(),
+    });
+    match result {
+        ActionResult::ValidationError { message, .. } => assert_eq!(
+            message,
+            "Wrong password. Too many wrong attempts. Try again in 1 min."
+        ),
+        other => panic!("expected a field error, got {other:?}"),
+    }
 }
 
 // The TUI has no local edit buffer — it reconstructs the field from the
@@ -300,7 +312,10 @@ fn lock_screen_never_shows_a_separate_attempts_line() {
     let mut engine = LockScreenEngine::new(3);
     assert_eq!(attempts_status(&engine.current_screen()), None);
 
-    engine.record_failed_attempt();
+    engine.apply_update(EngineUpdate::UnlockWait(UnlockWait {
+        failed_attempts: 1,
+        remaining: None,
+    }));
     assert_eq!(
         attempts_status(&engine.current_screen()),
         None,

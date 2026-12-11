@@ -9,7 +9,10 @@
 //! the password was wrong. The "Locked" chip that repeated the title is
 //! gone.
 
-use vauchi_app::ui::{ActionResult, Component, LockScreenEngine, UserAction, WorkflowEngine};
+use vauchi_app::ui::{
+    ActionResult, Component, EngineUpdate, LockScreenEngine, UserAction, WorkflowEngine,
+};
+use vauchi_core::api::UnlockWait;
 
 fn type_password(engine: &mut LockScreenEngine, value: &str) {
     let _ = engine.handle_action(UserAction::TextChanged {
@@ -18,8 +21,14 @@ fn type_password(engine: &mut LockScreenEngine, value: &str) {
     });
 }
 
-fn fail(engine: &mut LockScreenEngine) -> ActionResult {
+/// A wrong password, as the app hands it over: Core's count first, then
+/// the failure (vauchi/private#1593).
+fn fail(engine: &mut LockScreenEngine, failed_attempts: u32) -> ActionResult {
     type_password(engine, "not-the-password");
+    engine.apply_update(EngineUpdate::UnlockWait(UnlockWait {
+        failed_attempts,
+        remaining: None,
+    }));
     engine.handle_action(UserAction::ActionPressed {
         action_id: "auth_failed".into(),
     })
@@ -55,7 +64,7 @@ fn the_lock_screen_does_not_repeat_the_title_as_a_locked_chip() {
 fn a_wrong_password_is_reported_on_the_field_with_attempts_left() {
     let mut engine = LockScreenEngine::new(3);
 
-    let first = fail(&mut engine);
+    let first = fail(&mut engine, 1);
     assert_eq!(
         field_error(&first),
         Some((
@@ -64,7 +73,7 @@ fn a_wrong_password_is_reported_on_the_field_with_attempts_left() {
         ))
     );
 
-    let second = fail(&mut engine);
+    let second = fail(&mut engine, 2);
     assert_eq!(
         field_error(&second).map(|(_, m)| m).as_deref(),
         Some("Wrong password. 1 attempt remaining")
@@ -75,7 +84,7 @@ fn a_wrong_password_is_reported_on_the_field_with_attempts_left() {
 #[test]
 fn the_attempts_are_said_once_not_in_a_second_status_line() {
     let mut engine = LockScreenEngine::new(3);
-    let _ = fail(&mut engine);
+    let _ = fail(&mut engine, 1);
 
     assert!(
         !engine.current_screen().components.iter().any(|c| matches!(

@@ -920,17 +920,18 @@ impl BleHandshakeMachine {
         }
     }
 
-    /// The failure screen shows the reason as its detail, so a refusal the
-    /// person can act on or should know is put in words (vauchi/private#1572).
+    /// The failure screen shows the reason as its detail, so a refusal is
+    /// put in words: the owner's sentence where there is one, otherwise the
+    /// exchange's, never the error's name (vauchi/private#1572, #1585).
     fn mark_refused(
         &mut self,
         step: &str,
         error: ExchangeError,
     ) -> (BleMachineEvent, Vec<Command>) {
-        match ble_failure_text(&error, self.locale) {
-            Some(text) => self.mark_failed(text),
-            None => self.mark_failed(format!("{step}: {error:?}")),
-        }
+        tracing::warn!("[Exchange] BLE handshake refused — {step}: {error:?}");
+        let reason = ble_failure_text(&error, self.locale)
+            .unwrap_or_else(|| error.user_message().to_owned());
+        self.mark_failed(reason)
     }
 
     fn mark_failed(&mut self, reason: String) -> (BleMachineEvent, Vec<Command>) {

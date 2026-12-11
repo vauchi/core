@@ -115,6 +115,30 @@ fn a_cohort_session_never_confirms_a_peer_without_device_bootstrap() {
 }
 
 // @internal
+#[cfg(feature = "notice-core")]
+#[test]
+#[ignore = "red on origin/main ea0d266eb (private#1572): the registry check refuses \
+            any active device without a signing key, so a phone listing a keyless \
+            sibling cannot Hover; a link names the key before signing, so production \
+            links do not make one"]
+fn a_phone_listing_a_sibling_without_a_device_key_can_still_hover() {
+    let alice = crate::common::own_devices::own_devices(1).remove(0);
+    let bob = crate::common::helpers::create_vauchi_with_identity("Bob");
+    let mut a = alice
+        .cohort_exchange_session(&card("Alice", "a@a.example"))
+        .unwrap();
+    let mut b = bob
+        .cohort_exchange_session(&card("Bob", "b@b.example"))
+        .unwrap();
+
+    exchange(&mut a, &mut b);
+
+    assert_eq!(a.get_state(), ProtocolState::Finalized);
+    assert_eq!(b.get_state(), ProtocolState::Finalized);
+    assert!(b.received_peer().is_some());
+}
+
+// @internal
 #[test]
 fn a_peer_claiming_an_identity_it_cannot_sign_for_never_finalizes() {
     let alice = Identity::create("Alice", 0);

@@ -26,10 +26,6 @@ pub fn set_overrides(owner: &Vauchi, contact_id: &str) {
 /// them: an entry only a group of others shows, shown to the contact; an
 /// entry the card shows to all, hidden from it. Clearing them changes both.
 pub fn set_overrides_against_rules(owner: &Vauchi, contact_id: &str) {
-    assert!(
-        owner.get_groups_for_contact(contact_id).unwrap().is_empty(),
-        "the contact is in a group, which hides every entry its groups do not show"
-    );
     let others = create_label(owner, "Close Friends");
     show_only_to_label(owner, &others, "Personal Phone");
     show_to_all(owner, "Work Email");

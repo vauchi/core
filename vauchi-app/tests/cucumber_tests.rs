@@ -218,7 +218,23 @@ impl VauchiWorld {
     }
 }
 
+/// What the runner thread gets. The main thread's 8 MiB was too little once
+/// the notice core's steps were compiled in by default: the runner's future
+/// holds every step binding (vauchi/private#1608).
+const RUNNER_STACK_BYTES: usize = 256 * 1024 * 1024;
+
 fn main() {
+    let runner = std::thread::Builder::new()
+        .name("cucumber-runner".into())
+        .stack_size(RUNNER_STACK_BYTES)
+        .spawn(run_the_features)
+        .expect("the cucumber runner thread starts");
+    if let Err(panic) = runner.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn run_the_features() {
     // Three gates below: a genuine step failure fails the process, a coverage
     // FLOOR fails if a previously-wired scenario silently regresses to skipped
     // (a lost step binding), and a scenario listed in NOT_YET_PASSING must

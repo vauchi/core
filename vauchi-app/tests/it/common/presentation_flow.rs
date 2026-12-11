@@ -539,3 +539,29 @@ pub fn ask_to_delete_contact(engine: &mut AppEngine, name: &str) {
         "deleting {name} was not confirmed first"
     );
 }
+
+/// Every string the screen carries, in whatever component.
+pub fn screen_strings(screen: &ScreenModel) -> Vec<String> {
+    fn strings(value: &serde_json::Value, out: &mut Vec<String>) {
+        match value {
+            serde_json::Value::String(text) => out.push(text.clone()),
+            serde_json::Value::Array(items) => items.iter().for_each(|item| strings(item, out)),
+            serde_json::Value::Object(map) => map.values().for_each(|item| strings(item, out)),
+            _ => {}
+        }
+    }
+    let screen = serde_json::to_value(screen).expect("ScreenModel serializes");
+    let mut texts = Vec::new();
+    strings(&screen, &mut texts);
+    texts
+}
+
+/// Opens the contact from the list; returns every string its detail carries.
+pub fn contact_detail_texts(engine: &mut AppEngine, name: &str) -> Vec<String> {
+    engine.navigate_to(AppScreen::Contacts);
+    let list = engine.initial_commands().expect("compose the contact list");
+    engine
+        .dispatch(presentation::select_row(&list, name))
+        .expect("open the contact");
+    screen_strings(&engine.current_screen())
+}

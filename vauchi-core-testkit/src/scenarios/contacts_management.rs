@@ -11,6 +11,11 @@ use std::collections::BTreeSet;
 use vauchi_core::contact::display::DisplayNamePreference;
 use vauchi_core::{Contact, ContactCard, ContactField, FieldType, SymmetricKey, Vauchi};
 
+use super::visibility_labels::entry_id;
+use crate::helpers::create_vauchi_with_identity;
+use crate::linked_peer::link_contacts;
+use crate::meeting::deliver;
+
 /// A 1x1 lossless WebP picture.
 pub const WEBP_PIXEL: [u8; 34] = [
     0x52, 0x49, 0x46, 0x46, 0x1a, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
@@ -258,3 +263,129 @@ pub const DUPLICATE_ENTRIES: [[(FieldType, &str, &str); 2]; 2] = [
         (FieldType::Website, "Blog", "https://smith.example"),
     ],
 ];
+
+/// The entries of a contact who shares a card with Alice, one of them
+/// personal.
+pub const SHARED_ENTRIES: [(FieldType, &str, &str); 3] = [
+    (FieldType::Phone, "Personal Phone", "+41 79 222 22 22"),
+    (FieldType::Phone, "Work Phone", "+41 44 333 33 33"),
+    (FieldType::Email, "Work Email", "bob@work.example"),
+];
+
+/// A contact's own device, sharing its card with Alice.
+pub struct SharingContact {
+    name: String,
+    device: Vauchi,
+    alice_at_contact: String,
+    id_at_alice: String,
+}
+
+impl SharingContact {
+    /// The contact exchanges with Alice holding these entries, shows every
+    /// one to all but `hidden`, which it hides from Alice alone, and its
+    /// card reaches her.
+    pub fn exchange(
+        alice: &Vauchi,
+        name: &str,
+        entries: &[(FieldType, &str, &str)],
+        hidden: &[&str],
+    ) -> Self {
+        let device = create_vauchi_with_identity(name);
+        for (kind, label, value) in entries {
+            device
+                .add_own_field(ContactField::new(kind.clone(), label, value, 0))
+                .unwrap();
+        }
+        // The contact is the ratchet initiator: a responder cannot send first.
+        let linked = link_contacts(alice, &device, name);
+        let (id_at_alice, alice_at_contact) = (linked.peer_contact_id, linked.host_contact_id);
+        for (_, label, _) in entries {
+            device
+                .set_own_field_public(&entry_id(&device, label))
+                .unwrap();
+        }
+        for label in hidden {
+            device
+                .set_contact_visibility_override(
+                    &alice_at_contact,
+                    &entry_id(&device, label),
+                    false,
+                )
+                .unwrap();
+        }
+        device
+            .queue_initial_card_for_contact(&alice_at_contact)
+            .unwrap();
+        let arrived = deliver(&device, &alice_at_contact, alice, &id_at_alice);
+        assert!(!arrived.is_empty(), "{name}'s card did not reach Alice");
+        Self {
+            name: name.to_string(),
+            device,
+            alice_at_contact,
+            id_at_alice,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn id_at_alice(&self) -> &str {
+        &self.id_at_alice
+    }
+
+    fn entries(&self) -> Vec<(String, String, bool)> {
+        self.device
+            .own_card()
+            .unwrap()
+            .expect("the contact has no card")
+            .fields()
+            .iter()
+            .map(|field| {
+                let sent = self
+                    .device
+                    .get_effective_field_visibility(&self.alice_at_contact, field.id())
+                    .unwrap();
+                (field.label().to_string(), field.value().to_string(), sent)
+            })
+            .collect()
+    }
+
+    /// `texts`, what Alice's screen shows of the contact, carry each entry
+    /// the contact sends her and none it keeps from her; it sends her at
+    /// least one and keeps at least one.
+    pub fn assert_shown_exactly_what_it_sends(&self, texts: &[String]) {
+        let entries = self.entries();
+        assert!(
+            entries.iter().any(|(_, _, sent)| *sent) && entries.iter().any(|(_, _, sent)| !sent),
+            "{} sends Alice all or nothing",
+            self.name
+        );
+        for (label, value, sent) in entries {
+            let shown = texts.iter().any(|text| text.contains(&value));
+            assert_eq!(
+                shown,
+                sent,
+                "Alice's screen {} {}'s {label:?}",
+                if shown { "shows" } else { "lacks" },
+                self.name
+            );
+        }
+    }
+
+    /// `texts` carry nothing of the entry: neither its value nor its label.
+    pub fn assert_not_shown(&self, texts: &[String], entry: &str) {
+        let (label, value, _) = self
+            .entries()
+            .into_iter()
+            .find(|(label, _, _)| label == entry)
+            .unwrap_or_else(|| panic!("{} has no entry {entry:?}", self.name));
+        for text in texts {
+            assert!(
+                !text.contains(&value) && !text.contains(&label),
+                "Alice's screen shows {}'s {entry:?}: {text:?}",
+                self.name
+            );
+        }
+    }
+}

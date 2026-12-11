@@ -333,6 +333,8 @@ pub struct Notes {
     pub entry: Option<String>,
     /// The personal note the last step wrote.
     pub note: Option<String>,
+    /// A contact sharing its own card with Alice.
+    pub sharer: Option<crate::scenarios::contacts_management::SharingContact>,
 }
 
 impl Notes {

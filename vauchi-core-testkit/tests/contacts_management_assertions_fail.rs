@@ -195,3 +195,47 @@ fn a_merge_that_kept_both_or_lost_an_entry_is_refused() {
         "Bob's card",
     );
 }
+
+// @internal
+#[test]
+fn a_screen_showing_a_kept_entry_or_lacking_a_sent_one_is_refused() {
+    let alice = alice_with(&[]);
+    let bob = contacts::SharingContact::exchange(
+        &alice.vauchi,
+        "Bob",
+        &contacts::SHARED_ENTRIES,
+        &["Personal Phone"],
+    );
+    let texts = |values: &[&str]| -> Vec<String> { values.iter().map(|v| v.to_string()).collect() };
+
+    assert_refuses_with(
+        || {
+            bob.assert_shown_exactly_what_it_sends(&texts(&[
+                "+41 44 333 33 33",
+                "+41 79 222 22 22",
+            ]))
+        },
+        "Alice's screen shows Bob's \"Personal Phone\"",
+    );
+    assert_refuses_with(
+        || bob.assert_shown_exactly_what_it_sends(&texts(&[])),
+        "Alice's screen lacks Bob's \"Work Phone\"",
+    );
+    assert_refuses_with(
+        || bob.assert_not_shown(&texts(&["Personal Phone"]), "Personal Phone"),
+        "Alice's screen shows Bob's \"Personal Phone\"",
+    );
+}
+
+// @internal
+#[test]
+fn a_contact_sending_all_or_nothing_cannot_show_a_difference() {
+    let alice = alice_with(&[]);
+    let bob =
+        contacts::SharingContact::exchange(&alice.vauchi, "Bob", &contacts::SHARED_ENTRIES, &[]);
+
+    assert_refuses_with(
+        || bob.assert_shown_exactly_what_it_sends(&[]),
+        "Bob sends Alice all or nothing",
+    );
+}

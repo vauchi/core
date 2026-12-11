@@ -7,7 +7,8 @@
 //! field-centric model).
 //!
 //! A declarative model of the resolver's priority order
-//! (override → contact-group grant → group-assigned⇒closed → unassigned
+//! (override → contact-group grant unless toggled Hidden →
+//! group-assigned⇒closed → unassigned
 //! toggle, default hidden) is kept alongside a real `Vauchi`. Random
 //! sequences of group / override / toggle operations are applied to both,
 //! then the resolver's verdict is asserted equal to the model for every
@@ -42,6 +43,7 @@ struct Model {
     grants: Vec<HashSet<usize>>,       // per group → field indices
     overrides: Vec<Vec<Option<bool>>>, // [contact][field]
     own_visible: HashSet<usize>,       // fields toggled Visible (explicit Everyone)
+    own_hidden: HashSet<usize>,        // fields toggled Hidden (explicit Nobody)
 }
 
 impl Model {
@@ -51,6 +53,7 @@ impl Model {
             grants: vec![HashSet::new(); N_GROUPS],
             overrides: vec![vec![None; N_FIELDS]; N_CONTACTS],
             own_visible: HashSet::new(),
+            own_hidden: HashSet::new(),
         }
     }
 
@@ -60,13 +63,19 @@ impl Model {
         self.grants.iter().any(|g| g.contains(&f))
     }
 
+    /// One of the contact's groups grants the field and the owner has not
+    /// toggled it Hidden (the Nobody floor, vauchi/private#1604).
+    fn group_grants(&self, c: usize, f: usize) -> bool {
+        !self.own_hidden.contains(&f) && self.groups[c].iter().any(|g| self.grants[*g].contains(&f))
+    }
+
     /// Expected effective visibility, mirroring `get_effective_field_visibility`.
     fn effective(&self, c: usize, f: usize) -> bool {
         if let Some(b) = self.overrides[c][f] {
             return b; // Layer C: per-contact override wins
         }
-        if self.groups[c].iter().any(|g| self.grants[*g].contains(&f)) {
-            return true; // one of the contact's groups grants it
+        if self.group_grants(c, f) {
+            return true;
         }
         if self.assigned(f) {
             return false; // group-assigned; this contact holds no grant
@@ -148,9 +157,11 @@ proptest! {
                 }
                 Op::SetOwnPrivate(f) => {
                     model.own_visible.remove(&f);
+                    model.own_hidden.insert(f);
                     wb.set_own_field_private(&field_ids[f]).unwrap();
                 }
                 Op::SetOwnPublic(f) => {
+                    model.own_hidden.remove(&f);
                     model.own_visible.insert(f);
                     wb.set_own_field_public(&field_ids[f]).unwrap();
                 }
@@ -176,8 +187,7 @@ proptest! {
                 // an override, one of their groups, or the unassigned-field
                 // Visible toggle — never a leak.
                 if actual {
-                    let granted_by_group =
-                        model.groups[c].iter().any(|g| model.grants[*g].contains(&f));
+                    let granted_by_group = model.group_grants(c, f);
                     let granted_by_override = model.overrides[c][f] == Some(true);
                     let granted_by_toggle =
                         !model.assigned(f) && model.own_visible.contains(&f);

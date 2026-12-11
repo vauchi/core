@@ -228,22 +228,14 @@ fn test_remove_contact_from_label_triggers_repropagate() {
     // While in Work (which grants `work`), Bob can see it.
     assert!(wb.get_effective_field_visibility(&bob_id, &work).unwrap());
 
-    // Make `work` group-only: remove it from the public base so the Work group
-    // is its sole grant. ADR-054 D3 — an ungrouped contact falls back to the
-    // public base card, so only a group-only field is revoked by leaving the
-    // group. A group grant (Layer B) outranks the public base, so Bob still
-    // sees `work` right now.
-    wb.set_own_field_private(&work).unwrap();
-    assert!(
-        wb.get_effective_field_visibility(&bob_id, &work).unwrap(),
-        "In the Work group, Bob sees `work` despite it not being in the public base"
-    );
-
+    // `work` is group-only already: a field a group lists is out of the
+    // public base (field-centric partition). Toggling it Nobody would now
+    // hide it from the group too (vauchi/private#1604), so it stays untoggled.
     wb.remove_contact_from_group_and_repropagate(label.id(), &bob_id)
         .unwrap();
 
-    // Removed from his only group → falls back to the public base, where `work`
-    // is private → revoked. (A public-base field would survive removal.)
+    // Removed from his only group → falls back to the public base, which a
+    // group-listed field is not part of → revoked.
     assert!(
         !wb.get_effective_field_visibility(&bob_id, &work).unwrap(),
         "Group-only `work` is revoked when Bob leaves his only granting group"
@@ -593,8 +585,9 @@ fn test_delete_group_revokes_group_only_field_from_members() {
     wb.add_own_field(ContactField::new(FieldType::Email, "work", "a@co.com", 0))
         .unwrap();
     let work = own_field_id(&wb, "work");
-    // Public base hidden → `work` reaches a grouped contact only via the group.
-    wb.set_own_field_private(&work).unwrap();
+    // Untoggled, so out of the public base → `work` reaches a grouped contact
+    // only via the group. (Toggled Nobody it would not reach a group either,
+    // vauchi/private#1604.)
 
     let bob_id = add_contact_with_ratchet(&wb, "Bob");
     let label = wb.create_group("Team").unwrap();

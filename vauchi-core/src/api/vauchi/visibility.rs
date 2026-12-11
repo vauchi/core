@@ -6,6 +6,7 @@
 
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
+use crate::contact::labels::shared_field_ids;
 
 impl ProfileEngine {
     pub(crate) fn group_changed_sync_item(
@@ -404,26 +405,32 @@ impl ProfileEngine {
             return Ok(is_visible);
         }
 
-        // A group the contact is in that exposes this field grants it.
-        let labels = self.storage.labels().get_groups_for_contact(contact_id)?;
-        if labels.iter().any(|l| l.is_field_visible(field_id)) {
+        // The exchange's rule (`shared_field_ids`) decides both what the
+        // contact's groups grant and what the toggle opens to every contact,
+        // so an update carries what an exchange with those groups sends
+        // (vauchi/private#1602, #1604).
+        let no_rules = crate::visibility::VisibilityRules::new();
+        let rules = own_card.map_or(&no_rules, |card| card.field_visibility());
+        let all_groups = self.storage.labels().load_all_groups()?;
+
+        // The contact's groups grant their fields, minus any toggled Nobody.
+        let contact_groups: Vec<String> = self
+            .storage
+            .labels()
+            .get_groups_for_contact(contact_id)?
+            .iter()
+            .map(|group| group.id().to_owned())
+            .collect();
+        if !contact_groups.is_empty()
+            && shared_field_ids(&contact_groups, &all_groups, rules).contains(field_id)
+        {
             return Ok(true);
         }
 
-        // Field-centric partition: a field any group exposes is
-        // group-audience data — closed to every contact without a grant,
-        // matching exchange-time filtering so initial share and propagation
-        // agree (ADR-054 D3 generalized 2026-07-10). The gate keys on ALL
-        // groups, not this contact's: assignment moves the field out of the
-        // toggle's reach.
-        let all_groups = self.storage.labels().load_all_groups()?;
-        if all_groups.iter().any(|g| g.is_field_visible(field_id)) {
-            return Ok(false);
-        }
-
-        // Unassigned field: the Visible/Hidden toggle. Visible only on an
-        // explicit `Everyone` rule — unruled defaults to hidden
-        // (privacy-first, matches `ContactCard::is_field_shown`). The legacy
+        // Otherwise only the fields toggled Everyone that no group governs
+        // (field-centric partition, ADR-054 D3 generalized 2026-07-10): a
+        // field any group lists is group-audience data, closed to every
+        // contact without a grant; unruled defaults to hidden. The legacy
         // per-contact rules remain a restrictor so imported contacts (no
         // rules) stay excluded.
         let legacy_allows = contact
@@ -432,7 +439,7 @@ impl ProfileEngine {
         if !legacy_allows {
             return Ok(false);
         }
-        Ok(own_card.is_some_and(|card| card.field_visibility().is_explicitly_everyone(field_id)))
+        Ok(shared_field_ids(&[], &all_groups, rules).contains(field_id))
     }
 
     /// Resolves an own-card entry, named by its id or its label, to its id.

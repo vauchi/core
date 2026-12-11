@@ -109,13 +109,16 @@ fn an_override_left_in_place_is_refused() {
 
 // @internal
 #[test]
-fn a_contact_with_no_rules_cannot_stand_for_a_deletion_and_a_kept_one_is_refused() {
+fn a_deletion_with_no_rules_to_delete_is_refused_and_a_kept_one_too() {
     let mut alice = Alice::background();
     let eve = alice.contact("Eve");
+    let deleted = labels::delete_contact(&alice.vauchi, "Eve", &eve);
+    assert!(
+        alice.vauchi.get_contact(&eve).unwrap().is_none(),
+        "Eve was not removed"
+    );
     assert_refuses_with(
-        || {
-            labels::delete_contact(&alice.vauchi, "Eve", &eve);
-        },
+        || deleted.assert_no_rules_left(&alice.vauchi),
         "Eve had no visibility rules",
     );
 
@@ -157,7 +160,7 @@ fn what_never_reached_the_peer_or_was_already_there_is_refused() {
 
 // @internal
 #[test]
-fn a_group_named_like_an_entry_it_shows_is_seen_by_the_peer() {
+fn a_group_named_like_an_entry_it_shows_is_not_a_leak() {
     let mut alice = Alice::background();
     let named_like_the_phone = alice.label("+1-555-111-1111");
     labels::add_to_label(&alice.vauchi, &named_like_the_phone, &alice.contact("Bob"));
@@ -165,9 +168,92 @@ fn a_group_named_like_an_entry_it_shows_is_seen_by_the_peer() {
 
     let bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
 
+    bob.assert_holds(&alice.vauchi, "Personal Phone");
+    bob.assert_received_no_label_name(&alice.vauchi);
+}
+
+// @internal
+#[test]
+fn an_alert_alone_is_not_a_card_update() {
+    let mut alice = Alice::background();
+    let mut bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
+    alice
+        .vauchi
+        .configure_emergency_broadcast(vec![bob.id_at_owner().to_string()], "Help".into(), false)
+        .unwrap();
+    alice.vauchi.send_emergency_broadcast().unwrap();
+
+    bob.receive(&alice.vauchi);
+
     assert_refuses_with(
-        || bob.assert_received_no_label_name(&alice.vauchi),
-        "Bob holds Alice's group name \"+1-555-111-1111\"",
+        || bob.assert_received_an_update(),
+        "Bob received no card update",
+    );
+}
+
+// @internal
+#[test]
+fn a_stand_ins_override_still_holds_once_the_contact_is_online() {
+    let mut alice = Alice::background();
+    let family = alice.label("Family");
+    let stand_in = alice.contact("Bob");
+    labels::add_to_label(&alice.vauchi, &family, &stand_in);
+    labels::show_to_label(&alice.vauchi, &family, "Personal Phone");
+    labels::show_to_label(&alice.vauchi, &family, "Work Phone");
+    alice
+        .vauchi
+        .set_contact_visibility_override(
+            &stand_in,
+            &labels::entry_id(&alice.vauchi, "Personal Phone"),
+            false,
+        )
+        .unwrap();
+
+    let bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&stand_in));
+
+    bob.assert_holds(&alice.vauchi, "Work Phone");
+    assert_refuses_with(
+        || bob.assert_holds(&alice.vauchi, "Personal Phone"),
+        "Bob does not hold \"Personal Phone\"",
+    );
+}
+
+// @internal
+#[test]
+fn a_peer_holding_an_entry_alice_no_longer_sends_it_is_refused() {
+    let mut alice = Alice::background();
+    let family = alice.label("Family");
+    labels::add_to_label(&alice.vauchi, &family, &alice.contact("Bob"));
+    labels::show_to_label(&alice.vauchi, &family, "Personal Phone");
+    labels::show_to_label(&alice.vauchi, &family, "Home Address");
+    let bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
+    bob.assert_holds(&alice.vauchi, "Home Address");
+
+    // Alice stops showing it, and nothing is sent yet.
+    alice
+        .vauchi
+        .set_group_field_visibility(
+            &family,
+            &labels::entry_id(&alice.vauchi, "Home Address"),
+            false,
+        )
+        .unwrap();
+
+    assert_refuses_with(
+        || bob.assert_holds(&alice.vauchi, "Personal Phone"),
+        "Bob holds \"Home Address\", which Alice does not send him",
+    );
+}
+
+// @internal
+#[test]
+fn following_labels_when_no_group_shows_anything_is_refused() {
+    let alice = Alice::background();
+    let dave = alice.contact("Dave");
+
+    assert_refuses_with(
+        || labels::assert_follows_labels_only(&alice.vauchi, "Dave", &dave),
+        "no group shows any entry",
     );
 }
 

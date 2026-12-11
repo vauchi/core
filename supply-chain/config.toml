@@ -442,7 +442,7 @@ version = "2.0.0-rc.12"
 criteria = "safe-to-deploy"
 
 [[exemptions.owned_ttf_parser]]
-version = "0.25.1"
+version = "0.25.3"
 criteria = "safe-to-deploy"
 
 [[exemptions.peg]]

@@ -191,7 +191,12 @@ fn the_lock_screen_wakes_when_the_minutes_it_shows_change() {
         clock.advance(Duration::from_secs(wait));
         try_password(&mut engine, WRONG);
     }
-    assert_eq!(next_wakeups(&mut engine), [60_000], "a 120 s wait");
+    clock.advance(Duration::from_secs(45));
+    assert_eq!(
+        next_wakeups(&mut engine),
+        [15_000],
+        "75 s of a 120 s wait left: the 2 min shown turn to 1 in 15 s"
+    );
 }
 
 // @internal

@@ -137,6 +137,21 @@ impl AppEngine {
     /// for runtime-elapsed) refines the *values* without changing the command
     /// shape or the shell contract.
     pub(super) fn compute_next_wakeup(&self) -> vauchi_core::Command {
+        let next = self.next_wakeup_but_the_lock_screen();
+        // The lock screen says the unlock wait in whole minutes: wake when
+        // the number it shows changes, or the wait ends, unless something
+        // else is due sooner (a sync, vauchi/private#1593).
+        match (self.unlock_wait_changes_in(), &next) {
+            (Some(secs), vauchi_core::Command::ScheduleWakeup { delay_millis, .. })
+                if u64::from(secs) * 1000 < u64::from(*delay_millis) =>
+            {
+                vauchi_core::Command::schedule_wakeup(secs, secs, 1, None)
+            }
+            _ => next,
+        }
+    }
+
+    fn next_wakeup_but_the_lock_screen(&self) -> vauchi_core::Command {
         // A live multi-stage exchange is driven entirely by this heartbeat:
         // `advance_multi_stage_session` runs inside `poll_notifications`, which
         // runs only on wakeup. At the idle cadence the QR advanced once every
@@ -153,11 +168,6 @@ impl AppEngine {
         // first (vauchi/private#273).
         if self.restore_pending() {
             return vauchi_core::Command::schedule_wakeup(0, 1, 1, Some(0));
-        }
-        // The lock screen says the unlock wait in whole minutes: wake when
-        // the number it shows changes, or the wait ends.
-        if let Some(secs) = self.unlock_wait_changes_in() {
-            return vauchi_core::Command::schedule_wakeup(secs, secs, 1, None);
         }
         if self.multi_stage_session_active() {
             // The frame currently on screen names its own dwell, so the

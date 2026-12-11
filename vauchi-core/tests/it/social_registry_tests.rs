@@ -178,7 +178,6 @@ fn test_specific_url_formats() {
 }
 
 // @scenario: contact_card_management :: Generate profile URL from social field
-// @scenario: contact_card_management :: View help text for finding social network ID
 // @internal
 #[test]
 fn test_mastodon_handles() {

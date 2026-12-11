@@ -79,7 +79,6 @@ fn test_update_field_value_not_found() {
     result.expect_err("expected error");
 }
 
-// @scenario: contact_card_management :: Edit a field label
 // @internal
 #[test]
 fn test_update_field_label() {
@@ -138,7 +137,6 @@ fn test_validate_size_ok() {
     );
 }
 
-// @scenario: contact_card_management :: Reorder contact fields
 // @internal
 #[test]
 fn test_reorder_fields() {

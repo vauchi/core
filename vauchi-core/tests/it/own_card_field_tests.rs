@@ -116,7 +116,7 @@ fn a_value_over_the_size_limit_is_refused_and_not_saved() {
     assert_eq!(own_fields(&vauchi), Vec::new());
 }
 
-// @scenario: contact_card_management :: Field order persists after restart
+// @internal
 #[test]
 fn a_reordered_card_keeps_its_order_when_the_app_reopens() {
     let dir = tempfile::tempdir().unwrap();

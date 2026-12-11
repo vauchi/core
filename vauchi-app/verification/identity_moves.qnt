@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The chain of moves and the chain exchange (vauchi/private#1098 SC-77,
-// #1392 SC-85), as spec 4ceacc4 states them (branch
+// #1392 SC-85), as spec 24d197c states them (branch
 // issue/1098-model-findings, on issue/1098 at 9506f19):
 // Social Recovery D1, D6, D7, D8, D10, D11, D12; In-Person Exchange E12
 // (checks, saving and the eight-row table); Keys and Cards A4b (a
@@ -38,6 +38,15 @@
 // segment replayed, or one honest move continued by one of its own.
 //
 // The readings the first version had to force are now in the text.
+//
+// Rules modelled and not taken (vauchi/private#1098). An item that carries
+// the keys its plan retired made a sibling retire a key it still held a
+// contact under, and siblings that met the owner at different keys still
+// ended on different keys. A sibling that drops an item whose broadcast
+// commits to a key it holds, and retires the item's id, retired a key it
+// held a contact under as soon as a thief named such a commitment (seeds
+// 7 and 3). The older key a sibling can hold instead is a stated limit:
+// the limit_ traces on items out of order and on different keys.
 //
 // Checked (Quint 0.33.0 through ci/formal-verification.sh, as listed in
 // identity_moves.checks.sh; 2026-12-11):
@@ -847,7 +856,10 @@ module identity_moves {
   // Siblings that applied two successors for one key, or one of which
   // holds a copied commitment that matches as well, drop the other's
   // items, and the contact those moves reach can differ, also under one
-  // commitment (D12): `split`, the two limit_ traces on siblings.
+  // commitment (D12): `split`, the two limit_ traces on siblings. The
+  // property compares the keys both hold: a sibling can hold the owner's
+  // older key as a second contact until its next exchange with the owner
+  // (D12), the limit_ traces on items out of order and on different keys.
   pure def agreeOn(a: Phone, a2: Phone, k: int): bool = or {
     a.store.get(k).blocked,
     a2.store.get(k).blocked,
@@ -1335,6 +1347,44 @@ module identity_moves {
       .expect(s.ph.get("A2").store.keys() == Set())
       .expect(text_invariants)
 
+  // 8. Limit (D12): A met the owner at 10 (1000), then followed its move
+  // to 11 (1001). A2 gets 1001 first, then 1000, and holds the left 10 as
+  // a second contact beside 11; the thief, holding 10, reaches A2 under it
+  // (1002). A2's next exchange with the owner folds 10 into 11.
+  run limit_items_out_of_order_leave_the_older_key =
+    init.then(hover("O", "A", Both)).then(rootMove("O")).then(hover("O", "A", Both))
+      .then(syncTo("A2", 1001)).then(syncTo("A2", 1000))
+      .expect(and {
+        s.items.exclude(s.delivered) == Set(),
+        s.ph.get("A").store.keys() == Set(11),
+        s.ph.get("A2").store.keys() == Set(KEY_O, 11),
+        siblings_agree_on_the_latest_key,
+      })
+      .then(attackerHover("A2", { id: KEY_O, F: commit(11), chain: List() }))
+      .expect(s.ph.get("A2").store.get(KEY_O).shared == 1002)
+      .then(hover("O", "A2", Both))
+      .expect(and { s.ph.get("A2").store.keys() == Set(11), s.ph.get("A2").retired == Set(KEY_O) })
+      .expect(text_invariants)
+
+  // 8. Limit (D12): A2 met the owner at 11 (1000), A at 12 (1001). A2's
+  // item reaches A, which never held 11, and A holds 11 beside 12; A's
+  // item moves A2 from 11 to 12. A's next exchange with the owner folds
+  // 11 into 12.
+  run limit_siblings_met_the_owner_at_different_keys =
+    init.then(rootMove("O")).then(hover("O", "A2", Both)).then(rootMove("O")).then(hover("O", "A", Both))
+      .then(syncTo("A2", 1001)).then(syncTo("A", 1000))
+      .expect(and {
+        s.items.exclude(s.delivered) == Set(),
+        not(s.unsynced),
+        not(s.split),
+        s.ph.get("A").store.keys() == Set(11, 12),
+        s.ph.get("A2").store.keys() == Set(12),
+        siblings_agree_on_the_latest_key,
+      })
+      .then(hover("O", "A", Both))
+      .expect(and { s.ph.get("A").store.keys() == Set(12), s.ph.get("A").retired == Set(11) })
+      .expect(text_invariants)
+
   // 8. Limit (D12): S1 and S2 recover from sheet 11, so 11 has two
   // successors, and S1 moves on to 12. A2 met S1 at 12 first and A the
   // old root at 10; then A meets S1 and follows 11 to 12, and A2 meets S2
@@ -1452,7 +1502,7 @@ module identity_moves {
       .expect(and { s.ph.get("A2").store.get(11).shared == 1002, not(siblings_agree_on_the_latest_key) })
 }
 
-// The text as it stands at spec 4ceacc4.
+// The text as it stands at spec 24d197c.
 module as_specified {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,

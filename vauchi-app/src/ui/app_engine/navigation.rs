@@ -472,6 +472,9 @@ impl AppEngine {
                 | AppScreen::BleExchange { .. }
                 | AppScreen::NfcExchange
                 | AppScreen::MultiStageExchange { .. }
+                // Its exchange is dropped on exit; a kept screen would show
+                // that exchange's link over the next one.
+                | AppScreen::LinkExchange
         )
     }
 

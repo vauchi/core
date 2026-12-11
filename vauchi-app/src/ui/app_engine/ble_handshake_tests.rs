@@ -883,6 +883,7 @@ fn glance_scanner_connects_on_the_advertised_two_byte_prefix() {
     );
 }
 
+#[cfg(feature = "notice-core")]
 fn connects_to(engine: &mut AppEngine, device: &str) -> bool {
     let commands = engine.drain_pending_commands();
     for command in &commands {
@@ -902,6 +903,8 @@ fn connects_to(engine: &mut AppEngine, device: &str) -> bool {
 // phones advertise before anyone scans — so the scanned peer's only
 // discovery arrives before the scan (vauchi/private#9, run GL-6b).
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn glance_scanner_connects_to_a_peer_discovered_before_the_scan() {
     let mut alice = fresh_engine("Alice");
@@ -918,6 +921,8 @@ fn glance_scanner_connects_to_a_peer_discovered_before_the_scan() {
 // Adverts come from any nearby device; the remembered set is bounded and
 // keeps the newest, so a flood cannot grow it or push out the peer seen last.
 // @internal
+// A build without notice-core refuses to start Glance (vauchi/private#1572).
+#[cfg(feature = "notice-core")]
 #[test]
 fn a_flood_of_pre_scan_advertisers_keeps_the_newest_peer() {
     let mut alice = fresh_engine("Alice");

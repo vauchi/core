@@ -42,6 +42,7 @@ fn adopt(of: &Identity) -> (OrdinaryIdentity, ShreddingMasterKey) {
         "Laptop".into(),
         0,
     )
+    .unwrap()
 }
 
 // @internal
@@ -265,7 +266,8 @@ fn an_ordinary_device_keeps_its_creation_time_across_a_reload() {
         DeviceNumber::from_u32(7),
         "Laptop".into(),
         100,
-    );
+    )
+    .unwrap();
     let bytes = StoredIdentity::Ordinary(Box::new(adopted)).to_storage_bytes();
 
     let reloaded = StoredIdentity::from_storage_bytes(&bytes, 200).unwrap();
@@ -294,4 +296,41 @@ fn no_stored_row_is_long_enough_for_a_root_name_that_reads_as_the_ordinary_tag()
         refused.sqlite_error_code(),
         Some(rusqlite::ErrorCode::TooBig)
     );
+}
+
+/// An ordinary device's names are bounded as a backup snapshot bounds the
+/// identity's (`backup/snapshot/validation.rs`): a display name of 1 to 100
+/// characters, a device name of 1 to 1,024 bytes. Within them both length
+/// fields of the blob hold the length.
+// @internal
+#[test]
+fn adoption_refuses_a_name_a_backup_would_refuse() {
+    let root = root();
+    let adopt_named = |display_name: &str, device_name: String| {
+        OrdinaryIdentity::adopt(
+            *root.signing_public_key(),
+            root.exchange_public_key().try_into().unwrap(),
+            display_name,
+            DeviceNumber::from_u32(7),
+            device_name,
+            0,
+        )
+        .map(|_| ())
+    };
+
+    assert!(matches!(
+        adopt_named(&"é".repeat(100), "b".repeat(1024)),
+        Ok(())
+    ));
+    for (display_name, device_name) in [
+        ("é".repeat(101), "Laptop".to_string()),
+        ("Alice".to_string(), "b".repeat(1025)),
+        (" ".to_string(), "Laptop".to_string()),
+        ("Alice".to_string(), " ".to_string()),
+    ] {
+        assert!(matches!(
+            adopt_named(&display_name, device_name),
+            Err(IdentityError::InvalidName)
+        ));
+    }
 }

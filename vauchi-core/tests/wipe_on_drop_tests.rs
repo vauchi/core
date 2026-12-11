@@ -137,7 +137,8 @@ fn an_ordinary_identity_group_secret_is_all_zero_after_drop() {
         DeviceNumber::from_u32(7),
         "Laptop".into(),
         0,
-    );
+    )
+    .unwrap();
     assert_ne!(*ordinary.group_secret(), [0u8; 32]);
 
     let left: [u8; 32] = field_left_after_drop(ordinary, OrdinaryIdentity::GROUP_SECRET_OFFSET);

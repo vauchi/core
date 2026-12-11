@@ -69,9 +69,12 @@ impl Storage {
         signing_public_key: [u8; 32],
         display_name: &str,
     ) -> Result<(), StorageError> {
+        // Read before the mask's in-memory write, which a rollback of the
+        // real file does not undo.
+        let digest = self.ux().load_user_presence_digest()?;
         self.mask_public_values()
             .save(&MaskPublicValues::new(signing_public_key, display_name))?;
-        self.keep_mask_presence_digest(self.ux().load_user_presence_digest()?.as_ref())
+        self.keep_mask_presence_digest(digest.as_ref())
     }
 
     /// Makes the mask's user-presence digest `digest`. The digest only

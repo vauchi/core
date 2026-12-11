@@ -66,15 +66,18 @@ impl IdentityStore<'_> {
         self.storage.keep_mask_public_values(identity)
     }
     /// Saves a root or an ordinary device (vauchi/private#1392), and the
-    /// identity's public ID and name as the mask profile's public values.
-    /// A root is written as [`Self::save`] writes it.
+    /// identity's public ID and name as the mask profile's public values,
+    /// in one transaction: a failed save leaves the row as it was. A root
+    /// is written as [`Self::save`] writes it.
     pub fn save_stored(
         &self,
         identity: &crate::identity::StoredIdentity,
     ) -> Result<(), StorageError> {
-        self.save_identity(&identity.to_storage_bytes())?;
-        self.storage
-            .keep_mask_public_values_of(*identity.signing_public_key(), identity.display_name())
+        self.storage.with_transaction(|| {
+            self.save_identity(&identity.to_storage_bytes())?;
+            self.storage
+                .keep_mask_public_values_of(*identity.signing_public_key(), identity.display_name())
+        })
     }
     /// Loads identity backup data (decrypted), which carries the display
     /// name.

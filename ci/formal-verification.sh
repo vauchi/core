@@ -24,7 +24,8 @@
 # unrecognized verification file changes, or the git baseline cannot be
 # resolved. Nightly schedules, release tags, and local runs execute the
 # full set. `gate` is both `code` and `models`; `extended` is the slow
-# Bluetooth and multi-stage Apalache models (private#842); `all` is both.
+# Bluetooth and multi-stage Apalache models (private#842) and the
+# identity-move model's sampled invariants (private#1098); `all` is both.
 #
 # FORMAL_PROVER keeps `models` and `extended` to one prover's models,
 # `tamarin` or `quint` (default `all`, both). The models set took the whole
@@ -213,9 +214,12 @@ vauchi-app/verification/guardian_voting.qnt
 vauchi-app/verification/identity_moves.qnt
 vauchi-app/verification/device_link_machines.qnt
 "
+# A model in both Quint sets has its checks file sourced in each, with
+# checks_set naming the set, so it can keep a slow sampler out of `models`.
 QUINT_EXTENDED="
 vauchi-app/verification/ble_exchange_machine.qnt
 vauchi-app/verification/multi_stage_machine.qnt
+vauchi-app/verification/identity_moves.qnt
 "
 ALL_REGISTERED_MODELS="$TAMARIN_MODELS
 $TAMARIN_EXTENDED
@@ -436,8 +440,11 @@ fi
 
 prover_runs=0
 
+# run_model_checks <checks file> [models|extended]: the checks file reads
+# the set as checks_set.
 run_model_checks() {
     r_checks=$1
+    checks_set=${2:-models}
     if [ ! -f "$r_checks" ]; then
         echo "FAIL: missing check file $r_checks" >&2
         exit 1
@@ -446,7 +453,7 @@ run_model_checks() {
     # shellcheck disable=SC1090 # dynamic per-model check file
     . "$r_checks"
     if [ "$prover_runs" -le "$r_before" ]; then
-        echo "FAIL: $r_checks ran no prover checks" >&2
+        echo "FAIL: $r_checks ran no prover checks in the $checks_set set" >&2
         exit 1
     fi
 }
@@ -572,7 +579,7 @@ if [ -n "$active_tamarin_models" ]; then
 fi
 if [ -n "$active_tamarin_extended" ]; then
     for m in $active_tamarin_extended; do
-        run_model_checks "${m%.spthy}.checks.sh"
+        run_model_checks "${m%.spthy}.checks.sh" extended
     done
 fi
 
@@ -667,7 +674,7 @@ if [ -n "$multistage_pid" ]; then
 fi
 if [ -n "$active_quint_extended" ]; then
     for m in $active_quint_extended; do
-        run_model_checks "${m%.qnt}.checks.sh"
+        run_model_checks "${m%.qnt}.checks.sh" extended
     done
 fi
 echo "formal verification OK ($set_label)"

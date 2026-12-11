@@ -3,7 +3,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Formal checks for vauchi-app/verification/identity_moves.qnt.
-# Sourced by ci/formal-verification.sh.
+# Sourced by ci/formal-verification.sh, once in each set the model is in.
+
+# Every invariant the text keeps, sampled (not exhaustive). The sampler
+# took 686 s of the models job's hour (job 18877170050), so it runs in the
+# extended set, nightly; most traces below assert them in the state they
+# end in.
+if [ "${checks_set:?set by ci/formal-verification.sh}" = extended ]; then
+    quint_expect identity_moves.qnt as_specified ok run text_invariants
+    return 0
+fi
 
 # The chain of moves and the chain exchange as the proposed text states
 # them (private#1098, #1392): the eight rows of In-Person Exchange E12, a
@@ -20,10 +29,9 @@
 for im_group in row1 row2 row3 row4 row5 row6 row7 row8 heal bound sibling limit attacker removal plain; do
     quint_trace identity_moves.qnt as_specified "${im_group}_"
 done
-# Every invariant the text keeps, sampled (not exhaustive), the witnesses
-# that show the samples reach the states those invariants speak of, and
-# the stated limit of a contact two or more moves behind, reached.
-quint_expect identity_moves.qnt as_specified ok run text_invariants
+# The witnesses that show the sampler, with the seed text_invariants uses,
+# reaches the states those invariants speak of, and the stated limit of a
+# contact two or more moves behind, reached.
 quint_expect identity_moves.qnt as_specified violation run witness_two_missed_moves_caught_up
 quint_expect identity_moves.qnt as_specified violation run witness_past_the_bound
 quint_expect identity_moves.qnt as_specified violation run witness_one_side_finalized

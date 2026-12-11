@@ -20,7 +20,7 @@ mod peer;
 pub use alice::Alice;
 pub use control::{
     CONTROL_CONTACTS, CONTROL_ENTRIES, assert_contact_sees, assert_entry_count, hide_from_only,
-    set_contact_sees, show_all,
+    set_contact_sees, show_all, update_entry,
 };
 pub use deletion::{DeletedContact, delete_contact};
 pub use devices::{

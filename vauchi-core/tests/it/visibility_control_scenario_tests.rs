@@ -123,3 +123,24 @@ fn dave_receives_no_trace_of_an_entry_hidden_from_him_alone() {
     dave.assert_holds_what_alice_sends(&alice.vauchi);
     dave.assert_sent_nothing_of(&alice.vauchi, "Personal Phone");
 }
+
+// @internal
+#[test]
+#[ignore = "vauchi/private#1583: an edit to an entry hidden from a contact still sends that contact an update"]
+fn editing_an_entry_hidden_from_dave_sends_him_nothing() {
+    let mut alice = alice();
+    let dave = alice.contact("Dave");
+    labels::hide_from_only(&alice.vauchi, "Dave", &dave, "Personal Phone");
+    labels::show_to_all(&alice.vauchi, "Work Phone");
+    alice.bring_online("Bob");
+    alice.bring_online("Dave");
+
+    labels::update_entry(&alice.vauchi, "Personal Phone", "+1-555-999-9999");
+    alice.receive("Bob");
+    alice.receive("Dave");
+
+    alice
+        .peer("Bob")
+        .assert_newly_holds(&alice.vauchi, "Personal Phone");
+    alice.peer("Dave").assert_received_nothing();
+}

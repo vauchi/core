@@ -78,3 +78,12 @@ pub fn assert_entry_count(owner: &Vauchi, count: usize) {
     let entries = entry_labels(owner);
     assert_eq!(entries.len(), count, "Alice's card holds {entries:?}");
 }
+
+/// Alice changes the entry's value and saves her card, the way the app's
+/// edit form does.
+pub fn update_entry(owner: &Vauchi, entry: &str, value: &str) {
+    let mut card = owner.own_card().unwrap().expect("Alice has no card");
+    card.update_field_value(&entry_id(owner, entry), value, owner.clock().unix_seconds())
+        .unwrap();
+    owner.update_own_card(&card).unwrap();
+}

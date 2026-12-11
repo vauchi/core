@@ -188,6 +188,17 @@ impl Peer {
         );
     }
 
+    /// The last delivery brought nothing at all: no card update, no alert,
+    /// no payload.
+    pub fn assert_received_nothing(&self) {
+        assert!(
+            self.last_payloads.is_empty(),
+            "{} received {} updates",
+            self.name,
+            self.last_payloads.len()
+        );
+    }
+
     /// Alerts in the last delivery.
     pub fn alerts(&self) -> usize {
         self.last_alerts

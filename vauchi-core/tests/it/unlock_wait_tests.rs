@@ -281,7 +281,7 @@ fn a_clock_set_back_restarts_the_wait_from_now() {
 }
 
 /// For each table, a digest of its rows.
-pub(crate) fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
+fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
     let conn = rusqlite::Connection::open(db).expect("read the file");
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -307,7 +307,7 @@ pub(crate) fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
         .collect()
 }
 
-pub(crate) fn tables_changed(
+fn tables_changed(
     before: &BTreeMap<String, u64>,
     after: &BTreeMap<String, u64>,
 ) -> BTreeSet<String> {

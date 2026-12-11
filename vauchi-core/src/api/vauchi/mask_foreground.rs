@@ -16,11 +16,12 @@ impl Vauchi {
     /// [`ProfileEngine::authenticate`] on the real engine, out of the seal
     /// while sealed. A duress unlock then puts the mask engine in the
     /// foreground. A failed merge of the cohort inbox is returned with the
-    /// profile left open, so it never locks out the right password. During
-    /// an unlock wait it is refused before the seal opens, so nothing is
-    /// written on its behalf (vauchi/private#1593).
+    /// profile left open, so it never locks out the right password. The
+    /// attempt is counted, or refused during an unlock wait, in one step
+    /// before the seal opens: nothing is written for a refused try, and a
+    /// wait that starts later cannot refuse it (vauchi/private#1593).
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
-        self.real_engine().refuse_during_an_unlock_wait()?;
+        self.real_engine().count_an_unlock_that_can_be_checked()?;
         let (mode, merged) = self.opened_by(
             |vauchi| vauchi.authenticate_the_real_engine(password),
             |_| true,
@@ -34,7 +35,7 @@ impl Vauchi {
     ) -> VauchiResult<(AuthMode, VauchiResult<()>)> {
         self.real_engine_mut().refuse_an_untrusted_profile()?;
         self.bring_the_real_engine_back()?;
-        let mode = self.foreground.authenticate(password)?;
+        let mode = self.foreground.authenticate_counted(password)?;
         if mode == AuthMode::Duress {
             self.put_the_mask_in_front()?;
         }

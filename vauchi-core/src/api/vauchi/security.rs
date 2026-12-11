@@ -140,11 +140,17 @@ impl ProfileEngine {
     /// - Returns an error if neither matches
     pub fn authenticate(&mut self, password: &str) -> VauchiResult<AuthMode> {
         self.refuse_an_unlock_of_the_stand_in()?;
+        self.count_an_unlock_that_can_be_checked()?;
+        self.authenticate_counted(password)
+    }
+
+    /// [`Self::authenticate`] for an attempt already counted.
+    pub(super) fn authenticate_counted(&mut self, password: &str) -> VauchiResult<AuthMode> {
+        self.refuse_an_unlock_of_the_stand_in()?;
         self.refuse_an_untrusted_profile()?;
         let config = self
             .password_config()?
             .ok_or_else(|| VauchiError::InvalidState("no password configured".into()))?;
-        self.count_an_unlock_attempt()?;
 
         match config.verify(password) {
             // The right credential ends the guessing the count is for, so

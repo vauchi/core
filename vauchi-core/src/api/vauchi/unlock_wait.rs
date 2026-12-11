@@ -97,16 +97,6 @@ impl ProfileEngine {
         })
     }
 
-    /// Refuses an unlock during a wait, before anything is done for it.
-    pub(super) fn refuse_during_an_unlock_wait(&self) -> VauchiResult<()> {
-        match self.unlock_wait()?.remaining {
-            Some(left) => Err(VauchiError::UnlockWait {
-                remaining_secs: left.as_secs(),
-            }),
-            None => Ok(()),
-        }
-    }
-
     /// Counts an unlock attempt before its credential is checked, or
     /// refuses it during a wait. Only a credential checked as right takes
     /// the count back ([`Self::clear_failed_unlocks`]).
@@ -133,6 +123,16 @@ impl ProfileEngine {
         Err(VauchiError::InvalidState(
             "the unlock attempts changed under every count".into(),
         ))
+    }
+
+    /// [`Self::count_an_unlock_attempt`] for an unlock that reaches a check:
+    /// an untrusted profile, or one without a password, is refused by the
+    /// unlock itself, where the seal's opening meets it (#1492).
+    pub(super) fn count_an_unlock_that_can_be_checked(&self) -> VauchiResult<()> {
+        if self.notice_state_untrusted || self.password_config()?.is_none() {
+            return Ok(());
+        }
+        self.count_an_unlock_attempt()
     }
 
     /// A right credential was checked: no wrong attempt counts any longer.

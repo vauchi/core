@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The chain of moves and the chain exchange (vauchi/private#1098 SC-77,
-// #1392 SC-85), as the spec's branch issue/1098 at 193f301 states them:
+// #1392 SC-85), as the spec's branch issue/1098 at df44999 states them:
 // Social Recovery D1, D6, D7, D8, D10, D11, D12; In-Person Exchange E12
 // (checks, saving and the eight-row table); Keys and Cards A4b (a
 // broadcast never replaces a held commitment). Proposed, not built: this
@@ -15,9 +15,13 @@
 // made it or the attacker holds k. A payload under id needs id's secret
 // or a replay with that era's device keys; the attacker gets both for
 // every retired owner key, so the device keys are folded into the
-// identity key. Shared keys are fresh ints. Not modelled: E8's question
-// for non-chain exchanges, the registry's contents, ratchets, the owner's
-// other devices and their re-link (E6), and guardian shares.
+// identity key. Shared keys are fresh ints drawn in exchange order, and
+// stand for D12's stamps too: the model's clocks agree. Every Hover or QR
+// save gives a new key and sends a sibling D12's item, which may arrive
+// late, out of order or more than once. Not modelled: E8's question for
+// non-chain exchanges, the registry's contents, ratchets, the owner's
+// other devices and their re-link (E6), the syncing of blocks, removals
+// and revocations between siblings, and guardian shares.
 //
 // Actors: the owner's root O (app password, moves from its wrapped next
 // seed) and two empty installs S1, S2 that a paper sheet can bring up;
@@ -32,21 +36,22 @@
 // two), the attacker's chains at most two moves: its own, an honest
 // segment replayed, or one honest move continued by one of its own.
 //
-// Readings the text does not settle are marked "forced:" below.
+// The readings the first version had to force are now in the text.
 //
 // Checked (Quint 0.33.0 through ci/formal-verification.sh, as listed in
 // identity_moves.checks.sh; 2026-12-11):
 //   quint test --main=as_specified --match='^(row[0-9]|heal|bound|sibling|limit|attacker|finding)_'
-//     the eight rows of E12, both heals, the bound, D12's item and its
-//     replay, the limits, what the thief can and cannot do, and four
-//     findings; each trace that reaches its end checks text_invariants
+//     the eight rows of E12, both heals, the bound, D12's items in both
+//     orders and a replay, the limits, and what the thief can and cannot
+//     do; each trace that reaches its end checks text_invariants
 //   quint run --backend=typescript --max-steps=40 --max-samples=20000 --seed=7
 //     --main=as_specified --invariant=text_invariants   no violation found
 //     --invariant=witness_*                             violated (reached)
-//     --invariant=no_contact_under_a_retired_key        violated (finding)
-//     --invariant=no_contact_follows_a_forged_move      violated (finding)
+//     --invariant=no_contact_follows_a_forged_move      violated (the
+//       stated limit of a contact two or more moves behind, reached)
 //   each sentinel instance: its sentinel_ trace passes there and in no
-//   other instance, and the sampler violates the invariant named for it.
+//   other instance, and the sampler violates the invariant named for it
+//   (second_successor by its trace alone; see the checks file).
 // Sampling is not a proof. `quint verify` does not run: Apalache 0.62.1
 // refuses the ranges over chain lengths (a known issue), so an exhaustive
 // check needs the chains rewritten over fixed domains.
@@ -58,8 +63,11 @@ module identity_moves {
   const FINALIZE_WITHOUT_PEER_CONFIRM: bool
   const WRITE_PLAN_ON_REFUSAL: bool
   const ONE_MOVE_PER_EXCHANGE: bool
+  const LAND_ON_RETIRED: bool
+  const LAST_ARRIVAL_WINS: bool
 
   pure val NONE = 0
+  pure val TWO_SUCCESSORS = "two successors"
   pure val KEY_A = 1
   pure val KEY_B = 2
   pure val KEY_X = 3
@@ -91,12 +99,15 @@ module identity_moves {
   }
   type Payload = { id: int, F: int, chain: List[Move] }
   type Item = { to: str, moves: List[Move], id: int, F: int, shared: int }
-  type Plan = { ok: bool, w: Phone, moved: bool, applied: List[Move], held: bool }
+  // why is "" for a plain refusal and TWO_SUCCESSORS for D7 step 1's,
+  // with wkey the key that has two successors.
+  type Plan = { ok: bool, w: Phone, moved: bool, applied: List[Move], held: bool, why: str, wkey: int }
   type Outcome = Both | FirstOnly | SecondOnly
   // The last exchange, for the properties that speak of one: kind is
   // "complete" (a chain exchange both phones finalized), "plain" (both
   // finalized, no chain), "partial" (a lost last frame or a failed save),
-  // "refused" (row 8) or "none" (any other step).
+  // "refused" (row 8) or "none" (any other step). reason and rkey are a
+  // refusal's reason and key, also for the attacker's exchanges.
   type Last = {
     kind: str,
     a: str,
@@ -108,6 +119,8 @@ module identity_moves {
     heldB: bool,
     oldKey: int,
     oldEntry: Entry,
+    reason: str,
+    rkey: int,
   }
 
   type State = {
@@ -125,6 +138,11 @@ module identity_moves {
     pins: Set[(str, int, int)],
     acceptedRetired: bool,
     last: Last,
+    // Ghosts for the siblings' property: the items delivered at least
+    // once, and whether a block, revocation or removal touched A or A2,
+    // which Core syncs between siblings and this model does not.
+    delivered: Set[Item],
+    unsynced: bool,
   }
 
   var s: State
@@ -135,7 +153,7 @@ module identity_moves {
   pure val NO_ENTRY: Entry = { commit: NONE, shared: NONE, blocked: false }
   pure val NO_EX: Last = {
     kind: "none", a: "", b: "", shared: NONE, preA: NO_PHONE, preB: NO_PHONE,
-    behind: -1, heldB: false, oldKey: NONE, oldEntry: NO_ENTRY,
+    behind: -1, heldB: false, oldKey: NONE, oldEntry: NO_ENTRY, reason: "", rkey: NONE,
   }
 
   pure def phone(ident: int, nextK: int, pw: bool): Phone = { ...NO_PHONE, ident: ident, nextK: nextK, pw: pw }
@@ -162,8 +180,10 @@ module identity_moves {
     }
   }
 
-  pure def refused(r: Phone, partial: Phone): Plan =
-    { ok: false, w: if (WRITE_PLAN_ON_REFUSAL) partial else r, moved: false, applied: List(), held: false }
+  pure def refused(r: Phone, partial: Phone): Plan = {
+    ok: false, w: if (WRITE_PLAN_ON_REFUSAL) partial else r, moved: false, applied: List(), held: false,
+    why: "", wkey: NONE,
+  }
 
   // ── D7, phase two: one step j on the working copy ──
   pure def stepTwo(acc: Plan, mv: Move): Plan = {
@@ -175,7 +195,9 @@ module identity_moves {
     if (not(acc.ok)) acc
     // Step 1: applied before, or a second successor for one next key.
     else if (keeps and w.kept.get(kj) == fj) acc
-    else if (keeps and not(ACCEPT_SECOND_SUCCESSOR)) { ...acc, ok: false }
+    // Step 1's refusal carries its own reason: phase one passed, so the
+    // move shown is signed by k_j, and W keeps another one by k_j.
+    else if (keeps and not(ACCEPT_SECOND_SUCCESSOR)) { ...acc, ok: false, why: TWO_SUCCESSORS, wkey: kj }
     else if (ONE_MOVE_PER_EXCHANGE and acc.moved) acc
     // Step 2.
     else if (S.size() == 0) acc
@@ -184,40 +206,48 @@ module identity_moves {
       val p = S.fold(NONE, (a, c) => c)
       val pe = w.store.get(p)
       val hasQ = w.store.keys().contains(kj)
-      // Step 3.
-      if (p == kj or pe.blocked) { ...acc, ok: false }
-      // Step 4, Q under k_j. forced: a blocked Q refuses (E12 check 7's
-      // "held under id or matched by the plan" read as covering Q).
+      // Step 3, with no landing on a key W retired, in this plan or before.
+      if (p == kj or pe.blocked or (not(LAND_ON_RETIRED) and w.retired.contains(kj))) { ...acc, ok: false }
+      // Step 4, Q under k_j: blocked, or holding another commitment, refuses.
       else if (hasQ and not(w.store.get(kj).commit == NONE or w.store.get(kj).commit == fj)) { ...acc, ok: false }
       else if (hasQ and w.store.get(kj).blocked) { ...acc, ok: false }
       else {
-        // Steps 4 and 5: P moves to k_j (or folds into Q, keeping P's
-        // data) and takes f_j. Step 6: keep the move, retire P's key.
+        // Steps 4 and 5: P moves to k_j, or folds into Q, which keeps its
+        // shared key (C4); the contact under k_j takes f_j. Step 6: keep the
+        // move, retire P's key.
         val rest = w.store.keys().exclude(Set(p, kj))
-        val store2 = rest.mapBy(c => w.store.get(c)).put(kj, { ...pe, commit: fj })
+        val base = if (hasQ) w.store.get(kj) else pe
+        val store2 = rest.mapBy(c => w.store.get(c)).put(kj, { ...base, commit: fj })
         {
           ok: true,
           moved: true,
           applied: acc.applied.append(mv),
           held: false,
+          why: "",
+          wkey: NONE,
           w: { ...w, store: store2, kept: w.kept.put(kj, fj), retired: w.retired.union(Set(p)) },
         }
       }
     }
   }
 
-  // After the last j: a contact under id must hold F or no commitment, and
-  // a blocked contact under id fails (E12 check 7).
+  // After the last j: id must not be retired in W, a contact under id must
+  // hold F or no commitment, and a blocked contact under id fails (E12
+  // check 7). A key retired before the plan is E12 check 5's (and D12's),
+  // made in check and checkItem, so that each sentinel bends one rule;
+  // here it is a key this plan retired. An item without a broadcast
+  // (F = NONE, a QR save) compares no commitment.
   pure def afterPlan(r: Phone, p2: Plan, pl: Payload): Plan = {
     val w = p2.w
     val under = w.store.keys().contains(pl.id)
-    if (not(p2.ok)) refused(r, w)
+    if (not(p2.ok)) { ...refused(r, w), why: p2.why, wkey: p2.wkey }
+    else if (not(LAND_ON_RETIRED) and w.retired.exclude(r.retired).contains(pl.id)) refused(r, w)
     else if (under and w.store.get(pl.id).blocked) refused(r, w)
-    else if (under and w.store.get(pl.id).commit != NONE and w.store.get(pl.id).commit != pl.F) refused(r, w)
+    else if (under and pl.F != NONE and w.store.get(pl.id).commit != NONE and w.store.get(pl.id).commit != pl.F) refused(r, w)
     else { ...p2, held: under }
   }
 
-  pure def start(r: Phone): Plan = { ok: true, w: r, moved: false, applied: List(), held: false }
+  pure def start(r: Phone): Plan = { ok: true, w: r, moved: false, applied: List(), held: false, why: "", wkey: NONE }
 
   // E12 checks 5 and 7 (1 to 4 and 6 hold by construction here).
   pure def check(r: Phone, pl: Payload): Plan =
@@ -226,23 +256,20 @@ module identity_moves {
     else if (not(phaseOne(pl, true))) refused(r, r)
     else afterPlan(r, pl.chain.foldl(start(r), stepTwo), pl)
 
-  // D12, checks 1 to 3; a replay (every move kept with the same following)
-  // changes nothing, its shared key included. forced: an item naming the
-  // sibling's own identity is dropped, as E12 check 5 drops a payload.
+  // D12, checks 1 and 2: phase one over the payload's chain (no E12 check
+  // 2 bound), not the sibling's own or a retired id, then phase two over
+  // the moves the sibling does not keep with the same following.
   pure def checkItem(d: Phone, it: Item): Plan = {
     val pl = { id: it.id, F: it.F, chain: it.moves }
     val rest = it.moves.select(m => not(d.kept.keys().contains(m.key) and d.kept.get(m.key) == m.fol))
-    if (it.moves.length() == 0 or not(phaseOne(pl, false))) refused(d, d)
+    if (not(phaseOne(pl, false))) refused(d, d)
     else if (it.id == d.ident) refused(d, d)
     else if (not(SKIP_RETIRED_CHECK) and d.retired.contains(it.id)) refused(d, d)
-    else if (rest.length() == 0) refused(d, d)
-    else if (d.store.keys().filter(c => d.store.get(c).commit == commit(rest[0].key)).size() != 1) refused(d, d)
     else afterPlan(d, rest.foldl(start(d), stepTwo), pl)
   }
 
   // ── Writing a save (E12 Saving, step 3; D12's write) ──
-  // forced: a held contact that holds no commitment takes the broadcast's
-  // in a chain exchange too (D1), not only in a non-chain one.
+  // A held contact that holds no commitment takes the broadcast's.
   pure def save(w: Phone, pl: Payload, t: int): Phone = {
     val e =
       if (w.store.keys().contains(pl.id)) {
@@ -251,6 +278,17 @@ module identity_moves {
       } else { commit: pl.F, shared: t, blocked: false }
     { ...w, store: w.store.put(pl.id, e) }
   }
+
+  // D12's write on the sibling d. The shared key stands for the stamp too:
+  // keys are drawn in exchange order, so the model's clocks agree. The
+  // item's key wins only over a key held under id before the plan with an
+  // earlier stamp; a contact the plan brought to id takes it in any case.
+  pure def saveItem(d: Phone, w: Phone, pl: Payload, t: int): Phone =
+    if (LAST_ARRIVAL_WINS or not(d.store.keys().contains(pl.id)) or t > d.store.get(pl.id).shared) save(w, pl, t)
+    else {
+      val o = w.store.get(pl.id)
+      { ...w, store: w.store.put(pl.id, { ...o, commit: if (o.commit == NONE) pl.F else o.commit }) }
+    }
 
   pure def newPin(n: str, w: Phone, pl: Payload): Set[(str, int, int)] =
     if (w.store.keys().contains(pl.id) and w.store.get(pl.id).commit != NONE) Set()
@@ -261,21 +299,23 @@ module identity_moves {
 
   pure def setPhone(st: State, n: str, p: Phone): State = { ...st, ph: st.ph.set(n, p) }
 
-  // One side writes its plan and the peer under T; a phone that saved a
-  // move puts D12's item for its sibling in the same transaction. forced:
-  // "the moves it applied" are those step 4 ran for, a suffix of the chain
-  // ending at id, not the ones step 1 skipped.
-  pure def written(st: State, n: str, plan: Plan, pl: Payload, t: int, emits: bool): State = {
+  // One side writes its plan and the peer under T as p2; every save that
+  // gives a contact a new key puts D12's item, carrying the payload's
+  // chain, for its sibling in the same transaction, moved or not.
+  pure def writtenAs(st: State, n: str, plan: Plan, pl: Payload, t: int, emits: bool, p2: Phone): State = {
     val sib = sibling(n)
-    val sibItem = { to: sib, moves: plan.applied, id: pl.id, F: pl.F, shared: t }
+    val sibItem = { to: sib, moves: pl.chain, id: pl.id, F: pl.F, shared: t }
     {
-      ...setPhone(st, n, save(plan.w, pl, t)),
+      ...setPhone(st, n, p2),
       keptEver: st.keptEver.union(keptBy(n, plan.applied)),
       pins: st.pins.union(newPin(n, plan.w, pl)),
       acceptedRetired: st.acceptedRetired or st.ph.get(n).retired.contains(pl.id),
-      items: if (emits and plan.moved and sib != "") st.items.union(Set(sibItem)) else st.items,
+      items: if (emits and sib != "") st.items.union(Set(sibItem)) else st.items,
     }
   }
+
+  pure def written(st: State, n: str, plan: Plan, pl: Payload, t: int, emits: bool): State =
+    writtenAs(st, n, plan, pl, t, emits, save(plan.w, pl, t))
 
   pure def unwritten(st: State, n: str, plan: Plan): State =
     if (WRITE_PLAN_ON_REFUSAL and not(plan.ok)) {
@@ -301,8 +341,9 @@ module identity_moves {
   pure def moved(p: Phone, f: int): Phone =
     { ...p, ident: p.nextK, nextK: f, chain: p.chain.append({ key: p.nextK, fol: commit(f) }) }
 
-  // A root with the app password moves from its wrapped next seed; no new
-  // sheet is shown (D6 step 3), so the old sheet holds the revealed seed.
+  // A root with the app password moves from its wrapped next seed and, as
+  // every move, shows a new sheet for the following seed (D6 step 3). The
+  // old sheet still holds the revealed seed (D10).
   action rootMove(n: str): bool = {
     val p = s.ph.get(n)
     val f = s.fresh
@@ -311,7 +352,10 @@ module identity_moves {
       p.pw,
       f <= MAX_KEY,
       s' =
-        if (OWNER.contains(n)) setPhone(afterOwnerMove(s, p.nextK, f), n, moved(p, f))
+        if (OWNER.contains(n)) {
+          val st = setPhone(afterOwnerMove(s, p.nextK, f), n, moved(p, f))
+          { ...st, sheets: st.sheets.union(Set(f)) }
+        }
         else {
           ...setPhone(s, n, moved(p, f)),
           fresh: f + 1,
@@ -324,8 +368,8 @@ module identity_moves {
 
   // The owner types a paper sheet holding next key k (D10). An empty
   // install knows no contacts, no old key and no chain; its chain is this
-  // move alone. forced: a running install takes only the sheet of its own
-  // next key. A new sheet is shown for the following seed.
+  // move alone. A running install takes only the sheet of its own next
+  // key (D6 step 1). A new sheet is shown for the following seed.
   action sheetMove(n: str, k: int): bool = {
     val p = s.ph.get(n)
     val f = s.fresh
@@ -406,13 +450,16 @@ module identity_moves {
           heldB: atQ.held,
           oldKey: oldK,
           oldEntry: if (oldK == NONE) NO_ENTRY else qq.store.get(oldK),
+          reason: if (atQ.why != "") atQ.why else atP.why,
+          rkey: if (atQ.why != "") atQ.wkey else atP.wkey,
         },
       },
     }
   }
 
   // A QR, Glance, NFC or Link exchange: no broadcast, so no commitment and
-  // no chain (D8). It still refuses a retired key (D11).
+  // no chain (D8). It still refuses a retired key (D11). Its new key goes
+  // to a sibling in an item with no chain and no broadcast (D12).
   action qrExchange(p: str, q: str): bool = {
     val pp = s.ph.get(p)
     val qq = s.ph.get(q)
@@ -421,6 +468,8 @@ module identity_moves {
       val e = if (r.store.keys().contains(id)) { ...r.store.get(id), shared: t } else { commit: NONE, shared: t, blocked: false }
       { ...r, store: r.store.put(id, e) }
     }
+    def qrItems(n: str, id: int): Set[Item] =
+      if (sibling(n) == "") Set() else Set({ to: sibling(n), moves: List(), id: id, F: NONE, shared: t })
     all {
       p != q,
       pp.ident != NONE,
@@ -429,6 +478,7 @@ module identity_moves {
       SKIP_RETIRED_CHECK or not(pp.retired.contains(qq.ident) or qq.retired.contains(pp.ident)),
       s' = {
         ...setPhone(setPhone(s, p, plain(pp, qq.ident)), q, plain(qq, pp.ident)),
+        items: s.items.union(qrItems(p, qq.ident)).union(qrItems(q, pp.ident)),
         nextShared: t + 1,
         acceptedRetired: s.acceptedRetired or pp.retired.contains(qq.ident) or qq.retired.contains(pp.ident),
         last: NO_EX,
@@ -455,7 +505,7 @@ module identity_moves {
       s' = {
         ...(if (plan.ok) written(s, c, plan, pl, t, true) else s),
         nextShared: t + 1,
-        last: NO_EX,
+        last: { ...NO_EX, b: c, reason: plan.why, rkey: plan.wkey },
       },
     }
   }
@@ -486,15 +536,25 @@ module identity_moves {
     all {
       s.items.contains(it),
       d.ident != NONE,
-      s' = { ...(if (plan.ok) written(s, it.to, plan, pl, it.shared, false) else s), last: NO_EX },
+      s' = {
+        ...(if (plan.ok) writtenAs(s, it.to, plan, pl, it.shared, false, saveItem(d, plan.w, pl, it.shared)) else s),
+        delivered: s.delivered.union(Set(it)),
+        last: NO_EX,
+      },
     }
   }
+
+  pure def touchesSiblings(c: str): bool = c == "A" or c == "A2"
 
   action block(c: str, k: int): bool = {
     val r = s.ph.get(c)
     all {
       r.store.keys().contains(k),
-      s' = { ...setPhone(s, c, { ...r, store: r.store.put(k, { ...r.store.get(k), blocked: true }) }), last: NO_EX },
+      s' = {
+        ...setPhone(s, c, { ...r, store: r.store.put(k, { ...r.store.get(k), blocked: true }) }),
+        unsynced: s.unsynced or touchesSiblings(c),
+        last: NO_EX,
+      },
     }
   }
 
@@ -503,7 +563,40 @@ module identity_moves {
     val r = s.ph.get(c)
     all {
       r.store.keys().contains(k),
-      s' = { ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)) }), last: NO_EX },
+      s' = {
+        ...setPhone(s, c, { ...r, store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)) }),
+        unsynced: s.unsynced or touchesSiblings(c),
+        last: NO_EX,
+      },
+    }
+  }
+
+  // The keys of the kept moves that led to contact x: the move revealing
+  // x, and back along the followings through keys no contact holds any
+  // more (the text keeps moves with their contact; the model keeps them
+  // by key, and a held key's move belongs to the contact under it).
+  pure def keptInto(r: Phone, x: int): Set[int] =
+    1.to(CHAIN_MAX + 2).fold(Set(x), (acc, i) => acc.union(r.kept.keys().filter(k =>
+      acc.contains(keyOf(r.kept.get(k))) and not(r.store.keys().contains(k)))))
+      .intersect(r.kept.keys())
+
+  // The person removes a contact (D7, two successors): the moves kept with
+  // it go with it, the keys it retired stay retired.
+  action remove(c: str, k: int): bool = {
+    val r = s.ph.get(c)
+    val gone = keptInto(r, k)
+    all {
+      r.store.keys().contains(k),
+      s' = {
+        ...setPhone(s, c, {
+          ...r,
+          store: r.store.keys().exclude(Set(k)).mapBy(e => r.store.get(e)),
+          kept: r.kept.keys().exclude(gone).mapBy(e => r.kept.get(e)),
+        }),
+        keptEver: s.keptEver.filter(x => not(x._1 == c and gone.contains(x._2))),
+        unsynced: s.unsynced or touchesSiblings(c),
+        last: NO_EX,
+      },
     }
   }
 
@@ -529,6 +622,8 @@ module identity_moves {
     pins: Set(),
     acceptedRetired: false,
     last: NO_EX,
+    delivered: Set(),
+    unsynced: false,
   }
 
   // The step is split so that each part draws few values: Quint's
@@ -549,7 +644,7 @@ module identity_moves {
   action adminStep = {
     nondet q = PHONES.oneOf()
     nondet k = 1.to(MAX_KEY).oneOf()
-    any { block(q, k), revoke(q, k) }
+    any { block(q, k), revoke(q, k), remove(q, k) }
   }
 
   action pushStep = {
@@ -632,7 +727,8 @@ module identity_moves {
   val retired_key_never_accepted_again = not(s.acceptedRetired)
 
   // 2. Stronger: no phone holds a contact under a key it retired, however it
-  // got there (see the finding_ trace on a chain that returns to its start).
+  // got there (D7 step 3 and the check after the last j; the attacker_
+  // trace on a chain that returns to its start).
   val no_contact_under_a_retired_key =
     PHONES.forall(n => s.ph.get(n).store.keys().intersect(s.ph.get(n).retired) == Set())
 
@@ -658,7 +754,9 @@ module identity_moves {
     s.keptEver.forall(x => not(s.ownerMoves.contains({ key: x._2, fol: x._3 })) or s.ph.get(x._1).kept.get(x._2) == x._3)
 
   // 4. No phone ever follows a move for an owner key that the owner did not
-  // make (stronger than the claim; see the finding_ trace).
+  // make. Stronger than the claim, and violated: the stated limit of a
+  // contact two or more moves behind (limit_two_moves_behind_...), checked
+  // as reachable.
   val no_contact_follows_a_forged_move =
     PHONES.forall(n => {
       val r = s.ph.get(n)
@@ -685,8 +783,49 @@ module identity_moves {
       }
     }
 
+  // 7. The two-successors refusal needs two moves signed by one key: the
+  // attacker holds that key, or two honest installs each made one (two
+  // recoveries from one sheet). A party holding neither cannot cause it.
+  val two_successors_needs_two_signed_moves =
+    s.last.reason != TWO_SUCCESSORS
+      or held(s).contains(s.last.rkey)
+      or s.honestMoves.filter(m => m.key == s.last.rkey).size() >= 2
+
+  // 8. Siblings A and A2 end with the key of the latest exchange in every
+  // order of arrival: once every item was delivered, a contact both hold
+  // under one commitment has one shared key at both. Read on runs where no
+  // block, revocation or removal touched them (see `unsynced`). Siblings
+  // shown two commitments for one identity each keep the first (D1) and
+  // drop the other's items (D12): the attacker_ trace on equivocation.
+  pure def agreeOn(a: Phone, a2: Phone, k: int): bool = or {
+    a.store.get(k).blocked,
+    a2.store.get(k).blocked,
+    a.store.get(k).commit != a2.store.get(k).commit,
+    a.store.get(k).shared == a2.store.get(k).shared,
+  }
+  val siblings_agree_on_the_latest_key = {
+    val a = s.ph.get("A")
+    val a2 = s.ph.get("A2")
+    or {
+      s.unsynced,
+      s.items.exclude(s.delivered) != Set(),
+      a.store.keys().intersect(a2.store.keys()).forall(k => agreeOn(a, a2, k)),
+    }
+  }
+
   // Witnesses, expected violated: the sampled runs reach the states the
   // properties speak of, so the invariants above are not vacuous.
+  val witness_two_successors_refused = s.last.reason != TWO_SUCCESSORS
+  val witness_siblings_synced_on_a_moved_owner = {
+    val o = s.ph.get("O").ident
+    not(and {
+      not(s.unsynced),
+      s.items.exclude(s.delivered) == Set(),
+      o != KEY_O,
+      s.ph.get("A").store.keys().contains(o),
+      s.ph.get("A2").store.keys().contains(o),
+    })
+  }
   val witness_two_missed_moves_caught_up =
     not(s.last.kind == "complete" and s.last.behind == 2 and s.last.heldB)
   val witness_past_the_bound = not(s.last.kind == "complete" and s.last.behind > CHAIN_MAX)
@@ -699,11 +838,14 @@ module identity_moves {
     stores_agree_after_a_chain_exchange,
     refused_exchange_changes_nothing,
     retired_key_never_accepted_again,
+    no_contact_under_a_retired_key,
     one_successor_per_revealed_key,
     commitment_changes_only_by_a_move,
     applied_owner_move_is_final,
     catch_up_in_one_exchange,
     past_the_bound_is_a_new_contact,
+    two_successors_needs_two_signed_moves,
+    siblings_agree_on_the_latest_key,
   }
 
   // ── Witness traces (`quint test --match=<prefix>`) ──
@@ -838,7 +980,7 @@ module identity_moves {
   pure val ITEM_1 = { to: "A2", moves: List({ key: 11, fol: commit(12) }), id: 11, F: commit(12), shared: 1002 }
   run sibling_item_applies_then_replays_as_nothing =
     init.then(hover("O", "A", Both)).then(hover("O", "A2", Both)).then(rootMove("O")).then(hover("O", "A", Both))
-      .expect(s.items == Set(ITEM_1))
+      .expect(s.items.contains(ITEM_1))
       .then(syncItem(ITEM_1))
       .expect(and {
         s.ph.get("A2").store.keys() == Set(11),
@@ -862,18 +1004,20 @@ module identity_moves {
       .expect(s.last.kind == "refused")
       .expect(text_invariants)
 
-  // 6. The old sheet after a root move: the root revealed 11 and showed no
-  // new sheet (D6 step 3), so the sheet still holds 11's seed. A contact
-  // that applied the root's move refuses a second recovery from it; one
-  // that missed the move follows whichever it meets first.
+  // 6. The old sheet after a root move: the root revealed 11 and showed a
+  // new sheet for 12 (D6 step 3), but the old sheet still holds 11's seed.
+  // A contact that applied the root's move refuses a second recovery from
+  // it, for two successors; one that missed the move follows whichever it
+  // meets first, and then refuses the root the same way.
   run limit_old_sheet_still_moves_a_contact_that_missed_the_move =
     pinned.then(rootMove("O")).then(hover("O", "A", Both))
+      .expect(s.sheets == Set(11, 12))
       .then(sheetMove("S1", 11)).then(hover("S1", "B", Both))
       .expect(s.ph.get("B").kept.get(11) == commit(13))
       .then(hover("S1", "A", Both))
-      .expect(s.last.kind == "refused")
+      .expect(and { s.last.kind == "refused", s.last.reason == TWO_SUCCESSORS, s.last.rkey == 11 })
       .then(hover("O", "B", Both))
-      .expect(s.last.kind == "refused")
+      .expect(and { s.last.kind == "refused", s.last.reason == TWO_SUCCESSORS })
       .expect(text_invariants)
 
   // 6. A copied commitment pinned in person next to the real one blocks.
@@ -922,31 +1066,69 @@ module identity_moves {
       .then(attackerHover("A", { id: 11, F: commit(KEY_X_NEXT), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }) }))
       .fail()
 
-  // 4. Nor a successor for a key A already applied: step 1 refuses it.
+  // 4. Nor a successor for a key A already applied: step 1 refuses it. The
+  // thief holds the left key 11, so the refusal names two successors, the
+  // same question the owner's exchange asks at a captured contact.
   run attacker_cannot_replace_an_applied_move =
     pinned.then(rootMove("O")).then(rootMove("O")).then(hover("O", "A", Both)).then(rootMove("O"))
       .then(attackerHover("A", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List() }))
       .then(attackerHover("A", { id: KEY_X_NEXT, F: commit(KEY_X), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }, { key: KEY_X_NEXT, fol: commit(KEY_X) }) }))
-      .expect(and { applied_owner_move_is_final, s.ph.get("A").kept.get(11) == commit(12) })
+      .expect(and {
+        applied_owner_move_is_final,
+        s.ph.get("A").kept.get(11) == commit(12),
+        s.last.reason == TWO_SUCCESSORS,
+        s.last.rkey == 11,
+      })
       .expect(text_invariants)
 
-  // Finding (property 4): two moves behind, A waits for 11; the owner
-  // moved past 11, so the thief holds it, reveals it with its own
-  // following, and A follows the thief and refuses the owner from then on.
-  run finding_two_moves_behind_follows_the_thief =
+  // 6. Limit (D, S16): two moves behind, A waits for 11; the owner moved
+  // past 11, so the thief holds it, reveals it with its own following, and
+  // A follows the thief. The owner is then refused for two successors;
+  // the person removes the contact, and the next exchange is a first one
+  // that pins the owner's 12 and its commitment to 13.
+  run limit_two_moves_behind_follows_the_thief_until_removed =
     pinned.then(rootMove("O")).then(rootMove("O"))
       .then(attackerHover("A", { id: 11, F: commit(KEY_X_NEXT), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }) }))
       .expect(and { not(no_contact_follows_a_forged_move), s.ph.get("A").store.keys() == Set(11) })
       .then(hover("O", "A", Both))
-      .expect(s.last.kind == "refused")
+      .expect(and {
+        s.last.kind == "refused",
+        s.last.reason == TWO_SUCCESSORS,
+        s.last.rkey == 11,
+        two_successors_needs_two_signed_moves,
+      })
+      .then(remove("A", 11))
+      .expect(and { s.ph.get("A").kept == Map(), s.ph.get("A").retired == Set(KEY_O) })
+      .then(hover("O", "A", Both))
+      .expect(and {
+        s.last.kind == "complete",
+        not(s.last.heldB),
+        stores_agree_after_a_chain_exchange,
+        s.ph.get("A").store.keys() == Set(12),
+        s.ph.get("A").store.get(12).commit == commit(13),
+      })
       .expect(text_invariants)
 
-  // Finding (property 5, as first written): an entry pinned in person on
-  // the commitment of a key whose move A already applied is skipped by
-  // step 1 for good. Here the thief, as 3, copies 11's commitment after A
-  // moved to 11; the owner's next chain moves A's owner entry on and
-  // leaves 3 where it is, neither moved nor retired.
-  run finding_a_copied_pin_after_the_move_stays_behind =
+  // 7. The same reason is not open to a party without the key: with 11
+  // still the owner's, nobody but the owner signs a move for it.
+  run attacker_without_the_key_cannot_cause_two_successors =
+    row1_pinned_one_move_behind
+      .then(attackerHover("A", { id: 11, F: commit(KEY_X_NEXT), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }) }))
+      .fail()
+
+  // 7. A malformed chain under a held key is a plain refusal.
+  run attacker_broken_chain_is_a_plain_refusal =
+    row1_pinned_one_move_behind
+      .then(attackerHover("A", { id: KEY_X, F: commit(KEY_X), chain: List({ key: KEY_X, fol: commit(KEY_X_NEXT) }) }))
+      .expect(and { s.last.reason == "", s.ph.get("A").store.keys() == Set(11) })
+      .expect(text_invariants)
+
+  // 6. Limit: an entry pinned in person on the commitment of a key whose
+  // move A already applied is skipped by step 1 for good. Here the thief,
+  // as 3, copies 11's commitment after A moved to 11; the owner's next
+  // chain moves A's owner entry on and leaves 3 where it is, neither
+  // moved nor retired.
+  run limit_a_copied_pin_after_the_move_stays_behind =
     pinned.then(rootMove("O")).then(hover("O", "A", Both))
       .then(attackerHover("A", { id: KEY_X, F: commit(11), chain: List() }))
       .then(rootMove("O")).then(hover("O", "A", Both))
@@ -958,30 +1140,86 @@ module identity_moves {
       })
       .expect(text_invariants)
 
-  // Finding (D12): both siblings met the moved owner. A2 first, then A;
-  // A's item reaches A2 with every move kept, a replay, and is dropped
-  // with its shared key. O holds A's key 1003 for identity 1, A2 its own
-  // 1002. (Whether a ContactRekeyed item would carry 1003 the text leaves
-  // open: "a ContactRekeyed item without the moves changes nothing".)
+  // 8. D12: both siblings met the moved owner, A2 first (1002), then A
+  // (1003). A's item reaches A2 with every move kept and a later stamp, so
+  // A2 takes 1003; A2's item reaches A with an earlier one, and A keeps
+  // 1003. The items from before the move name the retired 10 and drop.
   pure val ITEM_TO_A2 = { to: "A2", moves: List({ key: 11, fol: commit(12) }), id: 11, F: commit(12), shared: 1003 }
-  run finding_a_sibling_that_met_the_owner_first_keeps_an_older_key =
+  pure val ITEM_TO_A = { to: "A", moves: List({ key: 11, fol: commit(12) }), id: 11, F: commit(12), shared: 1002 }
+  pure val ITEM_TO_A2_FIRST = { to: "A2", moves: List(), id: KEY_O, F: commit(11), shared: 1000 }
+  pure val ITEM_TO_A_FIRST = { to: "A", moves: List(), id: KEY_O, F: commit(11), shared: 1001 }
+  run sibling_that_met_the_owner_first_takes_the_later_key =
     init.then(hover("O", "A", Both)).then(hover("O", "A2", Both)).then(rootMove("O"))
       .then(hover("O", "A2", Both)).then(hover("O", "A", Both))
-      .expect(s.items.contains(ITEM_TO_A2))
-      .then(syncItem(ITEM_TO_A2))
+      .expect(s.items == Set(ITEM_TO_A2, ITEM_TO_A, ITEM_TO_A2_FIRST, ITEM_TO_A_FIRST))
+      .then(syncItem(ITEM_TO_A2)).then(syncItem(ITEM_TO_A))
+      .then(syncItem(ITEM_TO_A2_FIRST)).then(syncItem(ITEM_TO_A_FIRST))
       .expect(and {
         s.ph.get("O").store.get(KEY_A).shared == 1003,
         s.ph.get("A").store.get(11).shared == 1003,
-        s.ph.get("A2").store.get(11).shared == 1002,
+        s.ph.get("A2").store.get(11).shared == 1003,
+        siblings_agree_on_the_latest_key,
       })
       .expect(text_invariants)
 
-  // Finding (property 2): a chain that returns to the key it left moves a
-  // contact onto a key the same plan retired.
-  run finding_a_cycle_lands_on_a_retired_key =
+  // 8. The two orders: A meets the moved owner twice (1002, 1003); A2, still
+  // pinned at 10, gets both items, the newer first or the older first, and
+  // ends on 1003 either way.
+  pure val ITEM_A2_1002 = { to: "A2", moves: List({ key: 11, fol: commit(12) }), id: 11, F: commit(12), shared: 1002 }
+  pure val ITEM_A2_1003 = { to: "A2", moves: List({ key: 11, fol: commit(12) }), id: 11, F: commit(12), shared: 1003 }
+  pure val ITEM_A2_1000 = { to: "A2", moves: List(), id: KEY_O, F: commit(11), shared: 1000 }
+  pure val ITEM_A_1001 = { to: "A", moves: List(), id: KEY_O, F: commit(11), shared: 1001 }
+  run twoItems =
+    init.then(hover("O", "A", Both)).then(hover("O", "A2", Both)).then(rootMove("O"))
+      .then(hover("O", "A", Both)).then(hover("O", "A", Both))
+      .then(syncItem(ITEM_A2_1000)).then(syncItem(ITEM_A_1001))
+      .expect(s.items == Set(ITEM_A2_1000, ITEM_A_1001, ITEM_A2_1002, ITEM_A2_1003))
+
+  run sibling_two_items_newer_first =
+    twoItems.then(syncItem(ITEM_A2_1003)).then(syncItem(ITEM_A2_1002))
+      .expect(and {
+        s.ph.get("A").store.get(11).shared == 1003,
+        s.ph.get("A2").store.get(11).shared == 1003,
+        s.ph.get("A2").retired == Set(KEY_O),
+        siblings_agree_on_the_latest_key,
+      })
+      .expect(text_invariants)
+
+  run sibling_two_items_older_first =
+    twoItems.then(syncItem(ITEM_A2_1002)).then(syncItem(ITEM_A2_1003))
+      .expect(and {
+        s.ph.get("A2").store.get(11).shared == 1003,
+        siblings_agree_on_the_latest_key,
+      })
+      .expect(text_invariants)
+
+  // 8. Whoever holds an identity's key can show A and A2 two commitments.
+  // Each sibling keeps the first it was given (D1) and drops the other's
+  // item at the check after the last j, so their keys for it differ.
+  pure val X_TO_A2 = { to: "A2", moves: List(), id: KEY_X, F: commit(KEY_X_NEXT), shared: 1000 }
+  pure val X_TO_A = { to: "A", moves: List(), id: KEY_X, F: commit(KEY_B), shared: 1001 }
+  run attacker_two_commitments_split_the_siblings =
+    init.then(attackerHover("A", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List() }))
+      .then(attackerHover("A2", { id: KEY_X, F: commit(KEY_B), chain: List() }))
+      .then(syncItem(X_TO_A2)).then(syncItem(X_TO_A))
+      .expect(and {
+        s.items.exclude(s.delivered) == Set(),
+        s.ph.get("A").store.get(KEY_X) == { commit: commit(KEY_X_NEXT), shared: 1000, blocked: false },
+        s.ph.get("A2").store.get(KEY_X) == { commit: commit(KEY_B), shared: 1001, blocked: false },
+      })
+      .expect(text_invariants)
+
+  // 2. A chain that returns to the key it left would move a contact onto a
+  // key the same plan retired; D7 step 3 refuses the whole plan.
+  run attacker_cycle_back_to_a_retired_key_is_refused =
     init.then(attackerHover("B", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List() }))
       .then(attackerHover("B", { id: KEY_X, F: commit(KEY_O), chain: List({ key: KEY_X_NEXT, fol: commit(KEY_X) }, { key: KEY_X, fol: commit(KEY_O) }) }))
-      .expect(and { not(no_contact_under_a_retired_key), s.ph.get("B").store.keys() == Set(KEY_X) })
+      .expect(and {
+        s.ph.get("B").store.keys() == Set(KEY_X),
+        s.ph.get("B").store.get(KEY_X).commit == commit(KEY_X_NEXT),
+        s.ph.get("B").retired == Set(),
+        s.ph.get("B").kept == Map(),
+      })
       .expect(text_invariants)
 
   // ── Sentinels: each mutated rule is caught by its invariant ──
@@ -991,10 +1229,14 @@ module identity_moves {
       .then(attackerHover("A", { id: KEY_O, F: commit(11), chain: List() }))
       .expect(and { not(retired_key_never_accepted_again), not(no_contact_under_a_retired_key) })
 
+  // A contact that moved on from 11 retired it, and D7 step 3 then refuses
+  // any landing on 11 on its own; here A applied 11 and received the
+  // revocation of 11, so 11 is kept but neither held nor retired, and only
+  // step 1 stands between the thief's copied pin and a second successor.
   run sentinel_second_successor_kept =
-    pinned.then(rootMove("O")).then(rootMove("O")).then(hover("O", "A", Both)).then(rootMove("O"))
+    pinned.then(rootMove("O")).then(hover("O", "A", Both)).then(rootMove("O")).then(revoke("A", 11))
       .then(attackerHover("A", { id: KEY_X, F: commit(11), chain: List() }))
-      .then(attackerHover("A", { id: KEY_X_NEXT, F: commit(KEY_X), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }, { key: KEY_X_NEXT, fol: commit(KEY_X) }) }))
+      .then(attackerHover("A", { id: 11, F: commit(KEY_X_NEXT), chain: List({ key: 11, fol: commit(KEY_X_NEXT) }) }))
       .expect(and { not(one_successor_per_revealed_key), not(applied_owner_move_is_final) })
 
   run sentinel_broadcast_replaces_commitment =
@@ -1014,13 +1256,23 @@ module identity_moves {
   run sentinel_one_move_per_exchange =
     pinned.then(rootMove("O")).then(rootMove("O")).then(hover("O", "A", Both))
       .expect(not(catch_up_in_one_exchange))
+
+  run sentinel_cycle_lands_on_a_retired_key =
+    init.then(attackerHover("B", { id: KEY_X, F: commit(KEY_X_NEXT), chain: List() }))
+      .then(attackerHover("B", { id: KEY_X, F: commit(KEY_O), chain: List({ key: KEY_X_NEXT, fol: commit(KEY_X) }, { key: KEY_X, fol: commit(KEY_O) }) }))
+      .expect(and { not(no_contact_under_a_retired_key), s.ph.get("B").store.keys() == Set(KEY_X) })
+
+  run sentinel_last_arrival_wins =
+    twoItems.then(syncItem(ITEM_A2_1003)).then(syncItem(ITEM_A2_1002))
+      .expect(and { s.ph.get("A2").store.get(11).shared == 1002, not(siblings_agree_on_the_latest_key) })
 }
 
-// The text as it stands at spec issue/1098, 193f301.
+// The text as it stands at spec issue/1098, 9ddc417.
 module as_specified {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1028,7 +1280,8 @@ module as_specified {
 module skip_retired_check {
   import identity_moves(
     SKIP_RETIRED_CHECK = true, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1037,7 +1290,8 @@ module skip_retired_check {
 module second_successor {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = true, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1045,7 +1299,8 @@ module second_successor {
 module broadcast_replaces {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = true,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1053,7 +1308,8 @@ module broadcast_replaces {
 module finalize_alone {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = true, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = true, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1061,7 +1317,8 @@ module finalize_alone {
 module partial_plan {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = true, ONE_MOVE_PER_EXCHANGE = false
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = true, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
   ).*
 }
 
@@ -1069,6 +1326,27 @@ module partial_plan {
 module one_move_only {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
-    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = true
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = true,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = false
+  ).*
+}
+
+// Sentinel: a step may land a contact on a key retired in W (D7 step 3 and
+// the check after the last j removed).
+module land_on_retired {
+  import identity_moves(
+    SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = true, LAST_ARRIVAL_WINS = false
+  ).*
+}
+
+// Sentinel: a sibling takes the key of whichever item arrives last (D12's
+// stamp order removed).
+module last_arrival_wins {
+  import identity_moves(
+    SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,
+    FINALIZE_WITHOUT_PEER_CONFIRM = false, WRITE_PLAN_ON_REFUSAL = false, ONE_MOVE_PER_EXCHANGE = false,
+    LAND_ON_RETIRED = false, LAST_ARRIVAL_WINS = true
   ).*
 }

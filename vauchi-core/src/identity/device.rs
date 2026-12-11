@@ -28,6 +28,7 @@ mod broadcast_parts;
 mod capability;
 mod linked_index;
 mod number;
+mod ordinary_parts;
 mod reconcile;
 mod restored_index;
 #[cfg(feature = "storage")]
@@ -156,24 +157,6 @@ impl DeviceInfo {
 
         Self {
             device_id: *device_id,
-            device_number,
-            device_exchange_keypair,
-            device_name,
-            created_at: now,
-        }
-    }
-
-    /// A device whose id and exchange key were drawn, not derived: an
-    /// ordinary device's (vauchi/private#1392).
-    pub(crate) fn from_parts(
-        device_id: [u8; 32],
-        device_number: DeviceNumber,
-        device_exchange_keypair: X25519KeyPair,
-        device_name: String,
-        now: u64,
-    ) -> Self {
-        Self {
-            device_id,
             device_number,
             device_exchange_keypair,
             device_name,

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // The chain of moves and the chain exchange (vauchi/private#1098 SC-77,
-// #1392 SC-85), as the spec's branch issue/1098 at df44999 states them:
+// #1392 SC-85), as spec 8760cea states them (branch
+// issue/1098-model-findings, on issue/1098 at 9506f19):
 // Social Recovery D1, D6, D7, D8, D10, D11, D12; In-Person Exchange E12
 // (checks, saving and the eight-row table); Keys and Cards A4b (a
 // broadcast never replaces a held commitment). Proposed, not built: this
@@ -72,6 +73,7 @@ module identity_moves {
 
   pure val NONE = 0
   pure val TWO_SUCCESSORS = "two successors"
+  pure val TWO_CONTACTS = "two contacts"
   pure val KEY_A = 1
   pure val KEY_B = 2
   pure val KEY_X = 3
@@ -104,7 +106,10 @@ module identity_moves {
   type Payload = { id: int, F: int, chain: List[Move] }
   type Item = { to: str, moves: List[Move], id: int, F: int, shared: int }
   // why is "" for a plain refusal and TWO_SUCCESSORS for D7 step 1's,
-  // with wkey the key that has two successors.
+  // with wkey the key that has two successors. TWO_CONTACTS marks step 2's
+  // refusal of two matching contacts for the siblings' ghost alone: the
+  // text gives that refusal no reason of its own, and no property reads it
+  // as one.
   type Plan = { ok: bool, w: Phone, moved: bool, applied: List[Move], held: bool, why: str, wkey: int }
   type Outcome = Both | FirstOnly | SecondOnly
   // The last exchange, for the properties that speak of one: kind is
@@ -146,10 +151,13 @@ module identity_moves {
     acceptedRetired: bool,
     last: Last,
     // Ghosts for the siblings' property: the items delivered at least
-    // once, and whether a block, revocation or removal touched A or A2,
-    // which Core syncs between siblings and this model does not.
+    // once, whether a block, revocation or removal touched A or A2, which
+    // Core syncs between siblings and this model does not, and whether a
+    // sibling dropped an item for two successors or for two contacts that
+    // match one revealed key (D12's limit).
     delivered: Set[Item],
     unsynced: bool,
+    split: bool,
   }
 
   var s: State
@@ -208,7 +216,7 @@ module identity_moves {
     else if (ONE_MOVE_PER_EXCHANGE and acc.moved) acc
     // Step 2.
     else if (S.size() == 0) acc
-    else if (S.size() > 1) { ...acc, ok: false }
+    else if (S.size() > 1) { ...acc, ok: false, why: TWO_CONTACTS }
     else {
       val p = S.fold(NONE, (a, c) => c)
       val pe = w.store.get(p)
@@ -552,6 +560,7 @@ module identity_moves {
       s' = {
         ...(if (plan.ok) writtenAs(s, it.to, plan, pl, it.shared, false, saveItem(d, plan.w, pl, it.shared)) else s),
         delivered: s.delivered.union(Set(it)),
+        split: s.split or Set(TWO_SUCCESSORS, TWO_CONTACTS).contains(plan.why),
         last: NO_EX,
       },
     }
@@ -650,6 +659,7 @@ module identity_moves {
     last: NO_EX,
     delivered: Set(),
     unsynced: false,
+    split: false,
   }
 
   // The step is split so that each part draws few values: Quint's
@@ -823,6 +833,10 @@ module identity_moves {
   // block, revocation or removal touched them (see `unsynced`). Siblings
   // shown two commitments for one identity each keep the first (D1) and
   // drop the other's items (D12): the attacker_ trace on equivocation.
+  // Siblings that applied two successors for one key, or one of which
+  // holds a copied commitment that matches as well, drop the other's
+  // items, and the contact those moves reach can differ, also under one
+  // commitment (D12): `split`, the two limit_ traces on siblings.
   pure def agreeOn(a: Phone, a2: Phone, k: int): bool = or {
     a.store.get(k).blocked,
     a2.store.get(k).blocked,
@@ -834,6 +848,7 @@ module identity_moves {
     val a2 = s.ph.get("A2")
     or {
       s.unsynced,
+      s.split,
       s.items.exclude(s.delivered) != Set(),
       a.store.keys().intersect(a2.store.keys()).forall(k => agreeOn(a, a2, k)),
     }
@@ -846,6 +861,7 @@ module identity_moves {
     val o = s.ph.get("O").ident
     not(and {
       not(s.unsynced),
+      not(s.split),
       s.items.exclude(s.delivered) == Set(),
       o != KEY_O,
       s.ph.get("A").store.keys().contains(o),
@@ -1280,6 +1296,47 @@ module identity_moves {
       })
       .expect(text_invariants)
 
+  // Traces only: deliver the item for sibling d with shared key t.
+  action syncTo(d: str, t: int): bool =
+    syncItem(s.items.filter(it => it.to == d and it.shared == t).fold({ to: "", moves: List(), id: NONE, F: NONE, shared: NONE }, (a, it) => it))
+
+  // 8. Limit (D12): S1 and S2 recover from sheet 11, so 11 has two
+  // successors, and S1 moves on to 12. A2 met S1 at 12 first and A the
+  // old root at 10; then A meets S1 and follows 11 to 12, and A2 meets S2
+  // and follows S2's 11. Each drops the other's item at step 1, and both
+  // hold 12 under one commitment with different keys.
+  run limit_two_successors_split_the_siblings_under_one_commitment =
+    init.then(sheetMove("S1", 11)).then(sheetMove("S1", 12)).then(sheetMove("S2", 11))
+      .then(hover("S1", "A2", Both)).then(syncTo("A", 1000))
+      .then(hover("O", "A", Both)).then(syncTo("A2", 1001))
+      .then(hover("S1", "A", Both)).then(hover("S2", "A2", Both))
+      .then(syncTo("A2", 1002)).then(syncTo("A", 1003))
+      .expect(and {
+        s.items.exclude(s.delivered) == Set(),
+        not(s.unsynced),
+        s.split,
+        s.ph.get("A").store.get(12) == { commit: commit(13), shared: 1002, blocked: false },
+        s.ph.get("A2").store.get(12) == { commit: commit(13), shared: 1000, blocked: false },
+      })
+      .expect(text_invariants)
+
+  // 8. Limit (D12): the thief pins a copy of 11's commitment at A2 alone,
+  // after A followed the owner's move. A2 drops A's item at step 2, two
+  // contacts matching, and stays at 10 while A holds the owner at 11.
+  run limit_a_copied_commitment_at_one_sibling_splits_them =
+    init.then(hover("O", "A", Both)).then(syncTo("A2", 1000))
+      .then(rootMove("O")).then(hover("O", "A", Both))
+      .then(attackerHover("A2", { id: KEY_X, F: commit(11), chain: List() }))
+      .then(syncTo("A2", 1001)).then(syncTo("A", 1002))
+      .expect(and {
+        s.items.exclude(s.delivered) == Set(),
+        not(s.unsynced),
+        s.split,
+        s.ph.get("A").store.keys() == Set(11, KEY_X),
+        s.ph.get("A2").store.keys() == Set(KEY_O, KEY_X),
+      })
+      .expect(text_invariants)
+
   // 2. A chain that returns to the key it left would move a contact onto a
   // key the same plan retired; D7 step 3 refuses the whole plan.
   run attacker_cycle_back_to_a_retired_key_is_refused =
@@ -1355,7 +1412,7 @@ module identity_moves {
       .expect(and { s.ph.get("A2").store.get(11).shared == 1002, not(siblings_agree_on_the_latest_key) })
 }
 
-// The text as it stands at spec issue/1098, 9ddc417.
+// The text as it stands at spec 8760cea.
 module as_specified {
   import identity_moves(
     SKIP_RETIRED_CHECK = false, ACCEPT_SECOND_SUCCESSOR = false, BROADCAST_REPLACES_COMMITMENT = false,

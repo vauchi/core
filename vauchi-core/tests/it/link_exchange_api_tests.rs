@@ -394,6 +394,58 @@ fn alice_fails_alone(alice: &vauchi_core::Vauchi, bob: &vauchi_core::Vauchi, rea
     assert_eq!(key_held(bob, alice), None);
 }
 
+// A sender checks its card as its peer will (as Glance does, 6329986d2): a
+// registry listing a sibling without a device key is one the peer refuses
+// (vauchi/private#1572).
+// @internal
+#[test]
+fn a_sender_whose_registry_its_peer_would_refuse_fails_before_depositing() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a) = user_at(&mock, "Alice");
+    let (bob, _b) = user_at(&mock, "Bob");
+    let identity = alice.identity().unwrap();
+    let sibling = crate::common::own_devices::device_of(&alice, 1)
+        .initial_device_registry()
+        .all_devices()[0]
+        .clone();
+    let store = alice.storage().device();
+    let mut registry = store.own_device_registry(identity).unwrap();
+    registry
+        .add_device(sibling, identity.signing_keypair())
+        .unwrap();
+    store.save_device_registry(&registry).unwrap();
+
+    alice_fails_alone(&alice, &bob, "card_refused");
+}
+
+// A device that has not finished its first sync has no registry to carry; it
+// is told so, not that someone cancelled (vauchi/private#1572).
+// @internal
+#[test]
+fn a_device_before_its_first_sync_is_told_so_and_not_cancelled() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice, _a) = user_at(&mock, "Alice");
+    let (bob, _b) = user_at(&mock, "Bob");
+    let identity = alice.identity().unwrap();
+    let store = alice.storage().device();
+    let held = store.own_device_registry(identity).unwrap();
+    let key = store.load_or_create_device_signing_key(identity).unwrap();
+    let mut pending = vauchi_core::identity::DeviceRegistry::new(
+        identity
+            .device_info()
+            .to_registered(identity.master_seed())
+            .with_signing_key(*key.public_key().as_bytes())
+            .with_pending(true),
+        identity.signing_keypair(),
+    );
+    pending.lift_version_to(held.version() + 1, identity.signing_keypair());
+    store.save_device_registry(&pending).unwrap();
+
+    alice_fails_alone(&alice, &bob, "card_unsigned");
+}
+
 // A card whose sealed deposit the relay would refuse fails at the sender,
 // saying why (vauchi/private#1572).
 // @internal

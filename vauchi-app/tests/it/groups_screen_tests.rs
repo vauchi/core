@@ -10,6 +10,7 @@
 //! says what groups do.
 
 use super::i18n_support::load_german;
+use crate::common::presentation_flow::{open_groups, show_entry_from_group_screen};
 use vauchi_app::i18n::Locale;
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, Component, GroupInfo, GroupsEngine, ScreenModel,
@@ -235,4 +236,25 @@ fn sees_counts_what_a_member_is_actually_shown() {
         Some("1 contact · sees 2 entries"),
         "the row must match what Léa is shown"
     );
+}
+
+// @scenario: visibility_labels :: Label with no contacts still exists
+#[test]
+fn an_empty_group_is_listed_and_its_entries_can_be_switched_on() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Ada").unwrap();
+    let entry = own_field(&vauchi, "work");
+    let group = vauchi.create_group("Future Team").unwrap().id().to_string();
+    let mut engine = AppEngine::new(vauchi);
+
+    let screen = open_groups(&mut engine);
+
+    assert_eq!(
+        rows(&screen),
+        [(
+            "Future Team".to_string(),
+            Some("0 contacts · sees 0 entries".to_string())
+        )]
+    );
+    show_entry_from_group_screen(&mut engine, &group, &entry);
 }

@@ -414,6 +414,7 @@ mod untrusted_unlock_tests;
 mod update_overlay_tests;
 mod update_required_from_relay_tests;
 mod validation_error_resolution_tests;
+mod visibility_label_screen_assertions_tests;
 mod wakeup_sync_tests;
 mod wiped_by_another_device_tests;
 mod wire_humble_keys_tests;

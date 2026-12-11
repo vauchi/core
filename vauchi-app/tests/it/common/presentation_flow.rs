@@ -4,7 +4,10 @@
 
 //! Drive the app through actions and inputs from its current presentation.
 
-use vauchi_app::ui::{AppEngine, AppScreen};
+use vauchi_app::ui::{
+    ActionResult, AppEngine, AppScreen, Component, ScreenModel, ToggleItem, UserAction,
+    WorkflowEngine,
+};
 use vauchi_core::{ActionSpec, Command, Event, SurfaceId};
 use vauchi_core_testkit::scenarios::presentation;
 
@@ -100,4 +103,313 @@ pub fn rename_group(engine: &mut AppEngine, group_id: &str, new_name: &str) {
         dispatch_contextual_action(engine, "Rename"),
         "submit the new name"
     );
+}
+
+/// Opens the add-entry form from My Info, picks a phone number and types
+/// `value`. Stops before save.
+pub fn start_adding_phone(engine: &mut AppEngine, value: &str) {
+    engine.navigate_to(AppScreen::MyInfo);
+    for action in [
+        UserAction::ActionPressed {
+            action_id: "add_field".into(),
+        },
+        UserAction::ListItemSelected {
+            component_id: "entry_types".into(),
+            item_id: "phone".into(),
+        },
+        UserAction::TextChanged {
+            component_id: "field_value".into(),
+            value: value.into(),
+        },
+    ] {
+        let _ = engine.handle_action(action);
+    }
+    let form = serde_json::to_string(&engine.current_screen()).expect("screen serializes");
+    assert!(
+        form.contains(value),
+        "the add-entry form does not hold {value}"
+    );
+}
+
+/// Ticks each group in the open add-entry form, and checks the form shows
+/// it ticked.
+pub fn share_new_entry_with(engine: &mut AppEngine, group_ids: &[String]) {
+    for group_id in group_ids {
+        let _ = engine.handle_action(UserAction::ItemToggled {
+            component_id: "group_visibility".into(),
+            item_id: group_id.clone(),
+        });
+        let ticked = engine.current_screen().components.iter().any(|c| {
+            matches!(c, Component::ToggleList { id, items, .. }
+                if id == "group_visibility"
+                    && items.iter().any(|item| &item.id == group_id && item.selected))
+        });
+        assert!(ticked, "the form does not show group {group_id} ticked");
+    }
+}
+
+pub fn own_card_values(engine: &AppEngine) -> Vec<String> {
+    engine
+        .vauchi()
+        .own_card()
+        .expect("own card loads")
+        .expect("identity exists")
+        .fields()
+        .iter()
+        .map(|field| field.value().to_string())
+        .collect()
+}
+
+/// Save in the add-entry form was answered with the alert that `missed` of
+/// the picked groups did not get the new entry, not with a return to My Info.
+pub fn assert_told_groups_missed(result: &ActionResult, missed: usize) {
+    let ActionResult::ShowAlert { title, message } = result else {
+        panic!("a grant that did not land must be reported, got {result:?}");
+    };
+    assert_eq!(title, "Saved, but not shared");
+    assert_eq!(
+        message,
+        &format!(
+            "Your new detail was saved, but {missed} of the groups you picked did \
+             not get it. Open the group to share it."
+        )
+    );
+}
+
+pub fn save_form(engine: &mut AppEngine) -> ActionResult {
+    engine.handle_action(UserAction::ActionPressed {
+        action_id: "submit".into(),
+    })
+}
+
+pub fn screen_texts(screen: &ScreenModel) -> Vec<String> {
+    screen
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            Component::Text { content, .. } => Some(content.clone()),
+            Component::Banner { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn toggle_list(screen: &ScreenModel, list: &str) -> Vec<ToggleItem> {
+    screen
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            Component::ToggleList { id, items, .. } if id == list => Some(items.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// (label, detail) for each row of an action list.
+pub fn action_rows(screen: &ScreenModel, list: &str) -> Vec<(String, Option<String>)> {
+    screen
+        .components
+        .iter()
+        .filter_map(|c| match c {
+            Component::ActionList { id, items } if id == list => Some(items),
+            _ => None,
+        })
+        .flatten()
+        .map(|item| (item.label.clone(), item.detail.clone()))
+        .collect()
+}
+
+// ── Groups list and a group's own entries ──────────────────────
+
+pub fn open_groups(engine: &mut AppEngine) -> ScreenModel {
+    engine.navigate_to(AppScreen::Groups)
+}
+
+/// Opens the group and switches the entry on for it there.
+pub fn show_entry_from_group_screen(engine: &mut AppEngine, group_id: &str, field_id: &str) {
+    engine.navigate_to(AppScreen::GroupDetail {
+        group_id: group_id.to_owned(),
+    });
+    let offered = toggle_list(&engine.current_screen(), "field_visibility");
+    assert!(
+        offered
+            .iter()
+            .any(|item| item.id == field_id && !item.selected),
+        "the group screen offers no switched-off toggle for the entry: {offered:?}"
+    );
+    let _ = engine.handle_action(UserAction::ItemToggled {
+        component_id: "field_visibility".into(),
+        item_id: field_id.to_owned(),
+    });
+    assert!(
+        engine
+            .vauchi()
+            .get_group(group_id)
+            .expect("group loads")
+            .is_field_visible(field_id),
+        "the switch did not share the entry with the group"
+    );
+}
+
+// ── An entry and who sees it ───────────────────────────────────
+
+pub fn open_entry(engine: &mut AppEngine, field_id: &str) -> ScreenModel {
+    engine.navigate_to(AppScreen::MyInfoEntryDetail {
+        field_id: field_id.to_string(),
+    })
+}
+
+/// (group, switched on) for each group the entry screen lists.
+pub fn entry_group_switches(screen: &ScreenModel) -> Vec<(String, bool)> {
+    toggle_list(screen, "group_visibility")
+        .into_iter()
+        .map(|item| (item.label, item.selected))
+        .collect()
+}
+
+/// The entry screen lists exactly the contacts Core sends the entry to,
+/// each with a reason naming a group of theirs that grants it, or all
+/// contacts.
+pub fn assert_viewers_are_who_core_sends_to(
+    engine: &AppEngine,
+    screen: &ScreenModel,
+    field_id: &str,
+) {
+    let vauchi = engine.vauchi();
+    let mut expected = Vec::new();
+    for contact in vauchi.list_contacts().expect("contacts load") {
+        if vauchi
+            .get_effective_field_visibility(contact.id(), field_id)
+            .expect("effective visibility")
+        {
+            let granting: Vec<String> = vauchi
+                .get_groups_for_contact(contact.id())
+                .expect("groups load")
+                .iter()
+                .filter(|g| g.is_field_visible(field_id))
+                .map(|g| format!("via {}", g.name()))
+                .collect();
+            expected.push((contact.display_name().to_string(), granting));
+        }
+    }
+    let rows = action_rows(screen, "visible_contacts");
+    assert_eq!(
+        rows.len(),
+        expected.len(),
+        "the screen lists {rows:?}, Core sends to {expected:?}"
+    );
+    for (name, reason) in &rows {
+        let (_, granting) = expected
+            .iter()
+            .find(|(n, _)| n == name)
+            .unwrap_or_else(|| panic!("{name} is listed but Core does not send to them"));
+        let reason = reason.as_deref().unwrap_or_default();
+        assert!(
+            granting.iter().any(|g| g == reason) || reason == "All contacts",
+            "{name}'s reason {reason:?} names none of {granting:?}"
+        );
+    }
+}
+
+/// The entry screen states how many contacts see the entry.
+pub fn assert_viewer_count_stated(screen: &ScreenModel) {
+    let count = action_rows(screen, "visible_contacts").len();
+    let wanted = if count == 0 {
+        "No contacts can see this entry.".to_string()
+    } else {
+        format!("Visible to {count} contacts")
+    };
+    let texts = screen_texts(screen);
+    assert!(texts.contains(&wanted), "{wanted:?} is not among {texts:?}");
+}
+
+// ── A contact's visibility screen ──────────────────────────────
+
+/// The real route: contact detail, then its visibility screen.
+pub fn open_contact_visibility(engine: &mut AppEngine, contact_id: &str) {
+    let _ = engine.navigate_to(AppScreen::ContactDetail {
+        contact_id: contact_id.to_string(),
+    });
+    let _ = engine.navigate_to(AppScreen::ContactVisibility {
+        contact_id: contact_id.to_string(),
+    });
+}
+
+pub fn entry_switches(engine: &AppEngine) -> Vec<ToggleItem> {
+    let items = toggle_list(&engine.current_screen(), "field_toggles");
+    assert!(!items.is_empty(), "the screen has no entry switches");
+    items
+}
+
+/// Each switch is on exactly when Core sends the entry to the contact.
+pub fn assert_switches_follow_core(engine: &AppEngine, contact_id: &str) {
+    for item in entry_switches(engine) {
+        let sent = engine
+            .vauchi()
+            .get_effective_field_visibility(contact_id, &item.id)
+            .expect("effective visibility");
+        assert_eq!(item.selected, sent, "entry {}", item.id);
+    }
+}
+
+/// An entry set for the contact says so; any other entry names a group of
+/// theirs when one grants it, and never claims a setting for them.
+pub fn assert_reasons_tell_groups_from_overrides(engine: &AppEngine, contact_id: &str, name: &str) {
+    let vauchi = engine.vauchi();
+    let overrides = vauchi
+        .get_contact_visibility_overrides(contact_id)
+        .expect("overrides load");
+    assert!(!overrides.is_empty(), "{name} has no overrides");
+    let groups = vauchi
+        .get_groups_for_contact(contact_id)
+        .expect("groups load");
+    for item in entry_switches(engine) {
+        let reason = item.subtitle.clone().unwrap_or_default();
+        match overrides.get(&item.id) {
+            Some(true) => assert_eq!(reason, format!("Set for {name}: visible")),
+            Some(false) => assert_eq!(reason, format!("Set for {name}: hidden")),
+            None => {
+                assert!(
+                    !reason.starts_with("Set for"),
+                    "entry {} claims a setting for {name}: {reason}",
+                    item.id
+                );
+                if let Some(group) = groups.iter().find(|g| g.is_field_visible(&item.id)) {
+                    assert_eq!(reason, format!("Visible via {}", group.name()));
+                }
+            }
+        }
+    }
+}
+
+/// Flips the entry's switch, saves, and checks Core now sends the opposite;
+/// leaves the contact's visibility screen open again.
+pub fn flip_entry_switch(engine: &mut AppEngine, contact_id: &str, field_id: &str) {
+    let sent = |engine: &AppEngine| {
+        engine
+            .vauchi()
+            .get_effective_field_visibility(contact_id, field_id)
+            .expect("effective visibility")
+    };
+    let before = sent(engine);
+    for action in [
+        UserAction::ItemToggled {
+            component_id: "field_toggles".into(),
+            item_id: field_id.to_owned(),
+        },
+        UserAction::ActionPressed {
+            action_id: "save".into(),
+        },
+    ] {
+        let _ = engine.handle_action(action);
+    }
+    assert_eq!(
+        sent(engine),
+        !before,
+        "the switch for {field_id} changed nothing"
+    );
+    let _ = engine.navigate_to(AppScreen::ContactVisibility {
+        contact_id: contact_id.to_string(),
+    });
 }

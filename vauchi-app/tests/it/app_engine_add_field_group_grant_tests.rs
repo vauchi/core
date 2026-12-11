@@ -11,57 +11,18 @@
 //! believing they shared something nobody can see. The engine must say
 //! so rather than navigating back as if everything worked.
 
-use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
+use vauchi_app::ui::{ActionResult, AppEngine};
 use vauchi_core::api::Vauchi;
 
-fn act(engine: &mut AppEngine, action: UserAction) {
-    let _ = engine.handle_action(action);
-}
+use crate::common::presentation_flow::{
+    assert_told_groups_missed, own_card_values, save_form, share_new_entry_with, start_adding_phone,
+};
 
-/// Open the add-field form from MyInfo and fill in a phone number,
-/// ticking every group in `groups` for visibility. Stops before save.
+/// Opens the add-entry form from My Info with a phone number typed in and
+/// every group in `groups` ticked. Stops before save.
 fn fill_add_field_form(engine: &mut AppEngine, value: &str, groups: &[String]) {
-    act(
-        engine,
-        UserAction::ActionPressed {
-            action_id: "add_field".into(),
-        },
-    );
-    act(
-        engine,
-        UserAction::ListItemSelected {
-            component_id: "entry_types".into(),
-            item_id: "phone".into(),
-        },
-    );
-    act(
-        engine,
-        UserAction::TextChanged {
-            component_id: "field_value".into(),
-            value: value.into(),
-        },
-    );
-    for group_id in groups {
-        act(
-            engine,
-            UserAction::ItemToggled {
-                component_id: "group_visibility".into(),
-                item_id: group_id.clone(),
-            },
-        );
-    }
-}
-
-fn own_card_field_values(engine: &AppEngine) -> Vec<String> {
-    engine
-        .vauchi()
-        .own_card()
-        .expect("own card loads")
-        .expect("identity exists")
-        .fields()
-        .iter()
-        .map(|field| field.value().to_string())
-        .collect()
+    start_adding_phone(engine, value);
+    share_new_entry_with(engine, groups);
 }
 
 // @scenario: visibility_labels.feature :: A field that could not be shared with a label says so
@@ -76,7 +37,6 @@ fn add_field_reports_groups_that_did_not_receive_the_new_detail() {
         .to_string();
 
     let mut engine = AppEngine::new(vauchi);
-    let _ = engine.navigate_to(AppScreen::MyInfo);
     fill_add_field_form(
         &mut engine,
         "+41 79 000 00 00",
@@ -90,22 +50,11 @@ fn add_field_reports_groups_that_did_not_receive_the_new_detail() {
         .delete_group(&group_id)
         .expect("group deleted");
 
-    let result = engine.handle_action(UserAction::ActionPressed {
-        action_id: "submit".into(),
-    });
+    let result = save_form(&mut engine);
 
-    let ActionResult::ShowAlert { title, message } = result else {
-        panic!("a grant that did not land must be reported, got {result:?}");
-    };
-    assert_eq!(title, "Saved, but not shared");
+    assert_told_groups_missed(&result, 1);
     assert_eq!(
-        message,
-        "Your new detail was saved, but 1 of the groups you picked did \
-         not get it. Open the group to share it."
-    );
-
-    assert_eq!(
-        own_card_field_values(&engine),
+        own_card_values(&engine),
         vec!["+41 79 000 00 00".to_string()],
         "the detail itself was saved — only the grant failed"
     );
@@ -123,23 +72,20 @@ fn add_field_navigates_back_when_every_group_grant_lands() {
         .to_string();
 
     let mut engine = AppEngine::new(vauchi);
-    let _ = engine.navigate_to(AppScreen::MyInfo);
     fill_add_field_form(
         &mut engine,
         "+41 79 111 11 11",
         std::slice::from_ref(&group_id),
     );
 
-    let result = engine.handle_action(UserAction::ActionPressed {
-        action_id: "submit".into(),
-    });
+    let result = save_form(&mut engine);
 
     assert!(
         matches!(result, ActionResult::NavigateTo(_)),
         "a fully granted field returns to the parent screen, got {result:?}"
     );
     assert_eq!(
-        own_card_field_values(&engine),
+        own_card_values(&engine),
         vec!["+41 79 111 11 11".to_string()],
     );
     assert!(

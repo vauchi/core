@@ -7,7 +7,12 @@
 //! with all contacts was reported as seen by no one, because the list was
 //! built from group grants alone.
 
-use vauchi_app::ui::{AppEngine, AppScreen, Component, ScreenModel, UserAction, WorkflowEngine};
+use vauchi_app::ui::{AppEngine, ScreenModel, UserAction, WorkflowEngine};
+
+use crate::common::presentation_flow::{
+    self, action_rows, assert_viewer_count_stated, assert_viewers_are_who_core_sends_to,
+    entry_group_switches as group_toggles, screen_texts as texts,
+};
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
@@ -40,36 +45,13 @@ fn world() -> (Vauchi, String, Vec<String>) {
     (vauchi, field_id, contacts)
 }
 
-fn texts(screen: &ScreenModel) -> Vec<String> {
-    screen
-        .components
-        .iter()
-        .filter_map(|c| match c {
-            Component::Text { content, .. } => Some(content.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-/// (name, reason) for each row of the "visible to" list.
 fn viewers(screen: &ScreenModel) -> Vec<(String, Option<String>)> {
-    screen
-        .components
-        .iter()
-        .filter_map(|c| match c {
-            Component::ActionList { id, items } if id == "visible_contacts" => Some(items),
-            _ => None,
-        })
-        .flatten()
-        .map(|item| (item.label.clone(), item.detail.clone()))
-        .collect()
+    action_rows(screen, "visible_contacts")
 }
 
 fn open_entry(vauchi: Vauchi, field_id: &str) -> (AppEngine, ScreenModel) {
     let mut engine = AppEngine::new(vauchi);
-    let screen = engine.navigate_to(AppScreen::MyInfoEntryDetail {
-        field_id: field_id.to_string(),
-    });
+    let screen = presentation_flow::open_entry(&mut engine, field_id);
     (engine, screen)
 }
 
@@ -135,19 +117,6 @@ fn a_group_entry_lists_only_the_group_members() {
     );
 }
 
-fn group_toggles(screen: &ScreenModel) -> Vec<(String, bool)> {
-    screen
-        .components
-        .iter()
-        .filter_map(|c| match c {
-            Component::ToggleList { id, items, .. } if id == "group_visibility" => Some(items),
-            _ => None,
-        })
-        .flatten()
-        .map(|item| (item.label.clone(), item.selected))
-        .collect()
-}
-
 // @scenario: visibility_labels :: View which labels can see a field
 #[test]
 fn an_entry_names_the_groups_that_see_it_and_who_each_one_lets_in() {
@@ -168,8 +137,10 @@ fn an_entry_names_the_groups_that_see_it_and_who_each_one_lets_in() {
             .expect("grant");
     }
 
-    let (_, screen) = open_entry(vauchi, &field_id);
+    let (engine, screen) = open_entry(vauchi, &field_id);
 
+    assert_viewers_are_who_core_sends_to(&engine, &screen, &field_id);
+    assert_viewer_count_stated(&screen);
     let mut toggles = group_toggles(&screen);
     toggles.sort();
     assert_eq!(

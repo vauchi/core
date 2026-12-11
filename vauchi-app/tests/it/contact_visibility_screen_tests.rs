@@ -14,6 +14,11 @@ use vauchi_app::ui::{
     WorkflowEngine,
 };
 use vauchi_core::Identity;
+
+use crate::common::presentation_flow::{
+    assert_reasons_tell_groups_from_overrides, assert_switches_follow_core, flip_entry_switch,
+    open_contact_visibility,
+};
 use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
@@ -95,13 +100,7 @@ fn world() -> World {
 
 fn open(vauchi: Vauchi, contact_id: &str) -> AppEngine {
     let mut engine = AppEngine::new(vauchi);
-    // The real route: contact detail, then its visibility screen.
-    let _ = engine.navigate_to(AppScreen::ContactDetail {
-        contact_id: contact_id.to_string(),
-    });
-    let _ = engine.navigate_to(AppScreen::ContactVisibility {
-        contact_id: contact_id.to_string(),
-    });
+    open_contact_visibility(&mut engine, contact_id);
     engine
 }
 
@@ -165,6 +164,22 @@ fn each_switch_shows_what_the_contact_really_receives() {
             .expect("effective visibility");
         assert_eq!(toggle(&items, field).selected, sent, "field {field}");
     }
+}
+
+// @scenario: visibility_labels :: View effective visibility for a contact
+#[test]
+fn a_contact_screen_tells_overrides_from_groups_and_switches_both() {
+    let w = world();
+    w.vauchi
+        .set_contact_visibility_override(&w.grace, &w.home, true)
+        .expect("override");
+    let mut engine = open(w.vauchi, &w.grace);
+
+    assert_switches_follow_core(&engine, &w.grace);
+    assert_reasons_tell_groups_from_overrides(&engine, &w.grace, "Grace");
+    flip_entry_switch(&mut engine, &w.grace, &w.home);
+    flip_entry_switch(&mut engine, &w.grace, &w.mobile);
+    assert_switches_follow_core(&engine, &w.grace);
 }
 
 // @scenario: visibility_labels :: View effective visibility for a contact

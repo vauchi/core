@@ -227,15 +227,15 @@ impl AppEngine {
     }
 
     /// Hands the lock screen the wrong attempts and the wait Core keeps.
-    /// Returns whether the screen changed with them.
+    /// Returns whether what it says of them changed: the minutes of the
+    /// wait, or the count, which another handle on the file may have
+    /// raised since the last answer named it.
     pub(super) fn refresh_unlock_wait(&mut self) -> bool {
         let Ok(unlock_wait) = self.vauchi.unlock_wait() else {
             return false;
         };
-        let before = self.engine.current_screen();
         self.engine
-            .apply_update(crate::ui::EngineUpdate::UnlockWait(unlock_wait.into()));
-        self.engine.current_screen() != before
+            .apply_update(crate::ui::EngineUpdate::UnlockWait(unlock_wait.into()))
     }
 
     /// Exchange complete (Done): ensure the contact is persisted, then

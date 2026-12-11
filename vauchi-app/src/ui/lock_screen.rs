@@ -221,9 +221,12 @@ impl WorkflowEngine for LockScreenEngine {
                 self.biometric_passed = true;
                 true
             }
+            // Whether what the screen says of them changed: the minutes of
+            // the wait, or the count an earlier answer named.
             EngineUpdate::UnlockWait(unlock_wait) => {
+                let said = (self.unlock_wait.failed_attempts, self.wait_message());
                 self.unlock_wait = unlock_wait;
-                true
+                said != (self.unlock_wait.failed_attempts, self.wait_message())
             }
             _ => false,
         }

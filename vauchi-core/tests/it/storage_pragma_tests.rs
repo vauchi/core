@@ -255,6 +255,7 @@ fn search_and_paging_over_1000_encrypted_contacts_stay_interactive() {
         assert_eq!(found.len(), 100);
         assert_eq!(page.first().map(Contact::display_name), Some("User 0500"));
     }
+    eprintln!("search + one page over 1000, fastest of three: {fastest:?} (budget 1s)");
     assert!(
         fastest < std::time::Duration::from_secs(1),
         "fastest of three search + one page runs took {fastest:?}, expected < 1s"

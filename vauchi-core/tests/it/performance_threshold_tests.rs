@@ -14,56 +14,20 @@ use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::storage::Storage;
 
-/// Encrypt 64KB payload in under 100ms.
-// @internal
-#[test]
-#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
-fn test_encryption_under_100ms() {
-    let key = SymmetricKey::generate();
-    let plaintext = vec![0xABu8; 64 * 1024]; // 64KB
-
-    let start = Instant::now();
-    let ciphertext = vauchi_core::crypto::encrypt(&key, &plaintext).unwrap();
-    let elapsed = start.elapsed();
-
-    assert!(!ciphertext.is_empty());
+/// Prints the measured time, so the nightly log shows each margin, then
+/// fails when it is not under the budget.
+fn assert_within(what: &str, elapsed: Duration, budget: Duration) {
+    eprintln!("{what}: {elapsed:?} (budget {budget:?})");
     assert!(
-        elapsed < Duration::from_millis(100),
-        "Encryption took {:?}, expected < 100ms",
-        elapsed
+        elapsed < budget,
+        "{what} took {elapsed:?}, expected < {budget:?}"
     );
 }
 
-/// Decrypt 64KB payload in under 100ms.
-// @internal
-#[test]
-#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
-fn test_decryption_under_100ms() {
-    let key = SymmetricKey::generate();
-    let plaintext = vec![0xCDu8; 64 * 1024]; // 64KB
-    let ciphertext = vauchi_core::crypto::encrypt(&key, &plaintext).unwrap();
-
-    let start = Instant::now();
-    let decrypted = vauchi_core::crypto::decrypt(&key, &ciphertext).unwrap();
-    let elapsed = start.elapsed();
-
-    assert_eq!(decrypted, plaintext);
-    assert!(
-        elapsed < Duration::from_millis(100),
-        "Decryption took {:?}, expected < 100ms",
-        elapsed
-    );
-}
-
-/// Search 1000 contacts via search_contacts() in under 50ms.
-// @internal
-#[test]
-#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
-fn test_query_under_50ms_with_1000_contacts() {
-    let key = SymmetricKey::generate();
-    let storage = Storage::in_memory(key.clone()).unwrap();
-
-    for i in 0..1000u32 {
+/// Saves `count` exchanged contacts named "User 0000", "User 0001", ...,
+/// each with one email field.
+fn save_numbered_users(storage: &Storage, count: u32) {
+    for i in 0..count {
         let pk = {
             let mut bytes = [0u8; 32];
             bytes[0] = (i >> 8) as u8;
@@ -83,6 +47,49 @@ fn test_query_under_50ms_with_1000_contacts() {
         let contact = Contact::from_exchange(pk, card, shared, 0);
         storage.contacts().save_contact(&contact).unwrap();
     }
+}
+
+/// Encrypt 64KB payload in under 100ms.
+// @internal
+#[test]
+#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
+fn test_encryption_under_100ms() {
+    let key = SymmetricKey::generate();
+    let plaintext = vec![0xABu8; 64 * 1024]; // 64KB
+
+    let start = Instant::now();
+    let ciphertext = vauchi_core::crypto::encrypt(&key, &plaintext).unwrap();
+    let elapsed = start.elapsed();
+
+    assert!(!ciphertext.is_empty());
+    assert_within("encrypt 64 KiB", elapsed, Duration::from_millis(100));
+}
+
+/// Decrypt 64KB payload in under 100ms.
+// @internal
+#[test]
+#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
+fn test_decryption_under_100ms() {
+    let key = SymmetricKey::generate();
+    let plaintext = vec![0xCDu8; 64 * 1024]; // 64KB
+    let ciphertext = vauchi_core::crypto::encrypt(&key, &plaintext).unwrap();
+
+    let start = Instant::now();
+    let decrypted = vauchi_core::crypto::decrypt(&key, &ciphertext).unwrap();
+    let elapsed = start.elapsed();
+
+    assert_eq!(decrypted, plaintext);
+    assert_within("decrypt 64 KiB", elapsed, Duration::from_millis(100));
+}
+
+/// Search 1000 contacts via search_contacts() in under 50ms.
+// @internal
+#[test]
+#[ignore = "wall-clock perf threshold: flaky under coverage/mutation instrumentation + machine load. Perf regressions are gated by the criterion `performance_regression` bench; these run in the `--ignored` nightly slow-test job. Kept out of the cargo-mutants baseline so it does not abort before testing mutants."]
+fn test_query_under_50ms_with_1000_contacts() {
+    let key = SymmetricKey::generate();
+    let storage = Storage::in_memory(key.clone()).unwrap();
+    save_numbered_users(&storage, 1000);
 
     let start = Instant::now();
     let results = storage.contacts().search_contacts("User 05").unwrap();
@@ -94,10 +101,10 @@ fn test_query_under_50ms_with_1000_contacts() {
         100,
         "Search for 'User 05' should match exactly 100 contacts (050-059, 0500-0599)"
     );
-    assert!(
-        elapsed < Duration::from_millis(50),
-        "Query took {:?}, expected < 50ms",
-        elapsed
+    assert_within(
+        "ContactStore::search_contacts over 1000",
+        elapsed,
+        Duration::from_millis(50),
     );
 }
 
@@ -142,11 +149,10 @@ fn test_pagination_under_100ms_per_page() {
             page,
             page_size
         );
-        assert!(
-            elapsed < Duration::from_millis(100),
-            "Page {} took {:?}, expected < 100ms",
-            page,
-            elapsed
+        assert_within(
+            &format!("page {page} of 500 contacts"),
+            elapsed,
+            Duration::from_millis(100),
         );
     }
 }
@@ -162,11 +168,7 @@ fn test_storage_open_under_500ms() {
     let _storage = Storage::open(tmp.path(), SymmetricKey::generate()).unwrap();
     let elapsed = start.elapsed();
 
-    assert!(
-        elapsed < Duration::from_millis(500),
-        "Storage::open took {:?}, expected < 500ms",
-        elapsed
-    );
+    assert_within("Storage::open", elapsed, Duration::from_millis(500));
 }
 
 /// List 1000 contacts from storage in under 500ms.
@@ -195,11 +197,7 @@ fn test_list_1000_contacts_under_500ms() {
     let elapsed = start.elapsed();
 
     assert_eq!(contacts.len(), 1000, "Should load all 1000 contacts");
-    assert!(
-        elapsed < Duration::from_millis(500),
-        "list_contacts(1000) took {:?}, expected < 500ms",
-        elapsed
-    );
+    assert_within("list_contacts(1000)", elapsed, Duration::from_millis(500));
 }
 
 /// List 100 contacts from storage in under 100ms.
@@ -228,11 +226,7 @@ fn test_list_100_contacts_under_100ms() {
     let elapsed = start.elapsed();
 
     assert_eq!(contacts.len(), 100);
-    assert!(
-        elapsed < Duration::from_millis(100),
-        "list_contacts(100) took {:?}, expected < 100ms",
-        elapsed
-    );
+    assert_within("list_contacts(100)", elapsed, Duration::from_millis(100));
 }
 
 /// Queue and retrieve 100 pending updates under 2s.
@@ -269,11 +263,7 @@ fn test_queue_100_pending_updates_under_2s() {
 
     assert_eq!(pending.len(), 100, "Should retrieve all 100 updates");
     let total = queue_elapsed + list_elapsed;
-    assert!(
-        total < Duration::from_secs(2),
-        "Queue+list 100 updates took {:?}, expected < 2s",
-        total
-    );
+    assert_within("queue + list 100 updates", total, Duration::from_secs(2));
 }
 
 /// 10 sequential ratchet encrypt/decrypt roundtrips complete under 500ms.
@@ -307,9 +297,5 @@ fn test_sequential_ratchet_operations() {
     for result in &results {
         assert_eq!(result, b"Hello from contact");
     }
-    assert!(
-        elapsed < Duration::from_millis(500),
-        "10 ratchet roundtrips took {:?}, expected < 500ms",
-        elapsed
-    );
+    assert_within("10 ratchet roundtrips", elapsed, Duration::from_millis(500));
 }

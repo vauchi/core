@@ -6,6 +6,8 @@
 //! met by Glance could never receive card updates: Glance refuses to start
 //! and says why (vauchi/private#1572).
 
+#[cfg(feature = "testing")]
+use vauchi_app::ui::ActionResult;
 use vauchi_app::ui::{AppEngine, AppScreen, WorkflowEngine};
 use vauchi_core::api::Vauchi;
 use vauchi_core::exchange::ExchangeError;
@@ -69,5 +71,52 @@ fn a_glance_scanner_that_cannot_start_does_not_dial_the_peer() {
             scanner.current_screen().screen_id
         ),
         (0, false, "exchange_failed".to_owned())
+    );
+}
+
+fn camera_or_radio_starts(engine: &mut AppEngine) -> usize {
+    engine
+        .drain_pending_commands()
+        .into_iter()
+        .filter(|command| {
+            matches!(
+                command,
+                vauchi_core::Command::SwitchCamera { .. }
+                    | vauchi_core::Command::BleStartAdvertising { .. }
+                    | vauchi_core::Command::BleStartScanning { .. }
+            )
+        })
+        .count()
+}
+
+// @internal
+#[cfg(feature = "testing")]
+#[test]
+fn choosing_glance_says_it_is_unavailable_before_camera_or_radio_start() {
+    let picker = || {
+        let mut vauchi = Vauchi::in_memory().unwrap();
+        vauchi.create_identity("Alice").unwrap();
+        let mut engine = AppEngine::new(vauchi);
+        let _ = engine.navigate_to(AppScreen::Exchange);
+        let _ = engine.drain_pending_commands();
+        engine
+    };
+    let mut glance = picker();
+    let mut magic = picker();
+
+    let result = glance.select_exchange_mode_for_testing(ExchangeMode::Glance);
+    let _ = magic.select_exchange_mode_for_testing(ExchangeMode::Magic);
+
+    let reason = ExchangeError::DeviceRegistryUnavailable.user_message();
+    assert_eq!(
+        (
+            camera_or_radio_starts(&mut glance),
+            matches!(&result, ActionResult::ShowAlert { message, .. } if message == reason),
+        ),
+        (0, true)
+    );
+    assert!(
+        camera_or_radio_starts(&mut magic) > 0,
+        "a radio-only mode still starts its radio in this build"
     );
 }

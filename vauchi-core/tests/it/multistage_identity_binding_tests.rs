@@ -114,14 +114,14 @@ fn a_cohort_session_never_confirms_a_peer_without_device_bootstrap() {
     assert!(!a.peer_saved());
 }
 
+// A registry entry without a device key stays refused (vauchi/private#1585):
+// the peer refuses the payload and tells the phone that sent it. No
+// production path writes such an entry (`registry_device_key_paths_tests`);
+// `own_devices` stores one as installs from before migration v113 did.
 // @internal
 #[cfg(feature = "notice-core")]
 #[test]
-#[ignore = "red on origin/main ea0d266eb (private#1572): the registry check refuses \
-            any active device without a signing key, so a phone listing a keyless \
-            sibling cannot Hover; a link names the key before signing, so production \
-            links do not make one"]
-fn a_phone_listing_a_sibling_without_a_device_key_can_still_hover() {
+fn a_phone_listing_a_sibling_without_a_device_key_cannot_hover() {
     let alice = crate::common::own_devices::own_devices(1).remove(0);
     let bob = crate::common::helpers::create_vauchi_with_identity("Bob");
     let mut a = alice
@@ -133,9 +133,15 @@ fn a_phone_listing_a_sibling_without_a_device_key_can_still_hover() {
 
     exchange(&mut a, &mut b);
 
-    assert_eq!(a.get_state(), ProtocolState::Finalized);
-    assert_eq!(b.get_state(), ProtocolState::Finalized);
-    assert!(b.received_peer().is_some());
+    assert_eq!(
+        b.get_state(),
+        ProtocolState::Failed("peer payload did not verify".into())
+    );
+    assert_eq!(
+        a.get_state(),
+        ProtocolState::Failed("peer reported failure".into())
+    );
+    assert!(b.received_peer().is_none());
 }
 
 // @internal

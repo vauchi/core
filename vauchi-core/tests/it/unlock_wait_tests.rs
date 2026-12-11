@@ -280,8 +280,10 @@ fn a_clock_set_back_restarts_the_wait_from_now() {
     assert_eq!(vauchi.authenticate(APP_PASSWORD).unwrap(), AuthMode::Normal);
 }
 
-/// For each table, a digest of its rows.
-fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
+/// Every table's columns and rows, as text.
+pub(crate) type Snapshot = BTreeMap<String, (Vec<String>, Vec<Vec<String>>)>;
+
+pub(crate) fn snapshot(db: &PathBuf) -> Snapshot {
     let conn = rusqlite::Connection::open(db).expect("read the file");
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -294,14 +296,28 @@ fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
         .into_iter()
         .map(|table| {
             let mut statement = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-            let columns = statement.column_count();
-            let mut hasher = DefaultHasher::new();
-            let mut rows = statement.query([]).unwrap();
-            while let Some(row) = rows.next().unwrap() {
-                for column in 0..columns {
-                    format!("{:?}", row.get_ref(column).unwrap()).hash(&mut hasher);
-                }
+            let columns: Vec<String> = statement.column_names().map(str::to_owned).collect();
+            let mut rows = Vec::new();
+            let mut cursor = statement.query([]).unwrap();
+            while let Some(row) = cursor.next().unwrap() {
+                rows.push(
+                    (0..columns.len())
+                        .map(|column| format!("{:?}", row.get_ref(column).unwrap()))
+                        .collect(),
+                );
             }
+            (table, (columns, rows))
+        })
+        .collect()
+}
+
+/// For each table, a digest of its rows.
+fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
+    snapshot(db)
+        .into_iter()
+        .map(|(table, (_, rows))| {
+            let mut hasher = DefaultHasher::new();
+            rows.hash(&mut hasher);
             (table, hasher.finish())
         })
         .collect()

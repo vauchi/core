@@ -8,13 +8,14 @@
 //! try wrote. Someone who types at the lock screen and times the answer
 //! must not learn whether a duress credential is set (ADR-032).
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::collections::BTreeSet;
 
 use vauchi_core::api::app_password::{AppPasswordConfig, PasswordHashRun, password_hash_runs};
 use vauchi_core::api::{Vauchi, VauchiEvent};
 
-use crate::unlock_wait_tests::{DURESS_PIN, Profile, WRONG, failed_unlocks_on_file};
+use crate::unlock_wait_tests::{
+    DURESS_PIN, Profile, Snapshot, WRONG, failed_unlocks_on_file, snapshot,
+};
 
 /// Strong enough for the duress policy's password branch, so every install
 /// takes the same app password.
@@ -85,41 +86,6 @@ fn installed(install: Install) -> (Profile, Vauchi) {
             .setup_duress_password_with_app_password(APP_PASSWORD, DURESS_PASSWORD)
             .expect("duress password"),
     })
-}
-
-/// Every table's columns and rows, as text.
-type Snapshot = BTreeMap<String, (Vec<String>, Vec<Vec<String>>)>;
-
-fn snapshot(db: &PathBuf) -> Snapshot {
-    let conn = rusqlite::Connection::open(db).expect("read the file");
-    let tables: Vec<String> = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    tables
-        .into_iter()
-        .map(|table| {
-            let mut statement = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
-            let columns: Vec<String> = statement
-                .column_names()
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            let mut rows = Vec::new();
-            let mut cursor = statement.query([]).unwrap();
-            while let Some(row) = cursor.next().unwrap() {
-                rows.push(
-                    (0..columns.len())
-                        .map(|column| format!("{:?}", row.get_ref(column).unwrap()))
-                        .collect(),
-                );
-            }
-            (table, (columns, rows))
-        })
-        .collect()
 }
 
 /// Each cell a try changed, named by table and column, and each table

@@ -57,7 +57,8 @@ identity_moves_sentinels as_specified none
 # explicit trace and by the sampler. second_successor by its trace alone:
 # since D7 step 3 refuses a landing on a retired key, a second successor
 # lands only at a contact whose revocation arrived after it applied the
-# move, which seed 7 does not reach in 20000 samples (seeds 3 and 9 do).
+# move, which seed 7 did not reach in 20000 samples (seeds 3 and 9 did, on
+# the model at e958a61d1; not tried since).
 identity_moves_sentinels skip_retired_check retired
 quint_expect identity_moves.qnt skip_retired_check violation run retired_key_never_accepted_again
 identity_moves_sentinels second_successor second

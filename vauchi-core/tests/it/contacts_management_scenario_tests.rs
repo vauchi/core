@@ -208,3 +208,16 @@ fn a_dismissed_pair_stays_two_contacts_and_is_not_offered_again() {
     contacts::assert_listed_once(&alice.vauchi, "Robert", &robert);
     contacts::assert_not_suggested(&alice.vauchi, ("Bob", &bob), ("Robert", &robert));
 }
+
+// @scenario: contacts_management :: Maximum contacts reached
+#[test]
+fn the_exchange_that_makes_ten_thousand_contacts_succeeds() {
+    let alice = alice_with(&[]);
+    contacts::fill_contacts(&alice.vauchi, 9_999);
+
+    let eve = contacts::exchange_with_new_contact(&alice.vauchi, "Eve");
+
+    let eve = eve.expect("the exchange was refused");
+    contacts::assert_listed_once(&alice.vauchi, "Eve", &eve);
+    contacts::assert_contact_count(&alice.vauchi, 10_000);
+}

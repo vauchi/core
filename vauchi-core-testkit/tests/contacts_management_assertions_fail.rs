@@ -239,3 +239,14 @@ fn a_contact_sending_all_or_nothing_cannot_show_a_difference() {
         "Bob sends Alice all or nothing",
     );
 }
+
+// @internal
+#[test]
+fn another_contact_count_is_refused() {
+    let alice = alice_with(&["Bob", "Carol"]);
+
+    assert_refuses_with(
+        || contacts::assert_contact_count(&alice.vauchi, 3),
+        "Alice's contact count",
+    );
+}

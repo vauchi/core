@@ -8,8 +8,11 @@
 
 use std::collections::BTreeSet;
 
+use vauchi_core::api::VauchiResult;
 use vauchi_core::contact::display::DisplayNamePreference;
-use vauchi_core::{Contact, ContactCard, ContactField, FieldType, SymmetricKey, Vauchi};
+use vauchi_core::crypto::ratchet::DoubleRatchetState;
+use vauchi_core::exchange::X25519KeyPair;
+use vauchi_core::{Contact, ContactCard, ContactField, FieldType, Identity, SymmetricKey, Vauchi};
 
 use super::visibility_labels::entry_id;
 use crate::helpers::create_vauchi_with_identity;
@@ -388,4 +391,52 @@ impl SharingContact {
             );
         }
     }
+}
+
+/// Fills Alice's contact list up to `count` contacts, straight into storage.
+pub fn fill_contacts(owner: &Vauchi, count: usize) {
+    let have = owner.contact_count().unwrap();
+    for n in have..count {
+        let mut public_key = [0u8; 32];
+        public_key[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        public_key[8..].copy_from_slice(b"filled-contact-key-pad-.");
+        let contact = Contact::from_exchange(
+            public_key,
+            ContactCard::new(&format!("Contact {n:05}")),
+            SymmetricKey::generate(),
+            0,
+        );
+        owner.storage().contacts().save_contact(&contact).unwrap();
+    }
+    assert_eq!(
+        owner.contact_count().unwrap(),
+        count,
+        "Alice's contact count"
+    );
+}
+
+/// A new contact exchanges with Alice the way an exchange saves it.
+pub fn exchange_with_new_contact(owner: &Vauchi, name: &str) -> VauchiResult<String> {
+    let identity = Identity::create(name, 0);
+    let shared = SymmetricKey::generate();
+    let contact = Contact::from_exchange(
+        *identity.signing_public_key(),
+        ContactCard::new(name),
+        shared.clone(),
+        0,
+    );
+    let ratchet =
+        DoubleRatchetState::initialize_initiator(&shared, *X25519KeyPair::generate().public_key())
+            .unwrap();
+    owner.save_exchanged_contact(&contact, &ratchet, true)?;
+    Ok(contact.id().to_string())
+}
+
+/// Alice holds exactly `count` contacts.
+pub fn assert_contact_count(owner: &Vauchi, count: usize) {
+    assert_eq!(
+        owner.contact_count().unwrap(),
+        count,
+        "Alice's contact count"
+    );
 }

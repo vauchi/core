@@ -161,10 +161,23 @@ impl AppEngine {
             }
         };
         let device_has_biometrics = self.device_capabilities.has_biometrics;
-        match self
-            .vauchi
-            .authenticate_at_lock(&pin, biometric_passed, device_has_biometrics)
+        let mut unlocked =
+            self.vauchi
+                .authenticate_at_lock(&pin, biometric_passed, device_has_biometrics);
+        // Refused for a wait that ended before the screen read it again:
+        // the try was not checked, and checking it now is past the wait, so
+        // the owner is not held up (vauchi/private#1593).
+        if matches!(unlocked, Err(vauchi_core::VauchiError::UnlockWait { .. }))
+            && self
+                .vauchi
+                .unlock_wait()
+                .is_ok_and(|wait| wait.remaining.is_none())
         {
+            unlocked =
+                self.vauchi
+                    .authenticate_at_lock(&pin, biometric_passed, device_has_biometrics);
+        }
+        match unlocked {
             Ok(_) => {
                 self.unlock_session();
                 // The duress-setup entry flow asked for the password to

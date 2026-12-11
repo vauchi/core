@@ -32,17 +32,14 @@ pub struct Peer {
 
 impl Peer {
     /// The contact's device comes online in place of the offline stand-in
-    /// `standing_in_for`: it keeps its groups, and catches up on Alice's card.
+    /// `standing_in_for`: it keeps its groups and overrides, so it sees each
+    /// entry as the stand-in did, and catches up on Alice's card.
     pub fn bring_online(owner: &Vauchi, name: &str, standing_in_for: Option<&str>) -> Self {
         let device = create_vauchi_with_identity(name);
         // Alice is the ratchet initiator: a responder cannot send before it hears.
         let linked = link_contacts(&device, owner, "Alice");
         if let Some(stand_in) = standing_in_for {
-            for group in owner.get_groups_for_contact(stand_in).unwrap() {
-                owner
-                    .add_contact_to_group(group.id(), &linked.host_contact_id)
-                    .unwrap();
-            }
+            take_over_rules(owner, name, stand_in, &linked.host_contact_id);
             owner.remove_contact(stand_in).unwrap();
         }
         let mut peer = Self {
@@ -171,6 +168,37 @@ impl Peer {
             self.device.list_groups().unwrap().is_empty(),
             "{} holds groups",
             self.name
+        );
+    }
+}
+
+/// `online` takes over every group and override of `stand_in`, and sees
+/// each of Alice's entries as `stand_in` does.
+fn take_over_rules(owner: &Vauchi, name: &str, stand_in: &str, online: &str) {
+    for group in owner.get_groups_for_contact(stand_in).unwrap() {
+        owner.add_contact_to_group(group.id(), online).unwrap();
+    }
+    for (field_id, visible) in owner.get_contact_visibility_overrides(stand_in).unwrap() {
+        owner
+            .set_contact_visibility_override(online, &field_id, visible)
+            .unwrap();
+    }
+    let sees = |contact: &str, field_id: &str| {
+        owner
+            .get_effective_field_visibility(contact, field_id)
+            .unwrap()
+    };
+    for field in owner
+        .own_card()
+        .unwrap()
+        .expect("Alice has no card")
+        .fields()
+    {
+        assert_eq!(
+            sees(online, field.id()),
+            sees(stand_in, field.id()),
+            "{name} online sees {:?} other than the stand-in did",
+            field.label()
         );
     }
 }

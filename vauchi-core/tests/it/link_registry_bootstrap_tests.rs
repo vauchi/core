@@ -326,3 +326,27 @@ fn a_repeat_link_of_a_held_contact_takes_the_registry_and_keeps_card_and_key() {
         Some(from.registry.to_json())
     );
 }
+
+// A blocked contact is never reconnected (vauchi/private#1285): a repeat Link
+// writes neither its registry nor its pins, as an in-person exchange refuses
+// to write a blocked contact, and answers as for any held contact.
+// @internal
+#[test]
+fn a_repeat_link_of_a_blocked_contact_writes_no_registry() {
+    let (alice, bob) = pair();
+    let (id, _) = held_without_a_registry(&bob, &alice);
+    bob.block_contact(&id).unwrap();
+    let from = sender(&alice);
+
+    let again = bob.complete_link_exchange(
+        &carrying(&from, &ContactCard::new("Alice"), &EXCHANGE),
+        &X25519KeyPair::generate(),
+        &EXCHANGE,
+    );
+
+    let store = bob.storage().device();
+    assert_eq!(again.unwrap(), id);
+    assert!(bob.get_contact(&id).unwrap().unwrap().is_blocked());
+    assert!(store.load_contact_device_registry(&id).unwrap().is_none());
+    assert!(store.load_contact_device_pins(&id).unwrap().is_none());
+}

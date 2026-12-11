@@ -100,9 +100,10 @@ impl AppEngine {
     }
 
     /// Lazily build the machine. Idempotent: a no-op when a machine
-    /// is already held. Build errors (missing identity, missing card)
-    /// are non-fatal — the screen falls back to the empty engine and
-    /// the next navigation attempt re-tries.
+    /// is already held. A missing identity is non-fatal — the screen
+    /// falls back to the empty engine and the next navigation attempt
+    /// re-tries; a refused session ends on the failure screen with its
+    /// reason in words (vauchi/private#1585).
     ///
     /// `pub` so the platform layer can rebuild the machine for an
     /// in-place retry without an intermediate navigation
@@ -112,9 +113,14 @@ impl AppEngine {
             return;
         }
         let session = match self.build_multi_stage_session() {
-            Some(s) => s,
-            None => {
+            Ok(Some(s)) => s,
+            Ok(None) => {
                 tracing::warn!("multi-stage: cannot start session — no identity / card");
+                return;
+            }
+            Err(reason) => {
+                tracing::warn!("multi-stage: session refused before its first frame");
+                self.apply_multi_stage_state(vauchi_core::exchange::ProtocolState::Failed(reason));
                 return;
             }
         };
@@ -452,8 +458,11 @@ impl AppEngine {
         }
     }
 
-    fn build_multi_stage_session(&self) -> Option<MultiStageSession> {
-        let identity = self.vauchi.identity()?;
+    /// The session, `None` without an identity, or the refusal in words.
+    fn build_multi_stage_session(&self) -> Result<Option<MultiStageSession>, String> {
+        let Some(identity) = self.vauchi.identity() else {
+            return Ok(None);
+        };
         let card = self
             .vauchi
             .own_card()
@@ -462,11 +471,19 @@ impl AppEngine {
             .unwrap_or_else(|| ContactCard::new(identity.display_name()));
         #[cfg(feature = "notice-core")]
         {
-            self.vauchi.cohort_exchange_session(&card).ok()
+            self.vauchi
+                .checked_cohort_exchange_session(&card)
+                .map(Some)
+                .map_err(|error| {
+                    crate::orchestrator::hover_refusal_text::hover_refusal_text(
+                        &error,
+                        self.render_context.resolved_locale(),
+                    )
+                })
         }
         #[cfg(not(feature = "notice-core"))]
         {
-            Some(MultiStageSession::for_identity(identity, &card, None))
+            Ok(Some(MultiStageSession::for_identity(identity, &card, None)))
         }
     }
 

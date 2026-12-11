@@ -127,6 +127,8 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::cancel_identity_deletion, read),
         row!(ProfileEngine::change_app_password, StandIn),
         row!(ProfileEngine::check_consent, StandIn),
+        #[cfg(feature = "notice-core")]
+        row!(ProfileEngine::checked_cohort_exchange_session, StandIn),
         row!(ProfileEngine::claim_relay_exchange, StandIn),
         row!(ProfileEngine::cleanup_stale_soft_deletes, read),
         row!(ProfileEngine::clear_contact_custom_avatar, StandIn),

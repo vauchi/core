@@ -506,4 +506,30 @@ impl ProfileEngine {
             Ok((broadcast, device_key))
         })
     }
+
+    /// The session `cohort_exchange_session` builds, refused when the
+    /// registry it would carry fails the check its peer runs. The peer's
+    /// FAIL frame carries no reason, so the sender checks its own, as Glance
+    /// and Link do (vauchi/private#1585).
+    pub fn checked_cohort_exchange_session(
+        &self,
+        card: &ContactCard,
+    ) -> VauchiResult<crate::exchange::MultiStageSession> {
+        let identity = self.identity().ok_or(VauchiError::IdentityNotInitialized)?;
+        let (broadcast, device_key) = self.cohort_exchange_bootstrap()?;
+        crate::exchange::registry_bootstrap::open(
+            broadcast.to_json().as_bytes(),
+            identity.signing_public_key(),
+        )
+        .map_err(|_| crate::exchange::ExchangeError::OwnDeviceRegistryInvalid)?;
+        Ok(
+            crate::exchange::MultiStageSession::for_identity_with_registry(
+                identity,
+                card,
+                None,
+                &broadcast,
+                &device_key,
+            ),
+        )
+    }
 }

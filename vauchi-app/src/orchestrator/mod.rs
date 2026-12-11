@@ -56,6 +56,9 @@ pub mod ble_handshake_machine;
 
 pub(crate) mod ble_failure_text;
 
+#[cfg(feature = "notice-core")]
+pub(crate) mod hover_refusal_text;
+
 #[cfg(feature = "storage")]
 pub mod recovery_transfer;
 

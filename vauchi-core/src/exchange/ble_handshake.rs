@@ -357,6 +357,22 @@ impl BleHandshakeSession {
         self.own_registry = Some(OwnRegistry::new(registry, device_key));
     }
 
+    /// The transcript the device proofs sign: the initiator's keys, then the
+    /// responder's, whichever side we are.
+    fn transcript_with(&self, theirs: HandshakeSide<'_>, we_initiated: bool) -> [u8; 32] {
+        let ours = HandshakeSide {
+            identity: &self.our_identity_key,
+            exchange: &self.our_exchange_key,
+            ephemeral: self.our_exchange_keypair.public_key(),
+            nonce: &self.our_nonce,
+        };
+        if we_initiated {
+            ble_envelope::transcript(&ours, &theirs)
+        } else {
+            ble_envelope::transcript(&theirs, &ours)
+        }
+    }
+
     /// Internal constructor from raw key material.
     fn new_from_keys(
         identity_key: [u8; 32],
@@ -651,6 +667,16 @@ impl BleHandshakeSession {
             ));
         }
 
+        let transcript = self.transcript_with(
+            HandshakeSide {
+                identity: &their_identity,
+                exchange: &their_exchange,
+                ephemeral: &their_ephemeral,
+                nonce: &their_nonce,
+            },
+            false,
+        );
+
         // Derive session key: DH1 (identity binding) + DH2 (forward secrecy) + HKDF
         let session_key = derive_session_key(&SessionKeyParams {
             our_identity: &self.our_identity_exchange_keypair,
@@ -661,21 +687,6 @@ impl BleHandshakeSession {
             our_nonce: &self.our_nonce,
             their_nonce: &their_nonce,
         })?;
-
-        let transcript = ble_envelope::transcript(
-            &HandshakeSide {
-                identity: &their_identity,
-                exchange: &their_exchange,
-                ephemeral: &their_ephemeral,
-                nonce: &their_nonce,
-            },
-            &HandshakeSide {
-                identity: &self.our_identity_key,
-                exchange: &self.our_exchange_key,
-                ephemeral: self.our_exchange_keypair.public_key(),
-                nonce: &self.our_nonce,
-            },
-        );
 
         // Build AAD: sender_identity || receiver_identity || timestamp
         let aad = build_aad(&self.our_identity_key, &their_identity, self.our_timestamp);
@@ -841,19 +852,14 @@ impl BleHandshakeSession {
             their_nonce: &their_nonce,
         })?;
 
-        let transcript = ble_envelope::transcript(
-            &HandshakeSide {
-                identity: &self.our_identity_key,
-                exchange: &self.our_exchange_key,
-                ephemeral: self.our_exchange_keypair.public_key(),
-                nonce: &self.our_nonce,
-            },
-            &HandshakeSide {
+        let transcript = self.transcript_with(
+            HandshakeSide {
                 identity: &their_identity,
                 exchange: &their_exchange,
                 ephemeral: &their_ephemeral,
                 nonce: &their_nonce,
             },
+            true,
         );
         let their_aad = build_aad(&their_identity, &self.our_identity_key, their_ack_timestamp);
         let their_plaintext =

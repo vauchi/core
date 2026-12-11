@@ -46,7 +46,7 @@ mod auth_session_edge_tests;
 mod backup_recovery_engine_tests;
 mod ble_handshake_app_engine_tests;
 mod ble_link_release_tests;
-#[cfg(feature = "notice-core")]
+#[cfg(all(feature = "notice-core", feature = "testing"))]
 mod ble_registry_refusal_tests;
 mod common;
 mod contact_detail_delivery_tests;

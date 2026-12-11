@@ -846,19 +846,30 @@ impl AppEngine {
         }
     }
 
-    /// The success summary of a Link exchange. Link assigns no group. A
-    /// contact already held was left as it is, so the summary says
-    /// "unchanged" and never "updated": the in-person paths' reconnection
-    /// flag is not Link's to read (vauchi/private#1285).
+    /// The success summary of a Link exchange. Core put a new contact in
+    /// the groups picked, so those are the groups it is in now. A contact
+    /// already held was left as it is, so the summary says "unchanged",
+    /// joined no group, and never "updated": the in-person paths'
+    /// reconnection flag is not Link's to read (vauchi/private#1285).
     pub(crate) fn build_link_summary(
         &self,
         contact_id: &str,
         already_held: bool,
     ) -> crate::ui::exchange::success::ExchangeSuccessSummary {
+        let joined = if already_held {
+            Vec::new()
+        } else {
+            self.vauchi
+                .get_groups_for_contact(contact_id)
+                .unwrap_or_default()
+                .iter()
+                .map(|group| group.name().to_string())
+                .collect()
+        };
         crate::ui::exchange::success::ExchangeSuccessSummary {
             is_reconnection: false,
             already_held_unchanged: already_held,
-            ..self.build_exchange_summary(contact_id, Vec::new())
+            ..self.build_exchange_summary(contact_id, joined)
         }
     }
 

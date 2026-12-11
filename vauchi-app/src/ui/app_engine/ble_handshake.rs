@@ -47,9 +47,9 @@ use crate::orchestrator::ble_failure_text::ble_failure_text;
 use crate::orchestrator::ble_handshake_machine::{
     BleHandshakeMachine, BleMachineEvent, BleMachinePhase, BleOobBinding, BleRole, decide_ble_role,
 };
+use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use vauchi_core::Contact;
 use vauchi_core::Event;
-use vauchi_core::contact_card::ContactCard;
 use vauchi_core::crypto::X25519KeyPair;
 use vauchi_core::exchange::{BleCardPayload, BleExchangeResult, ExchangeError};
 
@@ -339,24 +339,12 @@ impl AppEngine {
             .as_deref()
             .unwrap_or_else(|| identity.display_name())
             .to_string();
-        // G2 privacy filter (shared chokepoint): share only the fields the
-        // selected exchange group(s) may see. `pending_exchange_groups` is set
-        // at the mode handoff (`result_routing.rs`) and consumed later at
-        // completion, so it is read by reference here. `None` (no groups / no
-        // own card) → fall back to a bare card.
-        let card = crate::ui::exchange::group_filter::filtered_own_card(
-            &self.vauchi,
-            &self.pending_exchange_groups,
-        )
-        .unwrap_or_else(|| ContactCard::new(&display_name));
-        let fields = card
-            .fields()
-            .iter()
-            .map(|f| (f.label().to_string(), f.value().to_string()))
-            .collect();
-        let avatar = card.avatar().map(|a| a.to_vec());
-        let ble_card =
-            BleCardPayload::new(identity_key, display_name, exchange_pub, fields, avatar);
+        // `pending_exchange_groups` is set at the mode handoff
+        // (`result_routing.rs`) and consumed later at completion, so it is
+        // read by reference here.
+        let card = ExchangeCard::picked(&self.vauchi, &self.pending_exchange_groups)
+            .unwrap_or_else(|| ExchangeCard::bare(&display_name));
+        let ble_card = outgoing::ble_payload(identity_key, display_name, exchange_pub, &card);
         Some((identity_key, exchange_keypair, ble_card))
     }
 

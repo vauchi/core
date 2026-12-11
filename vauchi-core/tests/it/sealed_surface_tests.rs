@@ -84,6 +84,7 @@ fn surface() -> Vec<(&'static str, Row)> {
     vec![
         row!(ProfileEngine::accept_encrypted_relay_exchange, StandIn),
         row!(ProfileEngine::accept_link_exchange_payload, StandIn),
+        row!(ProfileEngine::accept_link_exchange_payload_sharing, StandIn),
         row!(ProfileEngine::accept_link_exchange_with_code, StandIn),
         row!(ProfileEngine::accept_relay_exchange, StandIn),
         row!(ProfileEngine::activity_log_poll, StandIn),
@@ -497,6 +498,7 @@ fn surface() -> Vec<(&'static str, Row)> {
                 )
             })
         ),
+        row!(ProfileEngine::start_link_exchange_sharing, StandIn),
         row!(ProfileEngine::start_relay_exchange, StandIn),
         row!(ProfileEngine::storage, Read(stored)),
         row!(ProfileEngine::suggest_place_near, StandIn),

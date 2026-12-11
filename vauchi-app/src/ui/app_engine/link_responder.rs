@@ -123,14 +123,20 @@ impl AppEngine {
         payload: &vauchi_core::exchange::link_mode::DeepLinkPayload,
         code: &vauchi_core::exchange::link_pake::LinkCode,
     ) {
-        match self.vauchi.accept_link_exchange_payload(payload, code) {
+        // The responder came from a link, not from the group picker: it
+        // picked no group for this exchange.
+        let accepted = self.link_card(&[]).ok_or(()).and_then(|card| {
+            crate::ui::exchange::outgoing::accept_link(&self.vauchi, payload, code, card)
+                .map_err(drop)
+        });
+        match accepted {
             Ok(exchange) => {
                 self.link_responder = Some(exchange);
                 self.reschedule_wakeup_for_new_session();
             }
             // Only a missing identity or a small-order key in the link get
             // here; the waiting screen would otherwise never end.
-            Err(_) => {
+            Err(()) => {
                 self.link_responder_failed("handshake_failed".to_string());
             }
         }

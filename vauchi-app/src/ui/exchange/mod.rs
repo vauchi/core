@@ -21,6 +21,8 @@ pub(crate) mod group_filter;
 pub(crate) mod mode_selection;
 pub(crate) mod nfc;
 pub mod nfc_engine;
+#[cfg(feature = "network-rustls")]
+pub(crate) mod outgoing;
 pub(crate) mod scan_quality;
 pub(crate) mod success;
 pub(crate) mod verifying;

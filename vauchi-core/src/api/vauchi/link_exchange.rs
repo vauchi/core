@@ -101,8 +101,16 @@ impl ProfileEngine {
     /// Start a link-mode exchange as the initiator: returns the link to send
     /// and the exchange to advance.
     pub fn start_link_exchange(&self) -> VauchiResult<(String, LinkExchange)> {
+        self.start_link_exchange_sharing(self.link_card()?)
+    }
+
+    /// [`Self::start_link_exchange`] sending `card`: the caller decides which
+    /// fields this exchange shares (vauchi/private#1602).
+    pub fn start_link_exchange_sharing(
+        &self,
+        card: ContactCard,
+    ) -> VauchiResult<(String, LinkExchange)> {
         let exchange_keypair = X25519KeyPair::generate();
-        let card = self.link_card()?;
         let display_name = self
             .identity()
             .map(|identity| identity.display_name().to_string())
@@ -142,8 +150,18 @@ impl ProfileEngine {
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
     ) -> VauchiResult<LinkExchange> {
+        self.accept_link_exchange_payload_sharing(payload, code, self.link_card()?)
+    }
+
+    /// [`Self::accept_link_exchange_payload`] sending `card`: the caller
+    /// decides which fields this exchange shares (vauchi/private#1602).
+    pub fn accept_link_exchange_payload_sharing(
+        &self,
+        payload: &crate::exchange::link_mode::DeepLinkPayload,
+        code: &LinkCode,
+        card: ContactCard,
+    ) -> VauchiResult<LinkExchange> {
         let exchange_keypair = X25519KeyPair::generate();
-        let card = self.link_card()?;
         let opening = responder_open(payload.as_parsed(), code)
             .map_err(|e| VauchiError::InvalidState(format!("link exchange: {e}")))?;
         let deadline = self.clock().unix_seconds() + LINK_EXCHANGE_DEADLINE_SECS;

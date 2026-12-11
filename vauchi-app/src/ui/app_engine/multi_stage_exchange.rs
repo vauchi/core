@@ -39,8 +39,8 @@ use super::{AppEngine, AppScreen};
 use crate::orchestrator::multi_stage_machine::{
     MultiStageEvent, MultiStageMachine, MultiStagePhase,
 };
+use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use vauchi_core::Command;
-use vauchi_core::contact_card::ContactCard;
 use vauchi_core::exchange::AccelerometerProximityState;
 use vauchi_core::exchange::AudioProximityState;
 use vauchi_core::exchange::Holding;
@@ -463,28 +463,19 @@ impl AppEngine {
         let Some(identity) = self.vauchi.identity() else {
             return Ok(None);
         };
-        let card = self
-            .vauchi
-            .own_card()
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| ContactCard::new(identity.display_name()));
+        let card = ExchangeCard::picked(&self.vauchi, &self.pending_exchange_groups)
+            .unwrap_or_else(|| ExchangeCard::bare(identity.display_name()));
+        let session = outgoing::multi_stage_session(&self.vauchi, identity, &card);
         #[cfg(feature = "notice-core")]
-        {
-            self.vauchi
-                .checked_cohort_exchange_session(&card)
-                .map(Some)
-                .map_err(|error| {
-                    crate::orchestrator::hover_refusal_text::hover_refusal_text(
-                        &error,
-                        self.render_context.resolved_locale(),
-                    )
-                })
-        }
+        let session = session.map_err(|error| {
+            crate::orchestrator::hover_refusal_text::hover_refusal_text(
+                &error,
+                self.render_context.resolved_locale(),
+            )
+        });
         #[cfg(not(feature = "notice-core"))]
-        {
-            Ok(Some(MultiStageSession::for_identity(identity, &card, None)))
-        }
+        let session = session.map_err(|error| error.to_string());
+        session.map(Some)
     }
 
     /// Persist the just-finalized peer as an exchanged contact + ratchet.

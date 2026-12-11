@@ -17,6 +17,8 @@
 
 use super::{AppEngine, AppScreen};
 use crate::ui::ActionResult;
+#[cfg(all(feature = "network-http", feature = "storage"))]
+use crate::ui::exchange::outgoing::{self, ExchangeCard};
 
 use vauchi_core::Event;
 
@@ -85,7 +87,11 @@ impl AppEngine {
     /// shown. No-op without an identity (rare, non-fatal here).
     fn build_link_initiator(&mut self) {
         #[cfg(all(feature = "network-http", feature = "storage"))]
-        let (share_url, code) = match self.vauchi.start_link_exchange() {
+        let Some(card) = self.link_card(&self.pending_exchange_groups) else {
+            return;
+        };
+        #[cfg(all(feature = "network-http", feature = "storage"))]
+        let (share_url, code) = match outgoing::start_link(&self.vauchi, card) {
             Ok((url, exchange)) => {
                 let code = exchange.code().cloned();
                 self.link_initiator = Some(exchange);
@@ -218,5 +224,16 @@ impl AppEngine {
                 entered_retrieving
             }
         }
+    }
+
+    /// The card a link exchange sends: the own card cut to `group_ids`, or
+    /// a bare one without an own card. `None` without an identity.
+    #[cfg(all(feature = "network-http", feature = "storage"))]
+    pub(super) fn link_card(&self, group_ids: &[String]) -> Option<ExchangeCard> {
+        let identity = self.vauchi.identity()?;
+        Some(
+            ExchangeCard::picked(&self.vauchi, group_ids)
+                .unwrap_or_else(|| ExchangeCard::bare(identity.display_name())),
+        )
     }
 }

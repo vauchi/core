@@ -9,6 +9,7 @@
 use super::AppEngine;
 use super::AppScreen;
 use crate::ui::engine::WorkflowEngine;
+use crate::ui::exchange::outgoing::{self, ExchangeCard};
 use crate::ui::exchange::{ExchangeConfig, ExchangeEngine};
 use crate::ui::{ActionResult, UserAction};
 use vauchi_core::api::Vauchi;
@@ -179,16 +180,9 @@ impl AppEngine {
                     .identity()
                     .and_then(reconstruct_identity_via_storage_bytes)
                     .and_then(|identity| {
-                        card.map(|c| {
-                            let proximity =
-                                vauchi_core::exchange::ManualConfirmationVerifier::new();
-                            vauchi_core::exchange::ExchangeSession::new_qr(
-                                identity,
-                                c,
-                                proximity,
-                                vauchi_core::clock::SystemClock::shared(),
-                            )
-                        })
+                        // Built before any group is picked on this screen.
+                        ExchangeCard::picked(vauchi, &[])
+                            .map(|card| outgoing::qr_session(identity, card))
                     });
 
                 // NFC graduation: TapTap now routes to the dedicated
@@ -259,18 +253,9 @@ impl AppEngine {
                 let identity = vauchi
                     .identity()
                     .and_then(reconstruct_identity_via_storage_bytes);
-                // G2 privacy filter (shared chokepoint with the BLE path):
-                // share only the fields the selected exchange group(s) may see.
-                let card =
-                    crate::ui::exchange::group_filter::filtered_own_card(vauchi, pending_groups);
+                let card = ExchangeCard::picked(vauchi, pending_groups);
                 let clock = vauchi.clock().clone();
-                Box::new(crate::ui::DirectTransportEngine::new(
-                    identity,
-                    card,
-                    vauchi_core::exchange::UsbRole::Initiator,
-                    clock,
-                    locale,
-                ))
+                Box::new(outgoing::cable_engine(identity, card, clock, locale))
             }
             AppScreen::MultiStageExchange { mode } => {
                 // Crypto runs in the AppEngine-owned

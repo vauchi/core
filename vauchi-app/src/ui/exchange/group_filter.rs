@@ -6,9 +6,9 @@
 //!
 //! Computes the allow-list of card field ids that the selected exchange
 //! group(s) may receive. This is the single source of truth feeding the
-//! field-bearing exchange payloads (BLE `BleCardPayload`, Cable
-//! `DirectTransport`) via [`ContactCard::filtered_to`], plus the pre-handoff
-//! preview and success summary — so they cannot diverge.
+//! card every exchange mode sends (`super::outgoing::ExchangeCard`) via
+//! [`ContactCard::filtered_to`], plus the pre-handoff preview and success
+//! summary — so they cannot diverge.
 //!
 //! Model (field-centric partition, 2026-07-10 owner decision,
 //! `2026-07-05-ungrouped-contacts-default-open`; original group-audience
@@ -65,23 +65,6 @@ pub(crate) fn resolve_exchange_allow(
     // field the owner has toggled Hidden.
     allow.retain(|fid| !matches!(field_visibility.get(fid), FieldVisibility::Nobody));
     allow
-}
-
-/// Storage-aware convenience: load the owner card and filter it to the fields
-/// the selected exchange group(s) may see. The single chokepoint the
-/// field-bearing transmit paths (BLE `build_ble_session_inputs`, Cable
-/// `DirectTransportEngine`) share so the privacy filter lives in one place.
-/// `None` only when there is no own card. See
-/// `2026-06-08-exchange-card-not-group-filtered`.
-#[cfg(feature = "network-rustls")]
-pub(crate) fn filtered_own_card(
-    vauchi: &vauchi_core::api::Vauchi,
-    selected_group_ids: &[String],
-) -> Option<vauchi_core::contact_card::ContactCard> {
-    let card = vauchi.own_card().ok().flatten()?;
-    let groups = vauchi.list_groups().unwrap_or_default();
-    let allow = resolve_exchange_allow(selected_group_ids, &groups, card.field_visibility());
-    Some(card.filtered_to(&allow))
 }
 
 // INLINE_TEST_REQUIRED: tests exercise the `pub(crate)` resolver, which is

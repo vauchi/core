@@ -177,7 +177,7 @@ fn test_label_crud_operations() {
 ///
 /// Feature: visibility_labels.feature
 /// Scenario: Maximum number of labels
-// @scenario: visibility_labels :: Maximum number of labels
+// @internal
 #[test]
 fn test_label_max_limit() {
     let mut manager = GroupManager::new();

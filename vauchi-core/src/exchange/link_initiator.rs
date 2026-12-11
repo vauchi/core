@@ -196,6 +196,15 @@ impl LinkInitiatorSession {
         }
     }
 
+    /// End the session without depositing, as our own card cannot be: the
+    /// person is told why rather than that someone cancelled. Ignored
+    /// unless the session is [`LinkInitiatorState::AwaitingCard`].
+    pub fn refuse_own_card(&mut self, fault: link_mode::OwnCardFault) {
+        if matches!(self.state, LinkInitiatorState::AwaitingCard) {
+            self.fail(LinkInitiatorFailureReason::OwnCard(fault));
+        }
+    }
+
     /// The code to send another way than the link.
     pub fn code(&self) -> &LinkCode {
         &self.initiation.code

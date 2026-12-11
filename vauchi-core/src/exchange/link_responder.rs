@@ -192,6 +192,15 @@ impl LinkResponderSession {
         }
     }
 
+    /// End the session without depositing, as our own card cannot be: the
+    /// person is told why rather than that someone cancelled. Ignored
+    /// unless the session is [`LinkResponderState::AwaitingCard`].
+    pub fn refuse_own_card(&mut self, fault: OwnCardFault) {
+        if matches!(self.state, LinkResponderState::AwaitingCard) {
+            self.fail(LinkResponderFailureReason::OwnCard(fault));
+        }
+    }
+
     /// Current state — read-only accessor for the cycle thread + tests.
     pub fn current_state(&self) -> &LinkResponderState {
         &self.state

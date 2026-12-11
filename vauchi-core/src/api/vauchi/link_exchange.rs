@@ -22,13 +22,14 @@ use crate::exchange::link_mode::serialize_link_card_payload;
 use crate::exchange::link_mode::serialize_link_card_payload_with_registry;
 use crate::exchange::link_mode::{
     LinkExchangeBinding, OwnCardFault, initiator_generate_named, parse_exchange_deep_link,
-    responder_open,
+    parse_link_card_payload, responder_open,
 };
 use crate::exchange::link_pake::LinkCode;
 use crate::exchange::link_responder::{
     LinkResponderFailureReason, LinkResponderSession, LinkResponderState,
 };
 use crate::platform::{Command, Event};
+use vauchi_protocol::escrow::MAX_BLOB_BYTES;
 
 /// How long either side waits for the other, as the apps do (ADR-035's
 /// five-minute link window).
@@ -270,12 +271,13 @@ impl ProfileEngine {
                 if let Some(binding) = session.binding().copied()
                     && matches!(session.current_state(), LinkInitiatorState::AwaitingCard)
                 {
-                    match self.signed_card(&exchange.exchange_keypair, &exchange.card, &binding) {
-                        Some(signed) => session.deposit_card(&signed),
-                        // Nothing can sign our card (the identity was removed
-                        // mid-exchange, or this device has no registry to
-                        // carry yet), so the exchange ends here.
-                        None => session.cancel(),
+                    match self.checked_own_card(
+                        &exchange.exchange_keypair,
+                        &exchange.card,
+                        &binding,
+                    ) {
+                        Ok(signed) => session.deposit_card(&signed),
+                        Err(fault) => session.refuse_own_card(fault),
                     }
                 }
                 session.drain_pending_commands()
@@ -284,9 +286,13 @@ impl ProfileEngine {
                 session.apply_hardware_event(event);
                 if matches!(session.current_state(), LinkResponderState::AwaitingCard) {
                     let binding = *session.binding();
-                    match self.signed_card(&exchange.exchange_keypair, &exchange.card, &binding) {
-                        Some(signed) => session.deposit_card(&signed),
-                        None => session.cancel(),
+                    match self.checked_own_card(
+                        &exchange.exchange_keypair,
+                        &exchange.card,
+                        &binding,
+                    ) {
+                        Ok(signed) => session.deposit_card(&signed),
+                        Err(fault) => session.refuse_own_card(fault),
                     }
                 }
                 session.drain_pending_commands()
@@ -297,6 +303,26 @@ impl ProfileEngine {
         }
     }
 
+    /// Our card signed for `binding`, opened as the peer will open it, so a
+    /// card the peer would refuse ends the exchange here, saying why, and
+    /// never reaches the peer (as Glance does since 6329986d2,
+    /// vauchi/private#1572). A card over the deposit limit is left to the
+    /// session, which refuses it on the sealed size the relay counts.
+    fn checked_own_card(
+        &self,
+        exchange_keypair: &X25519KeyPair,
+        card: &ContactCard,
+        binding: &LinkExchangeBinding,
+    ) -> Result<Vec<u8>, OwnCardFault> {
+        let signed = self.signed_card(exchange_keypair, card, binding)?;
+        if signed.len() <= MAX_BLOB_BYTES {
+            parse_link_card_payload(&signed, binding).map_err(|error| OwnCardFault::Refused {
+                detail: error.to_string(),
+            })?;
+        }
+        Ok(signed)
+    }
+
     /// Our card signed for `binding`, carrying this device's registry so
     /// the peer can send it card updates (vauchi/private#1572).
     #[cfg(feature = "notice-core")]
@@ -305,10 +331,14 @@ impl ProfileEngine {
         exchange_keypair: &X25519KeyPair,
         card: &ContactCard,
         binding: &LinkExchangeBinding,
-    ) -> Option<Vec<u8>> {
-        let identity = self.identity()?;
-        let (registry, device_key) = self.cohort_exchange_bootstrap().ok()?;
-        Some(serialize_link_card_payload_with_registry(
+    ) -> Result<Vec<u8>, OwnCardFault> {
+        let identity = self.identity().ok_or_else(no_identity)?;
+        let (registry, device_key) =
+            self.cohort_exchange_bootstrap()
+                .map_err(|error| OwnCardFault::Unsigned {
+                    detail: error.to_string(),
+                })?;
+        Ok(serialize_link_card_payload_with_registry(
             identity.signing_keypair(),
             exchange_keypair.public_key(),
             self.relay_server_url(),
@@ -326,9 +356,9 @@ impl ProfileEngine {
         exchange_keypair: &X25519KeyPair,
         card: &ContactCard,
         binding: &LinkExchangeBinding,
-    ) -> Option<Vec<u8>> {
-        let identity = self.identity()?;
-        Some(serialize_link_card_payload(
+    ) -> Result<Vec<u8>, OwnCardFault> {
+        let identity = self.identity().ok_or_else(no_identity)?;
+        Ok(serialize_link_card_payload(
             identity.signing_keypair(),
             exchange_keypair.public_key(),
             self.relay_server_url(),
@@ -410,6 +440,14 @@ fn responder_failure(reason: &LinkResponderFailureReason) -> String {
 fn own_card_failure(fault: &OwnCardFault) -> &'static str {
     match fault {
         OwnCardFault::TooLarge { .. } => "card_too_large",
+        OwnCardFault::Unsigned { .. } => "card_unsigned",
+        OwnCardFault::Refused { .. } => "card_refused",
+    }
+}
+
+fn no_identity() -> OwnCardFault {
+    OwnCardFault::Unsigned {
+        detail: VauchiError::IdentityNotInitialized.to_string(),
     }
 }
 

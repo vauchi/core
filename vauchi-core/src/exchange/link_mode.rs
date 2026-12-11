@@ -267,6 +267,11 @@ pub fn build_escrow_deposit(keys: &EscrowKeys, encrypted_card: Vec<u8>) -> Vec<C
 pub enum OwnCardFault {
     /// Sealed, the card is over the relay's deposit limit.
     TooLarge { size: usize, max: usize },
+    /// Nothing could sign the card: no identity, or no registry to carry
+    /// yet, as on a device before its first sync.
+    Unsigned { detail: String },
+    /// Signed, the card is one the peer's parse refuses.
+    Refused { detail: String },
 }
 
 /// The sealed card, refused when the relay would refuse its deposit: the

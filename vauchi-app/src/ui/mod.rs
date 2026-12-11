@@ -191,7 +191,7 @@ pub use link_responder::{
     ACTION_CONFIRM_CODE as LINK_RESPONDER_ACTION_CONFIRM_CODE,
     LINK_CODE_INPUT_ID as LINK_RESPONDER_CODE_INPUT_ID, LinkResponderEngine,
 };
-pub use lock_screen::{DEFAULT_LOCK_MAX_ATTEMPTS, LockScreenEngine};
+pub use lock_screen::{DEFAULT_LOCK_MAX_ATTEMPTS, LockScreenEngine, LockScreenWait};
 pub use missed_background_run::record_missed_background_run;
 pub use multi_stage_exchange::{
     CANCEL_ACTION_ID as MULTI_STAGE_CANCEL_ACTION_ID, DONE_ACTION_ID as MULTI_STAGE_DONE_ACTION_ID,

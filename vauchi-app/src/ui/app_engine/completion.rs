@@ -211,7 +211,7 @@ impl AppEngine {
         };
         let before = self.engine.current_screen();
         self.engine
-            .apply_update(crate::ui::EngineUpdate::UnlockWait(unlock_wait));
+            .apply_update(crate::ui::EngineUpdate::UnlockWait(unlock_wait.into()));
         self.engine.current_screen() != before
     }
 

@@ -11,9 +11,9 @@
 //! into the same field, so the unlock surface must accept the whole
 //! credential unchanged. A 6-slot numeric PinInput locked both out.
 
+use vauchi_app::ui::LockScreenWait;
 use vauchi_app::ui::*;
 use vauchi_core::Command;
-use vauchi_core::api::UnlockWait;
 use vauchi_core::exchange::capability::types::{BiometricType, DeviceCapabilities};
 
 fn lock_input(screen: &ScreenModel) -> (&str, &InputType, &Option<String>) {
@@ -173,7 +173,7 @@ fn lock_screen_failed_attempt_reports_on_the_field() {
     // are the password field's error, so they are identified in text and
     // read with the field (WCAG 3.3.1). Core counts the attempts
     // (vauchi/private#1593).
-    let mut engine = LockScreenEngine::new(3).with_unlock_wait(UnlockWait {
+    let mut engine = LockScreenEngine::new(3).with_unlock_wait(LockScreenWait {
         failed_attempts: 1,
         remaining: None,
     });
@@ -195,7 +195,7 @@ fn lock_screen_failed_attempt_reports_on_the_field() {
 // @internal
 #[test]
 fn lock_screen_says_the_wait_core_sets_after_the_last_attempt() {
-    let mut engine = LockScreenEngine::new(3).with_unlock_wait(UnlockWait {
+    let mut engine = LockScreenEngine::new(3).with_unlock_wait(LockScreenWait {
         failed_attempts: 3,
         remaining: Some(std::time::Duration::from_secs(30)),
     });
@@ -312,7 +312,7 @@ fn lock_screen_never_shows_a_separate_attempts_line() {
     let mut engine = LockScreenEngine::new(3);
     assert_eq!(attempts_status(&engine.current_screen()), None);
 
-    engine.apply_update(EngineUpdate::UnlockWait(UnlockWait {
+    engine.apply_update(EngineUpdate::UnlockWait(LockScreenWait {
         failed_attempts: 1,
         remaining: None,
     }));

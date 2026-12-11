@@ -9,10 +9,10 @@
 //! the password was wrong. The "Locked" chip that repeated the title is
 //! gone.
 
+use vauchi_app::ui::LockScreenWait;
 use vauchi_app::ui::{
     ActionResult, Component, EngineUpdate, LockScreenEngine, UserAction, WorkflowEngine,
 };
-use vauchi_core::api::UnlockWait;
 
 fn type_password(engine: &mut LockScreenEngine, value: &str) {
     let _ = engine.handle_action(UserAction::TextChanged {
@@ -25,7 +25,7 @@ fn type_password(engine: &mut LockScreenEngine, value: &str) {
 /// the failure (vauchi/private#1593).
 fn fail(engine: &mut LockScreenEngine, failed_attempts: u32) -> ActionResult {
     type_password(engine, "not-the-password");
-    engine.apply_update(EngineUpdate::UnlockWait(UnlockWait {
+    engine.apply_update(EngineUpdate::UnlockWait(LockScreenWait {
         failed_attempts,
         remaining: None,
     }));

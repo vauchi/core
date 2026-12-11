@@ -325,7 +325,7 @@ impl AppEngine {
                 // Core refuses a try during a wait whether or not the screen
                 // could read it.
                 Box::new(match vauchi.unlock_wait() {
-                    Ok(unlock_wait) => lock.with_unlock_wait(unlock_wait),
+                    Ok(unlock_wait) => lock.with_unlock_wait(unlock_wait.into()),
                     Err(_) => lock,
                 })
             }

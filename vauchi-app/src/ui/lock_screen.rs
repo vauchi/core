@@ -9,14 +9,38 @@
 
 use crate::i18n::{Locale, get_string, get_string_with_args};
 use crate::ui::*;
+use std::time::Duration;
 use vauchi_core::Command;
-use vauchi_core::api::UnlockWait;
 use vauchi_core::exchange::capability::types::{BiometricType, DeviceCapabilities};
 use zeroize::Zeroize;
 
 /// Wrong unlock attempts before Core sets a wait.
-pub const DEFAULT_LOCK_MAX_ATTEMPTS: usize =
-    vauchi_core::api::UNLOCK_ATTEMPTS_BEFORE_A_WAIT as usize;
+pub const DEFAULT_LOCK_MAX_ATTEMPTS: usize = 5;
+
+/// The wrong unlock attempts and the wait Core reports, as this screen
+/// holds them. Core's `UnlockWait` builds only with the network feature,
+/// and the screen builds without it (VRS03).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LockScreenWait {
+    pub failed_attempts: u32,
+    pub remaining: Option<Duration>,
+}
+
+#[cfg(feature = "network-rustls")]
+impl From<vauchi_core::api::UnlockWait> for LockScreenWait {
+    fn from(wait: vauchi_core::api::UnlockWait) -> Self {
+        Self {
+            failed_attempts: wait.failed_attempts,
+            remaining: wait.remaining,
+        }
+    }
+}
+
+#[cfg(feature = "network-rustls")]
+const _: () = assert!(
+    DEFAULT_LOCK_MAX_ATTEMPTS == vauchi_core::api::UNLOCK_ATTEMPTS_BEFORE_A_WAIT as usize,
+    "the lock screen counts down to the attempt where Core sets the wait"
+);
 
 /// Lock screen engine — prompts for a password and says the wrong
 /// attempts and the wait Core reports.
@@ -24,7 +48,7 @@ pub const DEFAULT_LOCK_MAX_ATTEMPTS: usize =
 pub struct LockScreenEngine {
     entered_pin: String,
     max_attempts: usize,
-    unlock_wait: UnlockWait,
+    unlock_wait: LockScreenWait,
     locale: Locale,
     has_biometrics: bool,
     biometric_type: Option<BiometricType>,
@@ -42,10 +66,7 @@ impl LockScreenEngine {
         Self {
             entered_pin: String::new(),
             max_attempts,
-            unlock_wait: UnlockWait {
-                failed_attempts: 0,
-                remaining: None,
-            },
+            unlock_wait: LockScreenWait::default(),
             locale: Locale::ENGLISH,
             has_biometrics: false,
             biometric_type: None,
@@ -72,7 +93,7 @@ impl LockScreenEngine {
     }
 
     /// The wrong attempts and the wait Core reports.
-    pub fn with_unlock_wait(mut self, unlock_wait: UnlockWait) -> Self {
+    pub fn with_unlock_wait(mut self, unlock_wait: LockScreenWait) -> Self {
         self.unlock_wait = unlock_wait;
         self
     }

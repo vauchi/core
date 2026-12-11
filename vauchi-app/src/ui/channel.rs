@@ -212,7 +212,7 @@ pub enum EngineUpdate {
     DeviceCapabilities(vauchi_core::exchange::capability::types::DeviceCapabilities),
     /// The wrong unlock attempts and the wait Core reports, for the lock
     /// screen (vauchi/private#1593).
-    UnlockWait(vauchi_core::api::UnlockWait),
+    UnlockWait(crate::ui::LockScreenWait),
     /// The language to render in changed, or its catalogue arrived. Pushed
     /// into a live engine Core keeps through a rebuild (onboarding), so it
     /// shows the new language without losing its step (vauchi/private#821).

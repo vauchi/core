@@ -182,6 +182,20 @@ impl AppScreen {
         )
     }
 
+    /// The picker and the screens of an exchange it starts: the groups and
+    /// name picked there hold until the app leaves these screens.
+    pub(super) fn is_exchange_flow(&self) -> bool {
+        matches!(
+            self,
+            Self::Exchange
+                | Self::LinkExchange
+                | Self::BleExchange { .. }
+                | Self::MultiStageExchange { .. }
+                | Self::NfcExchange
+                | Self::DirectTransport
+        )
+    }
+
     /// Screens that hold an active peer, recovery hand-back, or device-link
     /// session. On an auth-mode change the app leaves these screens for
     /// [`Self::MyInfo`] with back history cleared instead of rebuilding them

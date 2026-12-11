@@ -286,6 +286,7 @@ impl AppEngine {
         if old_screen != screen && matches!(screen, AppScreen::Exchange) {
             self.legacy_exchange_persisted = None;
         }
+        self.drop_exchange_choice_on_leaving(&screen);
 
         // Phase 2b: drive screen-presentation lifecycle hooks. The
         // outgoing engine emits its exit `Command`s (e.g. restore
@@ -368,8 +369,20 @@ impl AppEngine {
         });
         let old_screen = std::mem::replace(&mut self.screen, screen);
         let old_engine = std::mem::replace(&mut self.engine, new_engine);
+        let entered = self.screen.clone();
+        self.drop_exchange_choice_on_leaving(&entered);
         if Self::is_cacheable(&old_screen) {
             self.engine_cache.insert(old_screen, old_engine);
+        }
+    }
+
+    /// The groups and name picked for an exchange belong to it: entering a
+    /// screen outside the exchange flow drops them, so an exchange started
+    /// later without the picker shares no group picked before.
+    fn drop_exchange_choice_on_leaving(&mut self, entered: &AppScreen) {
+        if !entered.is_exchange_flow() {
+            self.pending_exchange_groups.clear();
+            self.pending_exchange_display_name = None;
         }
     }
 

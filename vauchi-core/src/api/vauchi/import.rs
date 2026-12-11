@@ -312,12 +312,16 @@ impl ProfileEngine {
     /// its pins, so card updates can reach the peer's devices. The card,
     /// key and ratchet stay as the first exchange made them, whatever state
     /// the contact is in, so the completion screen's "nothing was changed"
-    /// stays true (vauchi/private#1285, #1572).
+    /// stays true (vauchi/private#1285, #1572). A blocked contact gains
+    /// nothing, as an in-person exchange writes nothing for one.
     fn save_held_link_registry(
         &self,
         held: &Contact,
         registry: Option<&crate::identity::RegistryBroadcast>,
     ) -> VauchiResult<()> {
+        if held.is_blocked() {
+            return Ok(());
+        }
         let registry_cover = self
             .storage
             .with_transaction(|| self.save_exchange_registry(held, registry))?;

@@ -400,7 +400,9 @@ fn run_the_features() {
     // main was 182 before them (#1448).
     // 207 since 2026-12-11: six Visibility Control scenarios run on the same
     // test-kit phases (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 207;
+    // 224 since 2026-12-11: seventeen Contacts Management scenarios join them
+    // (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 224;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

@@ -73,6 +73,13 @@ fn signed_message(
 }
 
 /// Builds and signs our payload for this session's id, ephemeral and relay.
+/// A shipped build with the notice core always signs with the registry.
+#[cfg(any(
+    test,
+    feature = "testing",
+    not(feature = "network-rustls"),
+    not(feature = "notice-core")
+))]
 pub fn build(
     identity: &Identity,
     session_id: &[u8; 16],
@@ -83,6 +90,11 @@ pub fn build(
     build_payload(identity, session_id, ephemeral, relay_url, card, &[])
 }
 
+#[cfg(any(
+    test,
+    feature = "testing",
+    all(feature = "network-rustls", feature = "notice-core")
+))]
 pub fn build_with_registry(
     identity: &Identity,
     session_id: &[u8; 16],

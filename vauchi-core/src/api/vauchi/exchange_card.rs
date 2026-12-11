@@ -61,7 +61,7 @@ impl ProfileEngine {
             .iter()
             .map(|field| (field.label().to_string(), field.value().to_string()))
             .collect();
-        Ok(BleCardPayload::new(
+        Ok(BleCardPayload::with_fields(
             *identity.signing_public_key(),
             display_name.unwrap_or(identity.display_name()).to_string(),
             *identity.exchange_keypair().public_key(),
@@ -102,7 +102,7 @@ impl ProfileEngine {
         }
         #[cfg(not(feature = "notice-core"))]
         {
-            Ok(MultiStageSession::for_identity(identity, &card, None))
+            Ok(MultiStageSession::signed_for(identity, &card, None))
         }
     }
 
@@ -113,7 +113,7 @@ impl ProfileEngine {
         role: UsbRole,
     ) -> VauchiResult<ExchangeSession> {
         let card = self.exchange_card(group_ids)?;
-        Ok(ExchangeSession::new_usb(
+        Ok(ExchangeSession::usb_session(
             self.owned_identity()?,
             card,
             ManualConfirmationVerifier::new(),
@@ -125,7 +125,7 @@ impl ProfileEngine {
     /// The QR session for an exchange with `group_ids` picked.
     pub fn qr_exchange_session(&self, group_ids: &[String]) -> VauchiResult<ExchangeSession> {
         let card = self.exchange_card(group_ids)?;
-        Ok(ExchangeSession::new_qr(
+        Ok(ExchangeSession::qr_session(
             self.owned_identity()?,
             card,
             ManualConfirmationVerifier::new(),

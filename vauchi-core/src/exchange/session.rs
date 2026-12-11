@@ -234,7 +234,23 @@ impl ExchangeSession {
     /// The `'static` bound is required because the verifier is stored as a trait
     /// object (`Box<dyn ProximityVerifier>`). All current implementations are
     /// fully owned types and satisfy this bound.
+    ///
+    /// Public to tests and to builds without Core's API (`network-rustls`)
+    /// only: a shell asks Core for the session with the groups picked
+    /// (`Vauchi::qr_exchange_session`), which cuts the card itself
+    /// (vauchi/private#1602).
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn new_qr(
+        identity: Identity,
+        our_card: ContactCard,
+        proximity: impl ProximityVerifier + 'static,
+        clock: Arc<dyn crate::clock::Clock>,
+    ) -> Self {
+        Self::qr_session(identity, our_card, proximity, clock)
+    }
+
+    /// [`Self::new_qr`] for Core, which passes the card it cut.
+    pub(crate) fn qr_session(
         identity: Identity,
         our_card: ContactCard,
         proximity: impl ProximityVerifier + 'static,
@@ -283,6 +299,9 @@ impl ExchangeSession {
     /// Reusing this exact ephemeral is required for both peers to derive the
     /// same forward-secret channel when `start` and `complete` are separate
     /// CLI commands.
+    ///
+    /// Public as [`Self::new_qr`] is (vauchi/private#1602).
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn resume_qr(
         identity: Identity,
         our_card: ContactCard,
@@ -416,7 +435,24 @@ impl ExchangeSession {
     /// 2. Frontend executes TCP exchange, receives peer's payload
     /// 3. Frontend reports `Event::DirectPayloadReceived`
     /// 4. Then `PerformKeyAgreement` → `CompleteExchange` as usual
+    ///
+    /// Public to tests and to builds without Core's API (`network-rustls`)
+    /// only: a shell asks Core for the session with the groups picked
+    /// (`Vauchi::usb_exchange_session`), which cuts the card itself
+    /// (vauchi/private#1602).
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn new_usb(
+        identity: Identity,
+        our_card: ContactCard,
+        proximity: impl ProximityVerifier + 'static,
+        role: UsbRole,
+        clock: Arc<dyn crate::clock::Clock>,
+    ) -> Self {
+        Self::usb_session(identity, our_card, proximity, role, clock)
+    }
+
+    /// [`Self::new_usb`] for Core, which passes the card it cut.
+    pub(crate) fn usb_session(
         identity: Identity,
         our_card: ContactCard,
         proximity: impl ProximityVerifier + 'static,

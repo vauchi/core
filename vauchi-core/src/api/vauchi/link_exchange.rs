@@ -17,9 +17,9 @@ use crate::exchange::link_initiator::{
     LinkInitiatorFailureReason, LinkInitiatorSession, LinkInitiatorState,
 };
 #[cfg(not(feature = "notice-core"))]
-use crate::exchange::link_mode::serialize_link_card_payload;
+use crate::exchange::link_mode::link_card_payload;
 #[cfg(feature = "notice-core")]
-use crate::exchange::link_mode::serialize_link_card_payload_with_registry;
+use crate::exchange::link_mode::link_card_payload_with_registry;
 use crate::exchange::link_mode::{
     LinkExchangeBinding, OwnCardFault, initiator_generate_named, parse_exchange_deep_link,
     parse_link_card_payload, responder_open,
@@ -410,7 +410,7 @@ impl ProfileEngine {
         .map_err(|_| OwnCardFault::Refused {
             detail: crate::exchange::ExchangeError::OwnDeviceRegistryInvalid.to_string(),
         })?;
-        Ok(serialize_link_card_payload_with_registry(
+        Ok(link_card_payload_with_registry(
             identity.signing_keypair(),
             exchange_keypair.public_key(),
             self.relay_server_url(),
@@ -430,7 +430,7 @@ impl ProfileEngine {
         binding: &LinkExchangeBinding,
     ) -> Result<Vec<u8>, OwnCardFault> {
         let identity = self.identity().ok_or_else(no_identity)?;
-        Ok(serialize_link_card_payload(
+        Ok(link_card_payload(
             identity.signing_keypair(),
             exchange_keypair.public_key(),
             self.relay_server_url(),

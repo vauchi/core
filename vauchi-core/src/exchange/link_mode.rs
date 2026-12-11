@@ -22,7 +22,14 @@ use zeroize::Zeroizing;
 use crate::card::ContactCard;
 use crate::crypto::encryption::SymmetricKey;
 use crate::crypto::hkdf::HKDF;
-use crate::crypto::signing::{Signature, SigningKeyPair, verify_signature};
+#[cfg(any(
+    test,
+    feature = "testing",
+    not(feature = "network-rustls"),
+    feature = "network-http"
+))]
+use crate::crypto::signing::SigningKeyPair;
+use crate::crypto::signing::{Signature, verify_signature};
 use crate::crypto::x25519::X25519KeyPair;
 use crate::exchange::escrow::{EscrowKeys, EscrowRole};
 use crate::exchange::link_pake::{LINK_PAKE_MESSAGE_LEN, LinkCode, LinkPake, LinkPakeError};
@@ -708,7 +715,30 @@ fn bootstrap_signing_message(binding: &LinkExchangeBinding, body: &[u8]) -> Vec<
 /// that carries a registry of its own refuses it (vauchi/private#1572).
 ///
 /// Format: `[4][signature: 64][json of CardPayloadBody]`.
+///
+/// Public to tests and to builds without Core's API (`network-rustls`)
+/// only: a shell runs a Link through `Vauchi::start_link_exchange_for`
+/// or `accept_link_exchange_payload_for`, which cut the card to the groups
+/// picked (vauchi/private#1602).
+#[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
 pub fn serialize_link_card_payload(
+    signing_keypair: &SigningKeyPair,
+    exchange_pubkey: &[u8; 32],
+    relay_url: &str,
+    card: &ContactCard,
+    binding: &LinkExchangeBinding,
+) -> Vec<u8> {
+    link_card_payload(signing_keypair, exchange_pubkey, relay_url, card, binding)
+}
+
+/// [`serialize_link_card_payload`] for Core, which passes the card it cut.
+#[cfg(any(
+    test,
+    feature = "testing",
+    not(feature = "network-rustls"),
+    all(feature = "network-http", not(feature = "notice-core"))
+))]
+pub(crate) fn link_card_payload(
     signing_keypair: &SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
@@ -733,7 +763,38 @@ pub fn serialize_link_card_payload(
 /// appended (vauchi/private#1572).
 ///
 /// Format: `[4][signature: 64][json of CardPayloadBody][device proof: 64]`.
+///
+/// Public as [`serialize_link_card_payload`] is (vauchi/private#1602).
+#[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
 pub fn serialize_link_card_payload_with_registry(
+    signing_keypair: &SigningKeyPair,
+    exchange_pubkey: &[u8; 32],
+    relay_url: &str,
+    card: &ContactCard,
+    binding: &LinkExchangeBinding,
+    registry: &RegistryBroadcast,
+    device_key: &SigningKeyPair,
+) -> Vec<u8> {
+    link_card_payload_with_registry(
+        signing_keypair,
+        exchange_pubkey,
+        relay_url,
+        card,
+        binding,
+        registry,
+        device_key,
+    )
+}
+
+/// [`serialize_link_card_payload_with_registry`] for Core, which passes
+/// the card it cut.
+#[cfg(any(
+    test,
+    feature = "testing",
+    not(feature = "network-rustls"),
+    all(feature = "network-http", feature = "notice-core")
+))]
+pub(crate) fn link_card_payload_with_registry(
     signing_keypair: &SigningKeyPair,
     exchange_pubkey: &[u8; 32],
     relay_url: &str,
@@ -756,6 +817,12 @@ pub fn serialize_link_card_payload_with_registry(
 }
 
 /// `[4][signature][body]` and the message the signature covers.
+#[cfg(any(
+    test,
+    feature = "testing",
+    not(feature = "network-rustls"),
+    feature = "network-http"
+))]
 fn signed_payload(
     signing_keypair: &SigningKeyPair,
     exchange_pubkey: &[u8; 32],

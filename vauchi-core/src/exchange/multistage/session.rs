@@ -470,7 +470,29 @@ impl MultiStageSession {
     /// the identity over this session's id, ephemeral and relay URL, and the
     /// peer's payload must verify the same way (vauchi/private#1217). The
     /// signing key is used here and not kept.
+    ///
+    /// Public to tests and to builds without Core's API (`network-rustls`)
+    /// only: a shell asks Core for the session with the groups picked
+    /// (`Vauchi::multi_stage_exchange_session`), which cuts the card itself
+    /// (vauchi/private#1602).
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn for_identity(
+        identity: &Identity,
+        card: &ContactCard,
+        relay_url: Option<String>,
+    ) -> Self {
+        Self::signed_for(identity, card, relay_url)
+    }
+
+    /// [`Self::for_identity`] for Core, which passes the card it cut. A
+    /// build with the notice core signs with the registry instead.
+    #[cfg(any(
+        test,
+        feature = "testing",
+        not(feature = "network-rustls"),
+        not(feature = "notice-core")
+    ))]
+    pub(crate) fn signed_for(
         identity: &Identity,
         card: &ContactCard,
         relay_url: Option<String>,
@@ -482,7 +504,11 @@ impl MultiStageSession {
         session
     }
 
-    pub fn for_identity_with_registry(
+    /// [`Self::for_identity`] carrying this device's `registry`, proved by
+    /// `device_key`. Core's only: it passes the card it cut
+    /// (vauchi/private#1602).
+    #[cfg(any(test, all(feature = "network-rustls", feature = "notice-core")))]
+    pub(crate) fn for_identity_with_registry(
         identity: &Identity,
         card: &ContactCard,
         relay_url: Option<String>,

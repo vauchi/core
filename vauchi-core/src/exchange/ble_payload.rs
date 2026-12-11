@@ -43,7 +43,24 @@ pub struct BleCardPayload {
 
 impl BleCardPayload {
     /// Creates a new payload, computing CRC16 automatically.
+    ///
+    /// Public to tests and to builds without Core's API (`network-rustls`)
+    /// only: a shell asks Core for the payload with the groups picked
+    /// (`Vauchi::ble_card_payload`), which cuts the card itself
+    /// (vauchi/private#1602).
+    #[cfg(any(test, feature = "testing", not(feature = "network-rustls")))]
     pub fn new(
+        identity_key: [u8; 32],
+        display_name: String,
+        exchange_key: [u8; 32],
+        fields: Vec<(String, String)>,
+        avatar: Option<Vec<u8>>,
+    ) -> Self {
+        Self::with_fields(identity_key, display_name, exchange_key, fields, avatar)
+    }
+
+    /// [`Self::new`] for Core, which passes the fields it cut.
+    pub(crate) fn with_fields(
         identity_key: [u8; 32],
         display_name: String,
         exchange_key: [u8; 32],

@@ -341,9 +341,10 @@ impl ProfileEngine {
         })
     }
 
-    /// Removes an own-card field from the **public base** — hidden from an
-    /// ungrouped contact, so leaving a granting group revokes it. Still visible
-    /// to grouped contacts via their groups (and to anyone via an override).
+    /// Toggles an own-card field Nobody: hidden from every contact, a group
+    /// that lists it included (vauchi/private#1604); only a per-contact
+    /// override still shows it. To keep a field for a group alone, list it
+    /// in the group and leave it untoggled.
     pub fn set_own_field_private(&self, field_id: &str) -> VauchiResult<()> {
         self.run_with_staged_sync(|| {
             let mut card = self
@@ -373,7 +374,8 @@ impl ProfileEngine {
     /// Field-centric model (owner decision 2026-07-10,
     /// `2026-07-05-ungrouped-contacts-default-open`), in priority order:
     /// 1. Layer C — per-contact override (if set), always wins
-    /// 2. A group the contact belongs to grants the field → visible
+    /// 2. A group the contact belongs to grants the field and its toggle is
+    ///    not Nobody → visible (vauchi/private#1604)
     /// 3. The field is assigned to ANY group → hidden (group-governed;
     ///    this contact holds no grant), regardless of the toggle
     /// 4. Unassigned field — the own card's Visible/Hidden toggle
@@ -429,9 +431,11 @@ impl ProfileEngine {
         }
 
         // The exchange's rule (`shared_field_ids`) decides both what the
-        // contact's groups grant and what the toggle opens to every contact,
-        // so an update carries what an exchange with those groups sends
-        // (vauchi/private#1602, #1604).
+        // contact's groups grant and what the toggle opens to every contact.
+        // An update therefore carries what an exchange with those groups
+        // sends plus the Everyone fields no group governs, which a grouped
+        // exchange leaves out (vauchi/private#1604, the owner's to decide;
+        // pinned in exchange_update_parity_tests).
         let no_rules = crate::visibility::VisibilityRules::new();
         let rules = own_card.map_or(&no_rules, |card| card.field_visibility());
         let all_groups = self.storage.labels().load_all_groups()?;

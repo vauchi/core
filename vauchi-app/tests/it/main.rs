@@ -285,6 +285,7 @@ mod legacy_projection_matrix_tests;
 mod link_code_input_tests;
 mod link_exchange_i18n_tests;
 mod link_exchange_tests;
+mod link_failure_text_tests;
 mod link_paste_app_engine_tests;
 mod local_client_tests;
 mod local_listener_tests;

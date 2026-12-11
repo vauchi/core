@@ -9,7 +9,7 @@
 
 use vauchi_app::orchestrator::ble_handshake_machine::{BleHandshakeMachine, BleMachineEvent};
 use vauchi_core::Command;
-use vauchi_core::exchange::{BleCardPayload, ExchangeError};
+use vauchi_core::exchange::BleCardPayload;
 use vauchi_core::identity::Identity;
 use vauchi_core::platform::BleLinkDirection;
 
@@ -48,7 +48,7 @@ fn failure_reason(event: BleMachineEvent) -> String {
 // @internal
 #[test]
 fn a_card_too_large_for_bluetooth_fails_with_what_to_do_on_either_side() {
-    let guidance = ExchangeError::BleCardTooLarge { size: 0, max: 0 }.user_message();
+    let guidance = "Your card is too large to send by Bluetooth. Remove some fields or the picture, or use Hover.";
     let mut large_initiator = machine("Alice", 30_000, true);
     let mut small_initiator = machine("Carol", 10, true);
     let mut large_responder = machine("Bob", 30_000, false);

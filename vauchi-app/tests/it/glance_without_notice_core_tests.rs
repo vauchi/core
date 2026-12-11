@@ -8,7 +8,6 @@
 
 use vauchi_app::ui::{AppEngine, AppScreen, WorkflowEngine};
 use vauchi_core::api::Vauchi;
-use vauchi_core::exchange::ExchangeError;
 use vauchi_core::exchange::mode::ExchangeMode;
 
 fn engine_on(mode: ExchangeMode) -> AppEngine {
@@ -32,7 +31,7 @@ fn glance_refuses_to_start_without_a_device_registry() {
     assert!(!glance.ble_handshake_session_active());
     let screen = glance.current_screen();
     assert_eq!(screen.screen_id, "exchange_failed");
-    let reason = ExchangeError::DeviceRegistryUnavailable.user_message();
+    let reason = "Glance is not available in this version of the app. Use Hover or Link instead.";
     assert!(
         format!("{screen:?}").contains(reason),
         "the failure screen states the reason: {screen:?}"

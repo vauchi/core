@@ -11,8 +11,9 @@
 # baseline resolution fails, or the run is not an MR (nightly schedules,
 # release tags, local runs).
 #
-# This self-test uses stub provers (identical to formal-lane.test.sh) so no
-# real prover is started.
+# This self-test uses stub provers (the Tamarin stub as in
+# formal-lane.test.sh, the same Quint stub formal-quint-stub.sh) so no real
+# prover is started.
 #
 # Usage: ci/tests/formal-changed-only.test.sh [formal-script] [ci-config]
 #        (from the core repo root)
@@ -54,16 +55,9 @@ echo "  DiffLemma:  Observational_equivalence : verified (1 steps)"
 echo "  DiffLemma:  Observational_equivalence : falsified - found trace (1 steps)"
 EOF
 
-quint_version=$(sed -n 's/^QUINT_VERSION=//p' "$script")
-cat > "$home/quint/node_modules/.bin/quint" << EOF
-#!/bin/sh
-case "\$1" in --version) echo "$quint_version"; exit 0 ;; esac
-[ -n "\${STUB_QUINT_LOG:-}" ] && printf '%s\n' "\$*" >> "\$STUB_QUINT_LOG"
-echo "[ok]"
-echo "[violation]"
-echo "  ok stub trace"
-echo "1 passed"
-EOF
+STUB_QUINT_VERSION=$(sed -n 's/^QUINT_VERSION=//p' "$script")
+export STUB_QUINT_VERSION
+cp "$(dirname "$0")/formal-quint-stub.sh" "$home/quint/node_modules/.bin/quint"
 
 printf '#!/bin/sh\n' > "$home/node/bin/node"
 printf '#!/bin/sh\n' > "$home/jre/bin/java"

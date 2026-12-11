@@ -24,14 +24,14 @@ use vauchi_core::rng::OsSecureRng;
 use vauchi_core::storage::{FailedUnlocks, Storage};
 
 const APP_PASSWORD: &str = "real-pin-2468";
-const DURESS_PIN: &str = "135791";
-const WRONG: &str = "909090";
+pub(crate) const DURESS_PIN: &str = "135791";
+pub(crate) const WRONG: &str = "909090";
 const START: u64 = 1_800_000_000;
 /// The wait each wrong attempt from the fifth to the fourteenth sets.
 const WAITS: [u64; 10] = [30, 60, 120, 240, 480, 960, 1920, 3600, 3600, 3600];
 
 /// A profile file, its key and the clock every handle on it reads.
-struct Profile {
+pub(crate) struct Profile {
     dir: tempfile::TempDir,
     key: SymmetricKey,
     clock: Arc<FakeClock>,
@@ -41,6 +41,21 @@ impl Profile {
     /// An identity with an app password, and a duress PIN when `duress`,
     /// locked as the app leaves it.
     fn guarded(duress: bool) -> (Self, Vauchi) {
+        Self::guarded_with(APP_PASSWORD, |vauchi| {
+            if duress {
+                vauchi
+                    .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
+                    .expect("duress pin");
+            }
+        })
+    }
+
+    /// An identity with `app_password` and what `secure` adds, locked as
+    /// the app leaves it.
+    pub(crate) fn guarded_with(
+        app_password: &str,
+        secure: impl FnOnce(&mut Vauchi),
+    ) -> (Self, Vauchi) {
         let profile = Profile {
             dir: tempfile::tempdir().expect("tempdir"),
             key: SymmetricKey::generate(),
@@ -51,13 +66,9 @@ impl Profile {
         let mut vauchi = profile.open();
         vauchi.create_identity("Alice").expect("identity");
         vauchi
-            .setup_app_password(APP_PASSWORD)
+            .setup_app_password(app_password)
             .expect("app password");
-        if duress {
-            vauchi
-                .setup_duress_pin_with_biometric_unlock(DURESS_PIN)
-                .expect("duress pin");
-        }
+        secure(&mut vauchi);
         vauchi.seal().expect("seal");
         (profile, vauchi)
     }
@@ -74,7 +85,7 @@ impl Profile {
         .expect("open the profile")
     }
 
-    fn db(&self) -> PathBuf {
+    pub(crate) fn db(&self) -> PathBuf {
         self.dir.path().join("vauchi.db")
     }
 
@@ -270,7 +281,7 @@ fn a_clock_set_back_restarts_the_wait_from_now() {
 }
 
 /// For each table, a digest of its rows.
-fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
+pub(crate) fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
     let conn = rusqlite::Connection::open(db).expect("read the file");
     let tables: Vec<String> = conn
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
@@ -296,7 +307,7 @@ fn table_digests(db: &PathBuf) -> BTreeMap<String, u64> {
         .collect()
 }
 
-fn tables_changed(
+pub(crate) fn tables_changed(
     before: &BTreeMap<String, u64>,
     after: &BTreeMap<String, u64>,
 ) -> BTreeSet<String> {
@@ -308,7 +319,7 @@ fn tables_changed(
 }
 
 /// The count and the time of the last attempt the file holds.
-fn failed_unlocks_on_file(db: &PathBuf) -> (i64, i64) {
+pub(crate) fn failed_unlocks_on_file(db: &PathBuf) -> (i64, i64) {
     rusqlite::Connection::open(db)
         .expect("read the file")
         .query_row(

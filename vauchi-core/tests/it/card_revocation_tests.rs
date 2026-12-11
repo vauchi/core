@@ -146,16 +146,15 @@ fn alice_sharing_work_with_a_group() -> (Vauchi, [u8; 32], String, Group) {
 // @scenario: visibility_control :: Revoking propagates to the peer; an un-revoked peer keeps the field
 #[test]
 fn revoking_for_one_recipient_does_not_affect_another_recipient() {
-    let (alice, alice_pk, work, group) = alice_sharing_work_with_a_group();
+    let (alice, alice_pk, _work, group) = alice_sharing_work_with_a_group();
 
     let mut bob = add_recipient(&alice, &alice_pk, "Bob");
     let mut carol = add_recipient(&alice, &alice_pk, "Carol");
 
-    // Make `work` group-only: remove it from the public base so the Work group
-    // is its sole grant and leaving it revokes `work` (ADR-054 D3 — an ungrouped
-    // contact otherwise keeps public-base fields). Both Bob and Carol are still
-    // ungrouped, so this adds no `work` delta; drain any baseline send.
-    alice.set_own_field_private(&work).unwrap();
+    // `work` is group-only already: the Work group lists it and it is not
+    // toggled Everyone, so the group is its sole grant and leaving it revokes
+    // `work`. Toggling it Nobody would hide it from the group too
+    // (vauchi/private#1604). Drain any baseline send.
     deliver(&alice, &mut bob);
 
     // Grant `work` to both via the group, deliver each grant.

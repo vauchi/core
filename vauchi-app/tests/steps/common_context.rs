@@ -177,10 +177,14 @@ fn alice_creates_ble_advertisement(_world: &mut VauchiWorld) {}
 // ── Device / platform context ─────────────────────────────────────────────────
 
 #[given("I am using the iOS app")]
-fn using_ios_app(_world: &mut VauchiWorld) {}
+fn using_ios_app(world: &mut VauchiWorld) {
+    world.contact_actions.platform = Some(vauchi_core::exchange::capability::Platform::Ios);
+}
 
 #[given("I am using the Android app")]
-fn using_android_app(_world: &mut VauchiWorld) {}
+fn using_android_app(world: &mut VauchiWorld) {
+    world.contact_actions.platform = Some(vauchi_core::exchange::capability::Platform::Android);
+}
 
 #[given("I am using the desktop app")]
 fn using_desktop_app(_world: &mut VauchiWorld) {}

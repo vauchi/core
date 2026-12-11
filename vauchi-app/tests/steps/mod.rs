@@ -10,6 +10,7 @@ pub mod batch4;
 pub mod ble_payload;
 pub mod card_management;
 pub mod common_context;
+pub mod contact_actions;
 pub mod contacts;
 pub mod contacts_management;
 pub mod demo_contact;

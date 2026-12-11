@@ -105,6 +105,8 @@ pub struct VauchiWorld {
     pub label_notes: Box<vauchi_core_testkit::scenarios::visibility_labels::Notes>,
     /// What the app answered the last form save with.
     pub last_action: Option<vauchi_app::ui::ActionResult>,
+    /// Bob's field, the platform and what tapping or pressing it gave.
+    pub contact_actions: Box<vauchi_core_testkit::scenarios::contact_actions::Notes>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -167,6 +169,7 @@ impl VauchiWorld {
             profile_file,
             label_notes: Box::default(),
             last_action: None,
+            contact_actions: Box::default(),
         }
     }
 
@@ -402,7 +405,9 @@ fn run_the_features() {
     // test-kit phases (#1448).
     // 224 since 2026-12-11: seventeen Contacts Management scenarios join them
     // (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 224;
+    // 240 since 2026-12-11: sixteen Contact Actions scenarios run on the
+    // test-kit phases and the contact screen flow their tests share (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 240;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

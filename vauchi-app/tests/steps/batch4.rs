@@ -19,48 +19,6 @@ fn locale_set_to(_world: &mut VauchiWorld, _locale: String) {}
 
 // ── Bob's contact field setup — parameterized ─────────────────────────────────
 
-/// `Given Bob has a phone/social/custom/website field "Label" with value "V"`
-#[given(expr = "Bob has a {word} field {string} with value {string}")]
-fn bob_has_a_labeled_field(
-    world: &mut VauchiWorld,
-    _field_type: String,
-    _label: String,
-    _value: String,
-) {
-    if !world.contacts.contains_key("Bob") {
-        world.add_test_contact("Bob");
-    }
-}
-
-/// `Given Bob has an email/address field "Label" with value "V"`
-#[given(expr = "Bob has an {word} field {string} with value {string}")]
-fn bob_has_an_labeled_field(
-    world: &mut VauchiWorld,
-    _field_type: String,
-    _label: String,
-    _value: String,
-) {
-    if !world.contacts.contains_key("Bob") {
-        world.add_test_contact("Bob");
-    }
-}
-
-/// `Given Bob has a phone/social field with value "V"` (no explicit label)
-#[given(expr = "Bob has a {word} field with value {string}")]
-fn bob_has_a_field_with_value(world: &mut VauchiWorld, _field_type: String, _value: String) {
-    if !world.contacts.contains_key("Bob") {
-        world.add_test_contact("Bob");
-    }
-}
-
-/// `Given Bob has an email/address field with value "V"` (no explicit label)
-#[given(expr = "Bob has an {word} field with value {string}")]
-fn bob_has_an_field_with_value(world: &mut VauchiWorld, _field_type: String, _value: String) {
-    if !world.contacts.contains_key("Bob") {
-        world.add_test_contact("Bob");
-    }
-}
-
 /// `Given Bob has a phone field` (bare, no label/value)
 #[given(expr = "Bob has a {word} field")]
 fn bob_has_a_field(world: &mut VauchiWorld, _field_type: String) {
@@ -383,15 +341,6 @@ fn zoom_200_percent(_world: &mut VauchiWorld) {}
 fn error_occurs(_world: &mut VauchiWorld) {}
 
 // ── When / action no-ops ──────────────────────────────────────────────────────
-
-#[when(expr = "I long-press on the {word}")]
-fn long_press_element(_world: &mut VauchiWorld, _element: String) {}
-
-#[when(expr = "I tap on the {word}")]
-fn tap_element(_world: &mut VauchiWorld, _element: String) {}
-
-#[when(expr = "I tap on the phone number")]
-fn tap_phone_number(_world: &mut VauchiWorld) {}
 
 #[when("I press Tab repeatedly")]
 fn press_tab_repeatedly(_world: &mut VauchiWorld) {}

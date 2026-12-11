@@ -498,32 +498,35 @@ fn hold(
     profile.save_exchanged_cohort_contact(&contact, &ratchet, true, registry, true)
 }
 
+/// The profile's registry re-signed with its device moved to `cohort`, and
+/// the device key that signed it.
+fn registry_in_cohort(
+    profile: &Vauchi,
+    cohort: Option<u32>,
+) -> (RegistryBroadcast, SigningKeyPair) {
+    let identity = profile.identity().unwrap();
+    let store = profile.storage().device();
+    let device_key = store.load_or_create_device_signing_key(identity).unwrap();
+    let mut registry = store.own_device_registry(identity).unwrap();
+    registry
+        .set_notice_cohort(identity.device_id(), cohort, identity.signing_keypair())
+        .unwrap();
+    let broadcast = RegistryBroadcast::signed_by_device(
+        &registry,
+        identity.signing_keypair(),
+        *identity.device_id(),
+        &device_key,
+        now(profile),
+    );
+    (broadcast, device_key)
+}
+
 // @internal
 #[test]
 fn a_glance_registry_older_than_the_held_one_saves_nothing() {
     let (alice, bob) = pair();
     let (older, _) = registry_of(&alice);
-    let identity = alice.identity().unwrap();
-    let device_key = alice
-        .storage()
-        .device()
-        .load_or_create_device_signing_key(identity)
-        .unwrap();
-    let mut registry = alice
-        .storage()
-        .device()
-        .own_device_registry(identity)
-        .unwrap();
-    registry
-        .set_notice_cohort(identity.device_id(), Some(2), identity.signing_keypair())
-        .unwrap();
-    let newer = RegistryBroadcast::signed_by_device(
-        &registry,
-        identity.signing_keypair(),
-        *identity.device_id(),
-        &device_key,
-        now(&alice),
-    );
+    let (newer, _) = registry_in_cohort(&alice, Some(2));
     hold(&bob, &alice, "Alice", &newer).unwrap();
 
     let again = hold(&bob, &alice, "Alice renamed", &older);

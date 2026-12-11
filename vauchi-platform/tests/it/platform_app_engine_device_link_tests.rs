@@ -244,8 +244,10 @@ fn unlinking_a_fresh_identitys_only_device_never_removes_it() {
     // Without notice-core a fresh identity has no saved registry and
     // unlinking reports false; with it, creation saves the registry for
     // cohort enrollment and unlinking the current device is refused
-    // (private#1375). Platform's own CI job builds without notice-core,
-    // the workspace run with it, so the test accepts exactly those two.
+    // (private#1375). notice-core is in vauchi-platform's defaults since
+    // private#1568, so every CI run takes the refusal; the first outcome is
+    // reached only by a build with default features off. The test accepts
+    // exactly those two.
     use vauchi_platform::{DomainCommand, DomainCommandResult, MobileError};
     let (engine, _dir) = create_engine_with_identity();
     let result = engine.dispatch_domain_command(DomainCommand::UnlinkDevice { device_index: 0 });

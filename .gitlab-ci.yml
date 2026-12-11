@@ -841,7 +841,10 @@ build:tests:
     # no other build exercises it, so feature-gate drift only surfaces at the
     # next downstream lock bump (web-demo froze 773 commits on exactly this,
     # 2026-06-12-web-demo-core-lock-freeze). Deny warnings so cross-feature
-    # dead code is caught here too.
+    # dead code is caught here too. It is also the only place vauchi-app's
+    # `cfg(not(feature = "notice-core"))` arms are compiled: every other
+    # build here has notice-core on (vauchi/private#1568), and no job runs
+    # their tests.
     - echo "── vauchi-app without default features ──"
     - RUSTFLAGS="-D warnings" cargo check -p vauchi-app --no-default-features
     - echo "── vauchi-cabi with secure-storage ──"
@@ -877,7 +880,11 @@ build:tests:
     - rm -rf "$ARCHIVE_DIR" && mkdir -p "$ARCHIVE_DIR"
     - cargo nextest archive -p vauchi-core --features test-kdf,testing --archive-file "$ARCHIVE_DIR/core.tar.zst"
     - cargo nextest archive -p vauchi-core --features testing --archive-file "$ARCHIVE_DIR/core-vectors.tar.zst"
-    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing --archive-file "$ARCHIVE_DIR/app.tar.zst"
+    # notice-core is in vauchi-app's defaults; named here as well, so the
+    # suite keeps its cohort arms if the defaults change. This is the one
+    # archive of the suite, and test:app the one job that runs it
+    # (vauchi/private#1568; ci/tests/notice-core-hosts.test.sh).
+    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app.tar.zst"
     - cargo nextest archive -p vauchi-app --features vauchi-app/test-support --test reachability --archive-file "$ARCHIVE_DIR/app-reachability.tar.zst"
     - cargo nextest archive -p vauchi-platform --features test-kdf --archive-file "$ARCHIVE_DIR/platform.tar.zst"
     # The dev-logging legs also build the notice core, so the hosts' reset
@@ -886,10 +893,6 @@ build:tests:
     # (ci/tests/notice-core-hosts.test.sh).
     - cargo nextest archive -p vauchi-cabi --features vauchi-cabi/dev-logging,vauchi-cabi/notice-core --archive-file "$ARCHIVE_DIR/cabi-dev-logging.tar.zst"
     - cargo nextest archive -p vauchi-platform --features vauchi-platform/dev-logging,vauchi-platform/notice-core --archive-file "$ARCHIVE_DIR/platform-dev-logging.tar.zst"
-    # The app's cohort arms build only with notice-core (vauchi/private#1375):
-    # test:app's features plus it. vauchi-core's `testing` already turns on
-    # vauchi-core/notice-core, so only vauchi-app recompiles (vauchi/private#1473).
-    - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app-notice-core.tar.zst"
     # Cucumber is harness=false, which nextest cannot archive: build the
     # binary and keep it as is.
     - |
@@ -1581,6 +1584,10 @@ test:app:
     # `just test core`, so 14 tests ran nowhere. One had gone stale and one
     # failed one run in four, unnoticed (2026-10-02, vauchi/private#438).
     # The features are in build:tests' archive.
+    #
+    # notice-core is on in it too, so this job runs the cohort arms of the
+    # multi-stage exchange and reconnect (vauchi/private#1375, #1473) that
+    # test:app-notice-core ran until vauchi/private#1568, once.
     - !reference [.archive-setup, script]
     - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app.tar.zst
   artifacts:
@@ -1588,30 +1595,6 @@ test:app:
     reports:
       junit: target/nextest/ci/junit.xml
     expire_in: 1 week
-
-# test:app's suite with notice-core on, so the cohort arms of the
-# multi-stage exchange and reconnect are tested (vauchi/private#1375,
-# #1473). Like test:app it runs in merge train cars only: not on main,
-# where build:tests still builds its archive, and in no tag pipeline, where
-# build:tests does not run (ci/tests/train-lane-once.test.sh pins where it
-# runs, ci/tests/notice-core-hosts.test.sh its archive).
-test:app-notice-core:
-  extends: [.run-archive, .validation-rust]
-  rules:
-    - !reference [.merge-train-car-only, rules]
-    - !reference [.validation-rust, rules]
-  artifacts:
-    when: always
-    reports:
-      junit: target/nextest/ci/junit.xml
-    expire_in: 1 week
-  before_script:
-    - !reference [.self-hosted, before_script]
-    - !reference [.clone-locales, before_script]
-    - !reference [.clone-themes, before_script]
-  script:
-    - !reference [.archive-setup, script]
-    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app-notice-core.tar.zst
 
 # Exercises the `dev-logging` feature ON path (the native tracing
 # subscriber the mobile/desktop bridge installs). Every other test job runs

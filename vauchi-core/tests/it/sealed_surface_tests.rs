@@ -137,6 +137,15 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::clear_recovery_passphrase, read),
         row!(ProfileEngine::clear_relay_list, read),
         row!(ProfileEngine::clock, Seam),
+        #[cfg(feature = "notice-core")]
+        row!(
+            ProfileEngine::cohort_exchange_bootstrap,
+            Read(|v| format!(
+                "{:?}",
+                ProfileEngine::cohort_exchange_bootstrap(v)
+                    .map(|(registry, device)| (registry, device.public_key()))
+            ))
+        ),
         row!(ProfileEngine::cohort_exchange_session, StandIn),
         row!(ProfileEngine::complete_link_exchange, StandIn),
         row!(ProfileEngine::complete_relay_exchange, StandIn),
@@ -775,7 +784,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            135 + usize::from(cfg!(feature = "notice-core")),
+            135 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

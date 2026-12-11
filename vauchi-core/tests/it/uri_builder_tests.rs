@@ -201,7 +201,6 @@ fn test_address_generates_map_query() {
     assert!(uri_str.starts_with("geo:") || uri_str.contains("maps"));
 }
 
-// @scenario: contact_actions :: Address opens web maps on desktop
 // @internal
 #[test]
 fn test_address_is_url_encoded() {
@@ -259,7 +258,6 @@ fn test_custom_field_uses_heuristic_for_uri() {
     assert!(uri.unwrap().starts_with("tel:"));
 }
 
-// @scenario: contact_actions :: Custom field with plain text shows copy option
 // @internal
 #[test]
 fn test_custom_field_plain_text_returns_none() {
@@ -268,7 +266,6 @@ fn test_custom_field_plain_text_returns_none() {
     assert!(uri.is_none());
 }
 
-// @scenario: contact_actions :: Custom field with plain text shows copy option
 // @internal
 #[test]
 fn test_custom_to_action_copy_for_plain_text() {
@@ -281,8 +278,7 @@ fn test_custom_to_action_copy_for_plain_text() {
 // Security: URI Scheme Whitelist
 // ============================================================
 
-// @scenario: contact_actions :: URLs are validated before opening
-// @scenario: contact_actions :: Only safe URI schemes are allowed
+// @internal
 #[rstest::rstest]
 #[case("javascript:alert(1)")]
 #[case("file:///etc/passwd")]
@@ -392,7 +388,6 @@ fn test_email_secondary_actions() {
 }
 
 // @scenario: contact_actions :: Website field offers Open URL and Copy actions
-// @scenario: contact_actions :: Long press website shows action menu
 // @internal
 #[test]
 fn test_website_secondary_actions() {
@@ -404,7 +399,6 @@ fn test_website_secondary_actions() {
 }
 
 // @scenario: contact_actions :: Address field offers Get Directions and Open Map and Copy actions
-// @scenario: contact_actions :: Long press address shows action menu
 // @internal
 #[test]
 fn test_address_secondary_actions() {
@@ -425,7 +419,6 @@ fn test_address_secondary_actions() {
 }
 
 // @scenario: contact_actions :: Social field offers Open Profile and Copy actions
-// @scenario: contact_actions :: Long press social field shows action menu
 // @internal
 #[test]
 fn test_social_secondary_actions() {
@@ -777,8 +770,6 @@ fn test_action_type_categorization() {
 // ============================================================
 
 /// Security test: XSS attempt in website field blocked
-/// Maps to: contact_actions.feature #45 — "URLs are validated before opening"
-// @scenario: contact_actions :: URLs are validated before opening
 // @internal
 #[test]
 fn test_xss_in_website_blocked() {
@@ -797,8 +788,6 @@ fn test_xss_in_website_blocked() {
 }
 
 /// Security test: Data URI scheme blocked
-/// Maps to: contact_actions.feature #46 — "Only safe URI schemes are allowed"
-// @scenario: contact_actions :: Only safe URI schemes are allowed
 // @internal
 #[test]
 fn test_data_uri_blocked() {
@@ -816,8 +805,6 @@ fn test_data_uri_blocked() {
 }
 
 /// Security test: FTP scheme blocked
-/// Maps to: contact_actions.feature #46 — "Only safe URI schemes are allowed"
-// @scenario: contact_actions :: Only safe URI schemes are allowed
 // @internal
 #[test]
 fn test_ftp_scheme_blocked() {
@@ -827,8 +814,6 @@ fn test_ftp_scheme_blocked() {
 }
 
 /// Security test: Custom field with malicious content
-/// Maps to: contact_actions.feature #46 — "Only safe URI schemes are allowed"
-// @scenario: contact_actions :: Only safe URI schemes are allowed
 // @internal
 #[test]
 fn test_custom_field_malicious_url_blocked() {
@@ -954,7 +939,6 @@ proptest! {
 
 // ============================================================
 // Phone Number Validation (SP-12a)
-// @scenario: contact_actions :: Malformed phone number shows error
 // ============================================================
 
 /// Feature: contact_actions.feature @error @malformed
@@ -982,7 +966,6 @@ fn test_validate_phone_accepts_valid_formats() {
 
 /// Feature: contact_actions.feature @error @malformed
 /// to_uri() must return None for malformed phone numbers.
-// @scenario: contact_actions :: Malformed phone number shows error
 // @internal
 #[test]
 fn test_malformed_phone_to_uri_returns_none() {
@@ -995,7 +978,6 @@ fn test_malformed_phone_to_uri_returns_none() {
 
 /// Feature: contact_actions.feature @error @malformed
 /// to_uri() must return None for phone with insufficient digits.
-// @scenario: contact_actions :: Malformed phone number shows error
 // @internal
 #[test]
 fn test_short_phone_to_uri_returns_none() {
@@ -1008,7 +990,6 @@ fn test_short_phone_to_uri_returns_none() {
 
 /// Feature: contact_actions.feature @error @malformed
 /// to_action() must return CopyToClipboard for malformed phone numbers.
-// @scenario: contact_actions :: Malformed phone number shows error
 // @internal
 #[test]
 fn test_malformed_phone_to_action_returns_copy() {
@@ -1033,7 +1014,6 @@ fn test_valid_phone_to_uri_still_works() {
 }
 
 /// Edge case: phone with only whitespace should return None.
-// @scenario: contact_actions :: Malformed phone number shows error
 // @internal
 #[test]
 fn test_whitespace_phone_to_uri_returns_none() {
@@ -1045,7 +1025,6 @@ fn test_whitespace_phone_to_uri_returns_none() {
 }
 
 /// Edge case: phone with letters mixed in should return None.
-// @scenario: contact_actions :: Malformed phone number shows error
 // @internal
 #[test]
 fn test_phone_with_letters_to_uri_returns_none() {

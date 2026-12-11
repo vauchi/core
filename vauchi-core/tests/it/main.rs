@@ -738,6 +738,7 @@ mod trust_metrics_proptest;
 mod trust_metrics_tests;
 mod trust_metrics_wiring_tests;
 mod unicode_adversarial_tests;
+mod unlock_hash_count_tests;
 mod unlock_wait_fault_tests;
 mod unlock_wait_tests;
 mod uri_builder_tests;

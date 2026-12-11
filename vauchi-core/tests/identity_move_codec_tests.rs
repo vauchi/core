@@ -240,6 +240,42 @@ fn d7_rule1_a_key_or_signature_of_another_length_is_refused() {
     }
 }
 
+/// A length field that names another length than its field has is
+/// refused, even when the bytes after it would read as a move.
+// @internal
+#[test]
+fn d7_rule1_a_length_field_that_misstates_its_field_is_refused() {
+    let bytes = mv(0x11, 0x22).to_bytes();
+    for (offset, wrong) in [(5, 33u16), (5, 31), (72, 65), (72, 63)] {
+        let mut misstated = bytes.clone();
+        misstated[offset..offset + 2].copy_from_slice(&wrong.to_be_bytes());
+        assert_eq!(
+            MoveChain::decode(&misstated),
+            Err(SuccessionError::Malformed),
+            "length {wrong} at byte {offset}"
+        );
+    }
+}
+
+/// Every bit of a two-move chain, flipped one at a time, is refused by the
+/// layout or by phase one: none of its bytes goes unchecked.
+// @internal
+#[test]
+fn every_flipped_bit_is_refused() {
+    let chain = MoveChain::new(vec![mv(0x11, 0x22), mv(0x22, 0x33)]).to_bytes();
+    for index in 0..chain.len() {
+        for bit in 0..8 {
+            let mut bytes = chain.clone();
+            bytes[index] ^= 1 << bit;
+
+            let result = MoveChain::decode_payload(&bytes)
+                .and_then(|read| read.check(&key(0x22), &commit(0x33)).map(|_| ()));
+
+            assert!(result.is_err(), "byte {index} bit {bit} passed");
+        }
+    }
+}
+
 // @internal
 #[test]
 fn d7_rule1_a_chain_with_a_byte_left_over_is_refused() {
@@ -515,20 +551,6 @@ proptest! {
         prop_assert_eq!(decoded.moves(), moves.as_slice());
         let checked = decoded.check(&id, &broadcast).unwrap();
         prop_assert_eq!(MoveChain::new(checked.moves().to_vec()).to_bytes(), bytes);
-    }
-
-    /// Every flipped bit of a two-move chain is refused by the layout or by
-    /// phase one: none of its bytes goes unchecked.
-    // @internal
-    #[test]
-    fn every_flipped_bit_is_refused(index in 0usize..(2 * MOVE_LEN), bit in 0u8..8) {
-        let mut bytes = MoveChain::new(vec![mv(0x11, 0x22), mv(0x22, 0x33)]).to_bytes();
-        bytes[index] ^= 1 << bit;
-
-        let result = MoveChain::decode_payload(&bytes)
-            .and_then(|chain| chain.check(&key(0x22), &commit(0x33)).map(|_| ()));
-
-        prop_assert!(result.is_err(), "byte {} bit {} passed", index, bit);
     }
 
     /// A chain cut anywhere but its end fails: inside a move by the layout,

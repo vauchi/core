@@ -28,5 +28,6 @@ pub mod pre_signed;
 pub mod scenario_context;
 pub mod security;
 pub mod visibility;
+pub mod visibility_control;
 pub mod visibility_label_screens;
 pub mod visibility_labels;

@@ -398,7 +398,9 @@ fn run_the_features() {
     // 201 since 2026-12-11: 19 Visibility Labels scenarios run on the test-kit
     // and app flows their integration tests share; the passing count on features
     // main was 182 before them (#1448).
-    const MIN_WIRED_SCENARIOS: usize = 201;
+    // 207 since 2026-12-11: six Visibility Control scenarios run on the same
+    // test-kit phases (#1448).
+    const MIN_WIRED_SCENARIOS: usize = 207;
     if scenarios.passed < MIN_WIRED_SCENARIOS {
         eprintln!(
             "cucumber GATE failed: {} wired scenario(s) passed, expected at least \

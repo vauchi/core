@@ -298,6 +298,7 @@ fn remove_from_my_contacts(world: &mut VauchiWorld, name: String) {
 /// The removed contact is gone, and with it every group membership and
 /// override it had.
 #[then("all visibility rules for Dave should be deleted")]
+#[then("all visibility rules for Dave should be removed")]
 fn all_visibility_rules_deleted(world: &mut VauchiWorld) {
     let deleted = super::visibility_labels::deleted(world);
     assert_eq!(deleted.name(), "Dave", "another contact was removed");

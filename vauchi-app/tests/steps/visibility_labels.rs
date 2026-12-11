@@ -30,7 +30,7 @@ fn contacts(world: &VauchiWorld) -> Vec<(&str, &str)> {
         .collect()
 }
 
-fn bring_online(world: &mut VauchiWorld, name: &str) {
+pub(super) fn bring_online(world: &mut VauchiWorld, name: &str) {
     let stand_in = world.contacts.get(name).cloned();
     let id = world
         .label_notes
@@ -38,7 +38,7 @@ fn bring_online(world: &mut VauchiWorld, name: &str) {
     world.contacts.insert(name.to_string(), id);
 }
 
-fn entry_in_play(world: &VauchiWorld) -> String {
+pub(super) fn entry_in_play(world: &VauchiWorld) -> String {
     world
         .label_notes
         .entry

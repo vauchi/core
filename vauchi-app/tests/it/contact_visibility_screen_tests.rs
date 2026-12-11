@@ -207,6 +207,24 @@ fn each_entry_says_why_the_contact_sees_it_or_not() {
     );
 }
 
+/// A field toggled Nobody is hidden from a member of a group that lists
+/// it (vauchi/private#1604), and its line says so instead of naming the
+/// group (round-20 review Codex F6).
+// @internal
+#[test]
+fn an_entry_toggled_nobody_reads_hidden_though_a_group_lists_it() {
+    let w = world();
+    w.vauchi.set_own_field_private(&w.mobile).expect("nobody");
+    let engine = open(w.vauchi, &w.grace);
+    let items = toggles(&engine.current_screen());
+    let mobile = toggle(&items, &w.mobile);
+
+    assert_eq!(
+        (mobile.selected, mobile.subtitle.as_deref()),
+        (false, Some("Hidden from Grace"))
+    );
+}
+
 // @internal
 #[test]
 fn the_intro_states_that_a_switch_here_wins_over_groups() {

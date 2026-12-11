@@ -181,14 +181,14 @@ pub use crate::emergency::MAX_TRUSTED_CONTACTS;
 pub use emergency::BroadcastResult;
 
 // Vauchi
+pub use vauchi::unlock_wait::{UNLOCK_ATTEMPTS_BEFORE_A_WAIT, UnlockWait};
 pub use vauchi::{
     ArrivalsWhileSealed, AuthMode, AuthSession, BIOMETRIC_UNLOCK_MIN_DURATION, BackupProgress,
     BiometricUnlockOutcome, DeviceInfo, DeviceLinkResult, DeviceRemoval, DuressUnlock,
     ExchangeQrData, GroupDraft, HandBackRestoreStatus, ImportResult, ImportWarning,
     InPersonHandBack, LinkAdoptOutcome, ProfileEngine, RecoveryClaimContact, RecoveryReadiness,
-    RekeyAnswerTaken, RekeyDelivery, RekeyWait, SearchFacets, SetupProgress,
-    UNLOCK_ATTEMPTS_BEFORE_A_WAIT, UnlockWait, Vauchi, VauchiBuilder, VauchiSyncOutcome,
-    WeakCredential, guardian_backups_are_delivered, validate_duress_pin,
+    RekeyAnswerTaken, RekeyDelivery, RekeyWait, SearchFacets, SetupProgress, Vauchi, VauchiBuilder,
+    VauchiSyncOutcome, WeakCredential, guardian_backups_are_delivered, validate_duress_pin,
 };
 #[cfg(feature = "network-http")]
 pub use vauchi::{

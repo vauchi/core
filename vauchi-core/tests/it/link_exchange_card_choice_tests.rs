@@ -32,23 +32,20 @@ fn dressed_at(mock: &MockRelay, name: &str) -> (Vauchi, tempfile::TempDir, Strin
     config.ohttp.allow_direct = true;
     let mut vauchi = VauchiBuilder::new().config(config).build().unwrap();
     vauchi.create_identity(name).unwrap();
-    let mut card = vauchi.own_card().unwrap().unwrap();
-    let mut ids = Vec::new();
+    let work = vauchi.create_group("Work").unwrap().id().to_owned();
     for label in [NOBODY, EVERYONE, UNTOGGLED, WORK_ONLY] {
         let field = ContactField::new(FieldType::Custom, label, &format!("{label} value"), 0);
-        ids.push(field.id().to_owned());
-        card.add_field(field).unwrap();
+        let id = field.id().to_owned();
+        vauchi.add_own_field(field).unwrap();
+        match label {
+            NOBODY => vauchi.set_own_field_private(&id).unwrap(),
+            EVERYONE => vauchi.set_own_field_public(&id).unwrap(),
+            _ => {}
+        }
+        if [NOBODY, WORK_ONLY].contains(&label) {
+            vauchi.set_group_field_visibility(&work, &id, true).unwrap();
+        }
     }
-    card.field_visibility_mut().set_nobody(&ids[0]);
-    card.field_visibility_mut().set_everyone(&ids[1]);
-    vauchi.update_own_card(&card).unwrap();
-    let work = vauchi.create_group("Work").unwrap().id().to_owned();
-    vauchi
-        .set_group_field_visibility(&work, &ids[0], true)
-        .unwrap();
-    vauchi
-        .set_group_field_visibility(&work, &ids[3], true)
-        .unwrap();
     (vauchi, dir, work)
 }
 

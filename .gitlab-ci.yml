@@ -841,10 +841,11 @@ build:tests:
     # no other build exercises it, so feature-gate drift only surfaces at the
     # next downstream lock bump (web-demo froze 773 commits on exactly this,
     # 2026-06-12-web-demo-core-lock-freeze). Deny warnings so cross-feature
-    # dead code is caught here too. It is also the only place vauchi-app's
-    # `cfg(not(feature = "notice-core"))` arms are compiled: every other
-    # build here has notice-core on (vauchi/private#1568), and no job runs
-    # their tests.
+    # dead code is caught here too. It builds vauchi-app without notice-core
+    # but also without ui::app_engine, which needs network-rustls, and that
+    # module holds all of vauchi-app's `cfg(not(feature = "notice-core"))`
+    # arms: no job compiles those arms since vauchi/private#1568 (a
+    # compile_error! in one passed this command).
     - echo "── vauchi-app without default features ──"
     - RUSTFLAGS="-D warnings" cargo check -p vauchi-app --no-default-features
     - echo "── vauchi-cabi with secure-storage ──"
@@ -882,7 +883,8 @@ build:tests:
     - cargo nextest archive -p vauchi-core --features testing --archive-file "$ARCHIVE_DIR/core-vectors.tar.zst"
     # notice-core is in vauchi-app's defaults; named here as well, so the
     # suite keeps its cohort arms if the defaults change. This is the one
-    # archive of the suite, and test:app the one job that runs it
+    # archive of the suite, and test:app the one job that runs all of it;
+    # check:journey-fixtures runs named fixture tests from it as well
     # (vauchi/private#1568; ci/tests/notice-core-hosts.test.sh).
     - cargo nextest archive -p vauchi-app --features test-kdf,network-http,testing,notice-core --archive-file "$ARCHIVE_DIR/app.tar.zst"
     - cargo nextest archive -p vauchi-app --features vauchi-app/test-support --test reachability --archive-file "$ARCHIVE_DIR/app-reachability.tar.zst"

@@ -6,41 +6,46 @@
 # The hosts' reset for a profile the notice rollback guard refuses is built
 # only with the notice-core feature (vauchi/private#1492), so one platform
 # and one cabi test archive must build it: test:dev-logging runs both. The
-# app's cohort arms are built only with it too (vauchi/private#1375): the
-# one archive of vauchi-app's suite builds it, and test:app runs that
-# archive, the only job that does, so each cohort test runs once
-# (vauchi/private#1473, #1568). They are built in build:tests, which must run
-# in no tag pipeline: its cabi and platform archives also build dev-logging,
-# which implies dev-build, and a tag build refuses that (private#794).
+# app's cohort arms are built only with it too (vauchi/private#1375): build:tests
+# archives vauchi-app's whole suite once, with notice-core named, and
+# test:app is the one job that runs all of it, so each cohort test runs once
+# (vauchi/private#1473, #1568). check:journey-fixtures runs named fixture
+# tests from the same archive through ci/journey-fixture-tests.sh; each of
+# that script's runs must name its tests with -E. The archives are built in
+# build:tests, which must run in no tag pipeline: its cabi and platform
+# archives also build dev-logging, which implies dev-build, and a tag build
+# refuses that (private#794).
 #
-# A release build carries the cohort path (vauchi/private#1568, SC-81):
-# release bindings build vauchi-cabi and vauchi-platform with their default
-# features (scripts/build-bindings.sh, ci/package.yml), a build without
-# notice-core refuses every sync, and a tag build refuses dev-build. So the
-# manifests must hold that notice-core implies no dev-build, that vauchi-app
-# turns it on by default for the Rust shells that build it with its default
-# features, that both binding crates turn it on by default as well (they
-# take vauchi-app without its defaults), and that dev-logging and
-# dev-local-content still imply dev-build.
+# A release build carries the cohort path (vauchi/private#1568, SC-81). The
+# rules for the defaults of vauchi-app, vauchi-cabi and vauchi-platform, and
+# which features count as not for release, are in
+# ci/tests/release-features.py, which follows the feature graph through all
+# four manifests, as cargo does.
 #
-# Run with no argument, it checks .gitlab-ci.yml and the manifests, and
-# that each fixture in ci/tests/fixtures/notice-core-hosts/ fails for the
-# reason its case names: a .yml fixture is a CI config, a directory holds
-# the feature tables of the manifests it replaces. `--check <ci-config>`
-# checks one CI config.
+# Run with no argument, it checks .gitlab-ci.yml, the manifests and
+# ci/journey-fixture-tests.sh, and that each fixture in
+# ci/tests/fixtures/notice-core-hosts/ fails for the reason its case names:
+# a .yml fixture is a CI config, a .sh fixture a journey script, a directory
+# holds manifests that replace the real ones. `--check <ci-config>` checks
+# one CI config.
 #
-# What it cannot see, by design (it reads one YAML file and three
-# manifests as text, it does not run GitLab or cargo):
+# What it cannot see, by design (it reads one YAML file and one script as
+# text and the manifests as TOML; it does not run GitLab or cargo):
 # - a release script or job that passes --no-default-features or its own
 #   feature list to vauchi-cabi or vauchi-platform
-# - a feature array written with single quotes or across a comment line
 # - a job renamed from build:tests or test:app: the check then fails as
 #   missing, but whether test:dev-logging still runs the host archives is
 #   not checked
 # - test:app's rules, which come from the included .validation-rust:
 #   ci/tests/train-lane-once.test.sh pins where it runs
-# - a second run of vauchi-app's suite in a job of an included file, or one
-#   that names the archive through a variable
+# - a test command in an included file, or one that does not begin its
+#   script line (inside `$(...)`, after `&&`, in an `if` or a `- |` block's
+#   later shell): only .gitlab-ci.yml's own jobs are read, line by line
+# - a whole-suite run that a nextest filter other than -E, --filterset,
+#   --filter-expr or a `--` list narrows, or one through another script
+#   than ci/journey-fixture-tests.sh. An archive whose package is a
+#   variable is refused; a run whose archive is a variable counts as a
+#   run of the suite
 # - a leg weakened on purpose (`--no-run`, `--no-tests=pass`, `--lib`,
 #   `|| true`, `allow_failure:`, the archive overwritten, a second producer
 #   in another job, the command folded behind `echo`): this guards against
@@ -195,6 +200,44 @@ jobs_of() { # config
     awk '/^[^[:space:]#][^[:space:]]*:[[:space:]]*$/ { sub(/:[[:space:]]*$/, ""); print }' "$1"
 }
 
+# One line per cargo test command that begins a script line of `job`:
+# `job verb packages archive whole filtered`. verb is archive (cargo
+# nextest archive) or run (cargo nextest run, cargo test); packages are the
+# -p/--package values joined by commas, `*` for none (the workspace);
+# archive is the --archive-file name without its quotes and $ARCHIVE_DIR/,
+# `-` for none; whole is 0 when --test, --lib, --bin, --doc, --example,
+# --bench or --no-run narrows the command; filtered is 1 when -E,
+# --filterset, --filter-expr or a `--` filter names tests.
+test_commands() { # config, job
+    commands "$(section "$(job_block "$1" "$2")" script)" | awk -v job="$2" -v q="'" '
+        function strip(s) {
+            gsub(/"/, "", s)
+            gsub(q, "", s)
+            sub(/^[$][{]?ARCHIVE_DIR[}]?\//, "", s)
+            return s
+        }
+        {
+            n = split($0, w, /[[:space:]]+/)
+            if (w[1] != "cargo") next
+            if (w[2] == "nextest" && (w[3] == "archive" || w[3] == "run")) { verb = w[3]; i = 4 }
+            else if (w[2] == "test") { verb = "run"; i = 3 }
+            else next
+            pkgs = ""; file = "-"; whole = 1; filtered = 0
+            for (; i <= n; i++) {
+                t = w[i]
+                if (t == "-p" || t == "--package") { i++; pkgs = pkgs "," strip(w[i]); continue }
+                if (t ~ /^-p./) { pkgs = pkgs "," strip(substr(t, 3)); continue }
+                if (t ~ /^--package=/) { pkgs = pkgs "," strip(substr(t, 11)); continue }
+                if (t == "--archive-file") { i++; file = strip(w[i]); continue }
+                if (t ~ /^--archive-file=/) { file = strip(substr(t, 16)); continue }
+                if (t ~ /^--(test|lib|bin|doc|example|bench|no-run)(=|$)/) whole = 0
+                if (t == "-E" || t == "--" || t ~ /^--(filterset|filter-expr)(=|$)/) filtered = 1
+            }
+            print job, verb, (pkgs == "" ? "*" : substr(pkgs, 2)), file, whole, filtered
+        }
+    '
+}
+
 app_run='cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/app.tar.zst'
 
 check() { # ci-config
@@ -217,26 +260,33 @@ check() { # ci-config
         'the app archive builds notice-core'
     expect test:app "$app_run" 'test:app runs the app archive'
 
-    # Each leg of vauchi-app without --test archives its whole suite, and
-    # every archive of it is run: two would run each test twice.
-    suites=$(commands "$(section "$(job_block "$config" build:tests)" script)" |
-        awk '/^cargo nextest archive -p vauchi-app / && !/ --test / { n++ } END { print n + 0 }')
-    if [ "$suites" -eq 1 ]; then
+    # vauchi-app's whole suite is archived once and run once, in test:app;
+    # a filtered run names tests and does not count (vauchi/private#1568).
+    tests=$(for job in $(jobs_of "$config"); do test_commands "$config" "$job"; done)
+    unnamed=$(printf '%s\n' "$tests" | awk '$2 == "archive" && $3 ~ /[$]/ { printf " %s", $1 }')
+    if [ -z "$unnamed" ]; then
+        echo "ok: every test archive names its package literally"
+    else
+        echo "FAIL: every test archive names its package literally:$unnamed"
+        failed=1
+    fi
+    suites=$(printf '%s\n' "$tests" | awk '$2 == "archive" && $5 == 1 && ("," $3 ",") ~ /,(vauchi-app|[*]),/')
+    if [ "$(printf '%s\n' "$suites" | awk 'NF { n++ } END { print n + 0 }')" -eq 1 ] &&
+        [ "$(printf '%s\n' "$suites" | awk '{ print $1 }')" = build:tests ]; then
         echo "ok: build:tests archives vauchi-app's suite once"
     else
         echo "FAIL: build:tests archives vauchi-app's suite once"
         failed=1
     fi
-    others=""
-    for job in $(jobs_of "$config"); do
-        if [ "$job" != test:app ] && runs "$(section "$(job_block "$config" "$job")" script)" "$app_run"; then
-            others="$others $job"
-        fi
-    done
-    if [ -z "$others" ]; then
-        echo "ok: no job but test:app runs the app archive"
+    whole_runs=$(printf '%s\n' "$tests" | awk -v archives=" $(printf '%s\n' "$suites" | awk '{ printf "%s ", $4 }')" '
+        $2 != "run" || $5 == 0 || $6 == 1 { next }
+        $4 == "-" && ("," $3 ",") ~ /,(vauchi-app|[*]),/ { printf " %s", $1; next }
+        $4 != "-" && (index(archives, " " $4 " ") || $4 ~ /[$]/) { printf " %s", $1 }
+    ')
+    if [ "$whole_runs" = " test:app" ]; then
+        echo "ok: vauchi-app's whole suite runs once, in test:app"
     else
-        echo "FAIL: no job but test:app runs the app archive:$others"
+        echo "FAIL: vauchi-app's whole suite runs once, in test:app:${whole_runs:- none}"
         failed=1
     fi
 
@@ -253,60 +303,28 @@ check() { # ci-config
     return "$failed"
 }
 
-# The value of feature `name` in a manifest's [features] table, joined onto
-# one line with comments dropped: `a = ["b", "c"]` gives ` ["b", "c"]`.
-# Empty when the table has no such feature.
-feature() { # manifest, name
-    awk -v name="$2" '
-        /^[[:space:]]*\[/ { inside = ($0 ~ /^[[:space:]]*\[features\][[:space:]]*(#.*)?$/); next }
-        !inside { next }
-        { sub(/[[:space:]]*#.*$/, "") }
-        value == "" && index($0, name) == 1 && substr($0, length(name) + 1) ~ /^[[:space:]]*=/ {
-            value = substr($0, index($0, "=") + 1)
-            if (value ~ /\]/) { print value; exit }
-            next
-        }
-        value != "" { value = value " " $0; if ($0 ~ /\]/) { print value; exit } }
-    ' "$1"
+# The release builds' features, resolved through the four manifests by
+# ci/tests/release-features.py; each argument `crate=file` replaces one.
+check_manifests() { # [crate=manifest ...]
+    python3 ci/tests/release-features.py . "$@"
 }
 
-lists() { # manifest, feature, item
-    feature "$1" "$2" | grep -q -F "\"$3\""
-}
-
-builds_cohort_in_release() { # vauchi-app manifest
-    lists "$1" notice-core vauchi-core/notice-core && ! lists "$1" notice-core dev-build
-}
-
-cohort_by_default() { # binding crate manifest
-    lists "$1" default notice-core && lists "$1" notice-core vauchi-app/notice-core
-}
-
-check_manifests() { # vauchi-app, vauchi-cabi, vauchi-platform manifests
-    m_failed=0
-    holds() { # what it shows, then the command that shows it
-        m_what=$1
-        shift
-        if "$@"; then
-            echo "ok: $m_what"
-        else
-            echo "FAIL: $m_what"
-            m_failed=1
-        fi
-    }
-
-    holds "vauchi-app's notice-core builds the core's and implies no dev-build" \
-        builds_cohort_in_release "$1"
-    holds 'vauchi-app turns notice-core on by default' lists "$1" default notice-core
-    holds 'vauchi-cabi turns notice-core on by default' cohort_by_default "$2"
-    holds 'vauchi-platform turns notice-core on by default' cohort_by_default "$3"
-    holds "vauchi-app's dev-local-content implies dev-build" \
-        lists "$1" dev-local-content dev-build
-    holds "vauchi-cabi's dev-logging implies dev-build" \
-        lists "$2" dev-logging vauchi-app/dev-build
-    holds "vauchi-platform's dev-logging implies dev-build" \
-        lists "$3" dev-logging vauchi-app/dev-build
-    return "$m_failed"
+# check:journey-fixtures runs tests from test:app's archive through
+# ci/journey-fixture-tests.sh. Each of the script's runs must name its tests
+# with -E: then the job runs those fixture tests, not the suite again.
+check_journey() { # script
+    if ! grep -q 'app\.tar\.zst' "$1" || ! grep -q '^run[[:space:]]' "$1"; then
+        echo "FAIL: check:journey-fixtures runs only named tests from the app archive: no run of it in $1"
+        return 1
+    fi
+    unnamed=$(awk '/^run([[:space:]]|$)/ && !/[[:space:]]-E[[:space:]]/ { printf " %d", NR }' "$1")
+    if [ -z "$unnamed" ]; then
+        echo "ok: check:journey-fixtures runs only named tests from the app archive"
+    else
+        echo "FAIL: check:journey-fixtures runs only named tests from the app archive"
+        echo "  a run without -E at line(s)$unnamed of $1"
+        return 1
+    fi
 }
 
 if [ "${1:-}" = "--check" ]; then
@@ -321,26 +339,28 @@ else
     echo "FAIL: .gitlab-ci.yml does not hold what the notice-core tests need"
     status=1
 fi
-if check_manifests vauchi-app/Cargo.toml vauchi-cabi/Cargo.toml vauchi-platform/Cargo.toml; then
+if check_manifests; then
     echo "=== manifests: pass"
 else
     echo "FAIL: the manifests do not let a release build carry the cohort path"
     status=1
 fi
+if check_journey ci/journey-fixture-tests.sh; then
+    echo "=== ci/journey-fixture-tests.sh: pass"
+else
+    status=1
+fi
 
-# A manifest fixture's own file for `crate`, or the real manifest.
-manifest_of() { # fixture directory, crate
-    if [ -f "$fixtures/$1/$2.toml" ]; then
-        echo "$fixtures/$1/$2.toml"
-    else
-        echo "$2/Cargo.toml"
-    fi
-}
-
+# A fixture directory replaces the manifests it holds, a .sh fixture
+# ci/journey-fixture-tests.sh, a .yml fixture .gitlab-ci.yml.
 check_fixture() { # fixture
     if [ -d "$fixtures/$1" ]; then
-        check_manifests "$(manifest_of "$1" vauchi-app)" \
-            "$(manifest_of "$1" vauchi-cabi)" "$(manifest_of "$1" vauchi-platform)"
+        # shellcheck disable=SC2046 # fixture paths hold no spaces
+        check_manifests $(for crate in vauchi-app vauchi-cabi vauchi-platform; do
+            if [ -f "$fixtures/$1/$crate.toml" ]; then echo "$crate=$fixtures/$1/$crate.toml"; fi
+        done)
+    elif [ -f "$fixtures/$1.sh" ]; then
+        check_journey "$fixtures/$1.sh"
     else
         check "$fixtures/$1.yml"
     fi
@@ -348,7 +368,13 @@ check_fixture() { # fixture
 
 # Each fixture must fail, with the line its case names.
 caught() { # fixture, expected FAIL line
-    if [ -d "$fixtures/$1" ]; then label="$1/"; else label="$1.yml"; fi
+    if [ -d "$fixtures/$1" ]; then
+        label="$1/"
+    elif [ -f "$fixtures/$1.sh" ]; then
+        label="$1.sh"
+    else
+        label="$1.yml"
+    fi
     if out=$(check_fixture "$1"); then
         echo "FAIL: $label passed; the check cannot see what it guards"
         status=1
@@ -378,12 +404,13 @@ caught app-archive-in-tag-job 'FAIL: the app archive builds notice-core'
 caught app-archive-tag-rule 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-indented-rules 'FAIL: build:tests may run in a tag pipeline'
 caught app-archive-not-run 'FAIL: test:app runs the app archive'
+caught app-archive-not-run "FAIL: vauchi-app's whole suite runs once, in test:app: none"
 caught app-suite-twice "FAIL: build:tests archives vauchi-app's suite once"
-caught app-archive-run-twice 'FAIL: no job but test:app runs the app archive: test:app-notice-core'
-caught dev-only-cohort "FAIL: vauchi-app's notice-core builds the core's and implies no dev-build"
-caught dev-only-cohort 'FAIL: vauchi-app turns notice-core on by default'
-caught dev-only-cohort 'FAIL: vauchi-cabi turns notice-core on by default'
-caught dev-only-cohort 'FAIL: vauchi-platform turns notice-core on by default'
+caught app-suite-twice "FAIL: vauchi-app's whole suite runs once, in test:app: test:app test:app-notice-core"
+caught app-archive-run-twice "FAIL: vauchi-app's whole suite runs once, in test:app: test:app test:app-notice-core"
+caught dev-only-cohort "FAIL: vauchi-app's default builds the cohort runtime"
+caught dev-only-cohort "FAIL: vauchi-cabi's default builds the cohort runtime"
+caught dev-only-cohort "FAIL: vauchi-platform's default builds the cohort runtime"
 caught dev-features-released "FAIL: vauchi-app's dev-local-content implies dev-build"
 caught dev-features-released "FAIL: vauchi-cabi's dev-logging implies dev-build"
 caught dev-features-released "FAIL: vauchi-platform's dev-logging implies dev-build"
@@ -398,5 +425,6 @@ caught app-run-twice-in-job "FAIL: vauchi-app's whole suite runs once, in test:a
 caught app-suite-package-spelling "FAIL: build:tests archives vauchi-app's suite once"
 caught app-suite-package-spelling "FAIL: vauchi-app's whole suite runs once, in test:app: test:app-again test:app"
 caught app-suite-variable 'FAIL: every test archive names its package literally: build:tests'
+caught journey-unfiltered 'FAIL: check:journey-fixtures runs only named tests from the app archive'
 
 exit "$status"

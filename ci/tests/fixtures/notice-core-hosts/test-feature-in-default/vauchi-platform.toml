@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # A test-only feature that implies no dev-build in the release bindings'
-# default: test-kdf weakens Argon2id, and nothing about dev-build sees it.
+# default: test-kdf weakens Argon2id, and the dev-build rule does not see
+# it (a separate guard refuses test-kdf, in release builds only).
 
 [dependencies]
 vauchi-core = { workspace = true, default-features = false, features = ["network-rustls", "network-http"] }

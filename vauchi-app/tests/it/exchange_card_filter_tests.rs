@@ -425,6 +425,44 @@ fn a_link_opened_again_after_one_completed_reaches_a_new_peer() {
     );
 }
 
+/// The groups the success screen says the new contact joined.
+fn added_to(engine: &AppEngine) -> Vec<String> {
+    engine
+        .current_screen()
+        .components
+        .iter()
+        .find_map(|component| match component {
+            Component::InfoPanel { id, items, .. } if id == "added_to_groups" => {
+                Some(items.iter().map(|item| item.title.clone()).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// A Link with Work picked puts Bob in Work, and its success screen says
+/// so as the other modes' do (round-20 review Codex F5 on the app).
+// @internal
+#[test]
+fn a_link_with_work_picked_says_the_contact_joined_work() {
+    let mock = MockRelay::start();
+    mock.enable_escrow_store();
+    let (alice_profile, a) = at_relay(&mock, "Alice");
+    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let _dirs = [a, b];
+    let work = dress_alice(&alice_profile);
+    let mut alice = engine_with(alice_profile, true);
+    let mut bob = engine_with(bob_profile, false);
+
+    alice_starts(&mut alice, ExchangeMode::Link, Some(&work));
+    run_link(&mut alice, &mut bob);
+
+    assert_eq!(
+        (stored_by(&bob), added_to(&alice)),
+        (Some(labels(&[WORK_ONLY])), vec!["Work".to_owned()])
+    );
+}
+
 /// How Alice leaves an exchange she picked Work for.
 #[derive(Debug, Clone, Copy)]
 enum Exit {

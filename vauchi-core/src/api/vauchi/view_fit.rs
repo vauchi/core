@@ -54,7 +54,13 @@ impl ProfileEngine {
         };
         let stored;
         let card = match own_card {
-            Some(card) => card,
+            // As the store will read it back, which is what the tick sends.
+            Some(card) => {
+                let mut read = card.clone();
+                read.resolve_stored_network_ids();
+                stored = read;
+                &stored
+            }
             None => match self.storage.own_card().load()? {
                 Some(card) => {
                     stored = card;

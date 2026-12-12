@@ -397,6 +397,84 @@ fn a_whole_tone_in_a_window_at_a_new_sample_rate_is_heard() {
     assert_eq!((first, next), (None, Some(Confirmed)));
 }
 
+/// However the audio check ends, the second voice keeps none of what its
+/// microphone recorded: it heard its peer, its windows ran out, the step
+/// timed out, the exchange was cancelled or the shell reported a failed
+/// microphone. Each starts from a silent window whose end it kept.
+// @internal
+#[cfg(feature = "testing")]
+#[test]
+fn no_recording_is_kept_once_the_audio_check_ends() {
+    type Ending = fn(&mut Room, u64) -> bool;
+    let endings: [(&str, Ending); 5] = [
+        ("heard", |room, closes_ms| {
+            let mut whole_tone_a_second_in = vec![0.0; SAMPLE_RATE as usize];
+            whole_tone_a_second_in.extend(generate_fsk_samples(
+                &room.first.session_id,
+                &AudioConfig::default(),
+            ));
+            let window =
+                a_window_beginning_with(&whole_tone_a_second_in, SECOND_VOICE_WINDOW_SAMPLES);
+            the_second_voice_records(
+                room,
+                window,
+                SAMPLE_RATE,
+                closes_ms + SECOND_VOICE_WINDOW_MS,
+            ) == Some(Confirmed)
+        }),
+        ("windows used up", |room, closes_ms| {
+            let outcomes: Vec<_> = (1..6)
+                .map(|window| {
+                    let silence = vec![0.0; SECOND_VOICE_WINDOW_SAMPLES];
+                    let at_ms = closes_ms + window * SECOND_VOICE_WINDOW_MS;
+                    the_second_voice_records(room, silence, SAMPLE_RATE, at_ms)
+                })
+                .collect();
+            outcomes == [None, None, None, None, Some(Failed)]
+        }),
+        ("step timeout", |room, closes_ms| {
+            room.second
+                .machine
+                .advance(closes_ms + MULTI_STAGE_STEP_TIMEOUT_MS + 1);
+            matches!(room.second.machine.phase(), MultiStagePhase::Failed { reason } if reason.contains("timed out"))
+        }),
+        ("cancel", |room, _| {
+            room.second.machine.cancel();
+            room.second.machine.phase() == MultiStagePhase::Cancelled
+        }),
+        ("microphone failed", |room, closes_ms| {
+            let failure = Event::HardwareError {
+                transport: "microphone".into(),
+                error: "input device lost".into(),
+            };
+            room.second
+                .machine
+                .handle_hardware_event(&failure, closes_ms + 1);
+            matches!(room.second.machine.phase(), MultiStagePhase::Failed { .. })
+        }),
+    ];
+    let mut kept = Vec::new();
+    for (ending, end) in endings {
+        let mut room = a_listening_second_voice();
+        let closes_ms = room.now_ms + SECOND_VOICE_WINDOW_MS;
+        let silence = vec![0.0; SECOND_VOICE_WINDOW_SAMPLES];
+        the_second_voice_records(&mut room, silence, SAMPLE_RATE, closes_ms);
+        let before = room.second.machine.retained_audio_samples();
+
+        let ended = end(&mut room, closes_ms);
+
+        kept.push((
+            ending,
+            before,
+            ended,
+            room.second.machine.retained_audio_samples(),
+        ));
+    }
+
+    let one_tone = (SAMPLE_RATE as usize * 1_340) / 1_000;
+    assert_eq!(kept, endings.map(|(ending, _)| (ending, one_tone, true, 0)));
+}
+
 /// The second voice waits for a chunk of the first with its microphone
 /// closed; when none comes the exchange ends at the step timeout.
 // @internal

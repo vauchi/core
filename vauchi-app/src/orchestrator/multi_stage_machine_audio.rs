@@ -115,6 +115,14 @@ impl MultiStageMachine {
         self.audio_round(voice)
     }
 
+    /// Microphone samples this machine still holds from the audio check.
+    #[cfg(feature = "testing")]
+    pub fn retained_audio_samples(&self) -> usize {
+        self.audio_tail
+            .as_ref()
+            .map_or(0, |tail| tail.samples.len())
+    }
+
     /// Commands the audio check produced while handling an event: the next
     /// round, or the second voice's answer.
     pub fn take_audio_commands(&mut self) -> Vec<Command> {

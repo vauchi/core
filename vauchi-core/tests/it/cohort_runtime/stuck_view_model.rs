@@ -23,6 +23,8 @@ use sha2::{Digest, Sha256};
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::content::MAX_BODY_BYTES;
+use vauchi_core::notice::direction::Sender;
+use vauchi_core::storage::NoticeStateKind;
 use vauchi_core::sync::{FieldStamp, GroupSyncData, PictureTarget, SyncItem};
 
 struct Model {
@@ -738,5 +740,116 @@ fn a_held_contact_that_shared_its_group_gets_the_latest_card_once_it_fits() {
         caught_up(&[
             "Last", "Listed", "Pad3", "Pad4", "Pad5", "Pad6", "Pad7", "Pad8", "Pad9", "Phone",
         ])
+    );
+}
+
+fn state_of(
+    device: &Vauchi,
+    contact: &str,
+    kind: NoticeStateKind,
+    peer: &Vauchi,
+) -> Option<Vec<u8>> {
+    device
+        .storage()
+        .notices()
+        .snapshot(contact, kind, &device_id(peer))
+        .unwrap()
+        .state()
+        .map(<[u8]>::to_vec)
+}
+
+/// The groups the phone's direction to Bob carries updates for.
+fn bob_direction_groups(m: &Model) -> Vec<u32> {
+    let bytes = state_of(
+        &m.w.phone,
+        &m.w.met.b_at_a,
+        NoticeStateKind::Sender,
+        &m.w.bob,
+    )
+    .unwrap();
+    Sender::load(&bytes, m.w.relays.clock.unix_seconds())
+        .unwrap()
+        .groups()
+        .collect()
+}
+
+/// A week passed by the phone, Bob and Carol, the tablet away.
+#[derive(Debug, PartialEq, Eq)]
+struct Week {
+    /// For each of six ticks after the week: whether the phone's
+    /// direction to Bob and to Carol changed, and Bob's pending keys and
+    /// his direction from the phone.
+    changed: Vec<[bool; 4]>,
+    /// How many groups the phone's direction to Bob carries, and whether
+    /// they are the same ones after the week as before it.
+    bob_groups: usize,
+    same_groups: bool,
+    bob_card: Option<String>,
+}
+
+fn a_week(mut m: Model) -> Week {
+    let tick = |m: &mut Model| {
+        turn(&m.w.relays, &mut m.w.phone);
+        turn(&m.w.relays, &mut m.w.bob);
+        turn(&m.w.relays, &mut m.carol);
+    };
+    let (bob, alice) = (m.w.met.b_at_a.clone(), m.w.met.a_at_b.clone());
+    let carol = contact_id(&m.w.phone, "Carol");
+    let states = |m: &Model| {
+        [
+            state_of(&m.w.phone, &bob, NoticeStateKind::Sender, &m.w.bob),
+            state_of(&m.w.phone, &carol, NoticeStateKind::Sender, &m.carol),
+            state_of(&m.w.bob, &alice, NoticeStateKind::Pending, &m.w.phone),
+            state_of(&m.w.bob, &alice, NoticeStateKind::Receiver, &m.w.phone),
+        ]
+    };
+    for _ in 0..3 {
+        tick(&mut m);
+    }
+    let groups = bob_direction_groups(&m);
+    m.w.relays
+        .clock
+        .advance(std::time::Duration::from_secs(7 * 86_400));
+    let mut changed = Vec::new();
+    for _ in 0..6 {
+        let before = states(&m);
+        tick(&mut m);
+        let after = states(&m);
+        changed.push(std::array::from_fn(|n| before[n] != after[n]));
+    }
+    Week {
+        changed,
+        bob_groups: groups.len(),
+        same_groups: bob_direction_groups(&m) == groups,
+        bob_card: bob_holds(&m).0,
+    }
+}
+
+/// Across the weekly refresh, the phone's direction to a held Bob carries
+/// the one group it read before the hold and changes on the same ticks as
+/// for an unheld Bob and for Carol; Bob notes no key, his card stays, and
+/// the week costs nothing an unheld contact's does not. The control pads
+/// the phone to the limit with no contact held. What a direction writes
+/// inside a tick is not visible from here: the pin is on saved state.
+// @internal
+#[test]
+fn a_held_contact_costs_the_weekly_refresh_what_an_unheld_one_does() {
+    let mut control = model();
+    pad_to_the_limit(&control.w.phone);
+    rounds(&mut control, 6);
+    let held = a_week(a_deletion());
+    let mut changed = vec![[true, true, false, true], [false, false, false, true]];
+    changed.extend([[false; 4]; 4]);
+    assert_eq!(
+        (&held, held == a_week(control)),
+        (
+            &Week {
+                changed,
+                bob_groups: 1,
+                same_groups: true,
+                bob_card: Some("p0".to_owned()),
+            },
+            true
+        )
     );
 }

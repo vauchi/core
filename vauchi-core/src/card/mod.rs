@@ -372,9 +372,7 @@ impl ContactCard {
         if let Some(avatar) = self.avatar() {
             validate_avatar(avatar)?;
         }
-        let json =
-            serde_json::to_vec(self).map_err(|e| ContactCardError::Serialization(e.to_string()))?;
-        let size = json.len();
+        let size = self.serialized_size()?;
         if size > MAX_CARD_SIZE_BYTES {
             return Err(ContactCardError::CardTooLarge {
                 max: MAX_CARD_SIZE_BYTES,
@@ -382,6 +380,13 @@ impl ContactCard {
             });
         }
         Ok(())
+    }
+
+    /// The bytes [`Self::validate_size`] holds against [`MAX_CARD_SIZE_BYTES`].
+    pub(crate) fn serialized_size(&self) -> Result<usize, ContactCardError> {
+        serde_json::to_vec(self)
+            .map(|json| json.len())
+            .map_err(|e| ContactCardError::Serialization(e.to_string()))
     }
 
     /// Reorders fields according to the given ID order.

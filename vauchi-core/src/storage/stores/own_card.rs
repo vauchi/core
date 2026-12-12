@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use super::super::StorageError;
 use super::contact::ContactStore;
-use crate::card::ContactCard;
+use crate::card::{ContactCard, MAX_CARD_SIZE_BYTES};
 use crate::clock::Clock;
 use crate::crypto::SymmetricKey;
 use crate::storage::Storage;
@@ -70,8 +70,20 @@ impl Storage {
 }
 
 impl OwnCardStore<'_> {
-    /// Saves the card (encrypted).
+    /// Saves the card (encrypted). Refuses a card larger than contacts and
+    /// a backup accept, unless the stored one is larger still: a card from
+    /// before this check can then shrink (vauchi/private#1589).
     pub fn save(&self, card: &ContactCard) -> Result<(), StorageError> {
+        let size = serialized_size(card)?;
+        if size > MAX_CARD_SIZE_BYTES {
+            let stored = self.load()?.as_ref().map(serialized_size).transpose()?;
+            if stored.is_none_or(|stored| size > stored) {
+                return Err(StorageError::OwnCardTooLarge {
+                    max: MAX_CARD_SIZE_BYTES,
+                    size,
+                });
+            }
+        }
         self.write(card)
     }
 
@@ -145,4 +157,9 @@ impl OwnCardStore<'_> {
             Err(e) => Err(StorageError::Database(e)),
         }
     }
+}
+
+fn serialized_size(card: &ContactCard) -> Result<usize, StorageError> {
+    card.serialized_size()
+        .map_err(|e| StorageError::Serialization(e.to_string()))
 }

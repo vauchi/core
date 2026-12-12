@@ -168,6 +168,19 @@ impl AppEngine {
         }
     }
 
+    /// A save Core refused because the card would grow past the size a
+    /// contact accepts, shown on the value input (vauchi/private#1589).
+    fn card_too_large(&mut self, result: &vauchi_core::VauchiResult<()>) -> Option<ActionResult> {
+        match result {
+            Err(
+                e @ vauchi_core::VauchiError::Storage(
+                    vauchi_core::storage::StorageError::OwnCardTooLarge { .. },
+                ),
+            ) => Some(self.annotation_refused("field_value", e)),
+            _ => None,
+        }
+    }
+
     /// Drop the parent screen's cached engine so it refreshes with the
     /// data the form just wrote.
     ///
@@ -233,6 +246,9 @@ impl AppEngine {
             }
             Err(e) => Err(e),
         };
+        if let Some(refused) = self.card_too_large(&result) {
+            return refused;
+        }
         self.form_saved(result)
     }
 
@@ -310,6 +326,9 @@ impl AppEngine {
             .filter(|s| !s.is_empty())
             .collect();
         let result = self.vauchi.add_own_field(field);
+        if let Some(refused) = self.card_too_large(&result) {
+            return refused;
+        }
         // A grant can fail on its own (e.g. the group was deleted while this
         // form was open). The field is still saved, so count the shortfall
         // instead of aborting, and report it below — a silently ungranted

@@ -21,6 +21,7 @@ use crate::common::relay_installs::{Install, Relays};
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::content::{MAX_BODY_BYTES, record_count};
+use vauchi_core::storage::StorageError;
 
 const PAD_CHARS: usize = 400;
 const UNAVAILABLE: &str = "cohort session state unavailable";
@@ -351,12 +352,13 @@ fn the_largest_picture_a_small_card_carries_is_968_bytes() {
     assert_eq!(held(&m.bob).1, Some(968));
 }
 
-// Pins a fault (vauchi/private#1589): a card at the 65,536-byte card limit
-// with every entry shown fails every tick; the same entries hidden from
-// Bob leave his view small, and the update arrives.
+// A card at the 65,536-byte card limit whose entries are hidden from Bob
+// leaves his view small, and the update arrives; showing every entry would
+// grow the card past that limit and is refused at the edit
+// (vauchi/private#1589).
 // @internal
 #[test]
-fn a_card_at_the_card_limit_arrives_only_while_its_entries_are_hidden() {
+fn a_card_at_the_card_limit_arrives_and_showing_its_entries_is_refused() {
     let mut m = meeting();
     tick(&mut m, &mut []);
     let mut card = m.alice.own_card().unwrap().unwrap();
@@ -368,13 +370,13 @@ fn a_card_at_the_card_limit_arrives_only_while_its_entries_are_hidden() {
         .unwrap()
         .id()
         .to_owned();
-    card.update_field_value(&email_id, "h1@e.co", NOW).unwrap();
+    card.update_field_value(&email_id, "h@e.co", NOW).unwrap();
     m.alice.update_own_card(&card).unwrap();
     assert_eq!(
         tick(&mut m, &mut []),
         (Sync::Sent(1), [40, 2], vec![Sync::Received(1)])
     );
-    assert_eq!(held(&m.bob), email("h1@e.co"));
+    assert_eq!(held(&m.bob), email("h@e.co"));
 
     let ids: Vec<String> = card
         .fields()
@@ -385,14 +387,26 @@ fn a_card_at_the_card_limit_arrives_only_while_its_entries_are_hidden() {
     for id in &ids {
         card.field_visibility_mut().set_everyone(id);
     }
-    m.alice.update_own_card(&card).unwrap();
-    for _ in 0..4 {
-        assert_eq!(
-            tick(&mut m, &mut []),
-            (Sync::Unavailable, [0, 0], vec![Sync::Received(0)])
-        );
+    // Showing them grows the card's own rules past the card limit, which
+    // the store refuses (vauchi/private#1589); nothing stops the ticks.
+    let size = serde_json::to_vec(&card).unwrap().len();
+    match m.alice.update_own_card(&card) {
+        Err(VauchiError::Storage(StorageError::OwnCardTooLarge { max, size: got })) => {
+            assert_eq!((max, got), (65_536, size));
+        }
+        other => panic!("expected OwnCardTooLarge, got {other:?}"),
     }
-    assert_eq!(held(&m.bob), email("h1@e.co"));
+    let ticks: Vec<_> = (0..4).map(|_| tick(&mut m, &mut [])).collect();
+    assert_eq!(
+        ticks,
+        vec![
+            (Sync::Sent(1), [40, 2], vec![Sync::Received(0)]),
+            (Sync::Sent(0), [40, 2], vec![Sync::Received(0)]),
+            (Sync::Sent(0), [40, 2], vec![Sync::Received(0)]),
+            (Sync::Sent(0), [40, 2], vec![Sync::Received(0)]),
+        ]
+    );
+    assert_eq!(held(&m.bob), email("h@e.co"));
 }
 
 // Pins a fault (vauchi/private#1589): one contact's view past the body

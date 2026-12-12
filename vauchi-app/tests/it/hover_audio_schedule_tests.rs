@@ -9,10 +9,12 @@
 //!
 //! The first voice plays at most three tones, seven seconds apart, and the
 //! second voice listens for six windows of four seconds, back to back. A
-//! tone is heard when it lies whole inside those 24 seconds, an edge between
-//! two windows included, so both phones hear each other from the lead at
-//! which the third tone starts as the second voice starts to listen to the
-//! lead at which the first tone ends as its last window closes.
+//! tone is heard when its 128 bits and the last 40 ms of its 50 ms preamble
+//! lie inside those 24 seconds, an edge between two windows included, so
+//! both phones hear each other from the lead at which the third tone starts
+//! 10 ms before the second voice starts to listen to the lead at which the
+//! first tone's last bit ends as its last window closes. Both edges are
+//! measured to the millisecond.
 
 use proptest::prelude::*;
 use vauchi_app::orchestrator::multi_stage_machine::{
@@ -27,12 +29,12 @@ use crate::hover_audio_room::{
 };
 use crate::signed_session::signed_session;
 
-/// The third tone, 14 s after the first, starts as the second voice starts
-/// to listen.
-const EARLIEST_LEAD_MS: i64 = -14_000;
-/// The first tone, 1.34 s long, ends as the second voice's sixth window of
-/// four seconds closes.
-const LATEST_LEAD_MS: i64 = 22_660;
+/// The third tone, 14 s after the first, starts 10 ms before the second
+/// voice starts to listen.
+const EARLIEST_LEAD_MS: i64 = -14_010;
+/// The first tone's last bit, 1,335 ms after the tone starts, ends as the
+/// second voice's sixth window of four seconds closes.
+const LATEST_LEAD_MS: i64 = 22_665;
 const SECOND_VOICE_WINDOW_SAMPLES: usize = 4 * SAMPLE_RATE as usize;
 
 type Outcomes = (Option<AudioProximityState>, Option<AudioProximityState>);
@@ -56,8 +58,11 @@ fn outcomes_with_lead(lead_ms: i64, peer_tone_level: f32, plays: Option<&[f32]>)
     (room.first.outcome, room.second.outcome)
 }
 
+/// From `from_ms` every `step_ms`, and `to_ms` itself.
 fn leads(from_ms: i64, to_ms: i64, step_ms: usize) -> Vec<i64> {
-    (from_ms..=to_ms).step_by(step_ms).collect()
+    let mut leads: Vec<i64> = (from_ms..to_ms).step_by(step_ms).collect();
+    leads.push(to_ms);
+    leads
 }
 
 /// `run` for each lead, spread over the machine's cores.
@@ -137,11 +142,17 @@ fn wrong_tones_with_leads_every(step_ms: usize) -> (usize, usize, usize) {
     (runs.len(), accepted, failed)
 }
 
-/// A first tone that ends after the second voice's last window closed, cut
-/// by its end or after it whole, every `step_ms` up to 26 s: the leads at
-/// which the phones did not both fail.
-fn heard_after_the_last_window_every(step_ms: usize) -> (usize, Vec<(i64, Outcomes)>) {
-    let leads = leads(LATEST_LEAD_MS + 10, 26_000, step_ms);
+/// Leads outside those at which a tone is heard, every `step_ms` from one
+/// past each edge: the third tone cut by the start of the second voice's
+/// listening or before it, up to 6 s, and the first tone's bits cut by the
+/// end of the last window or after it, up to 26 s. The leads at which the
+/// phones did not both fail.
+fn heard_outside_the_listening_every(step_ms: usize) -> (usize, Vec<(i64, Outcomes)>) {
+    let before = (1..=6_000).step_by(step_ms).map(|ms| EARLIEST_LEAD_MS - ms);
+    let after = (1..=26_000 - LATEST_LEAD_MS)
+        .step_by(step_ms)
+        .map(|ms| LATEST_LEAD_MS + ms);
+    let leads: Vec<i64> = before.chain(after).collect();
     let heard = across(&leads, |lead_ms| {
         outcomes_with_lead(lead_ms, PEER_TONE_LEVEL, None)
     })
@@ -154,19 +165,48 @@ fn heard_after_the_last_window_every(step_ms: usize) -> (usize, Vec<(i64, Outcom
 // @internal
 #[test]
 fn wherever_a_tone_falls_in_the_second_voices_listening_both_phones_hear_each_other() {
-    assert_eq!(not_heard_with_leads_every(330), (112, Vec::new()));
+    assert_eq!(not_heard_with_leads_every(330), (113, Vec::new()));
 }
 
 // @internal
 #[test]
 fn no_wrong_tone_is_heard_wherever_it_falls() {
-    assert_eq!(wrong_tones_with_leads_every(990), (3 * 38, 0, 3 * 38));
+    assert_eq!(wrong_tones_with_leads_every(990), (3 * 39, 0, 3 * 39));
 }
 
 // @internal
 #[test]
-fn a_tone_that_ends_after_the_second_voices_last_window_is_not_heard() {
-    assert_eq!(heard_after_the_last_window_every(330), (11, Vec::new()));
+fn a_tone_that_falls_outside_the_second_voices_listening_is_not_heard() {
+    assert_eq!(heard_outside_the_listening_every(330), (30, Vec::new()));
+}
+
+/// The first voice reads its chunk of the second, or the second its chunk
+/// of the first, so long after the other that the first voice's three tones
+/// all fall before the second voice listens or after its last window: both
+/// phones fail the audio check. A limit of starting each voice on its own
+/// read (vauchi/private#1596); the three schedules are the critics'.
+// @internal
+#[test]
+fn both_phones_fail_the_audio_check_when_one_reads_its_chunk_too_long_after_the_other() {
+    for (first_reads_at_ms, second_reads_at_ms) in
+        [(4_500, 20_000), (3_000, 19_000), (26_000, 3_000)]
+    {
+        let mut room =
+            Room::with_chunks_read_at(first_reads_at_ms, second_reads_at_ms, PEER_TONE_LEVEL);
+
+        room.run_pinned();
+
+        assert_eq!(
+            (
+                room.first.outcome,
+                room.second.outcome,
+                room.tones_from(true).len(),
+                room.second.listen_commands.len()
+            ),
+            (Some(Failed), Some(Failed), 3, 6),
+            "chunks read at {first_reads_at_ms} and {second_reads_at_ms} ms"
+        );
+    }
 }
 
 // @internal — the three sweeps above, to the 10 ms: about 15,000 rooms and
@@ -175,9 +215,9 @@ fn a_tone_that_ends_after_the_second_voices_last_window_is_not_heard() {
 #[test]
 #[ignore = "slow: about 15,000 rooms, 36 core-minutes; no pipeline runs it yet"]
 fn every_10_ms_a_tone_in_the_listening_is_heard_and_no_other_is() {
-    assert_eq!(not_heard_with_leads_every(10), (3_667, Vec::new()));
-    assert_eq!(wrong_tones_with_leads_every(10), (3 * 3_667, 0, 3 * 3_667));
-    assert_eq!(heard_after_the_last_window_every(10), (334, Vec::new()));
+    assert_eq!(not_heard_with_leads_every(10), (3_669, Vec::new()));
+    assert_eq!(wrong_tones_with_leads_every(10), (3 * 3_669, 0, 3 * 3_669));
+    assert_eq!(heard_outside_the_listening_every(10), (934, Vec::new()));
 }
 
 /// The second voice's window ends in the first part of a tone and its next

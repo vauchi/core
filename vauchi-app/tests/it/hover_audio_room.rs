@@ -12,12 +12,20 @@
 //! peer's opening frame, and the first data chunk the peer showed, at an
 //! exact moment, so a test can place each phone's start of the check
 //! whatever frames the sessions draw (vauchi/private#1596).
+//!
+//! The sessions keep time on the room's clock, so their re-advertising and
+//! link training follow the room's milliseconds, not how long a test took.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 use vauchi_app::orchestrator::multi_stage_machine::{
     MULTI_STAGE_STEP_TIMEOUT_MS, MultiStageEvent, MultiStageMachine,
 };
+
 use vauchi_core::exchange::multistage::qr_codec::{StageQr, parse_qr};
 use vauchi_core::exchange::{AudioProximityState, MultiStageSession};
+use vauchi_core::monotonic::MonotonicClock;
 use vauchi_core::{Command, Event};
 
 use crate::signed_session::signed_session;
@@ -30,6 +38,23 @@ pub(crate) const PEER_TONE_LEVEL: f32 = 0.01;
 pub(crate) const NEVER: u64 = u64::MAX;
 /// A pinned read comes after each phone has shown a data chunk.
 pub(crate) const PINNED_FROM_MS: u64 = 3_000;
+
+/// The room's moment as the sessions' monotonic clock.
+struct RoomClock {
+    start: Instant,
+    now_ms: AtomicU64,
+}
+
+impl MonotonicClock for RoomClock {
+    fn now(&self) -> Instant {
+        self.start + Duration::from_millis(self.now_ms.load(Ordering::Relaxed))
+    }
+}
+
+/// The sample a moment in the room falls on.
+fn sample_at(ms: u64) -> u64 {
+    ms * u64::from(SAMPLE_RATE) / 1000
+}
 
 pub(crate) struct Tone {
     pub(crate) from_first_voice: bool,
@@ -87,6 +112,7 @@ pub(crate) struct Room {
     /// What the first voice's speaker plays in place of its own tone.
     pub(crate) first_voice_plays: Option<Vec<f32>>,
     pinned_reads: Vec<PinnedRead>,
+    clock: Arc<RoomClock>,
 }
 
 pub(crate) fn opening_session_id(machine: &mut MultiStageMachine) -> ([u8; 16], String) {
@@ -120,8 +146,12 @@ impl Room {
         second_reads_from_ms: u64,
         peer_tone_level: f32,
     ) -> Room {
-        let mut a = machine(signed_session("Alice"), 0);
-        let mut b = machine(signed_session("Bob"), 0);
+        let clock = Arc::new(RoomClock {
+            start: Instant::now(),
+            now_ms: AtomicU64::new(0),
+        });
+        let mut a = machine(signed_session("Alice").with_monotonic(clock.clone()), 0);
+        let mut b = machine(signed_session("Bob").with_monotonic(clock.clone()), 0);
         let (id_a, opening_a) = opening_session_id(&mut a);
         let (id_b, opening_b) = opening_session_id(&mut b);
         let phone = |machine, session_id, opening_frame, reads_from_ms| Phone {
@@ -149,6 +179,7 @@ impl Room {
             peer_tone_level,
             first_voice_plays: None,
             pinned_reads: Vec::new(),
+            clock,
         }
     }
 
@@ -204,9 +235,14 @@ impl Room {
 
     /// What the microphone of one phone holds for a window: every tone that
     /// overlaps it, its own loud and its peer's quiet, cut at the edges.
-    fn recording(&self, for_first_voice: bool, opens_ms: u64, closes_ms: u64) -> Vec<f32> {
-        let per_ms = SAMPLE_RATE as u64 / 1000;
-        let mut out = vec![0.0f32; ((closes_ms - opens_ms) * per_ms) as usize];
+    pub(crate) fn recording(
+        &self,
+        for_first_voice: bool,
+        opens_ms: u64,
+        closes_ms: u64,
+    ) -> Vec<f32> {
+        let opens = sample_at(opens_ms);
+        let mut out = vec![0.0f32; (sample_at(closes_ms) - opens) as usize];
         for tone in &self.tones {
             let level = if tone.from_first_voice == for_first_voice {
                 OWN_TONE_LEVEL
@@ -214,9 +250,9 @@ impl Room {
                 self.peer_tone_level
             };
             for (index, sample) in tone.samples.iter().enumerate() {
-                let at = tone.starts_ms * per_ms + index as u64;
-                if at >= opens_ms * per_ms
-                    && let Some(slot) = out.get_mut((at - opens_ms * per_ms) as usize)
+                let at = sample_at(tone.starts_ms) + index as u64;
+                if at >= opens
+                    && let Some(slot) = out.get_mut((at - opens) as usize)
                 {
                     *slot += sample * level;
                 }
@@ -317,6 +353,7 @@ impl Room {
     /// a phone whose window closed gets its recording.
     pub(crate) fn tick(&mut self) {
         let now = self.now_ms;
+        self.clock.now_ms.store(now, Ordering::Relaxed);
         let first_frame = self.first.machine.advance(now);
         let second_frame = self.second.machine.advance(now);
         self.run_commands(true);
@@ -378,6 +415,7 @@ impl Room {
             };
             self.now_ms = next.max(self.now_ms);
             let now = self.now_ms;
+            self.clock.now_ms.store(now, Ordering::Relaxed);
             self.read_what_is_pinned(now);
             self.close_windows(now);
         }

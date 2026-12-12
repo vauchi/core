@@ -23,7 +23,10 @@ use std::collections::HashSet;
 
 use super::ProfileEngine;
 use crate::api::{UpdateAudience, VauchiError, VauchiResult};
-use crate::card::{ContactCard, ContactCardError, normalize_avatar, normalize_avatar_within};
+use crate::card::{
+    ContactCard, ContactCardError, MAX_DISPLAY_NAME_LENGTH, normalize_avatar,
+    normalize_avatar_within,
+};
 use crate::contact::labels::{
     Group, GroupError, GroupManager, ResolvedPresentation, shared_field_ids,
 };
@@ -49,8 +52,16 @@ impl ProfileEngine {
     /// The size of every audience's update, with `own_card` in place of the
     /// stored card when given.
     pub(super) fn view_sizes(&self, own_card: Option<&ContactCard>) -> VauchiResult<ViewSizes> {
-        let Some(identity) = self.identity.as_ref() else {
-            return Ok(ViewSizes(Vec::new()));
+        // Entries added during onboarding come before the identity. The
+        // identity only signs the update, and every signature has the same
+        // length, so a stand-in measures it the same.
+        let stand_in;
+        let identity = match self.identity.as_ref() {
+            Some(identity) => identity,
+            None => {
+                stand_in = Identity::create("", 0);
+                &stand_in
+            }
         };
         let stored;
         let card = match own_card {
@@ -71,7 +82,7 @@ impl ProfileEngine {
         };
         let groups = self.storage.labels().load_group_manager()?;
         let default = ResolvedPresentation {
-            display_name: card.display_name().to_owned(),
+            display_name: presented_name(card),
             bio: card.bio().map(str::to_owned),
             avatar: card.avatar().map(<[u8]>::to_vec),
         };
@@ -239,6 +250,16 @@ fn picture_cap(identity: &Identity, picture: &[u8]) -> VauchiResult<usize> {
 /// The card one audience receives, as the tick builds it.
 /// `None` where the tick cannot build it either, as for an empty name: the
 /// tick then fails for a reason other than size, which is not this check's.
+/// The card's name, or before the identity names it the longest name it
+/// can take, so the name it does take still fits.
+fn presented_name(card: &ContactCard) -> String {
+    if card.display_name().is_empty() {
+        "x".repeat(MAX_DISPLAY_NAME_LENGTH)
+    } else {
+        card.display_name().to_owned()
+    }
+}
+
 fn view_of(
     card: &ContactCard,
     visible: &HashSet<String>,

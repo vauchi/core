@@ -3,7 +3,7 @@
 
 use super::super::ProfileEngine;
 use super::super::view_fit::UpdateFit;
-use super::context::{Context, digest};
+use super::context::{Context, View, digest};
 use super::fetch::BatchWindow;
 use super::heal;
 use super::look_back;
@@ -436,6 +436,30 @@ fn signed_or_held<T>(
     }
 }
 
+/// Whether `view` is held on this tick, measured as the reconcile measures
+/// it: refused by the measure, or by signing at the largest revision.
+fn held_on_this_tick(engine: &ProfileEngine, view: &View, fit: &UpdateFit) -> VauchiResult<bool> {
+    let fits = fit.fits(&view.card).map_err(|_| unavailable())?;
+    if !fits {
+        return Ok(true);
+    }
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let signing = engine
+        .storage
+        .device()
+        .load_or_create_device_signing_key(identity)?;
+    let signed = signed_or_held(fits, || {
+        VisibleCard::signed(
+            view.contact.id().to_owned(),
+            view.card.clone(),
+            identity,
+            &signing,
+            u32::MAX,
+        )
+    })?;
+    Ok(signed.is_none())
+}
+
 fn reconcile_groups(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
@@ -464,8 +488,11 @@ fn reconcile_groups(
             .filter(|view| active.contains(view.contact.id()))
             .collect()
     };
-    let viewed: std::collections::BTreeSet<&str> =
-        views.iter().map(|view| view.contact.id()).collect();
+    let viewed: std::collections::BTreeMap<&str, &View> = views
+        .iter()
+        .map(|view| (view.contact.id(), *view))
+        .collect();
+    let mut fit = None;
     if state.projection != Some(projection) {
         let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         if !views.is_empty() {
@@ -492,7 +519,7 @@ fn reconcile_groups(
             .storage
             .device()
             .load_or_create_device_signing_key(identity)?;
-        let fit = UpdateFit::new(identity).map_err(|_| unavailable())?;
+        let fit = fit.insert(UpdateFit::new(identity).map_err(|_| unavailable())?);
         let mut cards = Vec::new();
         for view in views {
             // WHY: a view no update carries is held: its contact keeps the
@@ -563,8 +590,22 @@ fn reconcile_groups(
                 // WHY: a held view has no group. The contact's direction
                 // keeps the group it reads, whose key moved on without it,
                 // so the contact keeps the card it has until its view fits.
-                None if viewed.contains(contact_id) => previous,
-                None => return Err(unavailable()),
+                // Only a view measured as held on this tick is: a contact
+                // with no group for any other reason is a defect.
+                None => {
+                    let view = viewed.get(contact_id).ok_or_else(unavailable)?;
+                    let fit = match fit.as_ref() {
+                        Some(fit) => fit,
+                        None => fit.insert(
+                            UpdateFit::new(engine.identity.as_ref().ok_or_else(unavailable)?)
+                                .map_err(|_| unavailable())?,
+                        ),
+                    };
+                    if !held_on_this_tick(engine, view, fit)? {
+                        return Err(unavailable());
+                    }
+                    previous
+                }
             }
         } else {
             None

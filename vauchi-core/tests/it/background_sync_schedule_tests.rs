@@ -4,14 +4,17 @@
 
 //! A background tick draws the next sync from the background
 //! schedule (vauchi/private#603 option 2): Android re-arms its one-time
-//! worker at that gap instead of a fixed 15-min period.
+//! worker at that gap instead of a fixed 15-min period. A sync that fails
+//! draws its next time as one that succeeds (vauchi/private#1625).
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
 use std::time::Duration;
 
-use vauchi_core::api::{Vauchi, VauchiConfig};
+use vauchi_core::VauchiError;
+use vauchi_core::api::{Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::crypto::SymmetricKey;
+use vauchi_core::network::NetworkError;
 use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
@@ -23,6 +26,8 @@ use crate::common::signed_gateway::{NOW, SignedGateway};
 const BACKGROUND_MIN: Duration = Duration::from_secs(60);
 const BACKGROUND_MAX: Duration = Duration::from_secs(3_600);
 const FOREGROUND_MAX: Duration = Duration::from_secs(300);
+/// An open-app sync waits for the next minute's tick.
+const NEXT_TICK_MAX: Duration = Duration::from_secs(60);
 
 fn connected_client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, tempfile::TempDir) {
     accept_cohort_writes(outer);
@@ -120,6 +125,62 @@ fn a_background_tick_too_soon_keeps_the_deadline() {
         assert!(
             *gap <= first && first - *gap < slack,
             "an early tick moved the deadline: first {first:?}, then {later:?}"
+        );
+    }
+}
+
+/// The relay refusing the registration, as one without cohorts answers.
+fn refuse_the_next_registration(outer: &MockRelay) {
+    outer.queue_ohttp_action(
+        "cohort_register",
+        serde_json::json!({"status": "error", "error": "not_enabled"}),
+    );
+}
+
+// On the rig a refused sync was tried again at once, 104 times in 10 s on
+// an iPhone, each a request to the relay (vauchi/private#1625).
+// @internal
+#[test]
+fn a_failed_sync_waits_for_the_next_tick_as_a_successful_one_does() {
+    let outer = MockRelay::start();
+    outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
+    let application = MockRelay::start();
+    let (mut vauchi, _dir) = connected_client(&outer, &application);
+    refuse_the_next_registration(&outer);
+
+    let failed = vauchi.sync();
+    let after_failure = vauchi.time_until_sync_due().expect("identity");
+    let asked = outer.ohttp_actions();
+    let again = vauchi.sync();
+    let asked_again = outer.ohttp_actions();
+    vauchi.set_next_sync_allowed(std::time::Instant::now());
+    let succeeded = vauchi.sync();
+    let after_success = vauchi.time_until_sync_due().expect("identity");
+
+    assert!(
+        matches!(
+            failed,
+            Err(VauchiError::Network(NetworkError::RelayRejected(_)))
+        ),
+        "{failed:?}"
+    );
+    assert!(asked.iter().any(|action| action == "cohort_register"));
+    assert!(
+        matches!(again, Ok(VauchiSyncOutcome::TooSoon { retry_after_secs }) if retry_after_secs <= 60),
+        "{again:?}"
+    );
+    assert_eq!(
+        asked_again, asked,
+        "the sync after a failure asked the relay"
+    );
+    assert!(
+        matches!(succeeded, Ok(VauchiSyncOutcome::Ok { .. })),
+        "{succeeded:?}"
+    );
+    for wait in [after_failure, after_success] {
+        assert!(
+            !wait.is_zero() && wait <= NEXT_TICK_MAX,
+            "failure {after_failure:?}, success {after_success:?}"
         );
     }
 }

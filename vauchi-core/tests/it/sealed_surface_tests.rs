@@ -598,7 +598,9 @@ fn scanned_surface() -> Scanned {
         traits: BTreeSet::new(),
         testing_only: BTreeSet::new(),
     };
-    for file in rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
+    let crate_directory = std::env::var("CARGO_MANIFEST_DIR")
+        .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest");
+    for file in rust_files(&Path::new(&crate_directory).join("src")) {
         let mut inside = None;
         let mut gated = false;
         for line in std::fs::read_to_string(&file).unwrap().lines() {

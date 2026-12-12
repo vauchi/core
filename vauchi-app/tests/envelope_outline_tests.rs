@@ -249,10 +249,11 @@ fn regenerate_outline_fixture() {
         .iter()
         .map(|s| (s.code_id.clone(), command_outline(&s.commands)))
         .collect();
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/fixtures/journeys/screen_outline_v1.json"
-    );
+    let path = std::path::PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR")
+            .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest"),
+    )
+    .join("fixtures/journeys/screen_outline_v1.json");
     let json = serde_json::to_string_pretty(&outlines).expect("outlines serialize");
     std::fs::write(path, format!("{json}\n")).expect("outline fixture written");
 }

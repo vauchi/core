@@ -21,7 +21,11 @@ use crate::VauchiWorld;
 const UNSUPPORTED_LANGUAGE_TAG: &str = "sw-KE";
 
 fn locales_dir() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../locales");
+    let dir = PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR")
+            .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest"),
+    )
+    .join("../../locales");
     assert!(
         dir.join("en.json").exists(),
         "no locales checkout at {} (CI: .clone-locales; locally: just setup)",

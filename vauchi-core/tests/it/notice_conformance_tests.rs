@@ -118,7 +118,11 @@ fn run(schedule: &Value, inputs: &Value, start: u64) -> Value {
 // @internal
 #[test]
 fn the_direction_decides_as_the_independent_implementation_does() {
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/test-vectors/");
+    let fixtures = format!(
+        "{}/tests/fixtures/test-vectors/",
+        std::env::var("CARGO_MANIFEST_DIR")
+            .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest")
+    );
     let doc = json(&format!("{fixtures}notice-schedules-v1.json"));
     let inputs = json(&format!("{fixtures}notice-core-vectors-v8.json"))["inputs"].clone();
     let start = doc["start_unix_seconds"].as_u64().expect("start");

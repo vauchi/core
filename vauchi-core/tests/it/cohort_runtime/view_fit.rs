@@ -379,3 +379,70 @@ fn every_growth_path_is_accepted_at_the_limit_and_refused_one_byte_past_it() {
         .collect();
     assert_eq!(rows, expected);
 }
+
+/// A group that lists an entry toggled Nobody shows it to no member
+/// (vauchi/private#1604), so listing one at the limit grows no view and
+/// is accepted, while one more shown character is still refused.
+// @internal
+#[test]
+fn a_group_listing_an_entry_toggled_nobody_is_accepted_at_the_limit() {
+    let mut m = meeting();
+    let close = group_with_bob(&m, "Close");
+    let most = PADS * 1_000;
+    let at_limit = {
+        let m = meeting();
+        group_with_bob(&m, "Close");
+        most - (refused(pad(&m.alice, most, PADS).map(drop)).2 - MAX_BODY_BYTES)
+    };
+    let pads = pad(&m.alice, at_limit, PADS).unwrap();
+    let nobody = hidden(&m.alice, "Hidden", 400);
+
+    let listed = m.alice.set_group_field_visibility(&close, &nobody, true);
+
+    let lists_it = m
+        .alice
+        .list_groups()
+        .unwrap()
+        .iter()
+        .any(|group| group.id() == close && group.visible_fields().contains(&nobody));
+    for _ in 0..4 {
+        tick(&mut m);
+    }
+    let held = bob_holds(&m);
+    let bob_holds_the_pads = pads
+        .iter()
+        .all(|id| held.fields().iter().any(|f| f.id() == id));
+    let bob_sees_it = held.fields().iter().any(|f| f.id() == nobody);
+    let one_more = refused(edit_card(&m.alice, |card| {
+        let value = format!(
+            "{}x",
+            card.fields()
+                .iter()
+                .find(|f| f.id() == pads[0])
+                .unwrap()
+                .value()
+        );
+        card.update_field_value(&pads[0], &value, NOW).unwrap();
+    }));
+    assert_eq!(
+        (
+            listed.is_ok(),
+            lists_it,
+            bob_holds_the_pads,
+            bob_sees_it,
+            one_more
+        ),
+        (
+            true,
+            true,
+            true,
+            false,
+            (
+                UpdateAudience::Contact(bob_id(&m)),
+                MAX_BODY_BYTES,
+                MAX_BODY_BYTES + 1
+            )
+        ),
+        "{listed:?}"
+    );
+}

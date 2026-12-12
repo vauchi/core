@@ -3,3 +3,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 too-many-lines-threshold = 100
+
+# The standard library implements these only on some unix targets and answers
+# `Unsupported` on Android, which left the cohort's sync writer unavailable
+# there (vauchi/private#1626). Lock files through `rustix::fs::flock`.
+disallowed-methods = [
+    { path = "std::fs::File::lock", reason = "Unsupported on Android: use rustix::fs::flock (vauchi/private#1626)" },
+    { path = "std::fs::File::try_lock", reason = "Unsupported on Android: use rustix::fs::flock (vauchi/private#1626)" },
+    { path = "std::fs::File::lock_shared", reason = "Unsupported on Android: use rustix::fs::flock (vauchi/private#1626)" },
+    { path = "std::fs::File::try_lock_shared", reason = "Unsupported on Android: use rustix::fs::flock (vauchi/private#1626)" },
+    { path = "std::fs::File::unlock", reason = "Unsupported on Android: use rustix::fs::flock (vauchi/private#1626)" },
+]

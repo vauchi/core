@@ -106,16 +106,21 @@ fn text_up_to_the_ceiling_is_read_and_one_group_more_is_refused_before_decoding(
 // @internal
 #[test]
 fn text_that_is_not_padded_standard_base64_is_refused() {
-    let picture = avatar_of_size(1_000);
+    // The padding's last bytes are 0xff, which standard base64 writes as
+    // "/" and the URL-safe alphabet as "_": a valid URL-safe text.
+    let mut picture = avatar_of_size(1_000);
+    let end = picture.len();
+    picture[end - 12..].fill(0xff);
+    let url_safe = STANDARD
+        .encode(&picture)
+        .replace('+', "-")
+        .replace('/', "_");
     assert_eq!(STANDARD.encode(&picture).matches('=').count(), 2);
+    assert!(url_safe.contains('_'));
     for text in [
         "!!!!".to_string(),
         STANDARD_NO_PAD.encode(&picture),
-        STANDARD
-            .encode(&picture)
-            .replace('+', "-")
-            .replace('/', "_")
-            + "-_",
+        url_safe,
         format!(" {}", STANDARD.encode(&picture)),
     ] {
         assert!(

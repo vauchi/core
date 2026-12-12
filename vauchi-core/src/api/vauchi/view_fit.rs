@@ -139,12 +139,21 @@ impl ProfileEngine {
 
     /// Runs `write` inside the caller's transaction and refuses it, so the
     /// transaction rolls back, when a view would no longer fit. For writes
-    /// that raise no event before they return.
+    /// that raise no event before they return. The cover a duress session
+    /// marks owed lives outside the transaction, so a failed write puts it
+    /// back as it was: cover for an edit that never happened would set the
+    /// session apart from a normal one.
     pub(super) fn fitting<T>(&self, write: impl FnOnce() -> VauchiResult<T>) -> VauchiResult<T> {
         let before = self.view_sizes(None)?;
-        let value = write()?;
-        self.views_still_fit(&before, None)?;
-        Ok(value)
+        let owed = self.concealed_duress().owed_cover.clone();
+        let fitted = write().and_then(|value| {
+            self.views_still_fit(&before, None)?;
+            Ok(value)
+        });
+        if fitted.is_err() {
+            self.concealed_duress().owed_cover = owed;
+        }
+        fitted
     }
 
     /// [`Self::run_with_staged_sync`] for a write that can grow a view.

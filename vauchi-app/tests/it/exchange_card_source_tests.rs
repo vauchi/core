@@ -175,7 +175,9 @@ fn the_scan_skips_comments_strings_and_test_modules() {
 // @internal
 #[test]
 fn the_app_never_builds_a_card_carrying_session_itself() {
-    let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crate_directory = std::env::var("CARGO_MANIFEST_DIR")
+        .expect("CARGO_MANIFEST_DIR is set by cargo test and cargo nextest");
+    let crate_root = Path::new(&crate_directory);
     let mut files = Vec::new();
     sources(&crate_root.join("src"), &mut files);
     let mut stray = Vec::new();

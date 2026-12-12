@@ -461,3 +461,48 @@ fn a_group_listing_an_entry_toggled_nobody_is_accepted_at_the_limit() {
         "{listed:?}"
     );
 }
+
+/// The update audience a write was refused for, or `None` when it saved.
+fn refusal_of<T>(result: VauchiResult<T>) -> Option<UpdateAudience> {
+    match result {
+        Ok(_) => None,
+        Err(VauchiError::UpdateTooLarge { audience, .. }) => Some(audience),
+        Err(other) => panic!("expected the write saved or UpdateTooLarge, got {other:?}"),
+    }
+}
+
+/// Entries added during onboarding, before the identity exists, are held to
+/// the limit too: the identity only signs the update, so the update the next
+/// contact would receive is measured the same before it exists, under the
+/// longest name the identity can give the card. Each entry of 900
+/// characters is shown to everyone: three fit with that name, the fourth
+/// would take the update past the limit.
+// @internal
+#[test]
+fn entries_added_before_the_identity_exists_are_held_to_the_update_limit() {
+    let mut ana = Vauchi::in_memory().unwrap();
+    let mut flags = ana.load_settings_flags().unwrap();
+    flags.new_field_default_visible = true;
+    ana.save_settings_flags(&flags).unwrap();
+
+    let added: Vec<Option<UpdateAudience>> = (0..4)
+        .map(|n| {
+            let big =
+                ContactField::new(FieldType::Custom, &format!("Big{n}"), &"b".repeat(900), NOW);
+            refusal_of(ana.add_own_field(big))
+        })
+        .collect();
+    let created = ana.create_identity("Ana");
+    let tiny =
+        refusal_of(ana.add_own_field(ContactField::new(FieldType::Custom, "Tiny", "t", NOW)));
+
+    assert_eq!(
+        (added, created.is_ok(), tiny),
+        (
+            vec![None, None, None, Some(UpdateAudience::NextContact)],
+            true,
+            None
+        ),
+        "{created:?}"
+    );
+}

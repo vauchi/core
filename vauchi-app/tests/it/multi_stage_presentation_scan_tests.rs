@@ -127,6 +127,7 @@ struct Voice {
     surface: SurfaceSpec,
     peers_opening_frame: String,
     peers_session_id: [u8; 16],
+    clock: Arc<FakeClock>,
 }
 
 /// Two phones on the same exchange screen, in the order of the audio check
@@ -160,20 +161,27 @@ fn the_two_voices(on_exchange: fn(&str, Arc<dyn Clock>) -> AppEngine) -> (Voice,
             surface: first_surface,
             peers_opening_frame: second_frame,
             peers_session_id: second_id,
+            clock: clock.clone(),
         },
         Voice {
             engine: second_engine,
             surface: second_surface,
             peers_opening_frame: first_frame,
             peers_session_id: first_id,
+            clock,
         },
     )
 }
 
 /// The phone reads its peer's opening frame through the capture binding.
 fn read_the_peers_opening_frame(voice: &mut Voice) -> Vec<Command> {
-    let binding = capture_binding(&voice.surface).expect("capture binding");
     let frame = voice.peers_opening_frame.clone();
+    read(voice, frame)
+}
+
+/// The phone reads a frame of its peer through the capture binding.
+fn read(voice: &mut Voice, frame: String) -> Vec<Command> {
+    let binding = capture_binding(&voice.surface).expect("capture binding");
     let commands = report_decode(
         &mut voice.engine,
         &voice.surface.surface_id,
@@ -186,19 +194,64 @@ fn read_the_peers_opening_frame(voice: &mut Voice) -> Vec<Command> {
     commands
 }
 
-// @internal — reading the peer through the capture binding starts the audio
-// check for the phone whose turn it is, and only once.
+/// A data chunk the phone shows once it has read its peer's opening frame.
+fn a_chunk_shown_by(voice: &mut Voice) -> String {
+    use vauchi_core::exchange::multistage::qr_codec::{StageQr, parse_qr};
+
+    for _ in 0..50 {
+        if let Some(frame) = displayed_qr(&voice.surface)
+            && matches!(parse_qr(&frame), Ok(StageQr::Data { .. }))
+        {
+            return frame;
+        }
+        voice.clock.advance(Duration::from_millis(150));
+        let _ = voice.engine.on_wakeup();
+        if let Some(surface) = latest_surface(&voice.engine.drain_pending_commands()) {
+            voice.surface = surface;
+        }
+    }
+    panic!("the phone shows a data chunk within fifty frames");
+}
+
+/// Each voice reads the other's opening frame, then the second voice reads
+/// a data chunk of the first: what that read started.
+fn the_second_voice_reads_a_chunk_of_the_first(
+    first: &mut Voice,
+    second: &mut Voice,
+) -> Vec<Command> {
+    read_the_peers_opening_frame(second);
+    read_the_peers_opening_frame(first);
+    let chunk = a_chunk_shown_by(first);
+    read(second, chunk)
+}
+
+// @internal — an opening frame starts no part of the audio check; a data
+// chunk of the peer, read through the capture binding, starts each voice's
+// part once: the second listens, the first plays and listens
+// (vauchi/private#1596).
 #[test]
-fn the_second_voice_starts_listening_once_and_the_first_waits_for_data() {
+fn each_voice_starts_on_a_chunk_of_the_other_and_only_once() {
     let (mut first, mut second) = the_two_voices(engine_on_tap_hover_shake);
 
-    let second_starts = read_the_peers_opening_frame(&mut second);
-    let second_again = read_the_peers_opening_frame(&mut second);
-    let first_starts = read_the_peers_opening_frame(&mut first);
+    let second_on_the_opening_frame = read_the_peers_opening_frame(&mut second);
+    let first_on_the_opening_frame = read_the_peers_opening_frame(&mut first);
+    let chunk_of_the_first = a_chunk_shown_by(&mut first);
+    let chunk_of_the_second = a_chunk_shown_by(&mut second);
+    let second_starts = read(&mut second, chunk_of_the_first.clone());
+    let second_again = read(&mut second, chunk_of_the_first);
+    let first_starts = read(&mut first, chunk_of_the_second);
 
+    assert_eq!(
+        audio_commands(&second_on_the_opening_frame),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        audio_commands(&first_on_the_opening_frame),
+        Vec::<&str>::new()
+    );
     assert_eq!(audio_commands(&second_starts), vec!["listen"]);
     assert_eq!(audio_commands(&second_again), Vec::<&str>::new());
-    assert_eq!(audio_commands(&first_starts), Vec::<&str>::new());
+    assert_eq!(audio_commands(&first_starts), vec!["emit", "listen"]);
 }
 
 // @internal — Hover runs no audio check: no tone, no microphone.
@@ -266,8 +319,8 @@ fn after_six_of_each_malformed_recording(
         (vec![f32::INFINITY; 32], 48_000),
         (vec![0.0; 352_801], 44_100),
     ] {
-        let (_, mut second) = the_two_voices(on_exchange);
-        read_the_peers_opening_frame(&mut second);
+        let (mut first, mut second) = the_two_voices(on_exchange);
+        the_second_voice_reads_a_chunk_of_the_first(&mut first, &mut second);
 
         for _ in 0..5 {
             second
@@ -298,8 +351,8 @@ fn the_second_voice_hears_the_first_at_native_sample_rates_and_answers_once() {
     use vauchi_core::exchange::audio_modem::{AudioConfig, generate_fsk_samples};
 
     for sample_rate in [44_100, 48_000] {
-        let (_, mut second) = the_two_voices(engine_on_tap_hover_shake);
-        let commands = read_the_peers_opening_frame(&mut second);
+        let (mut first, mut second) = the_two_voices(engine_on_tap_hover_shake);
+        let commands = the_second_voice_reads_a_chunk_of_the_first(&mut first, &mut second);
         assert_eq!(audio_commands(&commands), vec!["listen"]);
         let config = AudioConfig {
             sample_rate,

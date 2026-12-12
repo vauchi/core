@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! When each phone starts its part of the TapHoverShake audio check, placed
+//! to the millisecond by pinned reads (vauchi/private#1596). The lead is how
+//! long after the second voice starts to listen the first voice plays its
+//! first tone; it is negative when the first voice plays first.
+//!
+//! The first voice plays at most three tones, seven seconds apart, and the
+//! second voice listens for six windows of four seconds, back to back. A
+//! tone is heard when it lies whole inside those 24 seconds, an edge between
+//! two windows included, so both phones hear each other from the lead at
+//! which the third tone starts as the second voice starts to listen to the
+//! lead at which the first tone ends as its last window closes.
+
+use proptest::prelude::*;
+use vauchi_app::orchestrator::multi_stage_machine::{
+    MULTI_STAGE_STEP_TIMEOUT_MS, MultiStageEvent, MultiStageMachine, MultiStagePhase,
+};
+use vauchi_core::Event;
+use vauchi_core::exchange::AudioProximityState::{self, Confirmed, Failed};
+use vauchi_core::exchange::audio_modem::{AudioConfig, generate_fsk_samples};
+
+use crate::hover_audio_room::{
+    NEVER, PEER_TONE_LEVEL, PINNED_FROM_MS, Room, SAMPLE_RATE, opening_session_id,
+};
+use crate::signed_session::signed_session;
+
+/// The third tone, 14 s after the first, starts as the second voice starts
+/// to listen.
+const EARLIEST_LEAD_MS: i64 = -14_000;
+/// The first tone, 1.34 s long, ends as the second voice's sixth window of
+/// four seconds closes.
+const LATEST_LEAD_MS: i64 = 22_660;
+const SECOND_VOICE_WINDOW_SAMPLES: usize = 4 * SAMPLE_RATE as usize;
+
+type Outcomes = (Option<AudioProximityState>, Option<AudioProximityState>);
+
+/// A room in which the first voice plays its first tone `lead_ms` after the
+/// second voice starts to listen.
+fn room_with_lead(lead_ms: i64, peer_tone_level: f32) -> Room {
+    let later = PINNED_FROM_MS + lead_ms.unsigned_abs();
+    let (first_reads_at_ms, second_reads_at_ms) = if lead_ms >= 0 {
+        (later, PINNED_FROM_MS)
+    } else {
+        (PINNED_FROM_MS, later)
+    };
+    Room::with_chunks_read_at(first_reads_at_ms, second_reads_at_ms, peer_tone_level)
+}
+
+fn outcomes_with_lead(lead_ms: i64, peer_tone_level: f32, plays: Option<&[f32]>) -> Outcomes {
+    let mut room = room_with_lead(lead_ms, peer_tone_level);
+    room.first_voice_plays = plays.map(<[f32]>::to_vec);
+    room.run_pinned();
+    (room.first.outcome, room.second.outcome)
+}
+
+fn leads(from_ms: i64, to_ms: i64, step_ms: usize) -> Vec<i64> {
+    (from_ms..=to_ms).step_by(step_ms).collect()
+}
+
+/// `run` for each lead, spread over the machine's cores.
+fn across<T: Send>(leads: &[i64], run: impl Fn(i64) -> T + Sync) -> Vec<(i64, T)> {
+    let workers = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let share = leads.len().div_ceil(workers).max(1);
+    let run = &run;
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = leads
+            .chunks(share)
+            .map(|part| {
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|lead| (*lead, run(*lead)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| part.join().expect("a sweep worker finishes"))
+            .collect()
+    })
+}
+
+fn tone_of_a_third_phone() -> Vec<f32> {
+    let mut carol = MultiStageMachine::new_tap_hover_shake(signed_session("Carol"), 0);
+    let (session_id, _) = opening_session_id(&mut carol);
+    generate_fsk_samples(&session_id, &AudioConfig::default())
+}
+
+fn first_tone_of_an_earlier_session() -> Vec<f32> {
+    let mut earlier = room_with_lead(0, PEER_TONE_LEVEL);
+    earlier.run_pinned();
+    earlier.tones_from(true)[0].samples.clone()
+}
+
+/// Each lead from the earliest to the latest at which a tone is heard, at
+/// `step_ms`, at which the phones did not both hear each other.
+fn not_heard_with_leads_every(step_ms: usize) -> (usize, Vec<(i64, Outcomes)>) {
+    let leads = leads(EARLIEST_LEAD_MS, LATEST_LEAD_MS, step_ms);
+    let not_heard = across(&leads, |lead_ms| {
+        outcomes_with_lead(lead_ms, PEER_TONE_LEVEL, None)
+    })
+    .into_iter()
+    .filter(|(_, outcomes)| *outcomes != (Some(Confirmed), Some(Confirmed)))
+    .collect();
+    (leads.len(), not_heard)
+}
+
+/// Silence, a third phone's tone and the first voice's tone from an earlier
+/// session, each played when the first voice would play, at each lead the
+/// right tone is heard at, every `step_ms`: how many rooms ran, how many
+/// accepted a wrong tone and how many failed both phones, as they should.
+fn wrong_tones_with_leads_every(step_ms: usize) -> (usize, usize, usize) {
+    let third_phone = tone_of_a_third_phone();
+    let earlier_session = first_tone_of_an_earlier_session();
+    let leads = leads(EARLIEST_LEAD_MS, LATEST_LEAD_MS, step_ms);
+    let runs: Vec<Outcomes> = across(&leads, |lead_ms| {
+        [
+            outcomes_with_lead(lead_ms, 0.0, None),
+            outcomes_with_lead(lead_ms, PEER_TONE_LEVEL, Some(third_phone.as_slice())),
+            outcomes_with_lead(lead_ms, PEER_TONE_LEVEL, Some(earlier_session.as_slice())),
+        ]
+    })
+    .into_iter()
+    .flat_map(|(_, runs)| runs)
+    .collect();
+    let accepted = runs
+        .iter()
+        .filter(|(first, second)| *first == Some(Confirmed) || *second == Some(Confirmed))
+        .count();
+    let failed = runs
+        .iter()
+        .filter(|outcomes| **outcomes == (Some(Failed), Some(Failed)))
+        .count();
+    (runs.len(), accepted, failed)
+}
+
+/// A first tone that ends after the second voice's last window closed, cut
+/// by its end or after it whole, every `step_ms` up to 26 s: the leads at
+/// which the phones did not both fail.
+fn heard_after_the_last_window_every(step_ms: usize) -> (usize, Vec<(i64, Outcomes)>) {
+    let leads = leads(LATEST_LEAD_MS + 10, 26_000, step_ms);
+    let heard = across(&leads, |lead_ms| {
+        outcomes_with_lead(lead_ms, PEER_TONE_LEVEL, None)
+    })
+    .into_iter()
+    .filter(|(_, outcomes)| *outcomes != (Some(Failed), Some(Failed)))
+    .collect();
+    (leads.len(), heard)
+}
+
+// @internal
+#[test]
+fn wherever_a_tone_falls_in_the_second_voices_listening_both_phones_hear_each_other() {
+    assert_eq!(not_heard_with_leads_every(330), (112, Vec::new()));
+}
+
+// @internal
+#[test]
+fn no_wrong_tone_is_heard_wherever_it_falls() {
+    assert_eq!(wrong_tones_with_leads_every(990), (3 * 38, 0, 3 * 38));
+}
+
+// @internal
+#[test]
+fn a_tone_that_ends_after_the_second_voices_last_window_is_not_heard() {
+    assert_eq!(heard_after_the_last_window_every(330), (11, Vec::new()));
+}
+
+// @internal — the three sweeps above, to the 10 ms: about 15,000 rooms and
+// 36 minutes of one core, too slow for a push pipeline. No pipeline runs it
+// yet; run it by hand with `--ignored` (vauchi/private#1596).
+#[test]
+#[ignore = "slow: about 15,000 rooms, 36 core-minutes; no pipeline runs it yet"]
+fn every_10_ms_a_tone_in_the_listening_is_heard_and_no_other_is() {
+    assert_eq!(not_heard_with_leads_every(10), (3_667, Vec::new()));
+    assert_eq!(wrong_tones_with_leads_every(10), (3 * 3_667, 0, 3 * 3_667));
+    assert_eq!(heard_after_the_last_window_every(10), (334, Vec::new()));
+}
+
+/// The second voice's window ends in the first part of a tone and its next
+/// window begins with the rest of one. The two parts of one tone are heard,
+/// wherever the cut. The first part of one tone and the rest of another
+/// are not, cut where each part holds at least 24 of the 128 bits: two
+/// different ids agree on those by chance once in 2^24.
+// @internal
+#[test]
+fn a_tone_cut_by_a_window_edge_is_heard_and_two_parts_of_different_tones_are_not() {
+    let config = AudioConfig::default();
+    let third_phone = tone_of_a_third_phone();
+    let mut heard = Vec::new();
+
+    let one_tone = (10..1_340).step_by(20).map(|cut_ms| (cut_ms, true, true));
+    let two_tones = (300..=1_090)
+        .step_by(20)
+        .flat_map(|cut_ms| [(cut_ms, true, false), (cut_ms, false, true)]);
+    for (cut_ms, front_is_the_peers, back_is_the_peers) in one_tone.chain(two_tones) {
+        let mut room = Room::with_chunks_read_at(PINNED_FROM_MS, PINNED_FROM_MS, 0.0);
+        while room.second.listen_commands.is_empty() {
+            room.tick();
+        }
+        let peers = generate_fsk_samples(&room.first.session_id, &config);
+        let tone = |of_the_peer: bool| if of_the_peer { &peers } else { &third_phone };
+        let cut = cut_ms * SAMPLE_RATE as usize / 1000;
+        let front = &tone(front_is_the_peers)[..cut];
+        let back = &tone(back_is_the_peers)[cut..];
+        let mut ends_in_a_tone = vec![0.0; SECOND_VOICE_WINDOW_SAMPLES - front.len()];
+        ends_in_a_tone.extend(front.iter().map(|sample| sample * PEER_TONE_LEVEL));
+        let mut begins_in_a_tone: Vec<f32> =
+            back.iter().map(|sample| sample * PEER_TONE_LEVEL).collect();
+        begins_in_a_tone.resize(SECOND_VOICE_WINDOW_SAMPLES, 0.0);
+
+        let mut outcome = None;
+        for samples in [ends_in_a_tone, begins_in_a_tone] {
+            let event = room.second.machine.handle_hardware_event(
+                &Event::AudioSamplesRecorded {
+                    samples,
+                    sample_rate: SAMPLE_RATE,
+                },
+                room.now_ms,
+            );
+            if let MultiStageEvent::AudioProximityChanged(state) = event {
+                outcome = Some(state);
+            }
+        }
+        heard.push((cut_ms, front_is_the_peers, back_is_the_peers, outcome));
+    }
+
+    let expected: Vec<_> = heard
+        .iter()
+        .map(|(cut_ms, front, back, _)| {
+            let one_tone = *front && *back;
+            (*cut_ms, *front, *back, one_tone.then_some(Confirmed))
+        })
+        .collect();
+    assert_eq!(heard, expected);
+}
+
+/// The second voice waits for a chunk of the first with its microphone
+/// closed; when none comes the exchange ends at the step timeout.
+// @internal
+#[test]
+fn a_second_voice_that_never_reads_a_chunk_of_the_first_never_listens_and_times_out() {
+    let mut room = Room::with_chunks_read_at(PINNED_FROM_MS, NEVER, PEER_TONE_LEVEL);
+
+    while room.now_ms <= MULTI_STAGE_STEP_TIMEOUT_MS + 1_000 {
+        room.tick();
+    }
+
+    assert_eq!(room.tones_from(true).len(), 3);
+    assert_eq!(room.second.listen_commands, Vec::<u64>::new());
+    assert_eq!(room.second.outcome, None);
+    assert!(
+        matches!(room.second.machine.phase(), MultiStagePhase::Failed { reason } if reason.contains("timed out")),
+        "the second voice ends at the step timeout, got {:?}",
+        room.second.machine.phase()
+    );
+}
+
+/// Frames a camera misses before each one it reads, up to three in a row.
+fn misses() -> impl Strategy<Value = Vec<bool>> {
+    prop::collection::vec(0usize..=3, 1..16).prop_map(|runs| {
+        runs.into_iter()
+            .flat_map(|missed| std::iter::repeat_n(true, missed).chain([false]))
+            .collect()
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// Each camera starts to read at its own moment within the step timeout
+    /// and then misses frames now and then: both phones hear each other.
+    // @internal
+    #[test]
+    fn whenever_each_camera_starts_to_read_both_phones_hear_each_other(
+        first_reads_from_ms in 0u64..60_000,
+        second_reads_from_ms in 0u64..60_000,
+        first_misses in misses(),
+        second_misses in misses(),
+    ) {
+        let mut room = Room::new(first_reads_from_ms, second_reads_from_ms, PEER_TONE_LEVEL);
+        room.first.misses = first_misses;
+        room.second.misses = second_misses;
+
+        room.run_to_the_end();
+
+        prop_assert_eq!(
+            (room.first.outcome, room.second.outcome),
+            (Some(Confirmed), Some(Confirmed))
+        );
+    }
+}

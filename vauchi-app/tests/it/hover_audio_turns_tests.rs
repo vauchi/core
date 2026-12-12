@@ -10,7 +10,7 @@ use vauchi_app::orchestrator::multi_stage_machine::{MultiStageEvent, MultiStageM
 use vauchi_core::exchange::AudioProximityState;
 use vauchi_core::{Command, Event};
 
-use crate::hover_audio_room::{PEER_TONE_LEVEL, Room, SAMPLE_RATE, tone_ms};
+use crate::hover_audio_room::{PEER_TONE_LEVEL, PINNED_FROM_MS, Room, SAMPLE_RATE, tone_ms};
 
 // @internal
 #[test]
@@ -23,12 +23,17 @@ fn two_phones_that_read_each_other_two_seconds_apart_both_hear_the_other() {
     assert_eq!(room.second.outcome, Some(AudioProximityState::Confirmed));
 }
 
+/// The second voice reads a chunk of the first 1.5 s before the first reads
+/// one of the second, so the first tone falls in its listening. Read from
+/// drawn frames, either may come first, and a first voice that played
+/// before the second listened plays again (vauchi/private#1596).
 // @internal
 #[test]
 fn the_second_voice_answers_once_and_only_after_the_first_voices_tone_is_over() {
-    let mut room = Room::new(0, 1_500, PEER_TONE_LEVEL);
+    let mut room =
+        Room::with_chunks_read_at(PINNED_FROM_MS + 1_500, PINNED_FROM_MS, PEER_TONE_LEVEL);
 
-    room.run_to_the_end();
+    room.run_pinned();
 
     let calls = room.tones_from(true);
     let answers = room.tones_from(false);
@@ -69,22 +74,29 @@ fn phones_that_cannot_hear_each_other_fail_after_their_rounds_and_the_second_nev
     assert_eq!(room.second.listen_commands.len(), 6);
 }
 
+/// Each phone reads its first chunk of the other at a pinned moment, so the
+/// frames the sessions draw do not move the tones: drawn, the test failed
+/// about once in twenty to forty runs (vauchi/private#1596).
 // @internal
 #[test]
 fn whatever_the_delay_between_the_two_first_reads_both_phones_hear_each_other() {
     let mut rounds_needed = Vec::new();
 
     for delay_ms in (0..=6_000).step_by(250) {
-        for (first_reads_from_ms, second_reads_from_ms) in [(delay_ms, 0), (0, delay_ms)] {
-            let mut room = Room::new(first_reads_from_ms, second_reads_from_ms, PEER_TONE_LEVEL);
-            room.run_to_the_end();
+        let later_ms = PINNED_FROM_MS + delay_ms;
+        for (first_reads_at_ms, second_reads_at_ms) in
+            [(later_ms, PINNED_FROM_MS), (PINNED_FROM_MS, later_ms)]
+        {
+            let mut room =
+                Room::with_chunks_read_at(first_reads_at_ms, second_reads_at_ms, PEER_TONE_LEVEL);
+            room.run_pinned();
             assert_eq!(
                 (room.first.outcome, room.second.outcome),
                 (
                     Some(AudioProximityState::Confirmed),
                     Some(AudioProximityState::Confirmed)
                 ),
-                "first reads from {first_reads_from_ms} ms, second from {second_reads_from_ms} ms"
+                "first reads a chunk at {first_reads_at_ms} ms, second at {second_reads_at_ms} ms"
             );
             rounds_needed.push(room.tones_from(true).len());
         }
@@ -95,10 +107,10 @@ fn whatever_the_delay_between_the_two_first_reads_both_phones_hear_each_other() 
     assert!(rounds_needed.iter().any(|rounds| *rounds > 1));
 }
 
-/// The second voice listens from about 100 ms, in six windows of four
-/// seconds. A first voice that reads it twelve seconds late plays across
-/// the end of the third window, then across the end of the fifth, then
-/// after the sixth (vauchi/private#1596).
+/// A first voice that reads its peer twelve seconds after the peer read it.
+/// While the second voice listened from its own first read, in six windows
+/// of four seconds, these tones crossed the end of its third window, then
+/// the end of its fifth, then came after its sixth (vauchi/private#1596).
 // @internal
 #[test]
 fn a_first_voice_that_reads_its_peer_twelve_seconds_late_is_still_heard() {
@@ -116,8 +128,9 @@ fn a_first_voice_that_reads_its_peer_twelve_seconds_late_is_still_heard() {
     );
 }
 
-/// Every one of the first voice's tones starts after the second voice's
-/// sixth window has closed (vauchi/private#1596).
+/// While the second voice listened from its own first read, every one of
+/// these tones started after its sixth window had closed
+/// (vauchi/private#1596).
 // @internal
 #[test]
 fn a_first_voice_that_reads_its_peer_twenty_three_seconds_late_is_still_heard() {

@@ -6,8 +6,16 @@
 //! turns (vauchi/private#1300): each plays through a speaker and records its
 //! own tone, loud, and its peer's, quieter, as two phones did on the rig.
 //! Time is a counter in milliseconds; nothing waits (CC-06).
+//!
+//! Each phone's camera reads every frame its peer shows from a moment on,
+//! missing some of them when told to. A pinned read hands a phone its
+//! peer's opening frame, and the first data chunk the peer showed, at an
+//! exact moment, so a test can place each phone's start of the check
+//! whatever frames the sessions draw (vauchi/private#1596).
 
-use vauchi_app::orchestrator::multi_stage_machine::{MultiStageEvent, MultiStageMachine};
+use vauchi_app::orchestrator::multi_stage_machine::{
+    MULTI_STAGE_STEP_TIMEOUT_MS, MultiStageEvent, MultiStageMachine,
+};
 use vauchi_core::exchange::multistage::qr_codec::{StageQr, parse_qr};
 use vauchi_core::exchange::{AudioProximityState, MultiStageSession};
 use vauchi_core::{Command, Event};
@@ -18,6 +26,10 @@ pub(crate) const SAMPLE_RATE: u32 = 44_100;
 pub(crate) const STEP_MS: u64 = 100;
 pub(crate) const OWN_TONE_LEVEL: f32 = 0.14;
 pub(crate) const PEER_TONE_LEVEL: f32 = 0.01;
+/// A camera that never reads, or a read that never comes.
+pub(crate) const NEVER: u64 = u64::MAX;
+/// A pinned read comes after each phone has shown a data chunk.
+pub(crate) const PINNED_FROM_MS: u64 = 3_000;
 
 pub(crate) struct Tone {
     pub(crate) from_first_voice: bool,
@@ -27,11 +39,43 @@ pub(crate) struct Tone {
 
 pub(crate) struct Phone {
     pub(crate) machine: MultiStageMachine,
+    pub(crate) session_id: [u8; 16],
+    opening_frame: String,
+    first_chunk: Option<String>,
     /// The camera reads nothing before this moment.
     pub(crate) reads_from_ms: u64,
+    /// Whether the camera misses each frame it could read, in turn and
+    /// round again; empty misses none.
+    pub(crate) misses: Vec<bool>,
+    reads_tried: usize,
     pub(crate) listening: Option<(u64, u64)>,
     pub(crate) listen_commands: Vec<u64>,
     pub(crate) outcome: Option<AudioProximityState>,
+}
+
+impl Phone {
+    fn keep_its_first_chunk(&mut self, data: &str) {
+        if self.first_chunk.is_none() && matches!(parse_qr(data), Ok(StageQr::Data { .. })) {
+            self.first_chunk = Some(data.to_string());
+        }
+    }
+
+    fn camera_reads(&mut self, now: u64) -> bool {
+        if now < self.reads_from_ms {
+            return false;
+        }
+        let missed = !self.misses.is_empty() && self.misses[self.reads_tried % self.misses.len()];
+        self.reads_tried += 1;
+        !missed
+    }
+}
+
+/// At `at_ms` a phone reads its peer's opening frame and, with `chunk`, the
+/// first data chunk the peer showed.
+struct PinnedRead {
+    at_ms: u64,
+    by_first_voice: bool,
+    chunk: bool,
 }
 
 pub(crate) struct Room {
@@ -40,12 +84,9 @@ pub(crate) struct Room {
     pub(crate) tones: Vec<Tone>,
     pub(crate) now_ms: u64,
     pub(crate) peer_tone_level: f32,
-    /// The moment the first voice's camera, blind until then, reads the
-    /// second voice's opening frame and a data chunk it showed earlier:
-    /// the first voice plays exactly then, whatever frames were drawn.
-    pub(crate) first_catches_up_at_ms: Option<u64>,
-    pub(crate) second_opening_frame: Option<String>,
-    pub(crate) second_data_frame: Option<String>,
+    /// What the first voice's speaker plays in place of its own tone.
+    pub(crate) first_voice_plays: Option<Vec<f32>>,
+    pinned_reads: Vec<PinnedRead>,
 }
 
 pub(crate) fn opening_session_id(machine: &mut MultiStageMachine) -> ([u8; 16], String) {
@@ -81,60 +122,73 @@ impl Room {
     ) -> Room {
         let mut a = machine(signed_session("Alice"), 0);
         let mut b = machine(signed_session("Bob"), 0);
-        let (id_a, _) = opening_session_id(&mut a);
-        let (id_b, _) = opening_session_id(&mut b);
-        let (first, second) = if id_a < id_b { (a, b) } else { (b, a) };
-        let phone = |machine, reads_from_ms| Phone {
+        let (id_a, opening_a) = opening_session_id(&mut a);
+        let (id_b, opening_b) = opening_session_id(&mut b);
+        let phone = |machine, session_id, opening_frame, reads_from_ms| Phone {
             machine,
+            session_id,
+            opening_frame,
+            first_chunk: None,
             reads_from_ms,
+            misses: Vec::new(),
+            reads_tried: 0,
             listening: None,
             listen_commands: Vec::new(),
             outcome: None,
         };
+        let (first, second) = if id_a < id_b {
+            ((a, id_a, opening_a), (b, id_b, opening_b))
+        } else {
+            ((b, id_b, opening_b), (a, id_a, opening_a))
+        };
         Room {
-            first: phone(first, first_reads_from_ms),
-            second: phone(second, second_reads_from_ms),
+            first: phone(first.0, first.1, first.2, first_reads_from_ms),
+            second: phone(second.0, second.1, second.2, second_reads_from_ms),
             tones: Vec::new(),
             now_ms: 0,
             peer_tone_level,
-            first_catches_up_at_ms: None,
-            second_opening_frame: None,
-            second_data_frame: None,
+            first_voice_plays: None,
+            pinned_reads: Vec::new(),
         }
     }
 
+    /// The first voice's camera, blind until `at_ms`, then reads the second
+    /// voice's opening frame and a data chunk it showed earlier: the first
+    /// voice plays exactly then, whatever frames were drawn.
     pub(crate) fn with_first_voice_catching_up_at(at_ms: u64) -> Room {
-        let mut room = Room::new(u64::MAX, 0, PEER_TONE_LEVEL);
-        room.first_catches_up_at_ms = Some(at_ms);
+        let mut room = Room::new(at_ms + STEP_MS, 0, PEER_TONE_LEVEL);
+        room.pinned_reads.push(PinnedRead {
+            at_ms,
+            by_first_voice: true,
+            chunk: true,
+        });
         room
     }
 
-    fn keep_for_a_late_first_voice(&mut self, data: &str) {
-        match parse_qr(data) {
-            Ok(StageQr::Init { .. }) if self.second_opening_frame.is_none() => {
-                self.second_opening_frame = Some(data.to_string());
-            }
-            Ok(StageQr::Data { .. }) if self.second_data_frame.is_none() => {
-                self.second_data_frame = Some(data.to_string());
-            }
-            _ => {}
+    /// Both cameras are blind but for the reads pinned here: at 0 each phone
+    /// reads the other's opening frame, then the first voice reads the
+    /// second's first chunk at `first_reads_a_chunk_at_ms`, and the second
+    /// the first's at `second_reads_a_chunk_at_ms`. Run it with
+    /// [`Room::run_pinned`].
+    pub(crate) fn with_chunks_read_at(
+        first_reads_a_chunk_at_ms: u64,
+        second_reads_a_chunk_at_ms: u64,
+        peer_tone_level: f32,
+    ) -> Room {
+        let mut room = Room::new(NEVER, NEVER, peer_tone_level);
+        for (at_ms, by_first_voice, chunk) in [
+            (0, true, false),
+            (0, false, false),
+            (first_reads_a_chunk_at_ms, true, true),
+            (second_reads_a_chunk_at_ms, false, true),
+        ] {
+            room.pinned_reads.push(PinnedRead {
+                at_ms,
+                by_first_voice,
+                chunk,
+            });
         }
-    }
-
-    fn first_catches_up(&mut self, now: u64) {
-        let frames = [
-            self.second_opening_frame.take(),
-            self.second_data_frame.take(),
-        ];
-        for data in frames {
-            let data = data.expect("the second voice showed its opening frame and a chunk");
-            let event = self
-                .first
-                .machine
-                .handle_hardware_event(&Event::QrScanned { data }, now);
-            self.note(true, event);
-        }
-        self.first.reads_from_ms = now + STEP_MS;
+        room
     }
 
     pub(crate) fn tones_from(&self, first_voice: bool) -> Vec<&Tone> {
@@ -142,6 +196,10 @@ impl Room {
             .iter()
             .filter(|tone| tone.from_first_voice == first_voice)
             .collect()
+    }
+
+    pub(crate) fn both_decided(&self) -> bool {
+        self.first.outcome.is_some() && self.second.outcome.is_some()
     }
 
     /// What the microphone of one phone holds for a window: every tone that
@@ -167,13 +225,18 @@ impl Room {
         out
     }
 
-    fn run_commands(&mut self, of_first_voice: bool) {
-        let now_ms = self.now_ms;
-        let phone = if of_first_voice {
+    fn phone(&mut self, first_voice: bool) -> &mut Phone {
+        if first_voice {
             &mut self.first
         } else {
             &mut self.second
-        };
+        }
+    }
+
+    fn run_commands(&mut self, of_first_voice: bool) {
+        let now_ms = self.now_ms;
+        let replacement = self.first_voice_plays.clone().filter(|_| of_first_voice);
+        let phone = self.phone(of_first_voice);
         let mut commands = phone.machine.try_audio_handshake_start();
         commands.extend(phone.machine.take_audio_commands());
         for command in commands {
@@ -181,9 +244,10 @@ impl Room {
                 Command::AudioEmitChallenge { samples, .. } => self.tones.push(Tone {
                     from_first_voice: of_first_voice,
                     starts_ms: now_ms,
-                    samples,
+                    samples: replacement.clone().unwrap_or(samples),
                 }),
                 Command::AudioListenForResponse { timeout_ms, .. } => {
+                    let phone = self.phone(of_first_voice);
                     phone.listening = Some((now_ms, now_ms + timeout_ms));
                     phone.listen_commands.push(now_ms);
                 }
@@ -194,66 +258,49 @@ impl Room {
 
     fn note(&mut self, of_first_voice: bool, event: MultiStageEvent) {
         if let MultiStageEvent::AudioProximityChanged(state) = event {
-            let phone = if of_first_voice {
-                &mut self.first
-            } else {
-                &mut self.second
-            };
-            phone.outcome = Some(state);
+            self.phone(of_first_voice).outcome = Some(state);
         }
         self.run_commands(of_first_voice);
     }
 
-    /// One tick: each phone shows its next frame to the other's camera, and
-    /// a phone whose window closed gets its recording.
-    pub(crate) fn tick(&mut self) {
-        let now = self.now_ms;
-        let first_frame = self.first.machine.advance(now);
-        let second_frame = self.second.machine.advance(now);
-        self.run_commands(true);
-        self.run_commands(false);
-        if let Some(at_ms) = self.first_catches_up_at_ms {
-            if let MultiStageEvent::QrFrameReady(frame) = &second_frame {
-                self.keep_for_a_late_first_voice(&frame.data);
+    fn read(&mut self, by_first_voice: bool, data: String, now: u64) {
+        let event = self
+            .phone(by_first_voice)
+            .machine
+            .handle_hardware_event(&Event::QrScanned { data }, now);
+        self.note(by_first_voice, event);
+    }
+
+    fn read_what_is_pinned(&mut self, now: u64) {
+        let (due, later): (Vec<PinnedRead>, Vec<PinnedRead>) =
+            std::mem::take(&mut self.pinned_reads)
+                .into_iter()
+                .partition(|read| read.at_ms <= now);
+        self.pinned_reads = later;
+        for read in due {
+            let peer = self.phone(!read.by_first_voice);
+            let opening = peer.opening_frame.clone();
+            let chunk = peer.first_chunk.clone();
+            self.read(read.by_first_voice, opening, now);
+            if read.chunk {
+                let chunk = chunk.expect("the peer showed a data chunk before the pinned read");
+                self.read(read.by_first_voice, chunk, now);
             }
-            if now == at_ms {
-                self.first_catches_up(now);
-            }
         }
-        if let MultiStageEvent::QrFrameReady(frame) = first_frame
-            && now >= self.second.reads_from_ms
-        {
-            let event = self
-                .second
-                .machine
-                .handle_hardware_event(&Event::QrScanned { data: frame.data }, now);
-            self.note(false, event);
-        }
-        if let MultiStageEvent::QrFrameReady(frame) = second_frame
-            && now >= self.first.reads_from_ms
-        {
-            let event = self
-                .first
-                .machine
-                .handle_hardware_event(&Event::QrScanned { data: frame.data }, now);
-            self.note(true, event);
-        }
+    }
+
+    /// A phone whose window closed gets its recording.
+    fn close_windows(&mut self, now: u64) {
         for of_first_voice in [true, false] {
-            let window = if of_first_voice {
-                self.first.listening
-            } else {
-                self.second.listening
-            };
-            let Some((opens_ms, closes_ms)) = window.filter(|(_, closes_ms)| now >= *closes_ms)
+            let Some((opens_ms, closes_ms)) = self
+                .phone(of_first_voice)
+                .listening
+                .filter(|(_, closes_ms)| now >= *closes_ms)
             else {
                 continue;
             };
             let samples = self.recording(of_first_voice, opens_ms, closes_ms);
-            let phone = if of_first_voice {
-                &mut self.first
-            } else {
-                &mut self.second
-            };
+            let phone = self.phone(of_first_voice);
             phone.listening = None;
             let event = phone.machine.handle_hardware_event(
                 &Event::AudioSamplesRecorded {
@@ -264,15 +311,75 @@ impl Room {
             );
             self.note(of_first_voice, event);
         }
+    }
+
+    /// One tick: each phone shows its next frame to the other's camera, and
+    /// a phone whose window closed gets its recording.
+    pub(crate) fn tick(&mut self) {
+        let now = self.now_ms;
+        let first_frame = self.first.machine.advance(now);
+        let second_frame = self.second.machine.advance(now);
+        self.run_commands(true);
+        self.run_commands(false);
+        let shown: Vec<(bool, String)> = [(false, first_frame), (true, second_frame)]
+            .into_iter()
+            .filter_map(|(by_first_voice, frame)| match frame {
+                MultiStageEvent::QrFrameReady(frame) => Some((by_first_voice, frame.data)),
+                _ => None,
+            })
+            .collect();
+        for (by_first_voice, data) in &shown {
+            self.phone(!*by_first_voice).keep_its_first_chunk(data);
+        }
+        self.read_what_is_pinned(now);
+        for (by_first_voice, data) in shown {
+            if self.phone(by_first_voice).camera_reads(now) {
+                self.read(by_first_voice, data, now);
+            }
+        }
+        self.close_windows(now);
         self.now_ms += STEP_MS;
     }
 
-    /// Run until both phones have the check's result, or a minute passed.
+    /// Run until both phones have the check's result, or the step timeout
+    /// passed.
     pub(crate) fn run_to_the_end(&mut self) {
-        while self.now_ms < 60_000
-            && (self.first.outcome.is_none() || self.second.outcome.is_none())
-        {
+        while self.now_ms < MULTI_STAGE_STEP_TIMEOUT_MS && !self.both_decided() {
             self.tick();
+        }
+    }
+
+    /// Run a room of pinned reads: tick until each phone has shown a data
+    /// chunk, then go from one pinned read or closing window to the next,
+    /// to the millisecond. Frames drawn after that change nothing, since
+    /// both cameras are blind.
+    pub(crate) fn run_pinned(&mut self) {
+        while self.first.first_chunk.is_none() || self.second.first_chunk.is_none() {
+            assert!(
+                self.now_ms < PINNED_FROM_MS,
+                "each phone shows a data chunk before {PINNED_FROM_MS} ms"
+            );
+            self.tick();
+        }
+        while !self.both_decided() {
+            let closing = [self.first.listening, self.second.listening]
+                .into_iter()
+                .flatten()
+                .map(|(_, closes_ms)| closes_ms);
+            let Some(next) = self
+                .pinned_reads
+                .iter()
+                .map(|read| read.at_ms)
+                .chain(closing)
+                .min()
+                .filter(|next| *next < MULTI_STAGE_STEP_TIMEOUT_MS)
+            else {
+                break;
+            };
+            self.now_ms = next.max(self.now_ms);
+            let now = self.now_ms;
+            self.read_what_is_pinned(now);
+            self.close_windows(now);
         }
     }
 }

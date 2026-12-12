@@ -8,10 +8,11 @@
 //! past it, from an install before the check, can still be made smaller.
 
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use proptest::prelude::*;
 use vauchi_core::Identity;
-use vauchi_core::api::{Vauchi, VauchiError};
+use vauchi_core::api::{Vauchi, VauchiError, VauchiEvent};
 use vauchi_core::contact_card::{ContactCard, ContactCardError, ContactField, FieldType};
 use vauchi_core::exchange::multistage::payload;
 use vauchi_core::storage::StorageError;
@@ -332,6 +333,39 @@ fn a_card_is_measured_as_it_is_read_back() {
         (MAX, MAX + 1)
     );
     assert_eq!(content(&stored(&vauchi)), before);
+}
+
+/// Whether the "add an entry shown to everyone" growth to `target` bytes
+/// was saved, and how many card-updated events its handlers heard.
+fn announced(target: usize) -> (bool, usize) {
+    let growth = growth_paths()
+        .into_iter()
+        .find(|growth| growth.path == "add an entry shown to everyone")
+        .expect("growth path");
+    let mut vauchi = ana_before(&growth, target);
+    let heard = Arc::new(Mutex::new(0));
+    let counter = heard.clone();
+    vauchi.add_event_handler(Arc::new(move |event: VauchiEvent| {
+        if matches!(event, VauchiEvent::OwnCardUpdated { .. }) {
+            *counter.lock().unwrap() += 1;
+        }
+    }));
+    let card = stored(&vauchi);
+    let saved = (growth.apply)(&mut vauchi, &card).is_ok();
+    let heard = *heard.lock().unwrap();
+    (saved, heard)
+}
+
+/// The entry alone fits and its Everyone rule takes the card one byte past
+/// the limit: the write is refused, and nothing tells a handler the card
+/// changed. At the limit it is saved and announced once.
+// @internal
+#[test]
+fn an_entry_refused_for_its_rule_is_not_announced() {
+    assert_eq!(
+        [announced(MAX), announced(MAX + 1)],
+        [(true, 1), (false, 0)]
+    );
 }
 
 #[derive(Debug, Clone)]

@@ -142,7 +142,11 @@ pub(super) fn open_guardian_backup_with_passphrase(
     our_secret: &x25519_dalek::StaticSecret,
 ) -> VauchiResult<crate::backup::FullBackupEnvelope> {
     if !ProfileEngine::guardian_backup_needs_passphrase(backup_data) {
-        return super::identity::open_guardian_backup(backup_data, re_sealed_shares, our_secret);
+        return super::guardian_restore::open_guardian_backup(
+            backup_data,
+            re_sealed_shares,
+            our_secret,
+        );
     }
     let refused = || VauchiError::Configuration("Guardian backup recovery failed".into());
     if backup_data.trim().len() > MAX_SEALED_HEX_LEN {
@@ -151,5 +155,5 @@ pub(super) fn open_guardian_backup_with_passphrase(
     let bytes = hex::decode(backup_data.trim()).map_err(|_| refused())?;
     let inner =
         passphrase_layer::open(passphrase.ok_or_else(refused)?, &bytes).map_err(|_| refused())?;
-    super::identity::open_guardian_backup(&hex::encode(inner), re_sealed_shares, our_secret)
+    super::guardian_restore::open_guardian_backup(&hex::encode(inner), re_sealed_shares, our_secret)
 }

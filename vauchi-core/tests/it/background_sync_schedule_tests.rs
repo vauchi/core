@@ -189,3 +189,32 @@ fn a_failed_sync_waits_for_the_next_tick_as_a_successful_one_does() {
         );
     }
 }
+
+// A background tick the relay refuses draws its next sync as one that
+// succeeds; the early-wake case stays with
+// a_background_tick_too_soon_keeps_the_deadline (vauchi/private#1625).
+// @internal
+#[test]
+fn a_failed_background_tick_draws_the_next_sync_from_the_background_schedule() {
+    let outer = MockRelay::start();
+    outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
+    let application = MockRelay::start();
+    let (mut vauchi, _dir) = connected_client(&outer, &application);
+
+    let mut gaps = Vec::new();
+    for _ in 0..10 {
+        refuse_the_next_registration(&outer);
+        vauchi.set_next_sync_allowed(std::time::Instant::now());
+        let tick = vauchi.background_sync_tick(None);
+        assert!(
+            matches!(
+                tick,
+                Err(VauchiError::Network(NetworkError::RelayRejected(_)))
+            ),
+            "{tick:?}"
+        );
+        gaps.push(vauchi.time_until_sync_due().expect("identity"));
+    }
+
+    assert_drawn_from_the_background_schedule(&gaps);
+}

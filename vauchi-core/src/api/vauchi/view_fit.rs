@@ -4,10 +4,10 @@
 
 //! Every contact's view of the own card must fit one cohort update
 //! (vauchi/private#1618). One view whose signed body is past the path's
-//! limit fails the whole tick: nothing is sent, applied, passed to a sibling
-//! or written as cover until it shrinks. So every write that can grow a view
-//! asks [`ProfileEngine::views_still_fit`] first and is refused, with
-//! nothing written, when a view would pass the limit and grow.
+//! limit is held by the tick: its contact keeps the card it last received
+//! until the view fits again. So every write that can grow a view asks
+//! [`ProfileEngine::views_still_fit`] first and is refused, with nothing
+//! written, when a view would pass the limit and grow.
 //!
 //! The measure is the body [`SignedCard::sign`] builds for the view, signed
 //! at the largest revision, so it bounds the body the tick signs at any
@@ -288,6 +288,22 @@ fn next_member_presentation(
     match joined.add_contact_to_group(group, NEXT, 0) {
         Ok(_) => joined.resolve_presentation(NEXT, default),
         Err(_) => default.clone(),
+    }
+}
+
+/// Whether a view fits one cohort update at any revision, by the
+/// measure the write guard uses: the tick holds a view that does not, and
+/// the owner's devices, each at its own revision, hold the same views
+/// (vauchi/private#1618).
+pub(super) struct UpdateFit(Measure);
+
+impl UpdateFit {
+    pub(super) fn new(identity: &Identity) -> VauchiResult<Self> {
+        Measure::new(identity).map(Self)
+    }
+
+    pub(super) fn fits(&self, view: &ContactCard) -> VauchiResult<bool> {
+        Ok(self.0.size(view)? <= MAX_BODY_BYTES)
     }
 }
 

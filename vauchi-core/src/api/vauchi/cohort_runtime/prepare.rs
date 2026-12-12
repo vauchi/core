@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use super::super::ProfileEngine;
+use super::super::view_fit::UpdateFit;
 use super::context::{Context, digest};
 use super::fetch::BatchWindow;
 use super::heal;
@@ -446,6 +447,8 @@ fn reconcile_groups(
             .filter(|view| active.contains(view.contact.id()))
             .collect()
     };
+    let viewed: std::collections::BTreeSet<&str> =
+        views.iter().map(|view| view.contact.id()).collect();
     if state.projection != Some(projection) {
         let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
         if !views.is_empty() {
@@ -472,9 +475,19 @@ fn reconcile_groups(
             .storage
             .device()
             .load_or_create_device_signing_key(identity)?;
-        let cards = views
-            .into_iter()
-            .map(|view| {
+        let fit = UpdateFit::new(identity).map_err(|_| unavailable())?;
+        let mut cards = Vec::new();
+        for view in views {
+            // WHY: a view no update carries is held: its contact keeps the
+            // card it last received, and every other contact and sibling
+            // still gets this tick. Measured at the largest revision, as
+            // the write guard measures, so the owner's devices hold the
+            // same views whatever revision each is at (maintainer,
+            // 2026-12-12, vauchi/private#1618).
+            if !fit.fits(&view.card).map_err(|_| unavailable())? {
+                continue;
+            }
+            cards.push(
                 VisibleCard::signed(
                     view.contact.id().to_owned(),
                     view.card.clone(),
@@ -482,9 +495,9 @@ fn reconcile_groups(
                     &signing,
                     state.revision,
                 )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|_| unavailable())?;
+                .map_err(|_| unavailable())?,
+            );
+        }
         state.groups.reconcile(cards).map_err(|_| unavailable())?;
         state.projection = Some(projection);
     }
@@ -506,27 +519,38 @@ fn reconcile_groups(
             && let Some(contact_id) = pair.id.contact_id()
         {
             let previous = old.and_then(|known| known.group.clone());
-            let audience = state
-                .groups
-                .for_contact(contact_id)
-                .ok_or_else(unavailable)?;
-            let current = GroupMarker {
-                group: audience.group,
-                commitment: audience.commitment,
-            };
-            if previous
-                .as_ref()
-                .is_some_and(|previous| previous.group != current.group)
-            {
-                pair.sender
-                    .leave_group(previous.as_ref().ok_or_else(unavailable)?.group);
+            match state.groups.for_contact(contact_id) {
+                Some(audience) => {
+                    let current = GroupMarker {
+                        group: audience.group,
+                        commitment: audience.commitment,
+                    };
+                    if previous
+                        .as_ref()
+                        .is_some_and(|previous| previous.group != current.group)
+                    {
+                        pair.sender
+                            .leave_group(previous.as_ref().ok_or_else(unavailable)?.group);
+                    }
+                    if previous.as_ref() != Some(&current)
+                        || old.is_none_or(|known| known.id != pair.id)
+                    {
+                        pair.sender
+                            .queue_group_update(
+                                audience.group,
+                                &audience.update_key,
+                                &audience.commitment,
+                            )
+                            .map_err(|_| unavailable())?;
+                    }
+                    Some(current)
+                }
+                // WHY: a held view has no group. The contact's direction
+                // keeps the group it reads, whose key moved on without it,
+                // so the contact keeps the card it has until its view fits.
+                None if viewed.contains(contact_id) => previous,
+                None => return Err(unavailable()),
             }
-            if previous.as_ref() != Some(&current) || old.is_none_or(|known| known.id != pair.id) {
-                pair.sender
-                    .queue_group_update(audience.group, &audience.update_key, &audience.commitment)
-                    .map_err(|_| unavailable())?;
-            }
-            Some(current)
         } else {
             None
         };

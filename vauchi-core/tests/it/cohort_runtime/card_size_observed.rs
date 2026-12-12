@@ -723,3 +723,46 @@ fn a_phone_whose_oversized_edit_was_refused_writes_its_fixed_slots() {
     assert_eq!(idle, [fixed(), fixed(), fixed()]);
     assert_eq!(after, idle);
 }
+
+// Pins a fault (vauchi/private#1618) outside what Core can refuse at the
+// write: the phone and the tablet each add two entries of 1,000
+// characters before either syncs. Each card fits; both together do not.
+// Bob takes the tablet's card, and from the sixth round on the phone's
+// tick fails and writes nothing, while its stored card keeps its own two
+// entries. Why is not observed: the guess is that the tick applies the
+// tablet's entries through the reviewed apply path and fails on the
+// merged view, which the write check cannot see.
+// @internal
+#[test]
+fn edits_that_fit_alone_on_the_phone_and_the_tablet_stick_the_phone() {
+    let mut w = settled();
+    for n in 0..2 {
+        set_entry(&w.phone, &format!("PhoneBig{n}"), &"p".repeat(1_000));
+        set_entry(&w.tablet, &format!("TabletBig{n}"), &"t".repeat(1_000));
+    }
+    let phone: Vec<_> = (0..8)
+        .map(|_| {
+            let [phone, _, _] = round(&mut w);
+            phone
+        })
+        .collect();
+    let runs = || (Sync::Received(0), [40, 2]);
+    let stuck = || (Sync::Unavailable, [0, 0]);
+    assert_eq!(phone[..5], [runs(), runs(), runs(), runs(), runs()]);
+    assert_eq!(phone[5..], [stuck(), stuck(), stuck()]);
+    let labels = |entries: Vec<String>| -> Vec<String> {
+        entries
+            .iter()
+            .map(|entry| entry.split('=').next().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(labels(own(&w.phone)), ["Phone", "PhoneBig0", "PhoneBig1"]);
+    assert_eq!(
+        labels(own(&w.tablet)),
+        ["Phone", "TabletBig0", "TabletBig1"]
+    );
+    assert_eq!(
+        labels(holds(&w.bob, "Alice")),
+        ["Phone", "TabletBig0", "TabletBig1"]
+    );
+}

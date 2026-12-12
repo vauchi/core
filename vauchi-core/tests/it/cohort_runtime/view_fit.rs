@@ -232,6 +232,21 @@ fn paths() -> Vec<Path> {
             },
         },
         Path {
+            // Saved without a network id, read back with the one its label
+            // names: the card the tick sends is the one read back.
+            name: "a social entry shown to everyone",
+            pads: PADS,
+            margin: 50,
+            prepare: |_| String::new(),
+            grow: |m, _| {
+                edit_card(&m.alice, |card| {
+                    let field = ContactField::new(FieldType::Social, "GitHub", "alice", NOW);
+                    card.field_visibility_mut().set_everyone(field.id());
+                    card.add_field(field).unwrap();
+                })
+            },
+        },
+        Path {
             name: "a picture",
             pads: PADS,
             margin: 150,

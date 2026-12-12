@@ -58,9 +58,14 @@ fn a_background_tick_draws_the_next_sync_from_the_background_schedule() {
         gaps.push(vauchi.time_until_sync_due().expect("identity"));
     }
 
+    assert_drawn_from_the_background_schedule(&gaps);
+}
+
+/// Ten gaps drawn from the background schedule, not the foreground one.
+fn assert_drawn_from_the_background_schedule(gaps: &[Duration]) {
     // A deadline read a moment after the draw has lost a few milliseconds.
     let slack = Duration::from_secs(1);
-    for gap in &gaps {
+    for gap in gaps {
         assert!(
             *gap + slack >= BACKGROUND_MIN && *gap <= BACKGROUND_MAX,
             "{gap:?} outside the background bounds: {gaps:?}"

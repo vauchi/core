@@ -24,7 +24,9 @@ use std::collections::HashSet;
 use super::ProfileEngine;
 use crate::api::{UpdateAudience, VauchiError, VauchiResult};
 use crate::card::{ContactCard, ContactCardError, normalize_avatar, normalize_avatar_within};
-use crate::contact::labels::{GroupError, GroupManager, ResolvedPresentation};
+use crate::contact::labels::{
+    Group, GroupError, GroupManager, ResolvedPresentation, shared_field_ids,
+};
 use crate::crypto::SigningKeyPair;
 use crate::identity::Identity;
 use crate::notice::card::{CardError, SignedCard, shared_card};
@@ -91,31 +93,16 @@ impl ProfileEngine {
                 view_of(card, &visible, presentation),
             )?;
         }
-        let shown: HashSet<String> = card
-            .fields()
-            .iter()
-            .filter(|field| card.field_visibility().is_explicitly_everyone(field.id()))
-            .map(|field| field.id().to_owned())
-            .collect();
-        let exposed = |field: &str| {
-            groups
-                .all_groups()
-                .iter()
-                .any(|g| g.is_field_visible(field))
-        };
-        let ungrouped: HashSet<String> = shown.iter().filter(|f| !exposed(f)).cloned().collect();
+        let all: Vec<Group> = groups.all_groups().into_iter().cloned().collect();
+        let rules = card.field_visibility();
+        let ungrouped = shared_field_ids(&[], &all, rules);
         add(
             UpdateAudience::NextContact,
             view_of(card, &ungrouped, default.clone()),
         )?;
         for group in groups.all_groups() {
             let mut visible = ungrouped.clone();
-            visible.extend(
-                card.fields()
-                    .iter()
-                    .filter(|field| group.is_field_visible(field.id()))
-                    .map(|field| field.id().to_owned()),
-            );
+            visible.extend(shared_field_ids(&[group.id().to_owned()], &all, rules));
             let presentation = next_member_presentation(&groups, group.id(), &default);
             add(
                 UpdateAudience::NextInGroup(group.id().to_owned()),

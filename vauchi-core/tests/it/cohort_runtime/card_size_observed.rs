@@ -62,9 +62,9 @@ fn tick(m: &mut Meeting, readers: &mut [&mut Vauchi]) -> (Sync, [usize; 2], Vec<
     (alice, served, read)
 }
 
-/// Alice's card as `reader` holds it: each entry's label and length, then
+/// Alice's card as `reader` holds it: each entry's label and value, then
 /// the picture's length.
-fn held(reader: &Vauchi) -> (Vec<(String, usize)>, Option<usize>) {
+fn held(reader: &Vauchi) -> (Vec<(String, String)>, Option<usize>) {
     let alice = reader
         .list_contacts()
         .unwrap()
@@ -75,13 +75,13 @@ fn held(reader: &Vauchi) -> (Vec<(String, usize)>, Option<usize>) {
         .card()
         .fields()
         .iter()
-        .map(|field| (field.label().to_owned(), field.value().len()))
+        .map(|field| (field.label().to_owned(), field.value().to_owned()))
         .collect();
     (fields, alice.card().avatar().map(<[u8]>::len))
 }
 
-fn email(value: &str) -> (Vec<(String, usize)>, Option<usize>) {
-    (vec![("Email".to_owned(), value.len())], None)
+fn email(value: &str) -> (Vec<(String, String)>, Option<usize>) {
+    (vec![("Email".to_owned(), value.to_owned())], None)
 }
 
 /// The card Alice publishes to Bob, who is in no group: the entries shown

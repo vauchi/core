@@ -179,6 +179,16 @@ impl Linked {
     pub fn restart_tablet(&mut self) {
         self.tablet = self._installs[1].open(&self.relays);
     }
+
+    /// The phone's app restarts.
+    pub fn restart_phone(&mut self) {
+        self.phone = self._installs[0].open(&self.relays);
+    }
+
+    /// Bob's app restarts.
+    pub fn restart_bob(&mut self) {
+        self.bob = self._installs[2].open(&self.relays);
+    }
 }
 
 /// The phone meets Bob, then links the tablet with `link`: Bob does not

@@ -597,3 +597,146 @@ fn a_group_picture_past_the_cap_holds_bob_on_the_phone_alone() {
         good(2, ["p0", "p1"])
     );
 }
+
+fn labels_of(card: &ContactCard) -> Vec<String> {
+    let mut labels: Vec<String> = card
+        .fields()
+        .iter()
+        .map(|field| field.label().to_owned())
+        .collect();
+    labels.sort();
+    labels
+}
+
+/// Alice's card as Bob holds it, found by id: once his view is presented
+/// under a group's name, Alice is no longer named so on his side.
+fn bob_holds(m: &Model) -> (Option<String>, Vec<String>) {
+    let alice = m.w.bob.get_contact(&m.w.met.a_at_b).unwrap().unwrap();
+    let phone = alice
+        .card()
+        .fields()
+        .iter()
+        .find(|field| field.label() == "Phone")
+        .map(|field| field.value().to_owned());
+    (phone, labels_of(alice.card()))
+}
+
+/// What a hold leaves once the view fits again.
+#[derive(Debug, PartialEq, Eq)]
+struct Recovery {
+    phone_stalled: usize,
+    /// Bob's and Carol's Phone entry after the phone's change, while the
+    /// phone holds Bob.
+    while_held: [Option<String>; 2],
+    /// Bob's card, after both restarted and the phone dropped three
+    /// entries, against the phone's own: equal from some tick on, and
+    /// still equal ten ticks after the drop.
+    caught_up_and_stayed: bool,
+    bob: (Option<String>, Vec<String>),
+    /// Whether the phone's card is the one Bob's revision record keeps.
+    phone_wins: bool,
+}
+
+/// With the tablet away once the trigger has reached the phone: the phone
+/// changes Phone to `p1` while it holds Bob, then the phone and Bob
+/// restart, the phone drops `Pad0` to `Pad2`, and ten ticks follow.
+fn recovered(mut m: Model) -> Recovery {
+    while m.w.phone.list_groups().unwrap().is_empty() {
+        round(&mut m);
+    }
+    let mut stalled = 0;
+    let mut tick = |m: &mut Model| {
+        if turn(&m.w.relays, &mut m.w.phone).0 == Sync::Unavailable {
+            stalled += 1;
+        }
+        turn(&m.w.relays, &mut m.w.bob);
+        turn(&m.w.relays, &mut m.carol);
+    };
+    tick(&mut m);
+    tick(&mut m);
+    edit(&m);
+    for _ in 0..4 {
+        tick(&mut m);
+    }
+    let while_held = [bob_holds(&m).0, phone_entry(&m.carol)];
+    m.w.restart_phone();
+    m.w.restart_bob();
+    let mut card = m.w.phone.own_card().unwrap().unwrap();
+    for label in ["Pad0", "Pad1", "Pad2"] {
+        let pad = card
+            .fields()
+            .iter()
+            .find(|field| field.label() == label)
+            .unwrap()
+            .id()
+            .to_owned();
+        card.remove_field(&pad).unwrap();
+    }
+    m.w.phone.update_own_card(&card).unwrap();
+    let latest = labels_of(&card);
+    let mut seen = Vec::new();
+    for _ in 0..10 {
+        tick(&mut m);
+        seen.push(bob_holds(&m).1 == latest);
+    }
+    let first = seen.iter().position(|caught_up| *caught_up);
+    let rows =
+        m.w.bob
+            .storage()
+            .sync()
+            .load_contact_card_revisions_for(&m.w.met.a_at_b)
+            .unwrap();
+    let phone = device_id(&m.w.phone);
+    Recovery {
+        phone_stalled: stalled,
+        while_held,
+        caught_up_and_stayed: first.is_some_and(|first| seen[first..].iter().all(|up| *up)),
+        bob: bob_holds(&m),
+        phone_wins: rows
+            .iter()
+            .any(|row| row.is_winner && row.source_device == phone),
+    }
+}
+
+fn caught_up(latest: &[&str]) -> Recovery {
+    Recovery {
+        phone_stalled: 0,
+        while_held: [Some("p0".to_owned()), Some("p1".to_owned())],
+        caught_up_and_stayed: true,
+        bob: (
+            Some("p1".to_owned()),
+            latest.iter().map(|label| (*label).to_owned()).collect(),
+        ),
+        phone_wins: true,
+    }
+}
+
+/// A held contact alone in its group (the deletion's): the phone holds
+/// Bob through its change and through both restarts, and once the view
+/// fits again Bob gets the phone's whole latest card, Phone `p1` and the
+/// granted entry included, verified, and keeps it.
+// @internal
+#[test]
+fn a_held_contact_alone_in_its_group_gets_the_latest_card_once_it_fits() {
+    assert_eq!(
+        recovered(a_deletion()),
+        caught_up(&[
+            "Last", "Listed", "Pad3", "Pad4", "Pad5", "Pad6", "Pad7", "Phone",
+        ])
+    );
+}
+
+/// A held contact that shared its group with Carol (the sibling's
+/// grant's): Carol's group goes on without Bob and gets the change while
+/// he is held, and once his view fits again Bob gets the phone's whole
+/// latest card, verified, and keeps it.
+// @internal
+#[test]
+fn a_held_contact_that_shared_its_group_gets_the_latest_card_once_it_fits() {
+    assert_eq!(
+        recovered(a_delayed_group_grant()),
+        caught_up(&[
+            "Last", "Listed", "Pad3", "Pad4", "Pad5", "Pad6", "Pad7", "Pad8", "Pad9", "Phone",
+        ])
+    );
+}

@@ -407,6 +407,8 @@ mod sealed;
 mod card_size_observed;
 #[path = "cohort_runtime/picture_cap.rs"]
 mod picture_cap;
+#[path = "cohort_runtime/stuck_view_model.rs"]
+mod stuck_view_model;
 #[path = "cohort_runtime/view_fit.rs"]
 mod view_fit;
 #[path = "cohort_runtime/view_fit_property.rs"]

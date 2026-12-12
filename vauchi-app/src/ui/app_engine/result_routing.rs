@@ -326,13 +326,14 @@ impl AppEngine {
         field_id: &str,
         visible: bool,
     ) -> ActionResult {
-        if let Err(e) = self
+        if self
             .vauchi
             .set_group_field_visibility_and_repropagate(group_id, field_id, visible)
+            .is_err()
         {
             return ActionResult::ShowAlert {
                 title: self.t("group_detail.visibility_error_title"),
-                message: format!("{e}"),
+                message: self.t("error.generic"),
             };
         }
         self.engine_cache.remove(&self.screen);

@@ -118,13 +118,16 @@ impl AppEngine {
                     .map(|(_, _, v)| *v)
                     .unwrap_or(false);
                 let new_visible = !is_visible;
-                // best-effort: per-group visibility toggle; failure
-                // leaves the storage state unchanged and the screen
-                // rebuild below will reflect actual state
-                #[allow(clippy::let_underscore_must_use)]
-                let _ = self
+                if self
                     .vauchi
-                    .set_group_field_visibility(&group_id, field_id, new_visible);
+                    .set_group_field_visibility(&group_id, field_id, new_visible)
+                    .is_err()
+                {
+                    return Some(ActionResult::ShowAlert {
+                        title: self.t("error.title"),
+                        message: self.t("error.generic"),
+                    });
+                }
                 let visible_contacts =
                     super::super::entry_viewers::entry_viewers(&self.vauchi, field_id);
                 if self

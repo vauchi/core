@@ -7,6 +7,8 @@
 //! one marked Everyone, one with no toggle and one only the Work group may
 //! see (Work also lists the Nobody field, which the Nobody floor keeps out).
 //! Each mode runs between two AppEngines, with and without Work picked.
+//! With Work picked Alice also picks Work's name on the preview, and the
+//! other phone stores that name, never her own (vauchi/private#1606).
 //!
 //! Not driven here: TapHoverShake completes only on both phones' shake
 //! envelopes, and builds its session where Hover does; Cable's handshake
@@ -14,10 +16,13 @@
 //! checked at the engine factory (`factory_filter_tests.rs`); TapTap's
 //! payload carries a display name and keys, no fields (`NfcCardPayload`).
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use vauchi_app::ui::{
     AppEngine, AppScreen, Component, GLANCE_CODE_INPUT_ID, LINK_RESPONDER_ACTION_CONFIRM_CODE,
     LINK_RESPONDER_CODE_INPUT_ID, QrMode, UiFieldVisibility, UserAction, WorkflowEngine,
@@ -40,6 +45,9 @@ const NOBODY: &str = "nobody";
 const EVERYONE: &str = "everyone";
 const UNTOGGLED: &str = "untoggled";
 const WORK_ONLY: &str = "work only";
+const ALICE: &str = "Alice";
+const BOB: &str = "Bob";
+const WORK_NAME: &str = "Ally";
 
 const DRIVEN: [ExchangeMode; 6] = [
     ExchangeMode::Glance,
@@ -56,7 +64,30 @@ fn labels(items: &[&str]) -> Labels {
     items.iter().map(|label| (*label).to_owned()).collect()
 }
 
-/// Alice's four fields and the Work group; returns Work's id.
+thread_local! {
+    /// Every byte and text the two phones passed each other in a run.
+    static SENT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+fn note_sent(bytes: &[u8]) {
+    SENT.with(|sent| sent.borrow_mut().extend_from_slice(bytes));
+}
+
+fn take_sent() -> Vec<u8> {
+    SENT.with(|sent| std::mem::take(&mut *sent.borrow_mut()))
+}
+
+/// Whether `name` is in `sent` as text or as the base64url a link's `nm=`
+/// carries.
+fn carries(sent: &[u8], name: &str) -> bool {
+    let encoded = URL_SAFE_NO_PAD.encode(name);
+    [name.as_bytes(), encoded.as_bytes()]
+        .iter()
+        .any(|needle| sent.windows(needle.len()).any(|window| window == *needle))
+}
+
+/// Alice's four fields and the Work group, which has a name of its own;
+/// returns Work's id.
 fn dress(vauchi: &Vauchi) -> String {
     let mut card = vauchi.own_card().unwrap().unwrap();
     let mut ids = Vec::new();
@@ -74,6 +105,9 @@ fn dress(vauchi: &Vauchi) -> String {
         .unwrap();
     vauchi
         .set_group_field_visibility(&work, &ids[3], true)
+        .unwrap();
+    vauchi
+        .set_group_display_name_override(&work, Some(WORK_NAME))
         .unwrap();
     work
 }
@@ -106,8 +140,9 @@ fn at_relay(mock: &MockRelay, name: &str) -> (Vauchi, tempfile::TempDir) {
 }
 
 /// Alice picks `group` (or nothing) and `mode` on the exchange picker, as a
-/// person does; returns the labels her field preview showed as shared, when
-/// a preview was shown.
+/// person does, and the group's name on the preview when she picked one;
+/// returns the labels her field preview showed as shared, when a preview
+/// was shown.
 fn alice_starts(alice: &mut AppEngine, mode: ExchangeMode, group: Option<&str>) -> Option<Labels> {
     let _ = alice.navigate_to(AppScreen::Exchange);
     if let Some(group) = group {
@@ -120,11 +155,17 @@ fn alice_starts(alice: &mut AppEngine, mode: ExchangeMode, group: Option<&str>) 
         action_id: "continue".into(),
     });
     let _ = alice.select_exchange_mode_for_testing(mode);
-    let screen = alice.current_screen();
-    if screen.screen_id != "exchange_field_preview" {
+    if alice.current_screen().screen_id != "exchange_field_preview" {
         return None;
     }
-    let shown = screen
+    if let Some(group) = group {
+        let _ = alice.handle_action(UserAction::ListItemSelected {
+            component_id: "preview_name_picker".into(),
+            item_id: group.into(),
+        });
+    }
+    let shown = alice
+        .current_screen()
         .components
         .iter()
         .find_map(|component| match component {
@@ -158,6 +199,12 @@ fn stored_by(engine: &AppEngine) -> Option<Labels> {
     )
 }
 
+/// The name on the one card `engine` stored.
+fn name_stored_by(engine: &AppEngine) -> Option<String> {
+    let contacts = engine.vauchi().list_contacts().unwrap();
+    Some(contacts.first()?.card().display_name().to_owned())
+}
+
 /// The labels of Alice's fields the rule a card update reads
 /// (`field_visible_to_contact`, through its public reader) lets Bob see.
 fn updated_to(alice: &AppEngine, bob: &AppEngine) -> Option<Labels> {
@@ -183,9 +230,11 @@ fn run_multi_stage(alice: &mut AppEngine, bob: &mut AppEngine, clocks: [&FakeClo
         let a = own_qr_data(alice);
         let b = own_qr_data(bob);
         if let Some(frame) = b {
+            note_sent(frame.as_bytes());
             scan_into(alice, frame);
         }
         if let Some(frame) = a {
+            note_sent(frame.as_bytes());
             scan_into(bob, frame);
         }
         for clock in clocks {
@@ -202,6 +251,7 @@ fn pump_ble(from: &mut AppEngine, to: &mut AppEngine, direction: BleLinkDirectio
     for command in from.drain_pending_commands() {
         if let Command::BleWriteCharacteristic { uuid, data, .. } = command {
             routed += 1;
+            note_sent(&data);
             let event = to.forward_ble_hardware_event(&Event::BleCharacteristicNotified {
                 device_id: String::new(),
                 direction,
@@ -234,16 +284,43 @@ fn connect_ble(initiator: &mut AppEngine, responder: &mut AppEngine) {
     }
 }
 
-fn run_radio(alice: &mut AppEngine, bob: &mut AppEngine) {
-    let alice_token = alice.ble_attempt_token();
-    let bob_token = bob.ble_attempt_token();
-    alice.start_ble_handshake_on_discovery(&bob_token);
-    bob.start_ble_handshake_on_discovery(&alice_token);
-    connect_ble(alice, bob);
+/// The side Alice takes where a mode has two. Hover's phones do the same
+/// thing, and a Link's responder opens it with no picker, so those modes
+/// run with Alice first only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Side {
+    /// Alice initiates the Bluetooth handshake, or displays the Glance code.
+    First,
+    /// Bob does.
+    Second,
+}
+
+fn sides(mode: ExchangeMode) -> &'static [Side] {
+    match mode {
+        ExchangeMode::Hover | ExchangeMode::Link => &[Side::First],
+        _ => &[Side::First, Side::Second],
+    }
+}
+
+/// The role tiebreak puts the phone that saw the higher token first.
+fn run_radio(alice: &mut AppEngine, bob: &mut AppEngine, side: Side) {
+    let (higher, lower) = ([0xff; 32], [0; 32]);
+    match side {
+        Side::First => {
+            alice.start_ble_handshake_on_discovery(&higher);
+            bob.start_ble_handshake_on_discovery(&lower);
+            connect_ble(alice, bob);
+        }
+        Side::Second => {
+            alice.start_ble_handshake_on_discovery(&lower);
+            bob.start_ble_handshake_on_discovery(&higher);
+            connect_ble(bob, alice);
+        }
+    }
 }
 
 fn displayed_code(engine: &AppEngine) -> String {
-    engine
+    let code = engine
         .current_screen()
         .components
         .iter()
@@ -255,26 +332,25 @@ fn displayed_code(engine: &AppEngine) -> String {
             } => Some(data.clone()),
             _ => None,
         })
-        .expect("the Glance screen displays this device's code")
+        .expect("the Glance screen displays this device's code");
+    note_sent(code.as_bytes());
+    code
 }
 
-/// Alice displays her code; Bob types it, as a phone without a camera does.
-fn run_glance(alice: &mut AppEngine, bob: &mut AppEngine) {
-    let _ = bob.navigate_to(AppScreen::Exchange);
-    let _ = bob.navigate_to(AppScreen::BleExchange {
-        mode: ExchangeMode::Glance,
-    });
-    let _ = bob.handle_action(UserAction::TextChanged {
+/// `scanner` types the code `displayer` shows, as a phone without a camera
+/// does.
+fn run_glance(displayer: &mut AppEngine, scanner: &mut AppEngine) {
+    let _ = scanner.handle_action(UserAction::TextChanged {
         component_id: GLANCE_CODE_INPUT_ID.into(),
-        value: displayed_code(alice),
+        value: displayed_code(displayer),
     });
-    let _ = bob.handle_action(UserAction::ActionPressed {
+    let _ = scanner.handle_action(UserAction::ActionPressed {
         action_id: "connect_code".into(),
     });
-    bob.handle_glance_discovery("alice-device", &alice.ble_attempt_token());
-    let _ = bob.drain_pending_commands();
-    alice.start_ble_handshake_as_responder();
-    connect_ble(bob, alice);
+    scanner.handle_glance_discovery("displayer-device", &displayer.ble_attempt_token());
+    let _ = scanner.drain_pending_commands();
+    displayer.start_ble_handshake_as_responder();
+    connect_ble(scanner, displayer);
 }
 
 fn shown_text(engine: &AppEngine, wanted: &str) -> Option<String> {
@@ -296,6 +372,15 @@ fn run_link(alice: &mut AppEngine, bob: &mut AppEngine) {
         return;
     };
     let payload = parse_exchange_deep_link(&link).unwrap();
+    note_sent(link.as_bytes());
+    note_sent(
+        payload
+            .as_parsed()
+            .sender_name
+            .as_deref()
+            .unwrap_or("")
+            .as_bytes(),
+    );
     bob.navigate_to(AppScreen::DeepLinkConsent { payload });
     let _ = bob.handle_action(UserAction::ActionPressed {
         action_id: "grant".into(),
@@ -316,17 +401,27 @@ fn run_link(alice: &mut AppEngine, bob: &mut AppEngine) {
     }
 }
 
-/// One mode run with or without Work picked: what Alice's preview showed,
-/// what Bob stored, what Alice stored of Bob, who picked nothing, and
-/// what a later update would carry.
-struct Outcome {
+/// What each phone saw of one exchange: Alice's preview, what Bob stored
+/// of Alice and Alice of Bob, who picked nothing.
+#[derive(Debug, PartialEq)]
+struct Exchanged {
     preview: Option<Labels>,
     stored: Option<Labels>,
+    stored_name: Option<String>,
     returned: Option<Labels>,
-    update: Option<Labels>,
+    returned_name: Option<String>,
 }
 
-fn run(mode: ExchangeMode, pick_work: bool) -> Outcome {
+/// One mode run with or without Work picked: what each phone saw, what a
+/// later update would carry, and everything the phones sent each other.
+struct Outcome {
+    exchanged: Exchanged,
+    update: Option<Labels>,
+    sent: Vec<u8>,
+}
+
+fn run(mode: ExchangeMode, pick_work: bool, side: Side) -> Outcome {
+    let _ = take_sent();
     let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     let clock_a = Arc::new(FakeClock::new(start));
     let clock_b = Arc::new(FakeClock::new(start));
@@ -334,14 +429,14 @@ fn run(mode: ExchangeMode, pick_work: bool) -> Outcome {
     mock.enable_escrow_store();
     let mut dirs = Vec::new();
     let (alice_profile, bob_profile) = if mode == ExchangeMode::Link {
-        let (alice, a) = at_relay(&mock, "Alice");
-        let (bob, b) = at_relay(&mock, "Bob");
+        let (alice, a) = at_relay(&mock, ALICE);
+        let (bob, b) = at_relay(&mock, BOB);
         dirs.extend([a, b]);
         (alice, bob)
     } else {
         (
-            in_memory("Alice", clock_a.clone()),
-            in_memory("Bob", clock_b.clone()),
+            in_memory(ALICE, clock_a.clone()),
+            in_memory(BOB, clock_b.clone()),
         )
     };
     let work = dress(&alice_profile);
@@ -358,52 +453,80 @@ fn run(mode: ExchangeMode, pick_work: bool) -> Outcome {
             run_multi_stage(&mut alice, &mut bob, [&clock_a, &clock_b]);
         }
         ExchangeMode::Bump | ExchangeMode::Shake | ExchangeMode::Magic => {
-            run_radio(&mut alice, &mut bob)
+            run_radio(&mut alice, &mut bob, side)
         }
-        ExchangeMode::Glance => run_glance(&mut alice, &mut bob),
+        ExchangeMode::Glance => {
+            let _ = bob.navigate_to(AppScreen::Exchange);
+            let _ = bob.navigate_to(AppScreen::BleExchange { mode });
+            match side {
+                Side::First => run_glance(&mut alice, &mut bob),
+                Side::Second => run_glance(&mut bob, &mut alice),
+            }
+        }
         ExchangeMode::Link => run_link(&mut alice, &mut bob),
         other => panic!("{other:?} is not driven here"),
     }
     Outcome {
-        preview,
-        stored: stored_by(&bob),
-        returned: stored_by(&alice),
+        exchanged: Exchanged {
+            preview,
+            stored: stored_by(&bob),
+            stored_name: name_stored_by(&bob),
+            returned: stored_by(&alice),
+            returned_name: name_stored_by(&alice),
+        },
         update: updated_to(&alice, &bob),
+        sent: take_sent(),
     }
 }
-
-/// Per mode, with and without Work picked: (preview, stored, returned).
-type ExchangeRow = (
-    ExchangeMode,
-    [(Option<Labels>, Option<Labels>, Option<Labels>); 2],
-);
 
 // @internal
 #[test]
 fn no_exchange_mode_sends_a_field_the_owner_did_not_choose_to_share() {
-    let mut seen: Vec<ExchangeRow> = Vec::new();
-    let mut wanted: Vec<ExchangeRow> = Vec::new();
+    let mut seen = Vec::new();
+    let mut wanted = Vec::new();
     for mode in DRIVEN {
-        let [unpicked, picked] = [run(mode, false), run(mode, true)];
-        seen.push((
-            mode,
-            [
-                (unpicked.preview, unpicked.stored, unpicked.returned),
-                (picked.preview, picked.stored, picked.returned),
-            ],
-        ));
-        let bob_card = Some(labels(&[EVERYONE]));
-        wanted.push((
-            mode,
-            [
-                (None, Some(labels(&[EVERYONE])), bob_card.clone()),
-                (
-                    Some(labels(&[WORK_ONLY])),
-                    Some(labels(&[WORK_ONLY])),
-                    bob_card,
-                ),
-            ],
-        ));
+        for side in sides(mode) {
+            let [unpicked, picked] = [run(mode, false, *side), run(mode, true, *side)];
+            seen.push((mode, *side, [unpicked.exchanged, picked.exchanged]));
+            let exchanged = |preview: Option<Labels>, shared: &[&str], name: &str| Exchanged {
+                preview,
+                stored: Some(labels(shared)),
+                stored_name: Some(name.to_owned()),
+                returned: Some(labels(&[EVERYONE])),
+                returned_name: Some(BOB.to_owned()),
+            };
+            wanted.push((
+                mode,
+                *side,
+                [
+                    exchanged(None, &[EVERYONE], ALICE),
+                    exchanged(Some(labels(&[WORK_ONLY])), &[WORK_ONLY], WORK_NAME),
+                ],
+            ));
+        }
+    }
+
+    assert_eq!(seen, wanted);
+}
+
+/// With Work's name picked, nothing the phones pass each other carries
+/// Alice's own name: not the card, not a link, not a code shown.
+// @internal
+#[test]
+fn no_exchange_mode_sends_the_own_name_when_another_is_picked() {
+    let mut seen = Vec::new();
+    let mut wanted = Vec::new();
+    for mode in DRIVEN {
+        for side in sides(mode) {
+            let outcome = run(mode, true, *side);
+            seen.push((
+                mode,
+                *side,
+                outcome.exchanged.stored_name,
+                carries(&outcome.sent, ALICE),
+            ));
+            wanted.push((mode, *side, Some(WORK_NAME.to_owned()), false));
+        }
     }
 
     assert_eq!(seen, wanted);
@@ -417,8 +540,8 @@ fn no_exchange_mode_sends_a_field_the_owner_did_not_choose_to_share() {
 fn a_link_opened_again_after_one_completed_reaches_a_new_peer() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (alice_profile, a) = at_relay(&mock, "Alice");
-    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let (alice_profile, a) = at_relay(&mock, ALICE);
+    let (bob_profile, b) = at_relay(&mock, BOB);
     let (carol_profile, c) = at_relay(&mock, "Carol");
     let _dirs = [a, b, c];
     dress(&alice_profile);
@@ -461,8 +584,8 @@ fn added_to(engine: &AppEngine) -> Vec<String> {
 fn a_link_with_work_picked_says_the_contact_joined_work() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (alice_profile, a) = at_relay(&mock, "Alice");
-    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let (alice_profile, a) = at_relay(&mock, ALICE);
+    let (bob_profile, b) = at_relay(&mock, BOB);
     let _dirs = [a, b];
     let work = dress(&alice_profile);
     let mut alice = engine_with(alice_profile, true);
@@ -477,7 +600,7 @@ fn a_link_with_work_picked_says_the_contact_joined_work() {
     );
 }
 
-/// How Alice leaves an exchange she picked Work for.
+/// How Alice leaves an exchange she picked Work and its name for.
 #[derive(Debug, Clone, Copy)]
 enum Exit {
     /// Back out of a Bump exchange before any peer.
@@ -486,13 +609,14 @@ enum Exit {
     LinkCompleted,
 }
 
-/// What a peer stores of Alice from a Link she opens without the picker,
-/// after leaving an exchange she picked Work for by `exit`.
-fn direct_link_after(exit: Exit) -> Option<Labels> {
+/// What a peer stores of Alice (fields and name) from a Link she opens
+/// without the picker, after leaving an exchange she picked Work for by
+/// `exit`.
+fn direct_link_after(exit: Exit) -> (Option<Labels>, Option<String>) {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (alice_profile, a) = at_relay(&mock, "Alice");
-    let (bob_profile, b) = at_relay(&mock, "Bob");
+    let (alice_profile, a) = at_relay(&mock, ALICE);
+    let (bob_profile, b) = at_relay(&mock, BOB);
     let (carol_profile, c) = at_relay(&mock, "Carol");
     let _dirs = [a, b, c];
     let work = dress(&alice_profile);
@@ -506,19 +630,23 @@ fn direct_link_after(exit: Exit) -> Option<Labels> {
         Exit::LinkCompleted => {
             alice_starts(&mut alice, ExchangeMode::Link, Some(&work));
             run_link(&mut alice, &mut bob);
-            assert_eq!(stored_by(&bob), Some(labels(&[WORK_ONLY])));
+            assert_eq!(
+                (stored_by(&bob), name_stored_by(&bob)),
+                (Some(labels(&[WORK_ONLY])), Some(WORK_NAME.to_owned()))
+            );
         }
     }
     let _ = alice.navigate_to(AppScreen::MyInfo);
 
     let _ = alice.navigate_to(AppScreen::LinkExchange);
     run_link(&mut alice, &mut carol);
-    stored_by(&carol)
+    (stored_by(&carol), name_stored_by(&carol))
 }
 
-/// The groups picked for an exchange end with it: a Link opened without
-/// the picker afterwards shares no group (round-20 review Codex F2 on the
-/// app). One run per way out of the picked exchange.
+/// The groups and the name picked for an exchange end with it: a Link
+/// opened without the picker afterwards shares no group and Alice's own
+/// name (round-20 review Codex F2 on the app; vauchi/private#1606). One
+/// run per way out of the picked exchange.
 // @internal
 #[test]
 fn a_link_opened_without_the_picker_shares_no_group_picked_before() {
@@ -529,7 +657,7 @@ fn a_link_opened_without_the_picker_shares_no_group_picked_before() {
         .collect();
     let wanted: Vec<_> = exits
         .iter()
-        .map(|exit| (*exit, Some(labels(&[EVERYONE]))))
+        .map(|exit| (*exit, (Some(labels(&[EVERYONE])), Some(ALICE.to_owned()))))
         .collect();
 
     assert_eq!(format!("{seen:?}"), format!("{wanted:?}"));
@@ -546,7 +674,7 @@ fn a_later_update_carries_what_the_update_rule_allows_per_mode() {
     let mut seen = Vec::new();
     let mut wanted = Vec::new();
     for mode in DRIVEN {
-        let [unpicked, picked] = [run(mode, false), run(mode, true)];
+        let [unpicked, picked] = [run(mode, false, Side::First), run(mode, true, Side::First)];
         seen.push((mode, [unpicked.update, picked.update]));
         wanted.push((
             mode,

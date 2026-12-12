@@ -407,3 +407,5 @@ mod sealed;
 mod card_size_observed;
 #[path = "cohort_runtime/view_fit.rs"]
 mod view_fit;
+#[path = "cohort_runtime/view_fit_property.rs"]
+mod view_fit_property;

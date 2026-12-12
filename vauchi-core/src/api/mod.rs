@@ -147,7 +147,7 @@ pub use shred::{
 };
 
 // Error types
-pub use error::{VauchiError, VauchiResult};
+pub use error::{UpdateAudience, VauchiError, VauchiResult};
 
 // Configuration
 pub use config::{

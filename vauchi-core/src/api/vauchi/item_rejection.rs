@@ -35,6 +35,7 @@ pub(super) fn is_permanent_item_rejection(err: &VauchiError) -> bool {
         | VauchiError::ContactBlocked(_)
         | VauchiError::ContactLimitReached(_)
         | VauchiError::WeakCredential(_)
+        | VauchiError::UpdateTooLarge { .. }
         | VauchiError::AlreadyInitialized => true,
         // The engine's own state, its transport, or its crypto. No code on
         // the receive path produces an exchange, network or crypto error, and

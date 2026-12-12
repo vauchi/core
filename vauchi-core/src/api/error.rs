@@ -79,6 +79,28 @@ pub(crate) fn store_failure(error: &StorageError) -> StoreFailure {
     }
 }
 
+/// Who would receive the update that is too large (vauchi/private#1618).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UpdateAudience {
+    /// The contact with this id.
+    Contact(String),
+    /// A contact met next, in no group.
+    NextContact,
+    /// A contact added next to the group with this id, in no other.
+    NextInGroup(String),
+}
+
+impl std::fmt::Display for UpdateAudience {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Contact(id) => write!(f, "contact {id}"),
+            Self::NextContact => write!(f, "a contact met next"),
+            Self::NextInGroup(id) => write!(f, "a contact added next to group {id}"),
+        }
+    }
+}
+
 /// Unified error type for Vauchi operations.
 #[derive(Error, Debug)]
 #[non_exhaustive]
@@ -103,6 +125,17 @@ pub enum VauchiError {
     /// Storage operation failed.
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
+
+    /// A change would make the card one audience receives larger than one
+    /// cohort update carries; nothing was written (vauchi/private#1618).
+    /// `size` is the signed update's length in bytes, `max` the path's own
+    /// limit; it names no card content.
+    #[error("update too large for {audience} (max {max} bytes, got {size} bytes)")]
+    UpdateTooLarge {
+        audience: UpdateAudience,
+        max: usize,
+        size: usize,
+    },
 
     /// Sync operation failed.
     #[error("sync error: {0}")]

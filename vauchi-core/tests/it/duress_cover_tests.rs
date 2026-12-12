@@ -281,6 +281,50 @@ fn a_rename_alone_under_duress_queues_what_a_normal_one_would() {
     assert_eq!(queue_shape(&duress.alice), normal_shape);
 }
 
+/// The queue's shape before and after a public toggle the update limit
+/// refuses, made in the session `credential` opens on a card whose next
+/// contact would already receive three entries of 1,000 characters
+/// (vauchi/private#1618); and whether it was refused.
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn around_a_refused_toggle(credential: &str) -> (bool, usize, bool) {
+    let mut world = normal_world();
+    let mut ids = Vec::new();
+    for n in 0..4 {
+        let field = ContactField::new(FieldType::Custom, &format!("big{n}"), &"b".repeat(1_000), 0);
+        ids.push(field.id().to_string());
+        world.alice.add_own_field(field).unwrap();
+    }
+    for id in &ids[..3] {
+        world.alice.set_own_field_public(id).unwrap();
+    }
+    world.alice.run_owed_repropagation().unwrap();
+    let before = queue_shape(&world.alice);
+
+    world.alice.authenticate(credential).unwrap();
+    let refused = matches!(
+        world.alice.set_own_field_public(&ids[3]),
+        Err(vauchi_core::VauchiError::UpdateTooLarge { .. })
+    );
+    world.alice.run_owed_repropagation().unwrap();
+    back_to_the_real_profile(&mut world.alice);
+    (refused, before.len(), queue_shape(&world.alice) == before)
+}
+
+/// A write refused under duress owes no cover: a refused write in the
+/// real profile queues nothing, so cover for it would tell the two apart.
+// @scenario: duress_mode :: Duress mode looks identical to normal mode
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn a_write_refused_under_duress_queues_what_a_refused_one_does() {
+    assert_eq!(
+        [
+            around_a_refused_toggle(APP_PASSWORD),
+            around_a_refused_toggle(DURESS_PIN)
+        ],
+        [(true, 1, true), (true, 1, true)]
+    );
+}
+
 fn edit_strategy(index: usize) -> impl Strategy<Value = Edit> {
     let label = move |label: String| format!("{label}{index}");
     prop_oneof![

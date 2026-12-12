@@ -78,10 +78,20 @@ fn pad(alice: &Vauchi, total: usize, pads: usize) -> VauchiResult<Vec<String>> {
 
 /// An entry of `chars` characters hidden from everyone; its id.
 fn hidden(alice: &Vauchi, label: &str, chars: usize) -> String {
+    let id = unruled(alice, label, chars);
     let mut card = alice.own_card().unwrap().unwrap();
-    let field = ContactField::new(FieldType::Custom, label, &"h".repeat(chars), NOW);
-    let id = field.id().to_owned();
     card.field_visibility_mut().set_nobody(&id);
+    alice.update_own_card(&card).unwrap();
+    id
+}
+
+/// An entry of `chars` characters with no toggle: hidden from every
+/// contact until a group lists it. A group never shows an entry toggled
+/// Nobody (vauchi/private#1604), so the group paths start from these.
+fn unruled(alice: &Vauchi, label: &str, chars: usize) -> String {
+    let mut card = alice.own_card().unwrap().unwrap();
+    let field = ContactField::new(FieldType::Custom, label, &"u".repeat(chars), NOW);
+    let id = field.id().to_owned();
     card.add_field(field).unwrap();
     alice.update_own_card(&card).unwrap();
     id
@@ -257,7 +267,7 @@ fn paths() -> Vec<Path> {
             pads: PADS,
             margin: 150,
             prepare: |m| {
-                let id = hidden(&m.alice, "Hidden", 400);
+                let id = unruled(&m.alice, "Unruled", 400);
                 let group = group_with_bob(m, "Close");
                 format!("{group} {id}")
             },
@@ -271,8 +281,8 @@ fn paths() -> Vec<Path> {
             pads: PADS,
             margin: 150,
             prepare: |m| {
-                let first = hidden(&m.alice, "First", 400);
-                let second = hidden(&m.alice, "Second", 400);
+                let first = unruled(&m.alice, "First", 400);
+                let second = unruled(&m.alice, "Second", 400);
                 let close = group_with_bob(m, "Close");
                 m.alice
                     .set_group_field_visibility(&close, &first, true)
@@ -293,8 +303,8 @@ fn paths() -> Vec<Path> {
             pads: PADS,
             margin: 150,
             prepare: |m| {
-                let first = hidden(&m.alice, "First", 400);
-                let second = hidden(&m.alice, "Second", 400);
+                let first = unruled(&m.alice, "First", 400);
+                let second = unruled(&m.alice, "Second", 400);
                 let close = group_with_bob(m, "Close");
                 m.alice
                     .set_group_field_visibility(&close, &first, true)

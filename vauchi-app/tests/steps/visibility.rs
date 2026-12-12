@@ -221,9 +221,10 @@ fn make_private(world: &mut VauchiWorld, field: String) {
     world.vauchi.set_own_field_private(&fid).unwrap();
 }
 
-/// A field visible *only* to a group = removed from the public base (so
-/// ungrouped contacts don't see it) AND granted to the group (so its members
-/// do). Grouped non-members stay default-closed (ADR-054 D3).
+/// A field visible *only* to a group is listed in the group and left
+/// untoggled: a Nobody toggle would hide it from the group too
+/// (vauchi/private#1604). Grouped non-members stay default-closed
+/// (ADR-054 D3).
 #[given(expr = "I make field {string} visible only to group {string}")]
 #[given(expr = "I make field {string} visible only to label {string}")]
 #[when(expr = "I make field {string} visible only to group {string}")]
@@ -231,7 +232,6 @@ fn make_private(world: &mut VauchiWorld, field: String) {
 fn visible_only_to_group(world: &mut VauchiWorld, field: String, group: String) {
     let fid = world.own_field_id(&field);
     let gid = world.group_id(&group);
-    world.vauchi.set_own_field_private(&fid).unwrap();
     world
         .vauchi
         .set_group_field_visibility(&gid, &fid, true)
@@ -573,7 +573,6 @@ fn two_contacts_in_label(world: &mut VauchiWorld, c1: String, c2: String, label:
     world.vauchi.add_contact_to_group(&gid, &id2).unwrap();
     let work = world.own_field_id("Work Email");
     let personal = world.own_field_id("Personal Email");
-    world.vauchi.set_field_shown(&work, false).unwrap();
     world.vauchi.set_field_shown(&personal, true).unwrap();
     world
         .vauchi
@@ -683,13 +682,12 @@ fn mark_email_shown(world: &mut VauchiWorld) {
     world.vauchi.set_own_field_public(&fid).unwrap();
 }
 
-/// Assigns the "Phone"-labeled own-card field to a named group:
-/// makes it private then grants access to the group.
+/// Assigns the "Phone"-labeled own-card field to a named group by listing
+/// it there.
 #[when(expr = "I assign the phone field to {string}")]
 fn assign_phone_to_group(world: &mut VauchiWorld, group_name: String) {
     let gid = world.group_id(&group_name);
     let fid = world.own_field_id("Phone");
-    world.vauchi.set_own_field_private(&fid).unwrap();
     world
         .vauchi
         .set_group_field_visibility(&gid, &fid, true)
@@ -810,7 +808,6 @@ fn have_group_with_phone_visible(world: &mut VauchiWorld, group_name: String) {
         ))
         .unwrap();
     let fid = world.own_field_id("Phone");
-    world.vauchi.set_own_field_private(&fid).unwrap();
     world
         .vauchi
         .set_group_field_visibility(group.id(), &fid, true)

@@ -168,8 +168,9 @@ impl AppEngine {
         }
     }
 
-    /// A save Core refused because the card would grow past the size a
-    /// contact accepts, shown on `component_id` (vauchi/private#1589).
+    /// A save Core refused because the card, or what a contact receives of
+    /// it, would grow past the size the contact accepts, shown on
+    /// `component_id` (vauchi/private#1589, #1618).
     fn card_too_large(
         &mut self,
         component_id: &str,
@@ -177,9 +178,10 @@ impl AppEngine {
     ) -> Option<ActionResult> {
         match result {
             Err(
-                e @ vauchi_core::VauchiError::Storage(
+                e @ (vauchi_core::VauchiError::Storage(
                     vauchi_core::storage::StorageError::OwnCardTooLarge { .. },
-                ),
+                )
+                | vauchi_core::VauchiError::UpdateTooLarge { .. }),
             ) => Some(self.annotation_refused(component_id, e)),
             _ => None,
         }

@@ -837,39 +837,30 @@ impl AppEngine {
             }
         };
         if let Some((removed, avatar)) = editor {
-            if removed {
+            // The error's own text names types and sizes, not what the
+            // person can do, so every refusal shows the generic sentence
+            // (vauchi/private#1618).
+            let failed = if removed {
                 if self.vauchi.is_own_picture_owed().unwrap_or(false) {
-                    if let Err(e) = self.vauchi.continue_without_own_picture() {
-                        return ActionResult::ShowAlert {
-                            title: self.t("avatar_editor.update_failed_title"),
-                            message: format!("{e}"),
-                        };
-                    }
+                    self.vauchi.continue_without_own_picture().is_err()
                 } else if let Ok(Some(mut card)) = self.vauchi.own_card() {
                     card.clear_avatar();
-                    if let Err(e) = self.vauchi.update_own_card(&card) {
-                        return ActionResult::ShowAlert {
-                            title: self.t("avatar_editor.update_failed_title"),
-                            message: format!("{e}"),
-                        };
-                    }
+                    self.vauchi.update_own_card(&card).is_err()
+                } else {
+                    false
                 }
-            } else if let Some(avatar) = avatar {
-                // Persist the new avatar
-                if let Ok(Some(mut card)) = self.vauchi.own_card() {
-                    if let Err(e) = card.set_avatar(avatar) {
-                        return ActionResult::ShowAlert {
-                            title: self.t("avatar_editor.update_failed_title"),
-                            message: format!("{e}"),
-                        };
-                    }
-                    if let Err(e) = self.vauchi.update_own_card(&card) {
-                        return ActionResult::ShowAlert {
-                            title: self.t("avatar_editor.update_failed_title"),
-                            message: format!("{e}"),
-                        };
-                    }
-                }
+            } else if let Some(avatar) = avatar
+                && let Ok(Some(mut card)) = self.vauchi.own_card()
+            {
+                card.set_avatar(avatar).is_err() || self.vauchi.update_own_card(&card).is_err()
+            } else {
+                false
+            };
+            if failed {
+                return ActionResult::ShowAlert {
+                    title: self.t("avatar_editor.update_failed_title"),
+                    message: self.t("error.generic"),
+                };
             }
         }
         self.invalidate_screen(&AppScreen::MyInfo);

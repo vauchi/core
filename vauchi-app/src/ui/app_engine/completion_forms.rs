@@ -169,14 +169,18 @@ impl AppEngine {
     }
 
     /// A save Core refused because the card would grow past the size a
-    /// contact accepts, shown on the value input (vauchi/private#1589).
-    fn card_too_large(&mut self, result: &vauchi_core::VauchiResult<()>) -> Option<ActionResult> {
+    /// contact accepts, shown on `component_id` (vauchi/private#1589).
+    fn card_too_large(
+        &mut self,
+        component_id: &str,
+        result: &vauchi_core::VauchiResult<()>,
+    ) -> Option<ActionResult> {
         match result {
             Err(
                 e @ vauchi_core::VauchiError::Storage(
                     vauchi_core::storage::StorageError::OwnCardTooLarge { .. },
                 ),
-            ) => Some(self.annotation_refused("field_value", e)),
+            ) => Some(self.annotation_refused(component_id, e)),
             _ => None,
         }
     }
@@ -205,6 +209,9 @@ impl AppEngine {
             };
         }
         let result = self.vauchi.update_display_name(&name);
+        if let Some(refused) = self.card_too_large("display_name", &result) {
+            return refused;
+        }
         self.form_saved(result)
     }
 
@@ -246,7 +253,7 @@ impl AppEngine {
             }
             Err(e) => Err(e),
         };
-        if let Some(refused) = self.card_too_large(&result) {
+        if let Some(refused) = self.card_too_large("field_value", &result) {
             return refused;
         }
         self.form_saved(result)
@@ -326,7 +333,7 @@ impl AppEngine {
             .filter(|s| !s.is_empty())
             .collect();
         let result = self.vauchi.add_own_field(field);
-        if let Some(refused) = self.card_too_large(&result) {
+        if let Some(refused) = self.card_too_large("field_value", &result) {
             return refused;
         }
         // A grant can fail on its own (e.g. the group was deleted while this

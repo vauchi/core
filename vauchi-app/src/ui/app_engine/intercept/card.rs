@@ -77,10 +77,14 @@ impl AppEngine {
                     .flatten()
                     .map(|c| c.is_field_shown(field_id))
                     .unwrap_or(false);
-                // best-effort like the group arm: a failed save leaves
-                // storage unchanged and the next rebuild shows truth
-                #[allow(clippy::let_underscore_must_use)]
-                let _ = self.vauchi.set_field_shown(field_id, new_shown);
+                // Answered before the engine flips its toggle, so a refused
+                // change leaves the screen showing what storage holds.
+                if self.vauchi.set_field_shown(field_id, new_shown).is_err() {
+                    return Some(ActionResult::ShowAlert {
+                        title: self.t("error.title"),
+                        message: self.t("error.generic"),
+                    });
+                }
                 let visible_contacts =
                     super::super::entry_viewers::entry_viewers(&self.vauchi, field_id);
                 if !self

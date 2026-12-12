@@ -59,9 +59,13 @@ fn start(phone: &mut AppEngine, exchange: Exchange) {
     }
 }
 
-/// What the hardware shell is told from the change on, and whether the
-/// session is still held.
-fn exchange_then(exchange: Exchange, change: Change) -> (Vec<Command>, Vec<u32>, bool) {
+/// What the hardware shell is told from the change on, whether the
+/// session is still held, and how far off the profile in front's next sync
+/// is after it.
+fn exchange_then(
+    exchange: Exchange,
+    change: Change,
+) -> (Vec<Command>, Vec<u32>, bool, Option<std::time::Duration>) {
     let mock = MockRelay::start();
     let (mut phone, _phone_dir) = phone_at(&mock);
     start(&mut phone, exchange);
@@ -76,17 +80,18 @@ fn exchange_then(exchange: Exchange, change: Change) -> (Vec<Command>, Vec<u32>,
     }
     let (radio, wakeups) = for_the_hardware(phone.dispatch(Event::WakeupFired).expect("heartbeat"));
     let held = phone.ble_handshake_session_active() || phone.multi_stage_session_active();
-    (radio, wakeups, held)
+    (radio, wakeups, held, phone.vauchi().time_until_sync_due())
 }
 
 fn assert_ends_as_leaving_does(exchange: Exchange) {
-    let (left, left_wakeups, held_after_leaving) = exchange_then(exchange, Change::LeaveTheScreen);
+    let (left, left_wakeups, held_after_leaving, sync_due_in) =
+        exchange_then(exchange, Change::LeaveTheScreen);
     assert!(
         !held_after_leaving,
         "leaving ends the {exchange:?} exchange"
     );
 
-    let (under_duress, duress_wakeups, held_under_duress) =
+    let (under_duress, duress_wakeups, held_under_duress, _) =
         exchange_then(exchange, Change::DuressUnlock);
 
     assert_eq!(
@@ -95,11 +100,18 @@ fn assert_ends_as_leaving_does(exchange: Exchange) {
         "a duress unlock must end the {exchange:?} exchange, and the radio \
          must be told what it is told when the person leaves the screen"
     );
+    // The wakeup could not reach a gateway on this relay, and a
+    // failure waits for the next tick (vauchi/private#1625).
+    let due_in = sync_due_in.expect("identity").as_millis();
+    assert!(
+        matches!(left_wakeups.as_slice(), [wakeup] if (due_in..due_in + 1_000).contains(&u128::from(*wakeup))),
+        "the real profile wakes when its next sync is due, in {due_in} ms: {left_wakeups:?}"
+    );
     assert_eq!(
-        (left_wakeups, duress_wakeups),
-        (vec![1], vec![30_000]),
+        duress_wakeups,
+        vec![30_000],
         "the next wakeup follows the profile in front, not the exchange: \
-         the real one has a sync due at once, the mask no one to sync with"
+         the mask has no one to sync with"
     );
 }
 

@@ -30,16 +30,29 @@ const FOREGROUND_MAX: Duration = Duration::from_secs(300);
 const NEXT_TICK_MAX: Duration = Duration::from_secs(60);
 
 fn connected_client(outer: &MockRelay, application: &MockRelay) -> (Vauchi, tempfile::TempDir) {
+    let (mut vauchi, dir) = client_without_a_gateway_key(outer, application, |config| config);
+    vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));
+    (vauchi, dir)
+}
+
+/// A client with an identity and no gateway key yet, with `configure`
+/// applied to its configuration.
+fn client_without_a_gateway_key(
+    outer: &MockRelay,
+    application: &MockRelay,
+    configure: impl FnOnce(VauchiConfig) -> VauchiConfig,
+) -> (Vauchi, tempfile::TempDir) {
     accept_cohort_writes(outer);
     let dir = tempfile::tempdir().expect("temp dir");
-    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(outer.url())
-        .with_test_request_limit();
+    let config = configure(
+        VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(outer.url())
+            .with_test_request_limit(),
+    );
     let mut vauchi = Vauchi::new(config).expect("create Vauchi");
     vauchi.create_identity("Background").expect("identity");
-    vauchi.set_ohttp_key_for_testing(OhttpClient::new(outer.ohttp_key_config()).expect("key"));
     (vauchi, dir)
 }
 

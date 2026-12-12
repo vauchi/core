@@ -1,0 +1,371 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! No owner write can make a view the cohort path cannot carry
+//! (vauchi/private#1618): every write that grows a contact's view is
+//! accepted while the view's signed update stays within the path's limit
+//! and refused one byte past it, with nothing written and the ticks still
+//! running.
+
+use super::*;
+use crate::common::avatars::{avatar_of_size, valid_avatar};
+use crate::common::cohort_relay::serve_stored_since;
+use vauchi_core::api::{UpdateAudience, VauchiError, VauchiResult, VauchiSyncOutcome};
+use vauchi_core::clock::Clock as _;
+use vauchi_core::notice::content::MAX_BODY_BYTES;
+
+const PADS: usize = 4;
+
+/// The smallest picture [`avatar_of_size`] makes: the initials avatar and
+/// an empty padding chunk, at an even size.
+fn small_picture() -> Vec<u8> {
+    picture((valid_avatar().len() + 9) / 2 * 2)
+}
+
+/// Alice ticks, the relay serves what she wrote, a minute passes, and Bob
+/// ticks: Alice's tick must run.
+fn tick(m: &mut Meeting) {
+    let start = m.gateway.ohttp_inner_requests().len();
+    let outcome = m.alice.sync();
+    assert!(
+        matches!(outcome, Ok(VauchiSyncOutcome::Ok { .. })),
+        "{outcome:?}"
+    );
+    serve_stored_since(&m.gateway, m.clock.unix_seconds() / 60, start);
+    m.clock.advance(Duration::from_secs(60));
+    m.monotonic.advance(Duration::from_secs(60));
+    m.bob.sync().unwrap();
+}
+
+/// Alice's card as Bob, whose only contact she is, holds it.
+fn bob_holds(m: &Meeting) -> ContactCard {
+    let contacts = m.bob.list_contacts().unwrap();
+    assert_eq!(contacts.len(), 1);
+    contacts[0].card().clone()
+}
+
+fn bob_id(m: &Meeting) -> String {
+    m.alice
+        .list_contacts()
+        .unwrap()
+        .into_iter()
+        .find(|contact| contact.display_name() == "Bob")
+        .unwrap()
+        .id()
+        .to_owned()
+}
+
+/// Adds `pads` entries shown to everyone with `total` characters between
+/// them: one more character is one byte more in every view.
+fn pad(alice: &Vauchi, total: usize, pads: usize) -> VauchiResult<Vec<String>> {
+    let mut card = alice.own_card()?.unwrap();
+    let mut ids = Vec::new();
+    for n in 0..pads {
+        let chars = total / pads + usize::from(n < total % pads);
+        let field = ContactField::new(
+            FieldType::Custom,
+            &format!("Pad{n}"),
+            &"x".repeat(chars),
+            NOW,
+        );
+        ids.push(field.id().to_owned());
+        card.field_visibility_mut().set_everyone(field.id());
+        card.add_field(field).unwrap();
+    }
+    alice.update_own_card(&card)?;
+    Ok(ids)
+}
+
+/// An entry of `chars` characters hidden from everyone; its id.
+fn hidden(alice: &Vauchi, label: &str, chars: usize) -> String {
+    let mut card = alice.own_card().unwrap().unwrap();
+    let field = ContactField::new(FieldType::Custom, label, &"h".repeat(chars), NOW);
+    let id = field.id().to_owned();
+    card.field_visibility_mut().set_nobody(&id);
+    card.add_field(field).unwrap();
+    alice.update_own_card(&card).unwrap();
+    id
+}
+
+/// A valid WebP of `size` bytes whose padding runs through every byte
+/// value, as compressed picture data does.
+fn picture(size: usize) -> Vec<u8> {
+    let mut bytes = avatar_of_size(size);
+    let header = valid_avatar().len() + 8;
+    for (n, byte) in bytes[header..].iter_mut().enumerate() {
+        *byte = u8::try_from(n % 256).unwrap();
+    }
+    bytes
+}
+
+fn refused(result: VauchiResult<()>) -> (UpdateAudience, usize, usize) {
+    match result {
+        Err(VauchiError::UpdateTooLarge {
+            audience,
+            max,
+            size,
+        }) => (audience, max, size),
+        other => panic!("expected UpdateTooLarge, got {other:?}"),
+    }
+}
+
+/// Everything a refused write must leave as it was.
+fn state(m: &Meeting) -> serde_json::Value {
+    let overrides = m
+        .alice
+        .get_contact_visibility_overrides(&bob_id(m))
+        .unwrap();
+    serde_json::json!({
+        "card": m.alice.own_card().unwrap(),
+        "groups": m.alice.list_groups().unwrap(),
+        "overrides": overrides,
+    })
+}
+
+struct Path {
+    name: &'static str,
+    /// Entries the padding is spread over: each costs its own framing.
+    pads: usize,
+    /// Characters of padding the growth surely exceeds.
+    margin: usize,
+    prepare: fn(&Meeting) -> String,
+    grow: fn(&mut Meeting, &str) -> VauchiResult<()>,
+}
+
+/// What one growth path does at the limit and one byte past it.
+#[derive(Debug, PartialEq, Eq)]
+struct Row {
+    name: &'static str,
+    at_limit_arrives: bool,
+    /// Whether the refusal names Bob, its limit and the size it measured.
+    one_over: (bool, usize, usize),
+    unchanged: bool,
+    ticks_run: bool,
+}
+
+/// The padding at which `path` reaches the limit exactly, found from the
+/// sizes the refusals name: one more character is one byte more.
+fn padding_at_limit(path: &Path) -> usize {
+    let most = path.pads * 1_000;
+    let largest = {
+        let m = meeting();
+        (path.prepare)(&m);
+        match pad(&m.alice, most, path.pads) {
+            Ok(_) => most,
+            refusal => most - (refused(refusal.map(drop)).2 - MAX_BODY_BYTES),
+        }
+    };
+    let mut m = meeting();
+    let target = (path.prepare)(&m);
+    pad(&m.alice, largest - path.margin, path.pads).unwrap();
+    let (_, _, size) = refused((path.grow)(&mut m, &target));
+    largest - path.margin - (size - MAX_BODY_BYTES)
+}
+
+fn row(path: &Path) -> Row {
+    let at_limit = padding_at_limit(path);
+    let arrives = {
+        let mut m = meeting();
+        let target = (path.prepare)(&m);
+        pad(&m.alice, at_limit, path.pads).unwrap();
+        (path.grow)(&mut m, &target).unwrap();
+        let before = serde_json::to_string(&bob_holds(&m)).unwrap();
+        for _ in 0..4 {
+            tick(&mut m);
+        }
+        serde_json::to_string(&bob_holds(&m)).unwrap() != before
+    };
+    let mut m = meeting();
+    let target = (path.prepare)(&m);
+    pad(&m.alice, at_limit + 1, path.pads).unwrap();
+    let before = state(&m);
+    let (audience, max, size) = refused((path.grow)(&mut m, &target));
+    let one_over = (audience == UpdateAudience::Contact(bob_id(&m)), max, size);
+    let unchanged = state(&m) == before;
+    tick(&mut m);
+    Row {
+        name: path.name,
+        at_limit_arrives: arrives,
+        one_over,
+        unchanged,
+        ticks_run: true,
+    }
+}
+
+fn edit_card(alice: &Vauchi, change: impl FnOnce(&mut ContactCard)) -> VauchiResult<()> {
+    let mut card = alice.own_card()?.unwrap();
+    change(&mut card);
+    alice.update_own_card(&card).map(drop)
+}
+
+fn group_with_bob(m: &Meeting, name: &str) -> String {
+    let group = m.alice.create_group(name).unwrap();
+    m.alice
+        .add_contact_to_group(group.id(), &bob_id(m))
+        .unwrap();
+    group.id().to_owned()
+}
+
+fn paths() -> Vec<Path> {
+    vec![
+        Path {
+            name: "a card entry shown to everyone",
+            pads: PADS,
+            margin: 150,
+            prepare: |_| String::new(),
+            grow: |m, _| {
+                edit_card(&m.alice, |card| {
+                    let field = ContactField::new(FieldType::Custom, "Grow", &"g".repeat(400), NOW);
+                    card.field_visibility_mut().set_everyone(field.id());
+                    card.add_field(field).unwrap();
+                })
+            },
+        },
+        Path {
+            name: "a picture",
+            pads: 1,
+            margin: 700,
+            prepare: |_| String::new(),
+            grow: |m, _| {
+                let card = m.alice.own_card()?.unwrap();
+                let mut value = serde_json::to_value(&card).unwrap();
+                value["avatar"] = serde_json::to_value(small_picture()).unwrap();
+                m.alice
+                    .update_own_card(&serde_json::from_value(value).unwrap())
+                    .map(drop)
+            },
+        },
+        Path {
+            name: "an entry turned from Nobody to Everyone",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| hidden(&m.alice, "Hidden", 400),
+            grow: |m, id| m.alice.set_field_shown(id, true),
+        },
+        Path {
+            name: "a per-contact override",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| hidden(&m.alice, "Hidden", 400),
+            grow: |m, id| {
+                let bob = bob_id(m);
+                m.alice.set_contact_visibility_override(&bob, id, true)
+            },
+        },
+        Path {
+            name: "a group grant",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| {
+                let id = hidden(&m.alice, "Hidden", 400);
+                let group = group_with_bob(m, "Close");
+                format!("{group} {id}")
+            },
+            grow: |m, target| {
+                let (group, id) = target.split_once(' ').unwrap();
+                m.alice.set_group_field_visibility(group, id, true)
+            },
+        },
+        Path {
+            name: "a contact joining a second group",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| {
+                let first = hidden(&m.alice, "First", 400);
+                let second = hidden(&m.alice, "Second", 400);
+                let close = group_with_bob(m, "Close");
+                m.alice
+                    .set_group_field_visibility(&close, &first, true)
+                    .unwrap();
+                let work = m.alice.create_group("Work").unwrap();
+                m.alice
+                    .set_group_field_visibility(work.id(), &second, true)
+                    .unwrap();
+                work.id().to_owned()
+            },
+            grow: |m, group| {
+                let bob = bob_id(m);
+                m.alice.add_contact_to_group(group, &bob)
+            },
+        },
+        Path {
+            name: "an override hiding a group's entry removed",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| {
+                let first = hidden(&m.alice, "First", 400);
+                let second = hidden(&m.alice, "Second", 400);
+                let close = group_with_bob(m, "Close");
+                m.alice
+                    .set_group_field_visibility(&close, &first, true)
+                    .unwrap();
+                let work = group_with_bob(m, "Work");
+                m.alice
+                    .set_group_field_visibility(&work, &second, true)
+                    .unwrap();
+                m.alice
+                    .set_contact_visibility_override(&bob_id(m), &first, false)
+                    .unwrap();
+                first
+            },
+            grow: |m, first| {
+                let bob = bob_id(m);
+                m.alice.remove_contact_visibility_override(&bob, first)
+            },
+        },
+        Path {
+            name: "a group's bio",
+            pads: PADS,
+            margin: 100,
+            prepare: |m| group_with_bob(m, "Close"),
+            grow: |m, group| {
+                m.alice
+                    .set_group_bio_override(group, Some(&"b".repeat(160)))
+            },
+        },
+        Path {
+            name: "a group's name",
+            pads: PADS,
+            margin: 50,
+            prepare: |m| group_with_bob(m, "Close"),
+            grow: |m, group| {
+                m.alice
+                    .set_group_display_name_override(group, Some(&"n".repeat(100)))
+            },
+        },
+        Path {
+            name: "a group's picture",
+            pads: PADS,
+            margin: 150,
+            prepare: |m| group_with_bob(m, "Close"),
+            grow: |m, group| {
+                m.alice
+                    .set_group_avatar_override(group, Some(&small_picture()))
+            },
+        },
+        Path {
+            name: "the owner's name",
+            pads: PADS,
+            margin: 50,
+            prepare: |_| String::new(),
+            grow: |m, _| m.alice.update_display_name(&"a".repeat(100)),
+        },
+    ]
+}
+
+// @internal
+#[test]
+fn every_growth_path_is_accepted_at_the_limit_and_refused_one_byte_past_it() {
+    let rows: Vec<Row> = paths().iter().map(row).collect();
+    let expected: Vec<Row> = paths()
+        .iter()
+        .map(|path| Row {
+            name: path.name,
+            at_limit_arrives: true,
+            one_over: (true, MAX_BODY_BYTES, MAX_BODY_BYTES + 1),
+            unchanged: true,
+            ticks_run: true,
+        })
+        .collect();
+    assert_eq!(rows, expected);
+}

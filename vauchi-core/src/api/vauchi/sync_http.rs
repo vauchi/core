@@ -92,9 +92,14 @@ impl ProfileEngine {
 
         // 2. Attempt sync with one stale-OHTTP-key refetch+retry across both
         // receive and send legs (2026-05-25-relay-ohttp-forward-hop-502).
-        let outcome = self.run_with_ohttp_key_retry(Self::sync_inner)?;
-        self.update_timing_after_outcome(&outcome);
-        Ok(outcome)
+        let outcome = self.run_with_ohttp_key_retry(Self::sync_inner);
+        match &outcome {
+            Ok(outcome) => self.update_timing_after_outcome(outcome),
+            // WHY: a failure retried at once asked the relay again on every
+            // wakeup, 104 times in 10 s on an iPhone (vauchi/private#1625).
+            Err(_) => self.wait_for_the_next_tick(),
+        }
+        outcome
     }
 
     /// Runs `attempt` with one stale-OHTTP-key refetch and retry (Kimi F5).
@@ -426,7 +431,7 @@ impl ProfileEngine {
                 }
                 VauchiSyncOutcome::Ok { .. } => {
                     self.last_sync_unix_seconds = Some(now);
-                    60 - now % 60
+                    seconds_to_the_next_tick(now)
                 }
                 VauchiSyncOutcome::TooSoon { retry_after_secs } => (*retry_after_secs).max(1),
                 _ => return,
@@ -437,6 +442,16 @@ impl ProfileEngine {
         {
             let _ = outcome;
             self.update_timing_after_sync();
+        }
+    }
+
+    /// A failed sync waits for the next tick, as a successful one does, and
+    /// records no sync time.
+    fn wait_for_the_next_tick(&mut self) {
+        #[cfg(feature = "notice-core")]
+        {
+            let wait = seconds_to_the_next_tick(self.clock.unix_seconds());
+            self.relay().next_sync_allowed = Some(self.monotonic.now() + Duration::from_secs(wait));
         }
     }
 
@@ -741,6 +756,11 @@ fn no_ohttp_anchor_error() -> VauchiError {
     VauchiError::Network(crate::network::NetworkError::ConnectionFailed(
         "relay has no OHTTP anchor; unsigned gateway keys are not accepted".into(),
     ))
+}
+
+#[cfg(feature = "notice-core")]
+fn seconds_to_the_next_tick(unix_seconds: u64) -> u64 {
+    60 - unix_seconds % 60
 }
 
 // INLINE_TEST_REQUIRED: is_ohttp_key_error and http_relay_url() are private

@@ -39,6 +39,18 @@ fn alice_with_a_contact() -> World {
 /// Alice with one contact as the app opens her after a restart, her
 /// profile secured by `secure` before it.
 fn alice_with_a_contact_reopened(secure: impl FnOnce(&mut Vauchi)) -> World {
+    let mut world = alice_opened_without_a_gateway_key(|config| config, secure);
+    let key = OhttpClient::new(world.gateway.ohttp_key_config()).expect("key");
+    world.engine.vauchi_mut().set_ohttp_key_for_testing(key);
+    world
+}
+
+/// Alice with one contact as the app opens her, holding no gateway key
+/// yet, with `configure` applied to her configuration.
+fn alice_opened_without_a_gateway_key(
+    configure: impl FnOnce(VauchiConfig) -> VauchiConfig,
+    secure: impl FnOnce(&mut Vauchi),
+) -> World {
     use vauchi_core_testkit::request_limit::TestRequestLimit as _;
 
     let gateway = MockRelay::start();
@@ -50,11 +62,13 @@ fn alice_with_a_contact_reopened(secure: impl FnOnce(&mut Vauchi)) -> World {
     );
     let application = MockRelay::start();
     let dir = tempfile::tempdir().expect("tempdir");
-    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_storage_key(SymmetricKey::generate())
-        .with_relay_url(application.url())
-        .with_ohttp_relay_url(gateway.url())
-        .with_test_request_limit();
+    let config = configure(
+        VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+            .with_storage_key(SymmetricKey::generate())
+            .with_relay_url(application.url())
+            .with_ohttp_relay_url(gateway.url())
+            .with_test_request_limit(),
+    );
     let mut vauchi = Vauchi::new(config.clone()).expect("vauchi");
     vauchi.create_identity("Alice").expect("identity");
     vauchi
@@ -68,10 +82,8 @@ fn alice_with_a_contact_reopened(secure: impl FnOnce(&mut Vauchi)) -> World {
         .expect("contact");
     secure(&mut vauchi);
     drop(vauchi);
-    let mut vauchi = Vauchi::new(config).expect("vauchi");
-    vauchi.set_ohttp_key_for_testing(OhttpClient::new(gateway.ohttp_key_config()).expect("key"));
     World {
-        engine: AppEngine::new(vauchi),
+        engine: AppEngine::new(Vauchi::new(config).expect("vauchi")),
         gateway,
         _application: application,
         _dir: dir,

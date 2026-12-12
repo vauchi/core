@@ -99,6 +99,9 @@ fn a_late_failed_content_chunk_keeps_the_notice_replayable_for_a_clean_retry() {
         "Old Alice"
     );
     super::install::serve_publication(&meeting.gateway, NOW / 60);
+    // A failed sync waits for the next tick (vauchi/private#1625).
+    meeting.clock.advance(Duration::from_secs(60));
+    meeting.monotonic.advance(Duration::from_secs(60));
     assert!(matches!(
         meeting.bob.sync().unwrap(),
         VauchiSyncOutcome::Ok { received: 1, .. }

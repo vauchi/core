@@ -145,6 +145,9 @@ struct AfterTheChange {
     radio: Vec<Command>,
     /// The delays of the wakeups asked for.
     wakeups: Vec<u32>,
+    /// How far off the next sync of the profile in front is, in a build
+    /// that syncs.
+    sync_due_in: Option<std::time::Duration>,
     /// Whether the display still shows the share after the heartbeat that
     /// follows the change: the last surface sent carries it, or none was
     /// sent and the one shown before stays.
@@ -250,10 +253,21 @@ fn hand_back_then(change: Change) -> AfterTheChange {
     AfterTheChange {
         radio,
         wakeups,
+        sync_due_in: sync_due_in(&engine),
         shows_the_share,
         screen: engine.current_app_screen().clone(),
         can_go_back: engine.can_go_back(),
     }
+}
+
+#[cfg(feature = "network-http")]
+fn sync_due_in(engine: &AppEngine) -> Option<std::time::Duration> {
+    engine.vauchi().time_until_sync_due()
+}
+
+#[cfg(not(feature = "network-http"))]
+fn sync_due_in(_: &AppEngine) -> Option<std::time::Duration> {
+    None
 }
 
 // @internal — ADR-080, vauchi/private#1536: a duress session looks like a guardian that keeps nothing.
@@ -282,17 +296,19 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
          radio commands as leaving the screen"
     );
     // Only a build with `network-http` schedules syncs; without it both
-    // profiles ask for the idle beat.
-    let real_profile_wakeup = if cfg!(feature = "network-http") {
-        1
-    } else {
-        30_000
-    };
+    // profiles ask for the idle beat. The heartbeat's sync could not reach a
+    // gateway, and a failure waits for the next tick (vauchi/private#1625).
+    let due_in = left.sync_due_in.map_or(30_000, |due| due.as_millis());
+    assert!(
+        matches!(left.wakeups.as_slice(), [wakeup] if (due_in..due_in + 1_000).contains(&u128::from(*wakeup))),
+        "the real profile wakes when its next sync is due, in {due_in} ms: {:?}",
+        left.wakeups
+    );
     assert_eq!(
-        (left.wakeups, under_duress.wakeups),
-        (vec![real_profile_wakeup], vec![30_000]),
+        under_duress.wakeups,
+        vec![30_000],
         "the next wakeup follows the profile in front, not the hand-back: \
-         the real one has a sync due at once, the mask no one to sync with"
+         the mask has no one to sync with"
     );
 }
 

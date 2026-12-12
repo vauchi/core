@@ -200,10 +200,15 @@ fn files_put_back_from_before_a_read_on_step_go_on_and_reuse_no_address() {
 /// A profile the guard refuses reads nothing, so no step reads on, and its
 /// next sync is not paced by a catch-up: what each refusal leaves as the
 /// time until the next sync, after files put back under a closed profile
-/// and after the anchor taken away under a live one mid catch-up.
-fn refusals() -> Vec<(bool, usize, usize, usize, Duration)> {
+/// and after the anchor taken away under a live one mid catch-up. Each
+/// round runs when the one before left it due, and records the unix second
+/// it ran at.
+fn refusals() -> Vec<(bool, usize, usize, usize, u64, Duration)> {
     let mut seen = Vec::new();
     let mut record = |cohort: &mut Cohort| {
+        let wait = cohort.reader.time_until_sync_due().unwrap_or_default();
+        cohort.advance_to(cohort.now() + wait.as_secs());
+        let at = cohort.now();
         let (_, writes) = anchor(cohort);
         let cost = cohort.sync(true);
         seen.push((
@@ -211,6 +216,7 @@ fn refusals() -> Vec<(bool, usize, usize, usize, Duration)> {
             cost.read.batch_requests,
             cost.read.write_requests,
             anchor(cohort).1 - writes,
+            at,
             cohort.reader.time_until_sync_due().unwrap_or_default(),
         ));
     };
@@ -248,19 +254,20 @@ fn refusals() -> Vec<(bool, usize, usize, usize, Duration)> {
 #[test]
 fn a_refused_profile_reads_nothing_and_no_catch_up_paces_its_next_sync() {
     let seen = refusals();
-    eprintln!("refusals: (refused, batch requests, writes, anchor writes, due): {seen:?}");
+    eprintln!("refusals: (refused, batch requests, writes, anchor writes, at, due): {seen:?}");
     assert_eq!(
         seen.iter()
-            .map(|(refused, batches, writes, anchors, _)| (*refused, *batches, *writes, *anchors))
+            .map(|(refused, batches, writes, anchors, ..)| (*refused, *batches, *writes, *anchors))
             .collect::<Vec<_>>(),
         vec![(true, 0, 0, 0); 4]
     );
-    // Not the catch-up's 1 s: a refusal, like any error, sets no deadline
-    // (`sync_http.rs` `sync`), so the time until the next sync is what was
-    // left of the last one, here none.
+    // Not the catch-up's 1 s: a refusal, like any failure, waits for the
+    // next minute's tick (vauchi/private#1625).
     assert_eq!(
         seen.iter().map(|(.., due)| *due).collect::<Vec<_>>(),
-        vec![Duration::ZERO; 4]
+        seen.iter()
+            .map(|(.., at, _)| Duration::from_secs(60 - at % 60))
+            .collect::<Vec<_>>()
     );
 }
 

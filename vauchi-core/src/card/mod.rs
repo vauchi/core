@@ -104,7 +104,11 @@ pub struct ContactCard {
     /// Contact information fields.
     fields: Vec<ContactField>,
     /// Optional avatar image data (lossy WebP, max 8 KiB per ADR-042).
-    #[serde(default, deserialize_with = "deserialize_avatar")]
+    #[serde(
+        default,
+        deserialize_with = "avatar_serde::deserialize_card_avatar",
+        serialize_with = "avatar_serde::serialize_card_avatar"
+    )]
     #[serde(skip_serializing_if = "Option::is_none")]
     avatar: Option<Vec<u8>>,
     /// Optional short self-description (ADR-054 D2, max 160 chars). Unlike the

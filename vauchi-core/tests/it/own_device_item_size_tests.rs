@@ -306,8 +306,8 @@ fn a_full_picture_contact_encodes_avatar_as_raw_bytes_in_three_parts() {
     let wire = item.encode_for_stream().expect("encode for stream");
     let parts = sync_item_part_count(wire.len()).expect("parts");
     assert!(
-        plain_json_len > 18_000,
-        "sanity: JSON number array expands 8 KiB picture ({plain_json_len} B)"
+        plain_json_len > 8_192 * 4 / 3,
+        "sanity: base64 text expands an 8 KiB picture by a third ({plain_json_len} B)"
     );
     assert_eq!(
         parts,

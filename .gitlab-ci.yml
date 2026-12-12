@@ -38,7 +38,10 @@
 include:
   - project: 'vauchi/scripts'
     # Pin the commit: ci-templates tags are protected and cut by the
-    # maintainer; a SHA needs none (private#994). This revision lets the
+    # maintainer; a SHA needs none (private#994). This revision makes a
+    # merged-result pipeline on a shell runner check out the merged
+    # result, not the branch head (private#1561, scripts!830), and logs
+    # each checkout's directory and runner slot (private#1607). It lets the
     # architecture check read the sync-build-modes test crate
     # (private#1375) and keeps the
     # scanners and the advisory exceptions check out of the in-project
@@ -46,7 +49,7 @@ include:
     # Git-provisioned quality scan, the
     # project-scoped ADR checks (scripts!801, scripts!802) and the advisory
     # exceptions in deny.toml (scripts!803).
-    ref: aaaa77459ce3103d42c8efd53eddd28f84f229d6
+    ref: 97df79d120afd09375ebebde5861f4369195570e
     file:
       - '/ci-templates/rust-base.yml'
       - '/ci-templates/allow-direct-guard.yml'
@@ -235,7 +238,7 @@ variables:
   # keeps the SHA form because tags here are not protected), the lint:typos
   # linux tag (vauchi/scripts!552) and retired_boundary_vocabulary
   # (vauchi/scripts!502).
-  VAUCHI_SCRIPTS_REF: "aaaa77459ce3103d42c8efd53eddd28f84f229d6"
+  VAUCHI_SCRIPTS_REF: "97df79d120afd09375ebebde5861f4369195570e"
   # Every shell job of a runner slot shares the slot's target/. The runner's
   # own fetch runs `git clean` with these flags, and its default -ffdx
   # removed target/ and .cargo/ whenever lint:typos or test:packaging-matrix

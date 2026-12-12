@@ -13,16 +13,22 @@
 //! listening yet when the earlier one played, and each recorded its own
 //! tone first. So:
 //!
-//! - the phone with the lower session id is the first voice. It plays only
-//!   after a data chunk from its peer arrived, which proves the peer has
-//!   read its opening frame and is therefore already listening;
+//! - the phone with the lower session id is the first voice. Each phone
+//!   starts its part once it holds a data chunk from its peer, sealed under
+//!   the key of both opening frames: the first voice plays, the second
+//!   listens. The two moments are usually a frame apart, in either order.
+//!   A second voice that started on its peer's opening frame alone listened
+//!   from long before a first voice whose camera was late, and its windows
+//!   ran out before the tones came (vauchi/private#1596);
 //! - the second voice only listens until it has heard the first voice, then
 //!   answers once;
 //! - the first voice listens through its own tone and the answer, and both
 //!   look for the peer's id among every message in a recording;
-//! - a round that heard nothing is repeated a bounded number of times. The
-//!   two windows differ in length so that a tone cut by the edge of a
-//!   window falls whole into a later one.
+//! - a round that heard nothing is repeated a bounded number of times;
+//! - a tone cut by the end of one recording is heard with the start of the
+//!   next: a phone keeps the last tone's length of each recording until the
+//!   next comes, and drops it when the check ends. The two windows also
+//!   differ in length, so a cut tone can fall whole into a later one.
 
 use vauchi_core::Command;
 use vauchi_core::exchange::{AudioConfig, AudioProximityState, ProtocolState, audio_modem};
@@ -31,12 +37,18 @@ use super::{MultiStageEvent, MultiStageMachine, MultiStageMode};
 
 const SESSION_ID_BYTES: usize = 16;
 const SECOND_VOICE_WINDOW_MS: u64 = 4_000;
-/// The answer starts when the second voice's window ends, at most four
-/// seconds after the first voice's tone began, and lasts 1.3 seconds.
+/// The answer starts when the second voice's window that holds the end of
+/// the first voice's tone closes, at most 5.34 seconds after the tone
+/// began, and ends before the first voice's next tone.
 const FIRST_VOICE_WINDOW_MS: u64 = 7_000;
 const FIRST_VOICE_ROUNDS: u8 = 3;
-/// Long enough to listen through all of the first voice's rounds.
+/// Long enough to hear the first voice's third tone when its first came as
+/// the second voice started to listen.
 const SECOND_VOICE_WINDOWS: u8 = 6;
+/// One tone: the modem's 50 ms preamble, two gaps of 5 ms and 128 bits of
+/// 10 ms. A tone cut by the end of a recording began at most this long
+/// before it.
+const TONE_MS: u64 = 1_340;
 
 // Bound native input before resampling; allow a buffer beyond the longest
 // capture this machine asks for.
@@ -74,7 +86,7 @@ impl MultiStageMachine {
         let Some(voice) = self.voice() else {
             return Vec::new();
         };
-        if voice == Voice::First && !self.peer_is_listening() {
+        if !self.holds_a_chunk_of_the_peer() {
             return Vec::new();
         }
         if self
@@ -142,8 +154,8 @@ impl MultiStageMachine {
     }
 
     /// A data chunk is sealed under the key of both opening frames, so one
-    /// from the peer proves it has read ours, and it listens from then on.
-    fn peer_is_listening(&self) -> bool {
+    /// from the peer proves both phones have read each other's.
+    fn holds_a_chunk_of_the_peer(&self) -> bool {
         match self.inner.get_state() {
             ProtocolState::Transferring {
                 chunks_received, ..
@@ -178,7 +190,10 @@ impl MultiStageMachine {
         }
     }
 
-    fn recording_holds_the_peers_tone(&self, samples: &[f32], sample_rate: u32) -> bool {
+    /// Whether the recording, or the end of the previous one joined to its
+    /// start, holds the peer's tone. Keeps the recording's last tone length
+    /// for the next one.
+    fn recording_holds_the_peers_tone(&mut self, samples: &[f32], sample_rate: u32) -> bool {
         let config = AudioConfig::default();
         let maximum_samples = u64::from(sample_rate)
             .checked_mul(AUDIO_CAPTURE_MAX_SECONDS)
@@ -188,13 +203,35 @@ impl MultiStageMachine {
             && !samples.is_empty()
             && maximum_samples.is_some_and(|limit| samples.len() <= limit)
             && samples.iter().all(|sample| sample.is_finite());
-        valid_capture
-            && audio_modem::decode_fsk_messages(samples, sample_rate, &config, SESSION_ID_BYTES)
-                .iter()
-                .any(|message| self.inner.verify_audio_response(message) == Some(true))
+        let earlier_end = self.audio_tail.take();
+        if !valid_capture {
+            return false;
+        }
+        let tone_samples = usize::try_from(u64::from(sample_rate) * TONE_MS / 1000)
+            .map_or(samples.len(), |count| count.min(samples.len()));
+        self.audio_tail = Some((
+            sample_rate,
+            samples[samples.len() - tone_samples..].to_vec(),
+        ));
+        let across_the_edge = earlier_end
+            .filter(|(earlier_rate, _)| *earlier_rate == sample_rate)
+            .map(|(_, mut joined)| {
+                joined.extend_from_slice(&samples[..tone_samples]);
+                joined
+            });
+        self.holds_the_peers_id(samples, sample_rate)
+            || across_the_edge.is_some_and(|joined| self.holds_the_peers_id(&joined, sample_rate))
+    }
+
+    fn holds_the_peers_id(&self, samples: &[f32], sample_rate: u32) -> bool {
+        let config = AudioConfig::default();
+        audio_modem::decode_fsk_messages(samples, sample_rate, &config, SESSION_ID_BYTES)
+            .iter()
+            .any(|message| self.inner.verify_audio_response(message) == Some(true))
     }
 
     fn end_the_audio_check(&mut self, state: AudioProximityState) -> MultiStageEvent {
+        self.audio_tail = None;
         if self.inner.set_audio_proximity(state).is_err() {
             return MultiStageEvent::None;
         }

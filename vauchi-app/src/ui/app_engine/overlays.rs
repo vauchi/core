@@ -95,7 +95,8 @@ pub enum SyncChromeStatus {
 impl SyncChromeStatus {
     /// The status the chip shows after `Vauchi::sync()` answered
     /// `outcome`. A success stamps `now_unix`; a throttle carries its
-    /// wait; anything else keeps `previous`.
+    /// wait, except after a failure, which it keeps until a sync runs
+    /// again; anything else keeps `previous`.
     pub fn after_outcome(
         outcome: &vauchi_core::api::VauchiSyncOutcome,
         previous: SyncChromeStatus,
@@ -104,6 +105,7 @@ impl SyncChromeStatus {
         use vauchi_core::api::VauchiSyncOutcome;
         match outcome {
             VauchiSyncOutcome::Ok { .. } => SyncChromeStatus::Synced { unix_ts: now_unix },
+            VauchiSyncOutcome::TooSoon { .. } if previous == SyncChromeStatus::Failed => previous,
             VauchiSyncOutcome::TooSoon { retry_after_secs } => SyncChromeStatus::Throttled {
                 retry_after_secs: *retry_after_secs,
             },

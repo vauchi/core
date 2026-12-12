@@ -144,11 +144,17 @@ pub fn hide_from_label(owner: &Vauchi, label_id: &str, entry: &str) {
         .unwrap();
 }
 
-/// Out of the public base, so only the group shows it.
+/// Only the group shows it: the entry is in no public base. Toggling it
+/// Nobody would hide it from the group too (vauchi/private#1604).
 pub fn show_only_to_label(owner: &Vauchi, label_id: &str, entry: &str) {
-    owner
-        .set_own_field_private(&entry_id(owner, entry))
-        .unwrap();
+    assert!(
+        !owner
+            .own_card()
+            .unwrap()
+            .unwrap()
+            .is_field_shown(&entry_id(owner, entry)),
+        "{entry} is shown to everyone, so a group cannot be its only viewer"
+    );
     show_to_label(owner, label_id, entry);
 }
 

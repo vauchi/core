@@ -20,7 +20,7 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
-use crate::common::mock_relay::MockRelay;
+use crate::common::mock_relay::{CannedResponse, MockRelay};
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
 struct World {
@@ -262,6 +262,56 @@ fn a_sync_asked_for_inside_the_wait_after_a_failure_keeps_the_failure_on_the_chi
         after_the_second_ask,
         Some(vauchi_app::ui::IndicatorKind::Error)
     );
+}
+
+// An open app that cannot fetch the gateway key, offline or refused, does
+// not try again on every wakeup (vauchi/private#1625).
+// @internal
+#[test]
+fn an_open_app_whose_key_fetch_failed_wakes_for_the_next_sync_not_at_once() {
+    let mut world = alice_opened_without_a_gateway_key(
+        |config| {
+            let relay = config.relay.server_url.clone();
+            config.with_relay(relay, SignedGateway::new(0x41).anchor())
+        },
+        |_| {},
+    );
+    for _ in 0..3 {
+        world
+            .gateway
+            .queue("ohttp-key-signed", CannedResponse::status(503));
+    }
+    world.engine.initial_commands().unwrap();
+
+    let after_failure = next_wakeups(&mut world.engine);
+    let fetched = key_fetches(&world.gateway);
+    let next = next_wakeups(&mut world.engine);
+
+    assert!(!world.engine.vauchi().has_ohttp_key());
+    assert_eq!(fetched, 1);
+    assert_eq!(
+        sync_chip_kind(&world.engine),
+        Some(vauchi_app::ui::IndicatorKind::Error)
+    );
+    for delays in [&after_failure, &next] {
+        assert!(
+            matches!(delays.as_slice(), [delay] if (500..=30_000).contains(delay)),
+            "after the failure {after_failure:?}, then {next:?}"
+        );
+    }
+    assert_eq!(
+        key_fetches(&world.gateway),
+        fetched,
+        "a wakeup before the next sync fetched"
+    );
+}
+
+fn key_fetches(gateway: &MockRelay) -> usize {
+    gateway
+        .received()
+        .iter()
+        .filter(|request| request.path == "/v2/ohttp-key-signed")
+        .count()
 }
 
 fn assert_fixed_cohort_slots(world: &World) {

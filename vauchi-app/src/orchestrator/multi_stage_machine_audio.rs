@@ -27,14 +27,16 @@
 //! - a round that heard nothing is repeated a bounded number of times;
 //! - a tone cut by the end of one recording is heard with the start of the
 //!   next: a phone keeps the last tone's length of each recording until the
-//!   next comes, and drops it when the check ends. It joins it only to a
-//!   recording at the same rate that began as the kept one ended, which is
-//!   the next window's; a gap of a few milliseconds the clock cannot show
-//!   still loses the tone. The two windows also differ in length, so a cut
-//!   tone can fall whole into a later one.
+//!   next comes, and zeroes it when the check or the exchange ends, however
+//!   it ends. It joins it only to a recording at the same rate that began
+//!   as the kept one ended, which is the next window's; a gap of a few
+//!   milliseconds the clock cannot show still loses the tone. The two
+//!   windows also differ in length, so a cut tone can fall whole into a
+//!   later one.
 
 use vauchi_core::Command;
 use vauchi_core::exchange::{AudioConfig, AudioProximityState, ProtocolState, audio_modem};
+use zeroize::Zeroizing;
 
 use super::{MultiStageEvent, MultiStageMachine, MultiStageMode};
 
@@ -73,7 +75,7 @@ enum Voice {
 pub(super) struct AudioTail {
     sample_rate: u32,
     ended_ms: u64,
-    samples: Vec<f32>,
+    samples: Zeroizing<Vec<f32>>,
 }
 
 impl Voice {
@@ -245,7 +247,7 @@ impl MultiStageMachine {
         self.audio_tail = Some(AudioTail {
             sample_rate,
             ended_ms: now,
-            samples: samples[samples.len() - tone_samples..].to_vec(),
+            samples: Zeroizing::new(samples[samples.len() - tone_samples..].to_vec()),
         });
         let across_the_edge = earlier_end
             .filter(|earlier| {
@@ -253,7 +255,11 @@ impl MultiStageMachine {
                     && earlier.ended_ms.abs_diff(started_ms) <= NEXT_WINDOW_SLACK_MS
             })
             .map(|earlier| {
-                let mut joined = earlier.samples;
+                // Sized up front: a growing buffer would leave its first copy
+                // unzeroed.
+                let mut joined =
+                    Zeroizing::new(Vec::with_capacity(earlier.samples.len() + tone_samples));
+                joined.extend_from_slice(&earlier.samples);
                 joined.extend_from_slice(&samples[..tone_samples]);
                 joined
             });

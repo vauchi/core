@@ -368,15 +368,20 @@ impl MultiStageMachine {
         };
         // The hard failure supersedes the soft Stalled presentation.
         self.frame_stalled = false;
+        self.audio_tail = None;
         MultiStageEvent::Failed { reason }
     }
 
     /// Re-stamp the per-step deadline whenever the phase advanced, so a
     /// healthy exchange (steady progress) keeps refreshing its budget
-    /// and only a stalled wait state trips it.
+    /// and only a stalled wait state trips it. An exchange that ended
+    /// also ends its audio check, and what the microphone recorded goes.
     fn note_phase_progress(&mut self, prior: &MultiStagePhase, now: u64) {
         if self.phase != *prior {
             self.phase_entered_ms = now;
+        }
+        if self.is_terminal() {
+            self.audio_tail = None;
         }
     }
 
@@ -623,6 +628,7 @@ impl MultiStageMachine {
         // Wipe sensitive protocol state, mirroring the cycle thread's
         // `MultiStageSession::cancel` discipline.
         self.inner.cancel();
+        self.audio_tail = None;
         MultiStageEvent::None
     }
 

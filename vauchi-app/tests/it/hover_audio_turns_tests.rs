@@ -42,6 +42,12 @@ struct Room {
     tones: Vec<Tone>,
     now_ms: u64,
     peer_tone_level: f32,
+    /// The moment the first voice's camera, blind until then, reads the
+    /// second voice's opening frame and a data chunk it showed earlier:
+    /// the first voice plays exactly then, whatever frames were drawn.
+    first_catches_up_at_ms: Option<u64>,
+    second_opening_frame: Option<String>,
+    second_data_frame: Option<String>,
 }
 
 fn opening_session_id(machine: &mut MultiStageMachine) -> ([u8; 16], String) {
@@ -89,7 +95,44 @@ impl Room {
             tones: Vec::new(),
             now_ms: 0,
             peer_tone_level,
+            first_catches_up_at_ms: None,
+            second_opening_frame: None,
+            second_data_frame: None,
         }
+    }
+
+    fn with_first_voice_catching_up_at(at_ms: u64) -> Room {
+        let mut room = Room::new(u64::MAX, 0, PEER_TONE_LEVEL);
+        room.first_catches_up_at_ms = Some(at_ms);
+        room
+    }
+
+    fn keep_for_a_late_first_voice(&mut self, data: &str) {
+        match parse_qr(data) {
+            Ok(StageQr::Init { .. }) if self.second_opening_frame.is_none() => {
+                self.second_opening_frame = Some(data.to_string());
+            }
+            Ok(StageQr::Data { .. }) if self.second_data_frame.is_none() => {
+                self.second_data_frame = Some(data.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    fn first_catches_up(&mut self, now: u64) {
+        let frames = [
+            self.second_opening_frame.take(),
+            self.second_data_frame.take(),
+        ];
+        for data in frames {
+            let data = data.expect("the second voice showed its opening frame and a chunk");
+            let event = self
+                .first
+                .machine
+                .handle_hardware_event(&Event::QrScanned { data }, now);
+            self.note(true, event);
+        }
+        self.first.reads_from_ms = now + STEP_MS;
     }
 
     fn tones_from(&self, first_voice: bool) -> Vec<&Tone> {
@@ -167,6 +210,14 @@ impl Room {
         let second_frame = self.second.machine.advance(now);
         self.run_commands(true);
         self.run_commands(false);
+        if let Some(at_ms) = self.first_catches_up_at_ms {
+            if let MultiStageEvent::QrFrameReady(frame) = &second_frame {
+                self.keep_for_a_late_first_voice(&frame.data);
+            }
+            if now == at_ms {
+                self.first_catches_up(now);
+            }
+        }
         if let MultiStageEvent::QrFrameReady(frame) = first_frame
             && now >= self.second.reads_from_ms
         {
@@ -309,6 +360,46 @@ fn whatever_the_delay_between_the_two_first_reads_both_phones_hear_each_other() 
     // Some delay puts the first tone across the end of a listening window;
     // without one this test would not have tried the repeat.
     assert!(rounds_needed.iter().any(|rounds| *rounds > 1));
+}
+
+/// The second voice listens from about 100 ms, in six windows of four
+/// seconds. A first voice that reads it twelve seconds late plays across
+/// the end of the third window, then across the end of the fifth, then
+/// after the sixth (vauchi/private#1596).
+// @internal
+#[test]
+fn a_first_voice_that_reads_its_peer_twelve_seconds_late_is_still_heard() {
+    let mut room = Room::with_first_voice_catching_up_at(12_000);
+
+    room.run_to_the_end();
+
+    assert_eq!(room.tones_from(true)[0].starts_ms, 12_000);
+    assert_eq!(
+        (room.first.outcome, room.second.outcome),
+        (
+            Some(AudioProximityState::Confirmed),
+            Some(AudioProximityState::Confirmed)
+        )
+    );
+}
+
+/// Every one of the first voice's tones starts after the second voice's
+/// sixth window has closed (vauchi/private#1596).
+// @internal
+#[test]
+fn a_first_voice_that_reads_its_peer_twenty_three_seconds_late_is_still_heard() {
+    let mut room = Room::with_first_voice_catching_up_at(23_000);
+
+    room.run_to_the_end();
+
+    assert_eq!(room.tones_from(true)[0].starts_ms, 23_000);
+    assert_eq!(
+        (room.first.outcome, room.second.outcome),
+        (
+            Some(AudioProximityState::Confirmed),
+            Some(AudioProximityState::Confirmed)
+        )
+    );
 }
 
 // @internal

@@ -420,7 +420,8 @@ fn deferred(state: Checkpoint, now: u64) -> VauchiResult<NoticeRuntimeDraft<Prep
 }
 
 /// One view's publication on this tick: `None` when the view is held,
-/// which it is when the measure refuses it.
+/// which it is when the measure or signing refuses it for its size. Any
+/// other signing failure ends the tick.
 fn signed_or_held<T>(
     fits: bool,
     sign: impl FnOnce() -> Result<T, GroupsError>,
@@ -428,7 +429,11 @@ fn signed_or_held<T>(
     if !fits {
         return Ok(None);
     }
-    sign().map(Some).map_err(|_| unavailable())
+    match sign() {
+        Ok(signed) => Ok(Some(signed)),
+        Err(GroupsError::BodySize) => Ok(None),
+        Err(_) => Err(unavailable()),
+    }
 }
 
 fn reconcile_groups(

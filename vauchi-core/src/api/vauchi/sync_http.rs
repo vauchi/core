@@ -308,7 +308,18 @@ impl ProfileEngine {
     /// No direct health check is performed — the first OHTTP sync request
     /// serves as an implicit reachability check, avoiding a direct HTTPS
     /// connection that would leak the client's IP address.
+    ///
+    /// A failure waits for the next tick as a failed sync does: the open app
+    /// connects before each sync it finds due (vauchi/private#1625).
     pub fn connect(&mut self) -> VauchiResult<()> {
+        let connected = self.fetch_the_gateway_key();
+        if connected.is_err() {
+            self.wait_for_the_next_tick();
+        }
+        connected
+    }
+
+    fn fetch_the_gateway_key(&mut self) -> VauchiResult<()> {
         // 1. Identity gate
         if self.identity.is_none() {
             return Err(VauchiError::IdentityNotInitialized);

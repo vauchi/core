@@ -76,6 +76,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
   `multi_stage_exchange_session` and `start_link_exchange_for`, so it
   cannot send a field the owner did not pick. A consumer calling one of
   the constructors without `testing` stops compiling.
+- `Vauchi::multi_stage_exchange_session`, `start_link_exchange_for` and
+  `accept_link_exchange_payload_for` take the name the owner picked for
+  the exchange (`Option<&str>`) after the group ids; the card, and a
+  Link's claimed name, carry it (vauchi/private#1606). A consumer calling
+  them with the group ids alone stops compiling.
 
 ### Removed
 

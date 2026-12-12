@@ -455,12 +455,19 @@ impl ProfileEngine {
     }
 
     /// A failed sync waits for the next tick, as a successful one does, and
-    /// records no sync time.
+    /// records no sync time. A deadline already later stands: a failure
+    /// never brings the next sync forward.
     fn wait_for_the_next_tick(&mut self) {
         #[cfg(feature = "notice-core")]
         {
             let wait = seconds_to_the_next_tick(self.clock.unix_seconds());
-            self.relay().next_sync_allowed = Some(self.monotonic.now() + Duration::from_secs(wait));
+            let next_tick = self.monotonic.now() + Duration::from_secs(wait);
+            let mut relay = self.relay();
+            relay.next_sync_allowed = Some(
+                relay
+                    .next_sync_allowed
+                    .map_or(next_tick, |deadline| deadline.max(next_tick)),
+            );
         }
     }
 

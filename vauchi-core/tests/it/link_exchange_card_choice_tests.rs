@@ -65,6 +65,28 @@ fn advance_until_done(users: [(&Vauchi, &mut LinkExchange); 2]) -> [LinkExchange
     progress
 }
 
+/// Bob opens Alice's `link` with the code her `sharing` shows, and both
+/// sides run until neither waits; returns how each side ended.
+fn bob_accepts(
+    alice: &Vauchi,
+    sharing: &mut LinkExchange,
+    link: &str,
+    bob: &Vauchi,
+) -> [LinkExchangeProgress; 2] {
+    let code = sharing.code().unwrap().as_str().to_owned();
+    let mut accepting = bob.accept_link_exchange_with_code(link, &code).unwrap();
+    advance_until_done([(alice, sharing), (bob, &mut accepting)])
+}
+
+fn assert_both_completed(progress: &[LinkExchangeProgress; 2]) {
+    assert!(
+        progress
+            .iter()
+            .all(|p| matches!(p, LinkExchangeProgress::Completed { .. })),
+        "{progress:?}"
+    );
+}
+
 fn contact_id(of: &Vauchi) -> String {
     hex::encode(of.identity().unwrap().signing_public_key())
 }
@@ -105,9 +127,7 @@ fn a_link_exchange_with_no_group_picked_sends_only_the_everyone_fields() {
     let (bob, _b, _) = dressed_at(&mock, "Bob");
 
     let (link, mut sharing) = alice.start_link_exchange().unwrap();
-    let code = sharing.code().unwrap().as_str().to_owned();
-    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
-    advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+    bob_accepts(&alice, &mut sharing, &link, &bob);
 
     assert_eq!(
         [stored(&bob, &alice), stored(&alice, &bob)],
@@ -124,16 +144,9 @@ fn a_link_exchange_with_work_picked_sends_work_fields_and_files_the_contact_in_w
     let (bob, _b, _) = dressed_at(&mock, "Bob");
 
     let (link, mut sharing) = alice.start_link_exchange_for(&[work]).unwrap();
-    let code = sharing.code().unwrap().as_str().to_owned();
-    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
-    let progress = advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+    let progress = bob_accepts(&alice, &mut sharing, &link, &bob);
 
-    assert!(
-        progress
-            .iter()
-            .all(|p| matches!(p, LinkExchangeProgress::Completed { .. })),
-        "{progress:?}"
-    );
+    assert_both_completed(&progress);
     assert_eq!(
         (stored(&bob, &alice), stored(&alice, &bob)),
         (labels(&[WORK_ONLY]), labels(&[EVERYONE]))
@@ -182,16 +195,9 @@ fn a_field_hidden_while_the_link_waits_is_not_sent() {
     alice
         .set_own_field_private(&own_field_id(&alice, WORK_ONLY))
         .unwrap();
-    let code = sharing.code().unwrap().as_str().to_owned();
-    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
-    let progress = advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+    let progress = bob_accepts(&alice, &mut sharing, &link, &bob);
 
-    assert!(
-        progress
-            .iter()
-            .all(|p| matches!(p, LinkExchangeProgress::Completed { .. })),
-        "{progress:?}"
-    );
+    assert_both_completed(&progress);
     assert_eq!(stored(&bob, &alice), labels(&[]));
 }
 
@@ -208,9 +214,7 @@ fn a_field_a_link_sent_and_revoked_before_any_update_leaves_the_peer() {
     let (link, mut sharing) = alice
         .start_link_exchange_for(std::slice::from_ref(&work))
         .unwrap();
-    let code = sharing.code().unwrap().as_str().to_owned();
-    let mut accepting = bob.accept_link_exchange_with_code(&link, &code).unwrap();
-    advance_until_done([(&alice, &mut sharing), (&bob, &mut accepting)]);
+    bob_accepts(&alice, &mut sharing, &link, &bob);
     let sent = stored(&bob, &alice);
 
     alice

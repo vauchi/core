@@ -87,8 +87,8 @@ fn alice_card(m: &Meeting) -> serde_json::Value {
 }
 
 /// Alice's card as `reader` holds it: each entry's label and value, then
-/// the picture's length.
-fn held(reader: &Vauchi) -> (Vec<(String, String)>, Option<usize>) {
+/// the picture.
+fn held(reader: &Vauchi) -> (Vec<(String, String)>, Option<Vec<u8>>) {
     let alice = reader
         .list_contacts()
         .unwrap()
@@ -101,10 +101,10 @@ fn held(reader: &Vauchi) -> (Vec<(String, String)>, Option<usize>) {
         .iter()
         .map(|field| (field.label().to_owned(), field.value().to_owned()))
         .collect();
-    (fields, alice.card().avatar().map(<[u8]>::len))
+    (fields, alice.card().avatar().map(<[u8]>::to_vec))
 }
 
-fn email(value: &str) -> (Vec<(String, String)>, Option<usize>) {
+fn email(value: &str) -> (Vec<(String, String)>, Option<Vec<u8>>) {
     (vec![("Email".to_owned(), value.to_owned())], None)
 }
 
@@ -309,11 +309,14 @@ fn pictures_of_1_4_and_8_kib_on_a_small_card_arrive() {
             .update_own_card(&pictured(&small, picture(size)))
             .unwrap();
         let stored = m.alice.own_card().unwrap().unwrap();
-        let stored = stored.avatar().unwrap().len();
-        assert!(stored <= 1_728, "{size}: {stored}");
+        let stored = stored.avatar().unwrap().to_vec();
+        assert!(stored.len() <= 1_728, "{size}: {}", stored.len());
         let ticks: Vec<_> = (0..4).map(|_| tick(&mut m, &mut []).2).collect();
-        assert_eq!(held(&m.bob).1, Some(stored), "{size}");
-        arrived.push((stored == size, ticks));
+        assert!(
+            held(&m.bob).1 == Some(stored.clone()),
+            "{size}: Bob holds another picture"
+        );
+        arrived.push((stored.len() == size, ticks));
     }
     let on = |n: usize| -> Vec<Vec<Sync>> {
         (1..=4)
@@ -350,7 +353,10 @@ fn the_largest_picture_a_small_card_keeps_as_given_is_1728_bytes() {
         ticks,
         vec![quiet(), quiet(), quiet(), vec![Sync::Received(1)]]
     );
-    assert_eq!(held(&m.bob).1, Some(1_728));
+    assert!(
+        held(&m.bob).1.as_deref() == at_cap.avatar(),
+        "Bob holds another picture"
+    );
 
     let past = pictured(&small, picture(1_730));
     m.alice.update_own_card(&past).unwrap();

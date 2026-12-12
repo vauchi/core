@@ -35,6 +35,7 @@ pub(crate) fn store_failure(error: &StorageError) -> StoreFailure {
     match error {
         StorageError::TextTooLong(_)
         | StorageError::NotText(_)
+        | StorageError::OwnCardTooLarge { .. }
         | StorageError::ParkedLimitExceeded { .. } => StoreFailure::InputLimit,
         StorageError::Encryption(_)
         | StorageError::InvalidData(_)

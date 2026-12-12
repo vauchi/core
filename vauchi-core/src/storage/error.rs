@@ -157,6 +157,11 @@ pub enum StorageError {
     #[error("{0:?} is not text")]
     NotText(crate::limits::OwnerText),
 
+    /// The own card would grow past the size a contact and a backup
+    /// accept; nothing was written (vauchi/private#1589).
+    #[error("Card too large (max {max} bytes, got {size} bytes)")]
+    OwnCardTooLarge { max: usize, size: usize },
+
     /// The profile's notice state is neither the state that last sent nor
     /// its one successor, or was saved in an earlier format: sealing from it
     /// could use a single-use key twice, so it seals nothing until a full

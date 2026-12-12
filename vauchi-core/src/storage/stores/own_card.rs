@@ -72,6 +72,17 @@ impl Storage {
 impl OwnCardStore<'_> {
     /// Saves the card (encrypted).
     pub fn save(&self, card: &ContactCard) -> Result<(), StorageError> {
+        self.write(card)
+    }
+
+    /// Stores a card no edit can make, as an install from before the size
+    /// check may hold one (vauchi/private#1589).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn save_past_size_limit(&self, card: &ContactCard) -> Result<(), StorageError> {
+        self.write(card)
+    }
+
+    fn write(&self, card: &ContactCard) -> Result<(), StorageError> {
         let card_json =
             serde_json::to_string(card).map_err(|e| StorageError::Serialization(e.to_string()))?;
 

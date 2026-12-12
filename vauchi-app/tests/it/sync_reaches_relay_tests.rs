@@ -163,6 +163,65 @@ fn a_due_app_sync_with_an_empty_outbox_writes_only_fixed_cohort_slots() {
     assert_fixed_cohort_slots(&world);
 }
 
+/// The delays of the wakeups a wakeup asks for next.
+fn next_wakeups(engine: &mut AppEngine) -> Vec<u32> {
+    engine
+        .dispatch(vauchi_core::Event::WakeupFired)
+        .unwrap()
+        .into_iter()
+        .filter_map(|command| match command {
+            vauchi_core::Command::ScheduleWakeup { delay_millis, .. } => Some(delay_millis),
+            _ => None,
+        })
+        .collect()
+}
+
+fn sync_chip_kind(engine: &AppEngine) -> Option<vauchi_app::ui::IndicatorKind> {
+    engine
+        .current_screen()
+        .components
+        .into_iter()
+        .find_map(|component| match component {
+            vauchi_app::ui::Component::Indicator { id, kind, .. } if id == "sync" => Some(kind),
+            _ => None,
+        })
+}
+
+// On the rig an open app whose sync the relay refused woke 50 to 90 times a
+// second, each wakeup a new sync (vauchi/private#1625). The next wakeup is
+// due when the next sync is, at most the 30 s beat.
+// @internal
+#[test]
+fn an_open_app_whose_sync_failed_wakes_for_the_next_sync_not_at_once() {
+    let mut world = alice_with_a_contact();
+    world.gateway.answer_ohttp_action(
+        "cohort_register",
+        serde_json::json!({"status": "error", "error": "not_enabled"}),
+    );
+    world.engine.initial_commands().unwrap();
+
+    let after_failure = next_wakeups(&mut world.engine);
+    let asked = world.gateway.ohttp_actions();
+    let next = next_wakeups(&mut world.engine);
+    let asked_again = world.gateway.ohttp_actions();
+
+    assert!(asked.iter().any(|action| action == "cohort_register"));
+    assert_eq!(
+        sync_chip_kind(&world.engine),
+        Some(vauchi_app::ui::IndicatorKind::Error)
+    );
+    for delays in [&after_failure, &next] {
+        assert!(
+            matches!(delays.as_slice(), [delay] if (500..=30_000).contains(delay)),
+            "after the failure {after_failure:?}, then {next:?}"
+        );
+    }
+    assert_eq!(
+        asked_again, asked,
+        "a wakeup before the next sync asked the relay"
+    );
+}
+
 fn assert_fixed_cohort_slots(world: &World) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vauchi_core::notice::session::FAST;

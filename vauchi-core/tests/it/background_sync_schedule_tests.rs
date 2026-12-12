@@ -232,6 +232,9 @@ fn a_failed_background_tick_draws_the_next_sync_from_the_background_schedule() {
     assert_drawn_from_the_background_schedule(&gaps);
 }
 
+/// Puts the next sync further off than the next tick.
+type SetsADeadline = fn(&mut Vauchi);
+
 // A failed connect waits for the next tick, but a deadline already further
 // off stands: drawn from the background schedule, or set by an exchange.
 // Moved earlier, the relay would see the phone sync before its schedule
@@ -239,7 +242,7 @@ fn a_failed_background_tick_draws_the_next_sync_from_the_background_schedule() {
 // @internal
 #[test]
 fn a_failed_connect_never_brings_the_next_sync_forward() {
-    let later_deadlines: [(&str, fn(&mut Vauchi)); 2] = [
+    let later_deadlines: [(&str, SetsADeadline); 2] = [
         ("a drawn background gap", |vauchi| {
             vauchi.set_next_sync_allowed(std::time::Instant::now() + BACKGROUND_MAX)
         }),

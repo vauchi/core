@@ -7,12 +7,18 @@ pub fn valid_avatar() -> Vec<u8> {
 }
 
 pub fn max_size_avatar() -> Vec<u8> {
+    avatar_of_size(8_192)
+}
+
+/// A valid WebP of exactly `size` bytes: the initials avatar padded with a
+/// JUNK chunk, which decoders skip.
+pub fn avatar_of_size(size: usize) -> Vec<u8> {
     let mut bytes = valid_avatar();
-    let padding = 8_192 - bytes.len() - 8;
+    let padding = size - bytes.len() - 8;
     bytes.extend_from_slice(b"JUNK");
     bytes.extend_from_slice(&(padding as u32).to_le_bytes());
-    bytes.resize(8_192, 0);
-    bytes[4..8].copy_from_slice(&8_184_u32.to_le_bytes());
+    bytes.resize(size, 0);
+    bytes[4..8].copy_from_slice(&((size - 8) as u32).to_le_bytes());
     bytes
 }
 

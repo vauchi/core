@@ -402,3 +402,6 @@ mod rollback_unlock;
 
 #[path = "cohort_runtime/sealed.rs"]
 mod sealed;
+
+#[path = "cohort_runtime/card_size_observed.rs"]
+mod card_size_observed;

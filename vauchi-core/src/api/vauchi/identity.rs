@@ -370,6 +370,7 @@ impl ProfileEngine {
                 let renamed = card.display_name() != name;
                 card.set_display_name(name)
                     .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                self.views_still_fit(&self.view_sizes(None)?, Some(&card))?;
                 self.storage.own_card().save(&card)?;
                 let item = if renamed {
                     self.mark_own_card_repropagate()?;
@@ -417,6 +418,7 @@ impl ProfileEngine {
             let old_name = card.display_name().to_string();
             card.set_display_name(name)
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            self.views_still_fit(&self.view_sizes(None)?, Some(&card))?;
             self.storage.contacts().save_own_card(&card)?;
             let renamed = old_name != name;
             let item = if renamed {
@@ -467,6 +469,7 @@ impl ProfileEngine {
     pub fn update_own_card(&self, card: &ContactCard) -> VauchiResult<Vec<String>> {
         self.run_with_staged_sync_many(|| {
             let old_card = self.storage.own_card().load()?;
+            self.views_still_fit(&self.view_sizes(None)?, Some(card))?;
             let manager = ContactManager::new(&self.storage, self.events.clone())
                 .with_own_card(self.storage.own_card());
             let changed_labels = manager.update_own_card(card)?;
@@ -573,6 +576,14 @@ impl ProfileEngine {
         self.run_with_staged_sync(|| {
             let field_id = field.id().to_string();
             let shown = self.load_settings_flags()?.new_field_default_visible;
+            if let Some(mut proposed) = self.storage.own_card().load()?
+                && proposed.add_field(field.clone()).is_ok()
+            {
+                if shown {
+                    proposed.field_visibility_mut().set_everyone(&field_id);
+                }
+                self.views_still_fit(&self.view_sizes(None)?, Some(&proposed))?;
+            }
             // The rule is saved before the entry: the entry's save announces
             // the change, so it must be the save a size refusal stops.
             let mut ruled = false;
@@ -670,6 +681,7 @@ impl ProfileEngine {
                 .load()?
                 .ok_or_else(|| VauchiError::InvalidState("No own card found".into()))?;
             card.set_field_shown(field_id, shown);
+            self.views_still_fit(&self.view_sizes(None)?, Some(&card))?;
             self.storage.own_card().save(&card)?;
             self.mark_own_card_repropagate()?;
             // The apps' "Visible to all contacts" toggle lands here; the owner's

@@ -62,7 +62,7 @@ impl ProfileEngine {
 
     /// Creates a new visibility label.
     pub fn create_group(&self, name: &str) -> VauchiResult<crate::contact::Group> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let group = self.storage.labels().create_group(name)?;
             let item = self.group_changed_sync_item(&group);
             Ok((group, Some(item)))
@@ -71,7 +71,7 @@ impl ProfileEngine {
 
     /// Renames a visibility label.
     pub fn rename_group(&self, label_id: &str, new_name: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage.labels().rename_group(label_id, new_name)?;
             let updated = self.storage.labels().load_group(label_id)?;
             Ok(((), Some(self.group_changed_sync_item(&updated))))
@@ -88,7 +88,7 @@ impl ProfileEngine {
         label_id: &str,
         name_override: Option<&str>,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let mut label = self.storage.labels().load_group(label_id)?;
             label
                 .set_display_name_override(name_override, self.clock.unix_seconds())
@@ -107,7 +107,7 @@ impl ProfileEngine {
         label_id: &str,
         bio_override: Option<&str>,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let mut label = self.storage.labels().load_group(label_id)?;
             label
                 .set_bio_override(bio_override, self.clock.unix_seconds())
@@ -127,7 +127,7 @@ impl ProfileEngine {
         label_id: &str,
         avatar_override: Option<&[u8]>,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let mut label = self.storage.labels().load_group(label_id)?;
             label
                 .set_avatar_override(avatar_override, self.clock.unix_seconds())
@@ -159,7 +159,7 @@ impl ProfileEngine {
     /// transitioning, delete all labels in a single operation or re-assign
     /// fields before deletion.
     pub fn delete_group(&self, label_id: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             // Load the label before deletion to capture its visible fields
             let label = self.storage.labels().load_group(label_id)?;
             let visible_fields = label.visible_fields().clone();
@@ -216,7 +216,7 @@ impl ProfileEngine {
 
     /// Adds a contact to a visibility label.
     pub fn add_contact_to_group(&self, label_id: &str, contact_id: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage
                 .labels()
                 .add_contact_to_group(label_id, contact_id)?;
@@ -227,7 +227,7 @@ impl ProfileEngine {
 
     /// Removes a contact from a visibility label.
     pub fn remove_contact_from_group(&self, label_id: &str, contact_id: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage
                 .labels()
                 .remove_contact_from_group(label_id, contact_id)?;
@@ -254,7 +254,7 @@ impl ProfileEngine {
         field_id: &str,
         is_visible: bool,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage
                 .labels()
                 .set_group_field_visibility(label_id, field_id, is_visible)?;
@@ -275,7 +275,7 @@ impl ProfileEngine {
         field_id: &str,
         is_visible: bool,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage
                 .labels()
                 .save_contact_override(contact_id, field_id, is_visible)?;
@@ -303,7 +303,7 @@ impl ProfileEngine {
         contact_id: &str,
         field_id: &str,
     ) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage
                 .labels()
                 .delete_contact_override(contact_id, field_id)?;
@@ -324,7 +324,7 @@ impl ProfileEngine {
     /// per-contact control is `set_field_*` (overrides, Layer C).
     /// (2026-06-14 visibility layering.)
     pub fn set_own_field_public(&self, field_id: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let mut card = self
                 .storage
                 .own_card()
@@ -346,7 +346,7 @@ impl ProfileEngine {
     /// override still shows it. To keep a field for a group alone, list it
     /// in the group and leave it untoggled.
     pub fn set_own_field_private(&self, field_id: &str) -> VauchiResult<()> {
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let mut card = self
                 .storage
                 .own_card()
@@ -540,7 +540,7 @@ impl ProfileEngine {
             ));
         }
 
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             let field_id = self.resolve_own_field_id(field_label)?;
             let new_visible = !self.get_effective_field_visibility(contact_id, &field_id)?;
             self.storage

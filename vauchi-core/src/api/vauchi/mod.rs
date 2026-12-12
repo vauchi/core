@@ -42,6 +42,11 @@ mod item_rejection;
 #[cfg(feature = "network-http")]
 mod link_exchange;
 mod loss_safeguards;
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+mod view_fit;
+#[cfg(not(all(feature = "notice-core", feature = "network-http")))]
+#[path = "view_fit_off.rs"]
+mod view_fit;
 pub use loss_safeguards::{LossSafeguards, RECENT_BACKUP_SECS};
 mod mask_foreground;
 mod merge;

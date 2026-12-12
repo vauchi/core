@@ -233,7 +233,7 @@ impl ProfileEngine {
         tag_id: &str,
         visible_fields: Vec<String>,
     ) -> VauchiResult<String> {
-        self.run_with_staged_sync_many(|| {
+        self.run_fitting_many(|| {
             let tag = self
                 .storage
                 .tags()

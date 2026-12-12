@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 Mattia Egloff <mattia.egloff@pm.me>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! Every contact's view of the own card must fit one cohort update
+//! (vauchi/private#1618). One view whose signed body is past the path's
+//! limit fails the whole tick: nothing is sent, applied, passed to a sibling
+//! or written as cover until it shrinks. So every write that can grow a view
+//! asks [`ProfileEngine::views_still_fit`] first and is refused, with
+//! nothing written, when a view would pass the limit and grow.
+//!
+//! The measure is the body [`SignedCard::sign`] builds for the view, signed
+//! at the largest revision, so it bounds the body the tick signs at any
+//! revision. The view is assembled as the tick assembles it
+//! (`cohort_runtime/context.rs`, which this module cannot call): the entries
+//! [`ProfileEngine::field_visible_to_contact`] grants, the presentation the
+//! contact's groups resolve, and the shared form of the card. It covers
+//! every exchanged contact the store keeps, archived and blocked ones
+//! included, since unarchiving or unblocking adds no entry, and two contacts
+//! not met yet: one in no group, and one added next to each group.
+
+use std::collections::HashSet;
+
+use super::ProfileEngine;
+use crate::api::{UpdateAudience, VauchiError, VauchiResult};
+use crate::card::ContactCard;
+use crate::contact::labels::{GroupManager, ResolvedPresentation};
+use crate::crypto::SigningKeyPair;
+use crate::identity::Identity;
+use crate::notice::card::{CardError, SignedCard, shared_card};
+use crate::notice::content::MAX_BODY_BYTES;
+use crate::sync::SyncItem;
+
+/// The signed update each audience would receive now, in bytes.
+pub(super) struct ViewSizes(Vec<(UpdateAudience, usize)>);
+
+impl ViewSizes {
+    fn of(&self, audience: &UpdateAudience) -> usize {
+        self.0
+            .iter()
+            .find(|(known, _)| known == audience)
+            .map_or(0, |(_, size)| *size)
+    }
+}
+
+impl ProfileEngine {
+    /// The size of every audience's update, with `own_card` in place of the
+    /// stored card when given.
+    pub(super) fn view_sizes(&self, own_card: Option<&ContactCard>) -> VauchiResult<ViewSizes> {
+        let Some(identity) = self.identity.as_ref() else {
+            return Ok(ViewSizes(Vec::new()));
+        };
+        let stored;
+        let card = match own_card {
+            Some(card) => card,
+            None => match self.storage.own_card().load()? {
+                Some(card) => {
+                    stored = card;
+                    &stored
+                }
+                None => return Ok(ViewSizes(Vec::new())),
+            },
+        };
+        let groups = self.storage.labels().load_group_manager()?;
+        let default = ResolvedPresentation {
+            display_name: card.display_name().to_owned(),
+            bio: card.bio().map(str::to_owned),
+            avatar: card.avatar().map(<[u8]>::to_vec),
+        };
+        let measure = Measure::new(identity)?;
+        let mut sizes = Vec::new();
+        let mut add = |audience, view: Option<ContactCard>| -> VauchiResult<()> {
+            if let Some(view) = view {
+                sizes.push((audience, measure.size(&view)?));
+            }
+            Ok(())
+        };
+        for contact in self.storage.contacts().list_non_deleted_contacts()? {
+            if !contact.is_exchanged() {
+                continue;
+            }
+            let mut visible = HashSet::new();
+            for field in card.fields() {
+                if self.field_visible_to_contact(contact.id(), Some(card), field.id())? {
+                    visible.insert(field.id().to_owned());
+                }
+            }
+            let presentation = groups.resolve_presentation(contact.id(), &default);
+            add(
+                UpdateAudience::Contact(contact.id().to_owned()),
+                view_of(card, &visible, presentation),
+            )?;
+        }
+        let shown: HashSet<String> = card
+            .fields()
+            .iter()
+            .filter(|field| card.field_visibility().is_explicitly_everyone(field.id()))
+            .map(|field| field.id().to_owned())
+            .collect();
+        let exposed = |field: &str| {
+            groups
+                .all_groups()
+                .iter()
+                .any(|g| g.is_field_visible(field))
+        };
+        let ungrouped: HashSet<String> = shown.iter().filter(|f| !exposed(f)).cloned().collect();
+        add(
+            UpdateAudience::NextContact,
+            view_of(card, &ungrouped, default.clone()),
+        )?;
+        for group in groups.all_groups() {
+            let mut visible = ungrouped.clone();
+            visible.extend(
+                card.fields()
+                    .iter()
+                    .filter(|field| group.is_field_visible(field.id()))
+                    .map(|field| field.id().to_owned()),
+            );
+            let presentation = next_member_presentation(&groups, group.id(), &default);
+            add(
+                UpdateAudience::NextInGroup(group.id().to_owned()),
+                view_of(card, &visible, presentation),
+            )?;
+        }
+        Ok(ViewSizes(sizes))
+    }
+
+    /// Refuses when an audience's update would be past the path's limit and
+    /// larger than in `before`: a state already past it can only shrink.
+    /// `own_card` stands for the card about to be saved; without it the
+    /// store is measured as it is now, inside the caller's transaction.
+    pub(super) fn views_still_fit(
+        &self,
+        before: &ViewSizes,
+        own_card: Option<&ContactCard>,
+    ) -> VauchiResult<()> {
+        let after = self.view_sizes(own_card)?;
+        let worst = after
+            .0
+            .into_iter()
+            .filter(|(audience, size)| *size > MAX_BODY_BYTES && *size > before.of(audience))
+            .reduce(|worst, next| if next.1 > worst.1 { next } else { worst });
+        match worst {
+            Some((audience, size)) => Err(VauchiError::UpdateTooLarge {
+                audience,
+                max: MAX_BODY_BYTES,
+                size,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs `write` inside the caller's transaction and refuses it, so the
+    /// transaction rolls back, when a view would no longer fit. For writes
+    /// that raise no event before they return.
+    pub(super) fn fitting<T>(&self, write: impl FnOnce() -> VauchiResult<T>) -> VauchiResult<T> {
+        let before = self.view_sizes(None)?;
+        let value = write()?;
+        self.views_still_fit(&before, None)?;
+        Ok(value)
+    }
+
+    /// [`Self::run_with_staged_sync`] for a write that can grow a view.
+    pub(super) fn run_fitting<T>(
+        &self,
+        op: impl FnOnce() -> VauchiResult<(T, Option<SyncItem>)>,
+    ) -> VauchiResult<T> {
+        self.run_with_staged_sync(|| self.fitting(op))
+    }
+
+    /// [`Self::run_with_staged_sync_many`] for a write that can grow a view.
+    pub(super) fn run_fitting_many<T>(
+        &self,
+        op: impl FnOnce() -> VauchiResult<(T, Vec<SyncItem>)>,
+    ) -> VauchiResult<T> {
+        self.run_with_staged_sync_many(|| self.fitting(op))
+    }
+}
+
+/// The card one audience receives, as the tick builds it.
+/// `None` where the tick cannot build it either, as for an empty name: the
+/// tick then fails for a reason other than size, which is not this check's.
+fn view_of(
+    card: &ContactCard,
+    visible: &HashSet<String>,
+    presentation: ResolvedPresentation,
+) -> Option<ContactCard> {
+    let mut view = card.filtered_to(visible);
+    view.set_display_name(&presentation.display_name).ok()?;
+    view.set_bio(presentation.bio.as_deref().unwrap_or_default())
+        .ok()?;
+    match presentation.avatar {
+        Some(avatar) => view.set_received_avatar(avatar).ok()?,
+        None => view.clear_avatar(),
+    }
+    Some(shared_card(&view))
+}
+
+/// The presentation a contact added next to `group`, and to no other, would
+/// resolve.
+fn next_member_presentation(
+    groups: &GroupManager,
+    group: &str,
+    default: &ResolvedPresentation,
+) -> ResolvedPresentation {
+    const NEXT: &str = "\u{0}next-member";
+    let mut joined = groups.clone();
+    match joined.add_contact_to_group(group, NEXT, 0) {
+        Ok(_) => joined.resolve_presentation(NEXT, default),
+        Err(_) => default.clone(),
+    }
+}
+
+/// The body's length for a view: an empty card signed once at the largest
+/// revision, with a key of the device key's length, and the view's escaped
+/// text in place of that card's. Every other part of the body has a fixed
+/// length, so this is the length the tick's body has at most, without
+/// signing each view (two signatures a view cost about 4 ms in a debug
+/// build).
+struct Measure {
+    base: usize,
+}
+
+impl Measure {
+    fn new(identity: &Identity) -> VauchiResult<Self> {
+        let empty = ContactCard::new("");
+        let key = SigningKeyPair::from_seed(&[0; 32]);
+        let body =
+            SignedCard::sign(&empty, identity, &key, [0; 16], u32::MAX).map_err(unmeasured)?;
+        Ok(Self {
+            base: body.len() - escaped_len(&empty)?,
+        })
+    }
+
+    fn size(&self, view: &ContactCard) -> VauchiResult<usize> {
+        Ok(self.base + escaped_len(view)?)
+    }
+}
+
+fn escaped_len(card: &ContactCard) -> VauchiResult<usize> {
+    let json = serde_json::to_string(&shared_card(card))
+        .map_err(|e| VauchiError::Serialization(e.to_string()))?;
+    serde_json::to_string(&json)
+        .map(|escaped| escaped.len())
+        .map_err(|e| VauchiError::Serialization(e.to_string()))
+}
+
+fn unmeasured(error: CardError) -> VauchiError {
+    VauchiError::InvalidState(format!("measuring an update failed: {error:?}"))
+}

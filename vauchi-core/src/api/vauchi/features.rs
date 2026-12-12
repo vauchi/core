@@ -381,7 +381,8 @@ impl ProfileEngine {
         field: &str,
     ) -> VauchiResult<()> {
         let cm = ContactManager::new(&self.storage, self.events.clone());
-        cm.set_field_public(contact_id, field)?;
+        self.storage
+            .with_transaction(|| self.fitting(|| cm.set_field_public(contact_id, field)))?;
         self.events.dispatch(VauchiEvent::VisibilityChanged {
             contact_id: contact_id.to_string(),
             field: field.to_string(),
@@ -412,7 +413,9 @@ impl ProfileEngine {
         allowed: Vec<String>,
     ) -> VauchiResult<()> {
         let cm = ContactManager::new(&self.storage, self.events.clone());
-        cm.set_field_restricted(contact_id, field, allowed)?;
+        self.storage.with_transaction(|| {
+            self.fitting(|| cm.set_field_restricted(contact_id, field, allowed))
+        })?;
         self.events.dispatch(VauchiEvent::VisibilityChanged {
             contact_id: contact_id.to_string(),
             field: field.to_string(),
@@ -465,7 +468,7 @@ impl ProfileEngine {
             .load_group(label_id)
             .map(|g| g.contacts().iter().cloned().collect())
             .unwrap_or_default();
-        self.run_with_staged_sync(|| {
+        self.run_fitting(|| {
             self.storage.labels().delete_group(label_id)?;
             Ok(((), Some(self.group_deleted_sync_item(label_id))))
         })?;

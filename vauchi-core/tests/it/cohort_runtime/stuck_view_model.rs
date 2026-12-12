@@ -8,18 +8,10 @@
 //! phone change an entry everyone sees and records what the next ticks
 //! do for that contact, for every other contact and for the tablet.
 //!
-//! A row that stalls today pins the stall, named for what it shows, as
-//! the observation tests do; the containment that turns it names its row.
-//!
-//! The two candidate containments are functions over a device's state,
-//! here in the model only: `hold` sends nothing to a contact whose view
-//! does not fit, and `trim` leaves that view's newest entries out until
-//! it fits. Each row records what they would send from the state it
-//! reaches.
-
-use std::collections::HashSet;
-
-use sha2::{Digest, Sha256};
+//! The phone holds a view that does not fit: its contact keeps the card
+//! it last received, and every other contact and the tablet get the
+//! change (maintainer, 2026-12-12). A sibling whose view of the same
+//! contact fits still sends it; the rows pin what that contact then holds.
 
 use super::card_size_observed::{Sync, settled, turn};
 use super::*;
@@ -27,16 +19,18 @@ use crate::common::avatars::avatar_of_size;
 use crate::common::cohort_relay::cohort_meet;
 use crate::common::own_devices::{Linked, carry, device_id, take_journal};
 use crate::common::relay_installs::Install;
+use sha2::{Digest, Sha256};
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
-use vauchi_core::contact::labels::{Group, shared_field_ids};
 use vauchi_core::notice::content::MAX_BODY_BYTES;
 use vauchi_core::sync::{FieldStamp, GroupSyncData, PictureTarget, SyncItem};
 
 struct Model {
     w: Linked,
     carol: Vauchi,
-    _carol: Install,
+    /// A contact met by the tablet, in rows that need one.
+    dan: Option<Vauchi>,
+    _installs: Vec<Install>,
 }
 
 /// The phone shows Phone `p0` to everyone; Bob and Carol, met by the
@@ -50,7 +44,8 @@ fn model() -> Model {
     let mut m = Model {
         w,
         carol,
-        _carol: install,
+        dan: None,
+        _installs: vec![install],
     };
     rounds(&mut m, 7);
     assert_eq!(phone_entry(&m.carol), Some("p0".to_owned()));
@@ -64,6 +59,9 @@ fn round(m: &mut Model) -> (Sync, Sync) {
     let tablet = turn(&m.w.relays, &mut m.w.tablet).0;
     turn(&m.w.relays, &mut m.w.bob);
     turn(&m.w.relays, &mut m.carol);
+    if let Some(dan) = m.dan.as_mut() {
+        turn(&m.w.relays, dan);
+    }
     (phone, tablet)
 }
 
@@ -100,17 +98,37 @@ fn phone_entry(device: &Vauchi) -> Option<String> {
         .map(|field| field.value().to_owned())
 }
 
+/// Alice's card as a contact holds it: the Phone entry, the number of
+/// entries and the picture's length.
+type Held = (Option<String>, usize, Option<usize>);
+
+fn held(contact: &Vauchi) -> Held {
+    let alice = contact
+        .list_contacts()
+        .unwrap()
+        .into_iter()
+        .find(|contact| contact.display_name().contains("Alice"))
+        .unwrap();
+    (
+        phone_entry(contact),
+        alice.card().fields().len(),
+        alice.card().avatar().map(<[u8]>::len),
+    )
+}
+
 /// What the ticks after a row's trigger did.
 #[derive(Debug, PartialEq, Eq)]
 struct After {
-    /// The phone's and the tablet's ticks that failed: of the two before
-    /// the phone's change, and of the six after it.
+    /// The phone's failed ticks: of the two before its change of Phone to
+    /// `p1`, and of those after it.
     phone_stalled: [usize; 2],
-    tablet_stalled: [usize; 2],
-    /// Whether the phone's change of Phone to `p1` reached each.
-    bob: bool,
-    carol: bool,
-    tablet: bool,
+    tablet_stalled: usize,
+    /// The round after the change in which Carol and the tablet both held
+    /// `p1`; `None` when they did not within thirty.
+    reached_in: Option<usize>,
+    /// Alice's Phone entry as the row's held contact holds it before the
+    /// change and then.
+    held: [Option<String>; 2],
     /// What the phone's sync returns when called twice more at once, as
     /// the open app calls it again.
     again: [&'static str; 2],
@@ -141,8 +159,8 @@ fn stalled(ticks: &[(Sync, Sync)]) -> [usize; 2] {
     ]
 }
 
-fn after(m: &mut Model) -> After {
-    let before = rounds(m, 2);
+/// The phone changes Phone to `p1`.
+fn edit(m: &Model) {
     let mut card = m.w.phone.own_card().unwrap().unwrap();
     let id = card
         .fields()
@@ -151,195 +169,93 @@ fn after(m: &mut Model) -> After {
         .unwrap()
         .id()
         .to_owned();
-    let now = m.w.relays.clock.unix_seconds();
-    card.update_field_value(&id, "p1", now).unwrap();
+    card.update_field_value(&id, "p1", m.w.relays.clock.unix_seconds())
+        .unwrap();
     m.w.phone.update_own_card(&card).unwrap();
-    let later = rounds(m, 6);
-    let (before, later) = (stalled(&before), stalled(&later));
-    let p1 = |device: &Vauchi| phone_entry(device).as_deref() == Some("p1");
-    let again = [at_once(&mut m.w.phone), at_once(&mut m.w.phone)];
+}
+
+/// Two rounds, the phone's change, then rounds until Carol and the tablet
+/// hold it, at most thirty; `contact` names the row's held contact.
+fn after(m: &mut Model, contact: fn(&Model) -> &Vauchi) -> After {
+    let before = stalled(&rounds(m, 2));
+    let held_before = phone_entry(contact(m));
+    edit(m);
+    let mut ticks = Vec::new();
+    let mut reached_in = None;
+    for n in 1..=30 {
+        ticks.push(round(m));
+        let p1 = |device: &Vauchi| phone_entry(device).as_deref() == Some("p1");
+        if p1(&m.carol) && p1(&m.w.tablet) {
+            reached_in = Some(n);
+            break;
+        }
+    }
+    let later = stalled(&ticks);
     After {
         phone_stalled: [before[0], later[0]],
-        tablet_stalled: [before[1], later[1]],
-        bob: p1(&m.w.bob),
-        carol: p1(&m.carol),
-        tablet: p1(&m.w.tablet),
-        again,
+        tablet_stalled: before[1] + later[1],
+        reached_in,
+        held: [held_before, phone_entry(contact(m))],
+        again: [at_once(&mut m.w.phone), at_once(&mut m.w.phone)],
     }
 }
 
-/// One contact's view of `device`'s card as the tick assembles it, from
-/// what the public API shows: the entries shown to everyone that no group
-/// lists, those the contact's groups list unless toggled Nobody, under the
-/// presentation of the contact's group with the fewest members, then the
-/// oldest, then the smallest id. Per-contact overrides are left out; no
-/// row sets one.
-fn view(card: &ContactCard, groups: &[Group], contact: &str) -> ContactCard {
-    let rules = card.field_visibility();
-    let joined: Vec<String> = groups
-        .iter()
-        .filter(|group| group.contains_contact(contact))
-        .map(|group| group.id().to_owned())
-        .collect();
-    let mut visible: HashSet<String> = shared_field_ids(&[], groups, rules);
-    visible.extend(shared_field_ids(&joined, groups, rules));
-    let mut view = card.filtered_to(&visible);
-    let winner = groups
-        .iter()
-        .filter(|group| group.contains_contact(contact))
-        .min_by(|a, b| {
-            a.contact_count()
-                .cmp(&b.contact_count())
-                .then_with(|| a.created_at().cmp(&b.created_at()))
-                .then_with(|| a.id().cmp(b.id()))
-        });
-    if let Some(group) = winner {
-        view.set_display_name(group.resolve_display_name(card.display_name()))
-            .unwrap();
-        view.set_bio(group.resolve_bio(card.bio()).unwrap_or_default())
-            .unwrap();
-    }
-    view.clear_avatar();
-    view
+fn bob(m: &Model) -> &Vauchi {
+    &m.w.bob
 }
 
-/// The picture a contact's view carries: its group's, or the card's.
-fn picture(card: &ContactCard, groups: &[Group], contact: &str) -> usize {
-    let winner = groups
-        .iter()
-        .filter(|group| group.contains_contact(contact))
-        .min_by(|a, b| {
-            a.contact_count()
-                .cmp(&b.contact_count())
-                .then_with(|| a.created_at().cmp(&b.created_at()))
-                .then_with(|| a.id().cmp(b.id()))
-        });
-    let picture = match winner {
-        Some(group) => group.resolve_avatar(card.avatar()),
-        None => card.avatar(),
-    };
-    picture.map_or(0, <[u8]>::len)
+fn dan(m: &Model) -> &Vauchi {
+    m.dan.as_ref().unwrap()
 }
 
-/// Whether `device` can sign `view` with a picture of `picture` bytes at
-/// the widest revision, the bound the write guard measures, so both
-/// devices measure it the same. The picture is counted as the card writes
-/// it, base64 text under its member's name: the public API normalizes a
-/// picture it is given, so the view cannot hold it as the tick does.
-fn fits(device: &Vauchi, view: &ContactCard, picture: usize) -> bool {
-    let identity = device.identity().unwrap();
-    let signing = device
-        .storage()
-        .device()
-        .load_or_create_device_signing_key(identity)
-        .unwrap();
-    let text = if picture == 0 {
-        0
-    } else {
-        picture.div_ceil(3) * 4 + r#","avatar":"""#.len()
-    };
-    SignedCard::sign(view, identity, &signing, [0; 16], u32::MAX)
-        .is_ok_and(|body| body.len() + text <= MAX_BODY_BYTES)
-}
-
-/// What a containment sends one contact on the next tick.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Sent {
-    Whole,
-    /// `hold`: nothing, so the contact keeps the card it last received.
-    Held,
-    /// `trim`: the view without these entries, newest first.
-    Without(Vec<String>),
-    /// `trim` left every entry out and the view still does not fit.
-    Stuck,
-}
-
-fn hold(device: &Vauchi, view: &ContactCard, picture: usize) -> Sent {
-    if fits(device, view, picture) {
-        Sent::Whole
-    } else {
-        Sent::Held
+/// A tick after a good one: nothing failed, and the open app's next two
+/// syncs wait.
+fn good(reached_in: usize, held: [&str; 2]) -> After {
+    After {
+        phone_stalled: [0, 0],
+        tablet_stalled: 0,
+        reached_in: Some(reached_in),
+        held: held.map(|entry| Some(entry.to_owned())),
+        again: ["too soon", "too soon"],
     }
 }
 
-/// Leaves out the newest entry, by its time and then its id, until the
-/// view fits: an order both devices hold once their cards agree.
-fn trim(device: &Vauchi, view: &ContactCard, picture: usize) -> Sent {
-    let mut order: Vec<_> = view
-        .fields()
-        .iter()
-        .map(|field| {
-            (
-                field.updated_at(),
-                field.id().to_owned(),
-                field.label().to_owned(),
-            )
-        })
-        .collect();
-    order.sort();
-    let mut trimmed = view.clone();
-    let mut left_out = Vec::new();
-    while !fits(device, &trimmed, picture) {
-        let Some((_, id, label)) = order.pop() else {
-            return Sent::Stuck;
-        };
-        trimmed.remove_field(&id).unwrap();
-        left_out.push(label);
-    }
-    if left_out.is_empty() {
-        Sent::Whole
-    } else {
-        Sent::Without(left_out)
-    }
+fn card(phone: &str, entries: usize, picture: Option<usize>) -> Held {
+    (Some(phone.to_owned()), entries, picture)
 }
 
-/// What `hold` and `trim` would send each exchanged contact `device`
-/// holds, from `device`'s card under `groups`, by name.
-fn contained(device: &Vauchi, groups: &[Group]) -> Vec<(String, Sent, Sent)> {
-    let card = device.own_card().unwrap().unwrap();
-    let mut sent: Vec<_> = device
-        .list_contacts()
-        .unwrap()
-        .iter()
-        .filter(|contact| contact.is_exchanged())
-        .map(|contact| {
-            let view = view(&card, groups, contact.id());
-            let picture = picture(&card, groups, contact.id());
-            (
-                contact.display_name().to_owned(),
-                hold(device, &view, picture),
-                trim(device, &view, picture),
-            )
-        })
-        .collect();
-    sent.sort_by(|a, b| a.0.cmp(&b.0));
-    sent
-}
-
-/// One row: what each candidate would send from the phone's and the
-/// tablet's state when the row's trigger has run, and what the ticks then
-/// did.
+/// The phone's hold alone, with the tablet away: Bob's card when the
+/// tablet leaves, after two rounds, and after the phone's change and
+/// eight more; the phone's failed ticks; Carol's Phone entry.
 #[derive(Debug, PartialEq, Eq)]
-struct Row {
-    phone: Vec<(String, Sent, Sent)>,
-    tablet: Vec<(String, Sent, Sent)>,
-    today: After,
+struct Away {
+    bob: [Held; 3],
+    phone_stalled: usize,
+    carol: Option<String>,
 }
 
-fn row(m: Model) -> Row {
-    let groups = m.w.phone.list_groups().unwrap();
-    row_under(m, &groups)
-}
-
-/// [`row`] with the phone's card measured under `groups`.
-fn row_under(mut m: Model, groups: &[Group]) -> Row {
-    let phone = contained(&m.w.phone, groups);
-    let tablet = contained(&m.w.tablet, &m.w.tablet.list_groups().unwrap());
-    let today = after(&mut m);
-    Row {
-        phone,
-        tablet,
-        today,
+fn away(mut m: Model) -> Away {
+    let mut phone = Vec::new();
+    let mut tick = |m: &mut Model| {
+        phone.push(turn(&m.w.relays, &mut m.w.phone).0);
+        turn(&m.w.relays, &mut m.w.bob);
+        turn(&m.w.relays, &mut m.carol);
+    };
+    let left = held(&m.w.bob);
+    tick(&mut m);
+    tick(&mut m);
+    let before = held(&m.w.bob);
+    edit(&m);
+    for _ in 0..8 {
+        tick(&mut m);
+    }
+    Away {
+        bob: [left, before, held(&m.w.bob)],
+        phone_stalled: phone
+            .iter()
+            .filter(|tick| **tick == Sync::Unavailable)
+            .count(),
+        carol: phone_entry(&m.carol),
     }
 }
 
@@ -403,13 +319,6 @@ fn kib8() -> Vec<u8> {
     avatar_of_size(8_192)
 }
 
-fn whole(names: &[&str]) -> Vec<(String, Sent, Sent)> {
-    names
-        .iter()
-        .map(|name| ((*name).to_owned(), Sent::Whole, Sent::Whole))
-        .collect()
-}
-
 /// Row 1: deleting Dan leaves Bob's two groups with one member each, and
 /// the older one, Old, whose name has 100 characters, now presents him.
 fn a_deletion() -> Model {
@@ -461,8 +370,8 @@ fn a_delayed_group_grant() -> Model {
 /// Row 3: the tablet meets Dan and makes two groups, each listing two
 /// entries of 1,000 characters; the phone reads both groups naming Dan
 /// before it reads Dan, so no write measured Dan in both.
-fn group_items_before_the_contact() -> (Model, Vauchi, Install) {
-    let m = model();
+fn group_items_before_the_contact() -> Model {
+    let mut m = model();
     let install = Install::new();
     let mut dan = install.open(&m.w.relays);
     dan.create_identity("Dan").unwrap();
@@ -492,7 +401,9 @@ fn group_items_before_the_contact() -> (Model, Vauchi, Install) {
     }
     rest.extend(added);
     carry(&m.w.tablet, &m.w.phone, rest);
-    (m, dan, install)
+    m.dan = Some(dan);
+    m._installs.push(install);
+    m
 }
 
 /// Row 4: the tablet delivers an own picture of 8 KiB.
@@ -529,165 +440,160 @@ fn a_group_picture_from_the_tablet() -> Model {
     m
 }
 
-fn stalled_today(phone_before: usize, phone_after: usize) -> After {
-    After {
-        phone_stalled: [phone_before, phone_after],
-        tablet_stalled: [0, 0],
-        bob: false,
-        carol: false,
-        tablet: false,
-        again: ["unavailable", "unavailable"],
-    }
-}
-
-fn sent(rows: &[(&str, Sent, Sent)]) -> Vec<(String, Sent, Sent)> {
-    rows.iter()
-        .map(|(name, hold, trim)| ((*name).to_owned(), hold.clone(), trim.clone()))
-        .collect()
-}
-
-fn without(labels: &[&str]) -> Sent {
-    Sent::Without(labels.iter().map(|label| (*label).to_owned()).collect())
-}
-
 // @internal
 #[test]
 fn control_with_every_view_fitting_the_change_reaches_everyone() {
-    assert_eq!(
-        row(model()),
-        Row {
-            phone: whole(&["Bob", "Carol"]),
-            tablet: whole(&["Bob", "Carol"]),
-            today: After {
-                phone_stalled: [0, 0],
-                tablet_stalled: [0, 0],
-                bob: true,
-                carol: true,
-                tablet: true,
-                again: ["too soon", "too soon"],
-            },
-        }
-    );
+    assert_eq!(after(&mut model(), bob), good(2, ["p0", "p1"]));
 }
 
-/// Pinned fault: a deletion that takes Bob's view past the limit stops
-/// the phone's every tick, so the change reaches neither Bob, Carol nor
-/// the tablet; the tablet, which never reads the deletion, runs on. The
-/// failed tick draws no next sync time, so a second sync at once fails
-/// again. `hold` would send Bob nothing and Carol and the tablet their
-/// records; `trim` would leave out the newest entry Bob sees, `Listed`.
+/// The phone holds Bob from the deletion on, and Carol and the tablet get
+/// the change; Bob does not. Which card Bob then holds depends on the
+/// tablet: it reads the padding over many rounds and meanwhile sends Bob
+/// its own view, which wins on Bob's side in some runs and not in others
+/// (see `a_held_contact_keeps_a_lagging_siblings_card_of_a_higher_revision`).
 // @internal
 #[test]
-fn a_deletion_past_the_limit_stops_the_phone_for_every_contact_and_the_tablet() {
-    assert_eq!(
-        row(a_deletion()),
-        Row {
-            phone: sent(&[
-                ("Bob", Sent::Held, without(&["Listed"])),
-                ("Carol", Sent::Whole, Sent::Whole),
-            ]),
-            tablet: whole(&["Bob", "Carol"]),
-            today: stalled_today(2, 6),
-        }
-    );
+fn a_deletion_past_the_limit_holds_bob_while_everyone_else_gets_the_change() {
+    assert_eq!(after(&mut a_deletion(), bob), good(11, ["p0", "p0"]));
 }
 
-/// Pinned fault: the tablet's grant fits what the tablet holds and the
-/// phone's padding fits what the phone holds; once the phone reads the
-/// grant its ticks stop, and the grant is not kept, since the tick that
-/// reads it fails. Measured on the phone's card under the tablet's
-/// groups, the state the phone's tick reaches, `hold` would hold Bob and
-/// `trim` would leave out the newest entries: `Phone`, which the owner has
-/// just changed, then `Listed`. The tablet sees every view fit.
+/// The phone's hold alone, with the tablet away: Bob keeps the card he
+/// held when the phone held him, and Carol gets the change.
 // @internal
 #[test]
-fn a_delayed_sibling_grant_stops_the_phone_once_it_reads_it() {
-    let mut m = a_delayed_group_grant();
-    let today = after(&mut m);
-    let phone = contained(&m.w.phone, &m.w.tablet.list_groups().unwrap());
-    let tablet = contained(&m.w.tablet, &m.w.tablet.list_groups().unwrap());
-    let kept = m.w.phone.list_groups().unwrap().len();
+fn with_the_sibling_away_a_held_contact_keeps_its_card() {
+    let seen = away(a_deletion());
+    let [left, before, then] = &seen.bob;
     assert_eq!(
-        (phone, tablet, kept, today),
         (
-            sent(&[
-                ("Bob", Sent::Held, without(&["Phone", "Listed"])),
-                ("Carol", Sent::Whole, Sent::Whole),
-            ]),
-            whole(&["Bob", "Carol"]),
-            0,
-            stalled_today(0, 4)
-        )
+            left == before && before == then,
+            then.0.as_deref(),
+            seen.phone_stalled,
+            seen.carol.as_deref()
+        ),
+        (true, Some("p0"), 0, Some("p1"))
     );
 }
 
-/// Pinned fault: the phone reads two groups naming Dan before it reads
-/// Dan, so no write measured Dan in both; each group's next member fits,
-/// Dan does not, and the phone's ticks stop for everyone. `hold` would
-/// hold Dan alone; `trim` would leave out the two newest of his four
-/// entries. The tablet's groups never name Dan.
+/// What an own picture past the cap holds, from a run with the tablet
+/// away: Bob and Carol keep the card without the picture for as long as
+/// the phone holds 8 KiB, and the phone's next own-card write, which
+/// encodes the picture again under the travelling cap, ends the hold:
+/// with the change, Bob gets the picture at 802 bytes.
 // @internal
 #[test]
-fn group_items_before_their_contact_stop_the_phone_for_every_contact() {
-    let (m, _dan, _install) = group_items_before_the_contact();
+fn with_the_sibling_away_an_own_picture_past_the_cap_is_held_until_the_next_edit() {
     assert_eq!(
-        row(m),
-        Row {
-            phone: sent(&[
-                ("Bob", Sent::Whole, Sent::Whole),
-                ("Carol", Sent::Whole, Sent::Whole),
-                ("Dan", Sent::Held, without(&["Two1", "Two0"])),
-            ]),
-            tablet: whole(&["Bob", "Carol", "Dan"]),
-            today: stalled_today(2, 6),
+        away(an_own_picture_from_the_tablet()),
+        Away {
+            bob: [
+                card("p0", 1, None),
+                card("p0", 1, None),
+                card("p1", 1, Some(802)),
+            ],
+            phone_stalled: 0,
+            carol: Some("p1".to_owned()),
         }
     );
 }
 
-/// Pinned fault: an own picture of 8 KiB from the tablet stops the
-/// phone's ticks until the phone's next own-card write, which encodes the
-/// picture again under the travelling cap; then everything goes out.
-/// `hold` would hold every contact, since every view carries the picture;
-/// `trim` cannot help: no entry makes room for it.
+/// A group picture past the cap, with the tablet away: the phone holds
+/// Bob through its own change, and Carol gets it.
 // @internal
 #[test]
-fn an_own_picture_past_the_cap_stops_the_phone_until_its_next_edit() {
+fn with_the_sibling_away_a_group_picture_past_the_cap_holds_bob() {
     assert_eq!(
-        row(an_own_picture_from_the_tablet()),
-        Row {
-            phone: sent(&[
-                ("Bob", Sent::Held, Sent::Stuck),
-                ("Carol", Sent::Held, Sent::Stuck),
-            ]),
-            tablet: whole(&["Bob", "Carol"]),
-            today: After {
-                phone_stalled: [2, 0],
-                tablet_stalled: [0, 0],
-                bob: true,
-                carol: true,
-                tablet: true,
-                again: ["too soon", "too soon"],
-            },
+        away(a_group_picture_from_the_tablet()),
+        Away {
+            bob: std::array::from_fn(|_| card("p0", 1, None)),
+            phone_stalled: 0,
+            carol: Some("p1".to_owned()),
         }
     );
 }
 
-/// Pinned fault: a group picture of 8 KiB from the tablet stops the
-/// phone's ticks for every contact, and the phone's own edits do not heal
-/// it. `hold` would hold Bob, the group's member, alone; `trim` cannot
-/// help.
+/// The phone holds Bob once it reads the tablet's grant, and keeps the
+/// grant; Carol and the tablet get the change, Bob does not.
 // @internal
 #[test]
-fn a_group_picture_past_the_cap_stops_the_phone_for_every_contact() {
+fn a_delayed_sibling_grant_holds_bob_on_the_phone_once_it_reads_it() {
+    let mut m = a_delayed_group_grant();
+    let today = after(&mut m, bob);
     assert_eq!(
-        row(a_group_picture_from_the_tablet()),
-        Row {
-            phone: sent(&[
-                ("Bob", Sent::Held, Sent::Stuck),
-                ("Carol", Sent::Whole, Sent::Whole),
-            ]),
-            tablet: whole(&["Bob", "Carol"]),
-            today: stalled_today(2, 6),
-        }
+        (today, m.w.phone.list_groups().unwrap().len()),
+        (good(12, ["p0", "p0"]), 1)
+    );
+}
+
+/// Pinned fault, vauchi/private#1628, older than hold and made likelier by
+/// it: Bob keeps the card of the highest revision any of Alice's devices
+/// sent him, and each device counts its own. The phone's revision for Bob
+/// stops where it holds him, at 2, while the tablet's goes on to 4 as it
+/// reads the padding; so the tablet's card, three entries and Phone `p0`,
+/// wins over the phone's, and Bob keeps a card neither device would send
+/// now.
+// @internal
+#[test]
+fn a_held_contact_keeps_a_lagging_siblings_card_of_a_higher_revision() {
+    let mut m = a_delayed_group_grant();
+    after(&mut m, bob);
+    let alice =
+        m.w.bob
+            .list_contacts()
+            .unwrap()
+            .into_iter()
+            .find(|contact| contact.display_name().contains("Alice"))
+            .unwrap();
+    let rows =
+        m.w.bob
+            .storage()
+            .sync()
+            .load_contact_card_revisions_for(alice.id())
+            .unwrap();
+    let of = |device: &Vauchi| {
+        rows.iter()
+            .find(|row| row.source_device == device_id(device))
+            .map(|row| (row.highest_revision, row.is_winner))
+    };
+    assert_eq!(
+        (of(&m.w.phone), of(&m.w.tablet), held(&m.w.bob)),
+        (Some((2, false)), Some((4, true)), card("p0", 3, None))
+    );
+}
+
+/// The phone, which reads two groups naming Dan before Dan, holds Dan;
+/// the tablet, whose groups do not name him, sends him the change.
+// @internal
+#[test]
+fn group_items_before_their_contact_hold_dan_on_the_phone_alone() {
+    assert_eq!(
+        after(&mut group_items_before_the_contact(), dan),
+        good(2, ["p0", "p1"])
+    );
+}
+
+/// An own picture of 8 KiB from the tablet: the phone holds every contact
+/// until its next own-card write, and with it everyone gets the change.
+/// Whether Bob's copy then carries the picture depends on whether the
+/// tablet's view, which has none, or the phone's wins on his side; the
+/// phone's alone is pinned with the tablet away.
+// @internal
+#[test]
+fn an_own_picture_past_the_cap_holds_every_contact_until_the_next_edit() {
+    assert_eq!(
+        after(&mut an_own_picture_from_the_tablet(), bob),
+        good(3, ["p0", "p1"])
+    );
+}
+
+/// A group picture of 8 KiB that only the phone holds: the phone holds
+/// Bob, and the tablet, whose view of Bob has no picture, sends him the
+/// change; with the tablet away he does not get it.
+// @internal
+#[test]
+fn a_group_picture_past_the_cap_holds_bob_on_the_phone_alone() {
+    assert_eq!(
+        after(&mut a_group_picture_from_the_tablet(), bob),
+        good(2, ["p0", "p1"])
     );
 }

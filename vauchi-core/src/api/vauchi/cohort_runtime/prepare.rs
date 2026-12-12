@@ -673,3 +673,9 @@ fn finish_draft(
         })),
     })
 }
+
+// INLINE_TEST_REQUIRED: the tick's choice for one view is private to the
+// tick, and its failure cases cannot be reached through the public API.
+#[cfg(test)]
+#[path = "prepare_tests.rs"]
+mod tests;

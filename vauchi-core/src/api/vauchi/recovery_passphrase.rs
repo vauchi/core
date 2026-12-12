@@ -126,6 +126,13 @@ impl ProfileEngine {
     }
 }
 
+impl super::Vauchi {
+    /// Whether a guardian backup needs the recovery passphrase to open.
+    pub fn guardian_backup_needs_passphrase(backup_data: &str) -> bool {
+        ProfileEngine::guardian_backup_needs_passphrase(backup_data)
+    }
+}
+
 /// Opens a guardian backup, under its passphrase when it has one, with the
 /// shares re-sealed to `our_secret`'s key (P32).
 pub(super) fn open_guardian_backup_with_passphrase(

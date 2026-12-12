@@ -363,13 +363,6 @@ impl Vauchi {
     }
 }
 
-impl Vauchi {
-    /// Whether a guardian backup needs the recovery passphrase to open.
-    pub fn guardian_backup_needs_passphrase(backup_data: &str) -> bool {
-        ProfileEngine::guardian_backup_needs_passphrase(backup_data)
-    }
-}
-
 /// What a device's profiles share of the relay: one OHTTP key, one pacing of
 /// requests to the outer relay and one sync timing (ADR-080 point 2), so a
 /// background worker's traffic keeps the device's schedule.

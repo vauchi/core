@@ -239,7 +239,8 @@ fn each_voice_starts_on_a_chunk_of_the_other_and_only_once() {
     let chunk_of_the_second = a_chunk_shown_by(&mut second);
     let second_starts = read(&mut second, chunk_of_the_first.clone());
     let second_again = read(&mut second, chunk_of_the_first);
-    let first_starts = read(&mut first, chunk_of_the_second);
+    let first_starts = read(&mut first, chunk_of_the_second.clone());
+    let first_again = read(&mut first, chunk_of_the_second);
 
     assert_eq!(
         audio_commands(&second_on_the_opening_frame),
@@ -252,15 +253,19 @@ fn each_voice_starts_on_a_chunk_of_the_other_and_only_once() {
     assert_eq!(audio_commands(&second_starts), vec!["listen"]);
     assert_eq!(audio_commands(&second_again), Vec::<&str>::new());
     assert_eq!(audio_commands(&first_starts), vec!["emit", "listen"]);
+    assert_eq!(audio_commands(&first_again), Vec::<&str>::new());
 }
 
-// @internal — Hover runs no audio check: no tone, no microphone.
+// @internal — Hover runs no audio check: no tone, no microphone, though
+// each phone reads the other's opening frame and a data chunk, which start
+// the check where it runs.
 #[test]
 fn hover_starts_no_audio_when_the_phones_read_each_other() {
     let (mut first, mut second) = the_two_voices(engine_on_hover);
 
-    let second_starts = read_the_peers_opening_frame(&mut second);
-    let first_starts = read_the_peers_opening_frame(&mut first);
+    let second_starts = the_second_voice_reads_a_chunk_of_the_first(&mut first, &mut second);
+    let chunk_of_the_second = a_chunk_shown_by(&mut second);
+    let first_starts = read(&mut first, chunk_of_the_second);
 
     assert_eq!(audio_commands(&second_starts), Vec::<&str>::new());
     assert_eq!(audio_commands(&first_starts), Vec::<&str>::new());

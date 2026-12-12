@@ -128,9 +128,9 @@ fn a_first_voice_that_reads_its_peer_twelve_seconds_late_is_still_heard() {
     );
 }
 
-/// While the second voice listened from its own first read, every one of
-/// these tones started after its sixth window had closed
-/// (vauchi/private#1596).
+/// While the second voice listened from its own first read, about 100 ms in,
+/// the first of these tones was cut by the end of its sixth window and the
+/// other two came after it (vauchi/private#1596).
 // @internal
 #[test]
 fn a_first_voice_that_reads_its_peer_twenty_three_seconds_late_is_still_heard() {

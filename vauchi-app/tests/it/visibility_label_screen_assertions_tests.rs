@@ -90,7 +90,6 @@ fn an_entry_the_group_already_shows_is_not_offered_to_switch_on() {
 fn bob_and_carol_see_it_through_the_group() -> (AppEngine, String, [String; 2]) {
     let (engine, group, field_id) = ada_with_a_group();
     let vauchi = engine.vauchi();
-    vauchi.set_own_field_private(&field_id).unwrap();
     vauchi
         .set_group_field_visibility(&group, &field_id, true)
         .unwrap();

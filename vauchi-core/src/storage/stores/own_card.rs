@@ -74,7 +74,7 @@ impl OwnCardStore<'_> {
     /// a backup accept, unless the stored one is larger still: a card from
     /// before this check can then shrink (vauchi/private#1589).
     pub fn save(&self, card: &ContactCard) -> Result<(), StorageError> {
-        let size = serialized_size(card)?;
+        let size = read_back_size(card)?;
         if size > MAX_CARD_SIZE_BYTES {
             let stored = self.load()?.as_ref().map(serialized_size).transpose()?;
             if stored.is_none_or(|stored| size > stored) {
@@ -157,6 +157,14 @@ impl OwnCardStore<'_> {
             Err(e) => Err(StorageError::Database(e)),
         }
     }
+}
+
+/// The size of `card` as [`OwnCardStore::load`] returns it: a social entry
+/// stored without a network id is read back with one.
+fn read_back_size(card: &ContactCard) -> Result<usize, StorageError> {
+    let mut read = card.clone();
+    read.resolve_stored_network_ids();
+    serialized_size(&read)
 }
 
 fn serialized_size(card: &ContactCard) -> Result<usize, StorageError> {

@@ -12,7 +12,7 @@ use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
 use crate::notice::direction::Sender;
-use crate::notice::groups::VisibleCard;
+use crate::notice::groups::{GroupsError, VisibleCard};
 use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::rollback_guard::StateId;
 use crate::notice::session::{FAST, StreamSchedule};
@@ -419,6 +419,18 @@ fn deferred(state: Checkpoint, now: u64) -> VauchiResult<NoticeRuntimeDraft<Prep
     })
 }
 
+/// One view's publication on this tick: `None` when the view is held,
+/// which it is when the measure refuses it.
+fn signed_or_held<T>(
+    fits: bool,
+    sign: impl FnOnce() -> Result<T, GroupsError>,
+) -> VauchiResult<Option<T>> {
+    if !fits {
+        return Ok(None);
+    }
+    sign().map(Some).map_err(|_| unavailable())
+}
+
 fn reconcile_groups(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
@@ -484,10 +496,8 @@ fn reconcile_groups(
             // the write guard measures, so the owner's devices hold the
             // same views whatever revision each is at (maintainer,
             // 2026-12-12, vauchi/private#1618).
-            if !fit.fits(&view.card).map_err(|_| unavailable())? {
-                continue;
-            }
-            cards.push(
+            let fits = fit.fits(&view.card).map_err(|_| unavailable())?;
+            let signed = signed_or_held(fits, || {
                 VisibleCard::signed(
                     view.contact.id().to_owned(),
                     view.card.clone(),
@@ -495,8 +505,8 @@ fn reconcile_groups(
                     &signing,
                     state.revision,
                 )
-                .map_err(|_| unavailable())?,
-            );
+            })?;
+            cards.extend(signed);
         }
         state.groups.reconcile(cards).map_err(|_| unavailable())?;
         state.projection = Some(projection);

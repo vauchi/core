@@ -19,7 +19,7 @@ use vauchi_core::network::OhttpClient;
 use vauchi_protocol::ohttp_key::window_of;
 
 use crate::common::cohort_relay::accept_cohort_writes;
-use crate::common::mock_relay::MockRelay;
+use crate::common::mock_relay::{CannedResponse, MockRelay};
 use crate::common::request_limit::TestRequestLimit as _;
 use crate::common::signed_gateway::{NOW, SignedGateway};
 
@@ -230,4 +230,48 @@ fn a_failed_background_tick_draws_the_next_sync_from_the_background_schedule() {
     }
 
     assert_drawn_from_the_background_schedule(&gaps);
+}
+
+// A failed connect waits for the next tick, but a deadline already further
+// off stands: drawn from the background schedule, or set by an exchange.
+// Moved earlier, the relay would see the phone sync before its schedule
+// said (vauchi/private#1625).
+// @internal
+#[test]
+fn a_failed_connect_never_brings_the_next_sync_forward() {
+    let later_deadlines: [(&str, fn(&mut Vauchi)); 2] = [
+        ("a drawn background gap", |vauchi| {
+            vauchi.set_next_sync_allowed(std::time::Instant::now() + BACKGROUND_MAX)
+        }),
+        ("the post-exchange delay", |vauchi| {
+            vauchi.set_post_exchange_delay()
+        }),
+    ];
+    for (deadline, set) in later_deadlines {
+        let outer = MockRelay::start();
+        let signer = SignedGateway::new(0x41);
+        outer.enable_ohttp_gateway(&signer, window_of(NOW));
+        outer.queue("ohttp-key-signed", CannedResponse::status(503));
+        let application = MockRelay::start();
+        let (mut vauchi, _dir) = client_without_a_gateway_key(&outer, &application, |config| {
+            let mut config = config.with_relay(application.url(), signer.anchor());
+            config.sync.post_exchange_delay_min_ms = 600_000;
+            config.sync.post_exchange_delay_max_ms = 600_000;
+            config
+        });
+        set(&mut vauchi);
+        let before = vauchi.time_until_sync_due().expect("identity");
+
+        let connected = vauchi.connect();
+        let after = vauchi.time_until_sync_due().expect("identity");
+
+        assert!(
+            connected.is_err() && !vauchi.has_ohttp_key(),
+            "{deadline}: {connected:?}"
+        );
+        assert!(
+            before > NEXT_TICK_MAX && before - after < Duration::from_secs(1),
+            "{deadline}: due in {before:?} before the failed connect, {after:?} after"
+        );
+    }
 }

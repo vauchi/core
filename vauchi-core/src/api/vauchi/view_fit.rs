@@ -344,3 +344,9 @@ fn escaped_len(card: &ContactCard) -> VauchiResult<usize> {
 fn unmeasured(error: CardError) -> VauchiError {
     VauchiError::InvalidState(format!("measuring an update failed: {error:?}"))
 }
+
+// INLINE_TEST_REQUIRED: the measure is private to this module, and the
+// property is that what it accepts the signing path accepts.
+#[cfg(test)]
+#[path = "view_fit_tests.rs"]
+mod tests;

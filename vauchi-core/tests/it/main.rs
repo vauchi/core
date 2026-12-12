@@ -523,6 +523,7 @@ mod own_card_device_sync_tests;
 mod own_card_field_tests;
 mod own_card_repropagate_tests;
 mod own_card_scenario_tests;
+mod own_card_size_limit_tests;
 mod own_device_arrival_order_tests;
 mod own_device_birthday_slot_tests;
 mod own_device_bounded_retry_tests;

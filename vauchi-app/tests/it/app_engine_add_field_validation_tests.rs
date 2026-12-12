@@ -192,3 +192,68 @@ fn a_social_username_breaking_the_network_rule_reports_inline() {
     let message = inline_validation_error(result, "field_value");
     assert_eq!(message, "Invalid format");
 }
+
+fn card_bytes(engine: &AppEngine) -> usize {
+    let card = engine.vauchi().own_card().unwrap().expect("own card");
+    serde_json::to_vec(&card).unwrap().len()
+}
+
+/// Fills Ana's card with entries until it is within 900 bytes of the size
+/// a contact accepts, so 999 more characters take it past (vauchi/private#1589).
+fn fill_card_near_the_limit(engine: &mut AppEngine) {
+    let limit = vauchi_core::contact_card::MAX_CARD_SIZE_BYTES;
+    while card_bytes(engine) + 900 < limit {
+        let filler = ContactField::new(FieldType::Custom, "filler", &"x".repeat(500), 0);
+        engine
+            .vauchi_mut()
+            .add_own_field(filler)
+            .expect("under the limit");
+    }
+}
+
+// @scenario: contact_card_management :: Contact card size limit
+#[test]
+fn an_entry_that_would_take_the_card_past_the_limit_is_refused_inline() {
+    let mut engine = engine_on_my_info();
+    fill_card_near_the_limit(&mut engine);
+    let before = card_bytes(&engine);
+    fill_add_field_form(&mut engine, "custom", &"v".repeat(1_000));
+
+    let result = submit(&mut engine);
+
+    let message = inline_validation_error(result, "field_value");
+    assert_eq!(message, "Something went wrong");
+    assert_eq!(card_bytes(&engine), before, "the entry was added");
+}
+
+// @scenario: contact_card_management :: Contact card size limit
+#[test]
+fn an_edit_that_would_take_the_card_past_the_limit_is_refused_inline() {
+    let mut engine = engine_on_my_info();
+    let field = ContactField::new(FieldType::Custom, "Short", "a", 0);
+    let field_id = field.id().to_string();
+    engine.vauchi_mut().add_own_field(field).expect("saved");
+    fill_card_near_the_limit(&mut engine);
+    let before = card_bytes(&engine);
+    let _ = engine.navigate_to(AppScreen::FormDialog {
+        dialog_type: FormDialogType::EditField {
+            field_id,
+            field_label: "Short".into(),
+            current_value: "a".into(),
+            current_note: None,
+        },
+    });
+    act(
+        &mut engine,
+        UserAction::TextChanged {
+            component_id: "field_value".into(),
+            value: "v".repeat(1_000),
+        },
+    );
+
+    let result = submit(&mut engine);
+
+    let message = inline_validation_error(result, "field_value");
+    assert_eq!(message, "Something went wrong");
+    assert_eq!(card_bytes(&engine), before, "the edit was saved");
+}

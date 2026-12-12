@@ -476,8 +476,10 @@ fn a_card_too_large_to_deposit_fails_at_the_sender() {
     mock.enable_escrow_store();
     let (alice, _a) = user_at(&mock, "Alice");
     let (bob, _b) = user_at(&mock, "Bob");
-    // Toggled Everyone: a link started with no group picked sends only
-    // those (vauchi/private#1602).
+    // A card from before the size check (vauchi/private#1589): no edit
+    // makes one this large now. Toggled Everyone: a link started with no
+    // group picked sends only those (vauchi/private#1602).
+    let mut card = alice.own_card().unwrap().unwrap();
     for n in 0..70 {
         let field = vauchi_core::ContactField::new(
             vauchi_core::FieldType::Custom,
@@ -485,10 +487,14 @@ fn a_card_too_large_to_deposit_fails_at_the_sender() {
             &"v".repeat(1000),
             0,
         );
-        let field_id = field.id().to_owned();
-        alice.add_own_field(field).unwrap();
-        alice.set_own_field_public(&field_id).unwrap();
+        card.field_visibility_mut().set_everyone(field.id());
+        card.add_field(field).unwrap();
     }
+    alice
+        .storage()
+        .own_card()
+        .save_past_size_limit(&card)
+        .unwrap();
 
     assert_alice_fails_alone(&alice, &bob, "card_too_large");
 }

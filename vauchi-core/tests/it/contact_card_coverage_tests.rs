@@ -126,7 +126,6 @@ fn test_max_fields_reached() {
     result.expect_err("expected error");
 }
 
-// @scenario: contact_card_management :: Contact card size limit
 // @internal
 #[test]
 fn test_validate_size_ok() {

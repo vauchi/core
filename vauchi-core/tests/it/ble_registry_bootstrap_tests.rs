@@ -614,16 +614,18 @@ fn a_glance_registry_older_than_the_held_one_saves_nothing() {
     assert_eq!(held.version(), newer.version());
 }
 
+/// Built beside the store, which refuses a card this large since
+/// vauchi/private#1589; an install from before may still hold one.
 fn largest_accepted_card() -> BleCardPayload {
     let profile = create_vauchi_with_identity("Alice");
+    let mut card = profile.own_card().unwrap().unwrap();
     for n in 0.. {
         let field = ContactField::new(FieldType::Custom, &format!("{n:064}"), &"v".repeat(1000), 0);
-        if profile.add_own_field(field).is_err() {
+        if card.add_field(field).is_err() {
             break;
         }
     }
-    profile.set_own_avatar(&max_size_avatar()).unwrap();
-    let card = profile.own_card().unwrap().unwrap();
+    card.set_avatar(max_size_avatar().to_vec()).unwrap();
     let identity = profile.identity().unwrap();
     BleCardPayload::new(
         *identity.signing_public_key(),
@@ -641,10 +643,10 @@ fn chunks(sealed: &[u8], mtu_usable: usize) -> usize {
     usize::from(BleChunker::new(sealed, mtu_usable).total_chunks())
 }
 
-// Measured before the v5 wire change: the largest card the app takes
-// (200 fields of 1000 bytes with 64-character labels, an 8192-byte
-// picture) as BLE ciphertext, alone and with an 8192-byte registry and its
-// proof. A transfer is refused above MAX_TOTAL_CHUNKS chunks. The card's
+// Measured before the v5 wire change: the largest card the app took
+// before its size check (200 fields of 1000 bytes with 64-character
+// labels, an 8192-byte picture) as BLE ciphertext, alone and with an
+// 8192-byte registry and its proof. A transfer is refused above MAX_TOTAL_CHUNKS chunks. The card's
 // CRC16 is a postcard varint of one to three bytes, so the length moves
 // by up to two bytes between runs; the chunk counts do not.
 // @internal

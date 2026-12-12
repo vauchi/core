@@ -298,10 +298,12 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
     // Only a build with `network-http` schedules syncs; without it both
     // profiles ask for the idle beat. The heartbeat's sync could not reach a
     // gateway, and a failure waits for the next tick (vauchi/private#1625).
+    // The app is open, so it wakes on the 30 s beat at the latest.
     let due_in = left.sync_due_in.map_or(30_000, |due| due.as_millis());
+    let wakes_in = due_in.min(30_000);
     assert!(
-        matches!(left.wakeups.as_slice(), [wakeup] if (due_in.min(30_000)..due_in + 1_000).contains(&u128::from(*wakeup))),
-        "the real profile wakes when its next sync is due, in {due_in} ms, or on the 30 s beat before it: {:?}",
+        matches!(left.wakeups.as_slice(), [wakeup] if (wakes_in..=(wakes_in + 1_000).min(30_000)).contains(&u128::from(*wakeup))),
+        "the open app wakes when its next sync is due, in {due_in} ms, or on the 30 s beat if that comes first: {:?}",
         left.wakeups
     );
     assert_eq!(

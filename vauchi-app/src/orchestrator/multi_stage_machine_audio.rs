@@ -27,8 +27,11 @@
 //! - a round that heard nothing is repeated a bounded number of times;
 //! - a tone cut by the end of one recording is heard with the start of the
 //!   next: a phone keeps the last tone's length of each recording until the
-//!   next comes, and drops it when the check ends. The two windows also
-//!   differ in length, so a cut tone can fall whole into a later one.
+//!   next comes, and drops it when the check ends. It joins it only to a
+//!   recording at the same rate that began as the kept one ended, which is
+//!   the next window's; a gap of a few milliseconds the clock cannot show
+//!   still loses the tone. The two windows also differ in length, so a cut
+//!   tone can fall whole into a later one.
 
 use vauchi_core::Command;
 use vauchi_core::exchange::{AudioConfig, AudioProximityState, ProtocolState, audio_modem};
@@ -49,6 +52,10 @@ const SECOND_VOICE_WINDOWS: u8 = 6;
 /// 10 ms. A tone cut by the end of a recording began at most this long
 /// before it.
 const TONE_MS: u64 = 1_340;
+/// A recording that began this close to the end of the one before is the
+/// next window's: after a missed window it would begin a whole window
+/// later.
+const NEXT_WINDOW_SLACK_MS: u64 = SECOND_VOICE_WINDOW_MS / 2;
 
 // Bound native input before resampling; allow a buffer beyond the longest
 // capture this machine asks for.
@@ -59,6 +66,14 @@ const AUDIO_CAPTURE_MAX_SECONDS: u64 = FIRST_VOICE_WINDOW_MS / 1000 + 1;
 enum Voice {
     First,
     Second,
+}
+
+/// The last tone's length of this check's latest recording, kept to be
+/// joined to the start of the next window's, and when it was handed over.
+pub(super) struct AudioTail {
+    sample_rate: u32,
+    ended_ms: u64,
+    samples: Vec<f32>,
 }
 
 impl Voice {
@@ -113,6 +128,7 @@ impl MultiStageMachine {
         &mut self,
         samples: &[f32],
         sample_rate: u32,
+        now: u64,
     ) -> MultiStageEvent {
         if !self.runs_the_audio_check()
             || self.inner.audio_proximity() != AudioProximityState::Listening
@@ -122,7 +138,7 @@ impl MultiStageMachine {
         let Some(voice) = self.voice() else {
             return MultiStageEvent::None;
         };
-        if self.recording_holds_the_peers_tone(samples, sample_rate) {
+        if self.recording_holds_the_peers_tone(samples, sample_rate, now) {
             if voice == Voice::Second {
                 let answer = self.own_tone(&AudioConfig::default());
                 self.audio_commands.push(answer);
@@ -190,10 +206,15 @@ impl MultiStageMachine {
         }
     }
 
-    /// Whether the recording, or the end of the previous one joined to its
-    /// start, holds the peer's tone. Keeps the recording's last tone length
-    /// for the next one.
-    fn recording_holds_the_peers_tone(&mut self, samples: &[f32], sample_rate: u32) -> bool {
+    /// Whether the recording, or the end of the previous window's joined to
+    /// its start, holds the peer's tone. Keeps the recording's last tone
+    /// length for the next one.
+    fn recording_holds_the_peers_tone(
+        &mut self,
+        samples: &[f32],
+        sample_rate: u32,
+        now: u64,
+    ) -> bool {
         let config = AudioConfig::default();
         let maximum_samples = u64::from(sample_rate)
             .checked_mul(AUDIO_CAPTURE_MAX_SECONDS)
@@ -209,13 +230,22 @@ impl MultiStageMachine {
         }
         let tone_samples = usize::try_from(u64::from(sample_rate) * TONE_MS / 1000)
             .map_or(samples.len(), |count| count.min(samples.len()));
-        self.audio_tail = Some((
+        let recorded_ms = u64::try_from(samples.len()).map_or(u64::MAX, |count| {
+            count.saturating_mul(1000) / u64::from(sample_rate)
+        });
+        let started_ms = now.saturating_sub(recorded_ms);
+        self.audio_tail = Some(AudioTail {
             sample_rate,
-            samples[samples.len() - tone_samples..].to_vec(),
-        ));
+            ended_ms: now,
+            samples: samples[samples.len() - tone_samples..].to_vec(),
+        });
         let across_the_edge = earlier_end
-            .filter(|(earlier_rate, _)| *earlier_rate == sample_rate)
-            .map(|(_, mut joined)| {
+            .filter(|earlier| {
+                earlier.sample_rate == sample_rate
+                    && earlier.ended_ms.abs_diff(started_ms) <= NEXT_WINDOW_SLACK_MS
+            })
+            .map(|earlier| {
+                let mut joined = earlier.samples;
                 joined.extend_from_slice(&samples[..tone_samples]);
                 joined
             });

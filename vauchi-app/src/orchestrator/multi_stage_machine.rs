@@ -240,10 +240,9 @@ pub struct MultiStageMachine {
     audio_rounds: u8,
     /// Audio commands made while handling an event, for the engine to take.
     audio_commands: Vec<Command>,
-    /// The sample rate and last tone length of this check's latest
-    /// recording, joined to the next so a tone cut by a window's end is
-    /// heard (`audio` module).
-    audio_tail: Option<(u32, Vec<f32>)>,
+    /// The end of this check's latest recording, joined to the next
+    /// window's so a tone cut by a window's end is heard (`audio` module).
+    audio_tail: Option<audio::AudioTail>,
 }
 
 impl MultiStageMachine {
@@ -594,7 +593,7 @@ impl MultiStageMachine {
             Event::AudioSamplesRecorded {
                 samples,
                 sample_rate,
-            } => self.process_audio_samples(samples, *sample_rate),
+            } => self.process_audio_samples(samples, *sample_rate, now),
             Event::AccelerometerData {
                 x_milli_g,
                 y_milli_g,

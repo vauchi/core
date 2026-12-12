@@ -35,6 +35,7 @@ const EARLIEST_LEAD_MS: i64 = -14_010;
 /// The first tone's last bit, 1,335 ms after the tone starts, ends as the
 /// second voice's sixth window of four seconds closes.
 const LATEST_LEAD_MS: i64 = 22_665;
+const SECOND_VOICE_WINDOW_MS: u64 = 4_000;
 const SECOND_VOICE_WINDOW_SAMPLES: usize = 4 * SAMPLE_RATE as usize;
 
 type Outcomes = (Option<AudioProximityState>, Option<AudioProximityState>);
@@ -220,6 +221,50 @@ fn every_10_ms_a_tone_in_the_listening_is_heard_and_no_other_is() {
     assert_eq!(heard_outside_the_listening_every(10), (934, Vec::new()));
 }
 
+/// A second voice that has just started to listen, in a silent room.
+fn a_listening_second_voice() -> Room {
+    let mut room = Room::with_chunks_read_at(PINNED_FROM_MS, PINNED_FROM_MS, 0.0);
+    while room.second.listen_commands.is_empty() {
+        room.tick();
+    }
+    room
+}
+
+/// One recording handed to the second voice `at_ms`, closing its window:
+/// the audio check's outcome, if this recording decided it.
+fn the_second_voice_records(
+    room: &mut Room,
+    samples: Vec<f32>,
+    sample_rate: u32,
+    at_ms: u64,
+) -> Option<AudioProximityState> {
+    let event = room.second.machine.handle_hardware_event(
+        &Event::AudioSamplesRecorded {
+            samples,
+            sample_rate,
+        },
+        at_ms,
+    );
+    match event {
+        MultiStageEvent::AudioProximityChanged(state) => Some(state),
+        _ => None,
+    }
+}
+
+/// A four-second window at the room's rate that ends in `front`.
+fn a_window_ending_in(front: &[f32]) -> Vec<f32> {
+    let mut window = vec![0.0; SECOND_VOICE_WINDOW_SAMPLES - front.len()];
+    window.extend(front.iter().map(|sample| sample * PEER_TONE_LEVEL));
+    window
+}
+
+/// A window of `samples_long` at its own rate that begins with `back`.
+fn a_window_beginning_with(back: &[f32], samples_long: usize) -> Vec<f32> {
+    let mut window: Vec<f32> = back.iter().map(|sample| sample * PEER_TONE_LEVEL).collect();
+    window.resize(samples_long, 0.0);
+    window
+}
+
 /// The second voice's window ends in the first part of a tone and its next
 /// window begins with the rest of one. The two parts of one tone are heard,
 /// wherever the cut. The first part of one tone and the rest of another
@@ -237,35 +282,28 @@ fn a_tone_cut_by_a_window_edge_is_heard_and_two_parts_of_different_tones_are_not
         .step_by(20)
         .flat_map(|cut_ms| [(cut_ms, true, false), (cut_ms, false, true)]);
     for (cut_ms, front_is_the_peers, back_is_the_peers) in one_tone.chain(two_tones) {
-        let mut room = Room::with_chunks_read_at(PINNED_FROM_MS, PINNED_FROM_MS, 0.0);
-        while room.second.listen_commands.is_empty() {
-            room.tick();
-        }
+        let mut room = a_listening_second_voice();
         let peers = generate_fsk_samples(&room.first.session_id, &config);
         let tone = |of_the_peer: bool| if of_the_peer { &peers } else { &third_phone };
         let cut = cut_ms * SAMPLE_RATE as usize / 1000;
-        let front = &tone(front_is_the_peers)[..cut];
-        let back = &tone(back_is_the_peers)[cut..];
-        let mut ends_in_a_tone = vec![0.0; SECOND_VOICE_WINDOW_SAMPLES - front.len()];
-        ends_in_a_tone.extend(front.iter().map(|sample| sample * PEER_TONE_LEVEL));
-        let mut begins_in_a_tone: Vec<f32> =
-            back.iter().map(|sample| sample * PEER_TONE_LEVEL).collect();
-        begins_in_a_tone.resize(SECOND_VOICE_WINDOW_SAMPLES, 0.0);
+        let ends_in_a_tone = a_window_ending_in(&tone(front_is_the_peers)[..cut]);
+        let begins_in_a_tone =
+            a_window_beginning_with(&tone(back_is_the_peers)[cut..], SECOND_VOICE_WINDOW_SAMPLES);
+        let closes_ms = room.now_ms + SECOND_VOICE_WINDOW_MS;
 
-        let mut outcome = None;
-        for samples in [ends_in_a_tone, begins_in_a_tone] {
-            let event = room.second.machine.handle_hardware_event(
-                &Event::AudioSamplesRecorded {
-                    samples,
-                    sample_rate: SAMPLE_RATE,
-                },
-                room.now_ms,
-            );
-            if let MultiStageEvent::AudioProximityChanged(state) = event {
-                outcome = Some(state);
-            }
-        }
-        heard.push((cut_ms, front_is_the_peers, back_is_the_peers, outcome));
+        let first = the_second_voice_records(&mut room, ends_in_a_tone, SAMPLE_RATE, closes_ms);
+        let next = the_second_voice_records(
+            &mut room,
+            begins_in_a_tone,
+            SAMPLE_RATE,
+            closes_ms + SECOND_VOICE_WINDOW_MS,
+        );
+        heard.push((
+            cut_ms,
+            front_is_the_peers,
+            back_is_the_peers,
+            first.or(next),
+        ));
     }
 
     let expected: Vec<_> = heard
@@ -276,6 +314,87 @@ fn a_tone_cut_by_a_window_edge_is_heard_and_two_parts_of_different_tones_are_not
         })
         .collect();
     assert_eq!(heard, expected);
+}
+
+/// The two parts of the peer's tone, cut 670 ms in, are heard only when the
+/// recording holding the rest is the next window's, beginning as the other
+/// ends. Handed over at the same moment, a window later than that or ten
+/// seconds later, the rest is decoded alone and the check goes on.
+// @internal
+#[test]
+fn two_parts_of_a_tone_are_heard_only_from_neighbouring_windows() {
+    let mut heard = Vec::new();
+    for next_closes_after_ms in [
+        SECOND_VOICE_WINDOW_MS,
+        0,
+        2 * SECOND_VOICE_WINDOW_MS,
+        14_000,
+    ] {
+        let mut room = a_listening_second_voice();
+        let peers = generate_fsk_samples(&room.first.session_id, &AudioConfig::default());
+        let cut = 670 * SAMPLE_RATE as usize / 1000;
+        let closes_ms = room.now_ms + SECOND_VOICE_WINDOW_MS;
+
+        let first = the_second_voice_records(
+            &mut room,
+            a_window_ending_in(&peers[..cut]),
+            SAMPLE_RATE,
+            closes_ms,
+        );
+        let next = the_second_voice_records(
+            &mut room,
+            a_window_beginning_with(&peers[cut..], SECOND_VOICE_WINDOW_SAMPLES),
+            SAMPLE_RATE,
+            closes_ms + next_closes_after_ms,
+        );
+        heard.push((next_closes_after_ms, first.or(next)));
+    }
+
+    assert_eq!(
+        heard,
+        [
+            (SECOND_VOICE_WINDOW_MS, Some(Confirmed)),
+            (0, None),
+            (2 * SECOND_VOICE_WINDOW_MS, None),
+            (14_000, None),
+        ]
+    );
+}
+
+/// The microphone's rate changes between two windows, the first ending in
+/// part of the peer's tone: the parts are not joined, and the peer's whole
+/// tone in the window at the new rate is heard.
+// @internal
+#[test]
+fn a_whole_tone_in_a_window_at_a_new_sample_rate_is_heard() {
+    const NEW_RATE: u32 = 48_000;
+    let mut room = a_listening_second_voice();
+    let at_the_old_rate = generate_fsk_samples(&room.first.session_id, &AudioConfig::default());
+    let at_the_new_rate = generate_fsk_samples(
+        &room.first.session_id,
+        &AudioConfig {
+            sample_rate: NEW_RATE,
+            ..AudioConfig::default()
+        },
+    );
+    let mut whole_tone_a_second_in = vec![0.0; NEW_RATE as usize];
+    whole_tone_a_second_in.extend_from_slice(&at_the_new_rate);
+    let closes_ms = room.now_ms + SECOND_VOICE_WINDOW_MS;
+
+    let first = the_second_voice_records(
+        &mut room,
+        a_window_ending_in(&at_the_old_rate[..500 * SAMPLE_RATE as usize / 1000]),
+        SAMPLE_RATE,
+        closes_ms,
+    );
+    let next = the_second_voice_records(
+        &mut room,
+        a_window_beginning_with(&whole_tone_a_second_in, 4 * NEW_RATE as usize),
+        NEW_RATE,
+        closes_ms + SECOND_VOICE_WINDOW_MS,
+    );
+
+    assert_eq!((first, next), (None, Some(Confirmed)));
 }
 
 /// The second voice waits for a chunk of the first with its microphone

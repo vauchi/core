@@ -98,11 +98,15 @@ impl AppEngine {
         };
         #[cfg(not(all(feature = "network-http", feature = "storage")))]
         let (share_url, code) = {
-            let display_name = self
-                .vauchi
-                .identity()
-                .map(|identity| identity.display_name().to_string())
-                .unwrap_or_default();
+            // The name the link claims, as `start_link_exchange_for` picks it.
+            let display_name = match &self.pending_exchange_display_name {
+                Some(name) => name.clone(),
+                None => self
+                    .vauchi
+                    .identity()
+                    .map(|identity| identity.display_name().to_string())
+                    .unwrap_or_default(),
+            };
             let initiation =
                 vauchi_core::exchange::link_mode::initiator_generate_named(&display_name).0;
             (initiation.url.clone(), Some(initiation.code.clone()))

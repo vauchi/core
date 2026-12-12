@@ -7,13 +7,17 @@
 //! minute, so a body of eight records arrives on the fourth tick. One view
 //! larger than that fails the owner's whole tick: nothing is written for
 //! any contact until the card shrinks. Tests marked "pins a fault" state
-//! that behaviour so a fix turns them red on purpose.
+//! that behaviour so a fix turns them red on purpose. While a view is
+//! oversized the owner's device also applies nothing it reads, exchanges
+//! nothing with its siblings and writes no cover (vauchi/private#1618).
 
 use std::collections::HashSet;
 
 use super::*;
 use crate::common::avatars::{avatar_of_size, fill_card_to_size_limit, valid_avatar};
 use crate::common::cohort_relay::{cohort_meet, serve_stored_since};
+use crate::common::own_devices::{Linked, linked_then_met};
+use crate::common::relay_installs::{Install, Relays};
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_core::clock::Clock as _;
 use vauchi_core::notice::content::{MAX_BODY_BYTES, record_count};
@@ -451,4 +455,297 @@ fn one_contacts_oversized_view_stops_the_update_to_another_contact() {
         email("v@e.co"),
         "Carol's small view waits too"
     );
+}
+
+// What else stops while one view is oversized (vauchi/private#1618): Alice's
+// phone and tablet, linked before she met Bob, so Bob writes to both.
+
+/// What one device's sync returned, and the notice and content records it
+/// wrote, served to the others as that minute's batches.
+fn turn(relays: &Relays, device: &mut Vauchi) -> (Sync, [usize; 2]) {
+    let mark = relays.mark();
+    device.set_next_sync_allowed(std::time::Instant::now());
+    let ran = match device.sync() {
+        Ok(VauchiSyncOutcome::Ok { received, .. }) => Sync::Received(received),
+        Err(VauchiError::InvalidState(reason)) if reason == UNAVAILABLE => Sync::Unavailable,
+        other => panic!("unexpected sync: {other:?}"),
+    };
+    (ran, relays.deliver_stored_since(mark))
+}
+
+/// The phone, the tablet and Bob sync in turn, in that order.
+fn round(w: &mut Linked) -> [(Sync, [usize; 2]); 3] {
+    [
+        turn(&w.relays, &mut w.phone),
+        turn(&w.relays, &mut w.tablet),
+        turn(&w.relays, &mut w.bob),
+    ]
+}
+
+fn entries(card: &ContactCard) -> Vec<String> {
+    card.fields()
+        .iter()
+        .map(|field| format!("{}={}", field.label(), field.value()))
+        .collect()
+}
+
+/// The card `device` holds for the contact named `name`.
+fn holds(device: &Vauchi, name: &str) -> Vec<String> {
+    let contact = device
+        .list_contacts()
+        .unwrap()
+        .into_iter()
+        .find(|contact| contact.display_name().contains(name))
+        .expect("contact");
+    entries(contact.card())
+}
+
+fn own(device: &Vauchi) -> Vec<String> {
+    entries(&device.own_card().unwrap().unwrap())
+}
+
+/// Sets the entry `label`, shown to everyone, to `value`; `None` removes it.
+fn set_entry(device: &Vauchi, label: &str, value: Option<&str>) {
+    let mut card = device.own_card().unwrap().unwrap();
+    let existing = card
+        .fields()
+        .iter()
+        .find(|field| field.label() == label)
+        .map(|field| field.id().to_owned());
+    match (existing, value) {
+        (Some(id), Some(value)) => card.update_field_value(&id, value, NOW).unwrap(),
+        (Some(id), None) => {
+            card.remove_field(&id).unwrap();
+        }
+        (None, Some(value)) => {
+            let field = ContactField::new(FieldType::Custom, label, value, NOW);
+            let id = field.id().to_owned();
+            card.add_field(field).unwrap();
+            card.field_visibility_mut().set_everyone(&id);
+        }
+        (None, None) => unreachable!(),
+    }
+    device.update_own_card(&card).unwrap();
+}
+
+/// Five entries of 900 characters, shown to everyone: every view is past
+/// the body limit.
+fn grow(device: &Vauchi, fill: char) {
+    for n in 0..5 {
+        set_entry(
+            device,
+            &format!("Big{n}"),
+            Some(&fill.to_string().repeat(900)),
+        );
+    }
+}
+
+fn shrink(device: &Vauchi) {
+    for n in 0..5 {
+        set_entry(device, &format!("Big{n}"), None);
+    }
+}
+
+fn big(fill: char) -> Vec<String> {
+    (0..5)
+        .map(|n| format!("Big{n}={}", fill.to_string().repeat(900)))
+        .collect()
+}
+
+/// Bob sets his Email to `value` and shows it to Alice.
+fn bob_shows(w: &Linked, value: &str) {
+    let mut card = w.bob.own_card().unwrap().unwrap();
+    let existing = card
+        .fields()
+        .iter()
+        .find(|field| field.label() == "Email")
+        .map(|field| field.id().to_owned());
+    let id = match existing {
+        Some(id) => {
+            card.update_field_value(&id, value, NOW).unwrap();
+            id
+        }
+        None => {
+            let field = ContactField::new(FieldType::Email, "Email", value, NOW);
+            let id = field.id().to_owned();
+            card.add_field(field).unwrap();
+            id
+        }
+    };
+    w.bob.update_own_card(&card).unwrap();
+    w.bob
+        .set_contact_visibility_override(&w.met.a_at_b, &id, true)
+        .unwrap();
+}
+
+/// Alice's phone shows Phone `p0` and Bob his Email `b0`, and seven rounds
+/// carry both everywhere and leave Bob writing to the tablet: the control.
+fn settled() -> Linked {
+    let mut w = linked_then_met();
+    set_entry(&w.phone, "Phone", Some("p0"));
+    bob_shows(&w, "b0@bob.invalid");
+    for _ in 0..7 {
+        round(&mut w);
+    }
+    assert_eq!(holds(&w.bob, "Alice"), ["Phone=p0"]);
+    assert_eq!(holds(&w.phone, "Bob"), ["Email=b0@bob.invalid"]);
+    assert_eq!(holds(&w.tablet, "Bob"), ["Email=b0@bob.invalid"]);
+    assert_eq!(own(&w.tablet), ["Phone=p0"]);
+    w
+}
+
+// Pins a fault (vauchi/private#1618): the stuck phone reads Bob's batches
+// and applies nothing of them; the tablet, which Bob also writes to, gets
+// his edit. The first round after the card shrinks applies what the phone
+// missed; Bob holds the latest edit made meanwhile after the second.
+// @internal
+#[test]
+fn a_stuck_phone_applies_nothing_it_reads_until_the_card_shrinks() {
+    let mut w = settled();
+    grow(&w.phone, 'x');
+    set_entry(&w.phone, "Phone", Some("p1"));
+    bob_shows(&w, "b1@bob.invalid");
+    for _ in 0..4 {
+        let [phone, tablet, _] = round(&mut w);
+        assert_eq!(phone, (Sync::Unavailable, [0, 0]));
+        assert_eq!(tablet.1, [40, 2]);
+        assert_eq!(holds(&w.phone, "Bob"), ["Email=b0@bob.invalid"]);
+        assert_eq!(holds(&w.bob, "Alice"), ["Phone=p0"]);
+    }
+    assert_eq!(holds(&w.tablet, "Bob"), ["Email=b1@bob.invalid"]);
+
+    set_entry(&w.phone, "Phone", Some("p2"));
+    shrink(&w.phone);
+    round(&mut w);
+    assert_eq!(holds(&w.phone, "Bob"), ["Email=b1@bob.invalid"]);
+    // Bob had it after the first round in 8 of 10 runs and after the second
+    // in 2; why the round varies is not settled (the phone also owes the
+    // tablet, which may share the tick's two content records).
+    round(&mut w);
+    assert_eq!(holds(&w.bob, "Alice"), ["Phone=p2"]);
+}
+
+// Pins a fault (vauchi/private#1618): while the phone is stuck, nothing
+// passes between it and the tablet either way, its oversized card
+// included; the first ticks after it shrinks carry both.
+// @internal
+#[test]
+fn a_stuck_phone_and_its_tablet_exchange_nothing_until_the_card_shrinks() {
+    let mut w = settled();
+    let bob = w.met.b_at_a.clone();
+    w.phone.add_personal_note(&bob, "n0").unwrap();
+    round(&mut w);
+    assert_eq!(
+        w.tablet.read_personal_note(&bob).unwrap().as_deref(),
+        Some("n0")
+    );
+
+    grow(&w.phone, 'x');
+    set_entry(&w.phone, "Phone", Some("p1"));
+    w.phone.add_personal_note(&bob, "n1").unwrap();
+    for _ in 0..4 {
+        let [phone, tablet, _] = round(&mut w);
+        assert_eq!(phone, (Sync::Unavailable, [0, 0]));
+        assert_eq!(tablet.1, [40, 2]);
+    }
+    assert_eq!(
+        w.tablet.read_personal_note(&bob).unwrap().as_deref(),
+        Some("n0")
+    );
+    assert_eq!(own(&w.tablet), ["Phone=p0"]);
+
+    w.tablet.add_personal_note(&bob, "n2").unwrap();
+    for _ in 0..3 {
+        assert_eq!(round(&mut w)[0], (Sync::Unavailable, [0, 0]));
+    }
+    assert_eq!(
+        w.phone.read_personal_note(&bob).unwrap().as_deref(),
+        Some("n1")
+    );
+
+    shrink(&w.phone);
+    round(&mut w);
+    assert_eq!(
+        w.phone.read_personal_note(&bob).unwrap().as_deref(),
+        Some("n2")
+    );
+    assert_eq!(own(&w.tablet), ["Phone=p0"]);
+    round(&mut w);
+    assert_eq!(own(&w.tablet), ["Phone=p1"]);
+}
+
+// Pins a fault (vauchi/private#1618): an oversized edit made on the tablet
+// sticks the tablet the same way, and the phone never learns of it.
+// @internal
+#[test]
+fn an_oversized_edit_on_the_tablet_sticks_the_tablet() {
+    let mut w = settled();
+    grow(&w.tablet, 'y');
+    for _ in 0..4 {
+        let [phone, tablet, _] = round(&mut w);
+        assert_eq!(tablet, (Sync::Unavailable, [0, 0]));
+        assert_eq!(phone.1, [40, 2]);
+    }
+    assert_eq!(
+        own(&w.tablet),
+        [vec!["Phone=p0".to_owned()], big('y')].concat()
+    );
+    assert_eq!(own(&w.phone), ["Phone=p0"]);
+    assert_eq!(holds(&w.bob, "Alice"), ["Phone=p0"]);
+}
+
+// Pins a fault (vauchi/private#1618): a stuck phone still completes an
+// exchange; the new contact holds the card the exchange gave her and gets
+// no later edit until the card shrinks.
+// @internal
+#[test]
+fn a_contact_met_while_stuck_gets_no_update_until_the_card_shrinks() {
+    let mut w = settled();
+    grow(&w.phone, 'x');
+    set_entry(&w.phone, "Phone", Some("p1"));
+    let carol_install = Install::new();
+    let mut carol = carol_install.open(&w.relays);
+    carol.create_identity("Carol").unwrap();
+    cohort_meet(&w.phone, &carol, w.relays.clock.unix_seconds());
+    let exchanged = [vec!["Phone=p1".to_owned()], big('x')].concat();
+    assert_eq!(holds(&carol, "Alice"), exchanged);
+
+    set_entry(&w.phone, "Phone", Some("p2"));
+    for _ in 0..3 {
+        assert_eq!(round(&mut w)[0], (Sync::Unavailable, [0, 0]));
+        assert_eq!(turn(&w.relays, &mut carol), (Sync::Received(0), [40, 2]));
+    }
+    assert_eq!(holds(&carol, "Alice"), exchanged);
+
+    shrink(&w.phone);
+    round(&mut w);
+    assert_eq!(turn(&w.relays, &mut carol).0, Sync::Received(1));
+    assert_eq!(holds(&carol, "Alice"), ["Phone=p2"]);
+}
+
+// Pins a fault (vauchi/private#1618): an idle phone writes its fixed slots
+// every tick, 40 notices and 2 contents; a stuck one writes nothing, so its
+// silence shows on the wire, and asks for two batches more each tick, as
+// it does not move past what it read.
+// @internal
+#[test]
+fn an_idle_phone_writes_its_fixed_slots_and_a_stuck_one_writes_none() {
+    let mut w = settled();
+    for _ in 0..3 {
+        assert_eq!(turn(&w.relays, &mut w.phone), (Sync::Received(0), [40, 2]));
+    }
+    grow(&w.phone, 'x');
+    let mut batches = Vec::new();
+    for _ in 0..3 {
+        let before = w.relays.outer.ohttp_actions().len();
+        assert_eq!(turn(&w.relays, &mut w.phone), (Sync::Unavailable, [0, 0]));
+        let requests = w.relays.outer.ohttp_actions()[before..].to_vec();
+        let count = |action: &str| requests.iter().filter(|r| *r == action).count();
+        assert_eq!(
+            requests.len(),
+            count("cohort_batch") + count("cohort_chunk")
+        );
+        batches.push((count("cohort_batch"), count("cohort_chunk")));
+    }
+    assert_eq!(batches, [(2, 2), (4, 2), (6, 2)]);
 }

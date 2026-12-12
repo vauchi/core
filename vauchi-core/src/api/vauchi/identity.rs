@@ -572,10 +572,19 @@ impl ProfileEngine {
     pub fn add_own_field(&self, field: ContactField) -> VauchiResult<()> {
         self.run_with_staged_sync(|| {
             let field_id = field.id().to_string();
+            let shown = self.load_settings_flags()?.new_field_default_visible;
+            // The rule is saved before the entry: the entry's save announces
+            // the change, so it must be the save a size refusal stops.
+            let mut ruled = false;
+            if shown && let Some(mut card) = self.storage.own_card().load()? {
+                card.field_visibility_mut().set_everyone(&field_id);
+                self.storage.own_card().save(&card)?;
+                ruled = true;
+            }
             let manager = ContactManager::new(&self.storage, self.events.clone())
                 .with_own_card(self.storage.own_card());
             manager.add_field_to_own_card(field)?;
-            if self.load_settings_flags()?.new_field_default_visible {
+            if shown && !ruled {
                 let mut card = self.initialized_own_card()?;
                 card.field_visibility_mut().set_everyone(&field_id);
                 self.storage.own_card().save(&card)?;

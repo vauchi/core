@@ -512,14 +512,13 @@ fn entries_added_before_the_identity_exists_are_held_to_the_update_limit() {
 /// of 100 characters and Carol, and in New, alone and a minute younger,
 /// which lists an entry of 400 characters. Bob's update shows New's
 /// presentation, the group with fewer members; with Carol gone the two tie
-/// and the older, Old, wins, so his update grows by the longer name. This
-/// pins today's behaviour for the change that fixes it inside the reviewed
-/// sync paths: the deletion succeeds, every later tick fails until the card
-/// shrinks, a write that grows Bob's view is refused at the size it already
-/// has, and removing an entry he sees lets the ticks run again.
+/// and the older, Old, wins, so his update grows by the longer name. The
+/// deletion succeeds, the tick holds Bob and runs, a write that grows
+/// Bob's view is refused at the size it already has, and removing an entry
+/// he sees is allowed.
 // @internal
 #[test]
-fn deleting_a_contact_that_takes_a_view_past_the_limit_stops_the_ticks() {
+fn deleting_a_contact_that_takes_a_view_past_the_limit_holds_that_contact() {
     let mut m = meeting();
     let bob = bob_id(&m);
     let carol_identity = vauchi_core::Identity::create("Carol", NOW);
@@ -571,7 +570,6 @@ fn deleting_a_contact_that_takes_a_view_past_the_limit_stops_the_ticks() {
     let shrunk = edit_card(&m.alice, |card| card.remove_field(&pads[0]).unwrap());
     tick(&mut m);
 
-    let stalled = r#"Err(InvalidState("cohort session state unavailable"))"#;
     assert_eq!(
         (
             deleted.ok(),
@@ -583,7 +581,7 @@ fn deleting_a_contact_that_takes_a_view_past_the_limit_stops_the_ticks() {
         ),
         (
             Some(true),
-            vec![stalled.to_owned(); 3],
+            vec!["Ok(())".to_owned(); 3],
             UpdateAudience::Contact(bob),
             MAX_BODY_BYTES,
             true,

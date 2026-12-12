@@ -730,17 +730,15 @@ fn a_phone_whose_oversized_edit_was_refused_writes_its_fixed_slots() {
     assert_eq!(after, idle);
 }
 
-// Pins a fault (vauchi/private#1618) outside what Core can refuse at the
-// write: the phone and the tablet each add two entries of 1,000
-// characters before either syncs. Each card fits; both together do not.
-// Bob takes the tablet's card, and from the sixth round on the phone's
-// tick fails and writes nothing, while its stored card keeps its own two
-// entries. Why is not observed: the guess is that the tick applies the
-// tablet's entries through the reviewed apply path and fails on the
-// merged view, which the write check cannot see.
+// Outside what Core can refuse at the write (vauchi/private#1618): the
+// phone and the tablet each add two entries of 1,000 characters before
+// either syncs. Each card fits; both together do not. Bob takes the
+// tablet's card; the phone's tick runs and writes its fixed slots every
+// round, both devices end with all four entries, and both hold Bob's
+// view, which no longer fits, so he keeps the tablet's.
 // @internal
 #[test]
-fn edits_that_fit_alone_on_the_phone_and_the_tablet_stick_the_phone() {
+fn edits_that_fit_alone_on_the_phone_and_the_tablet_hold_the_merged_view() {
     let mut w = settled();
     for n in 0..2 {
         set_entry(&w.phone, &format!("PhoneBig{n}"), &"p".repeat(1_000));
@@ -752,23 +750,43 @@ fn edits_that_fit_alone_on_the_phone_and_the_tablet_stick_the_phone() {
             phone
         })
         .collect();
-    let runs = || (Sync::Received(0), [40, 2]);
-    let stuck = || (Sync::Unavailable, [0, 0]);
-    assert_eq!(phone[..5], [runs(), runs(), runs(), runs(), runs()]);
-    assert_eq!(phone[5..], [stuck(), stuck(), stuck()]);
+    let ran: Vec<_> = phone
+        .iter()
+        .map(|(sync, writes)| (*sync == Sync::Unavailable, *writes))
+        .collect();
+    assert_eq!(ran, vec![(false, [40, 2]); 8]);
     let labels = |entries: Vec<String>| -> Vec<String> {
         entries
             .iter()
             .map(|entry| entry.split('=').next().unwrap().to_owned())
             .collect()
     };
-    assert_eq!(labels(own(&w.phone)), ["Phone", "PhoneBig0", "PhoneBig1"]);
+    let phone_first = [
+        "Phone",
+        "PhoneBig0",
+        "PhoneBig1",
+        "TabletBig0",
+        "TabletBig1",
+    ];
+    let tablet_first = [
+        "Phone",
+        "TabletBig0",
+        "TabletBig1",
+        "PhoneBig0",
+        "PhoneBig1",
+    ];
     assert_eq!(
-        labels(own(&w.tablet)),
-        ["Phone", "TabletBig0", "TabletBig1"]
-    );
-    assert_eq!(
-        labels(holds(&w.bob, "Alice")),
-        ["Phone", "TabletBig0", "TabletBig1"]
+        (
+            labels(own(&w.phone)),
+            labels(own(&w.tablet)),
+            labels(holds(&w.bob, "Alice")),
+        ),
+        (
+            phone_first.map(String::from).to_vec(),
+            tablet_first.map(String::from).to_vec(),
+            ["Phone", "TabletBig0", "TabletBig1"]
+                .map(String::from)
+                .to_vec(),
+        )
     );
 }

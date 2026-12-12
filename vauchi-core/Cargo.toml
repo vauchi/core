@@ -189,6 +189,11 @@ getrandom = { version = "0.2", features = ["js"] }
 # (vauchi/private#1428). Two generations coexist, hence the rename.
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
+[target.'cfg(unix)'.dependencies]
+# #1626: flock for the notice writer, which std refuses on Android; already in
+# the locked graph through tempfile, with the same features.
+rustix = { version = "1.1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 # #1178: safe handle link-count/reparse checks; already in the locked graph.
 winapi-util = "=0.1.11"

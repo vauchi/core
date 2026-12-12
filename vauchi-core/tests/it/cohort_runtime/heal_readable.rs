@@ -241,7 +241,7 @@ fn writer_held_elsewhere(cohort: &Cohort) -> std::fs::File {
         .write(true)
         .open(&sidecar)
         .unwrap();
-    other_process.lock().unwrap();
+    rustix::fs::flock(&other_process, rustix::fs::FlockOperation::LockExclusive).unwrap();
     other_process
 }
 

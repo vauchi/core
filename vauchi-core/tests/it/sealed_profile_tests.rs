@@ -465,7 +465,7 @@ fn notice_writer_held_elsewhere(install: &Install) -> std::fs::File {
         .truncate(false)
         .open(path)
         .unwrap();
-    file.try_lock().unwrap();
+    rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
     file
 }
 

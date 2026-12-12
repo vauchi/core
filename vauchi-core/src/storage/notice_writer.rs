@@ -4,7 +4,7 @@
 //! Excludes competing sync writers without holding a database transaction.
 
 use std::cell::Cell;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::path::Path;
 
 use super::{Storage, StorageError};
@@ -34,12 +34,10 @@ impl<'a> NoticeWriter<'a> {
             return Ok(None);
         }
         let file = path.map(open_writer_file).transpose()?;
-        if let Some(file) = &file {
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => return Ok(None),
-                Err(TryLockError::Error(_)) => return Err(unavailable()),
-            }
+        if let Some(file) = &file
+            && !try_lock_exclusive(file)?
+        {
+            return Ok(None);
         }
         held.set(true);
         Ok(Some(Self { held, _file: file }))
@@ -73,6 +71,31 @@ fn open_writer_file(path: &Path) -> Result<File, StorageError> {
     }
     // WHY: never unlink the sidecar; another opener must lock the same inode (private#1375).
     options.open(name).map_err(|_| unavailable())
+}
+
+// WHY: std's File::try_lock answers Unsupported on Android; flock is the same
+// lock std takes on Linux and Apple (vauchi/private#1626).
+#[cfg(unix)]
+fn try_lock_exclusive(file: &File) -> Result<bool, StorageError> {
+    use rustix::fs::{FlockOperation, flock};
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(error) if error == rustix::io::Errno::WOULDBLOCK => Ok(false),
+        Err(_) => Err(unavailable()),
+    }
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "std locks files on Windows; every unix target takes flock above"
+)]
+fn try_lock_exclusive(file: &File) -> Result<bool, StorageError> {
+    match file.try_lock() {
+        Ok(()) => Ok(true),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(false),
+        Err(std::fs::TryLockError::Error(_)) => Err(unavailable()),
+    }
 }
 
 fn unavailable() -> StorageError {

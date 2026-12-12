@@ -4631,6 +4631,7 @@ dependencies = [
  "rqrr",
  "rstest",
  "rusqlite",
+ "rustix",
  "rustls",
  "rxing",
  "schemars 0.8.22",

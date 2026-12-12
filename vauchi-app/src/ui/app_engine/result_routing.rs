@@ -63,10 +63,13 @@ impl AppEngine {
             // initiator on the LinkExchange screen drives the relay handshake.
             // The commit still becomes the last-used default (M2 S1); on an
             // RG-9 fallback the picker is gone, so the groups of the failed
-            // attempt are the ones to keep.
+            // attempt are the ones to keep, and so is the name.
             ActionResult::StartLinkExchange => {
                 if let Some(groups) = self.picker_selected_groups() {
                     self.pending_exchange_groups = groups;
+                }
+                if let Some(display_name) = self.picker_selected_display_name() {
+                    self.pending_exchange_display_name = display_name;
                 }
                 self.persist_exchange_defaults(
                     ExchangeMode::Link,

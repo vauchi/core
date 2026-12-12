@@ -49,6 +49,9 @@ pub struct LinkExchange {
     /// The groups the owner picked for this exchange: the card is cut to
     /// them, and a new contact is put in them (vauchi/private#1602).
     groups: Vec<String>,
+    /// The name the owner chose for this exchange, which the card carries
+    /// when it is signed (vauchi/private#1606).
+    display_name: Option<String>,
     finished: Option<LinkExchangeProgress>,
 }
 
@@ -108,22 +111,28 @@ impl ProfileEngine {
     /// No group picked: the card carries the Everyone fields no group
     /// governs.
     pub fn start_link_exchange(&self) -> VauchiResult<(String, LinkExchange)> {
-        self.start_link_exchange_for(&[])
+        self.start_link_exchange_for(&[], None)
     }
 
     /// [`Self::start_link_exchange`] with `group_ids` picked: the card is
     /// cut to them and the new contact is put in them (vauchi/private#1602).
+    /// The card and the name the link claims are `display_name` when the
+    /// owner chose one for it (vauchi/private#1606).
     pub fn start_link_exchange_for(
         &self,
         group_ids: &[String],
+        display_name: Option<&str>,
     ) -> VauchiResult<(String, LinkExchange)> {
-        let card = self.exchange_card(group_ids)?;
+        let card = self.exchange_card(group_ids, display_name)?;
         let exchange_keypair = X25519KeyPair::generate();
-        let display_name = self
-            .identity()
-            .map(|identity| identity.display_name().to_string())
-            .unwrap_or_default();
-        let (initiation, presence) = initiator_generate_named(&display_name);
+        let link_name = match display_name {
+            Some(name) => name.to_owned(),
+            None => self
+                .identity()
+                .map(|identity| identity.display_name().to_string())
+                .unwrap_or_default(),
+        };
+        let (initiation, presence) = initiator_generate_named(&link_name);
         let link = initiation.url.clone();
         let deadline = self.clock().unix_seconds() + LINK_EXCHANGE_DEADLINE_SECS;
         let session = LinkInitiatorSession::new(initiation, presence, deadline);
@@ -134,6 +143,7 @@ impl ProfileEngine {
                 exchange_keypair,
                 card,
                 groups: group_ids.to_vec(),
+                display_name: display_name.map(str::to_owned),
                 finished: None,
             },
         ))
@@ -160,19 +170,21 @@ impl ProfileEngine {
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
     ) -> VauchiResult<LinkExchange> {
-        self.accept_link_exchange_payload_for(payload, code, &[])
+        self.accept_link_exchange_payload_for(payload, code, &[], None)
     }
 
     /// [`Self::accept_link_exchange_payload`] with `group_ids` picked: the
     /// card is cut to them and the new contact is put in them
-    /// (vauchi/private#1602).
+    /// (vauchi/private#1602). The card carries `display_name` when the
+    /// owner chose one for it (vauchi/private#1606).
     pub fn accept_link_exchange_payload_for(
         &self,
         payload: &crate::exchange::link_mode::DeepLinkPayload,
         code: &LinkCode,
         group_ids: &[String],
+        display_name: Option<&str>,
     ) -> VauchiResult<LinkExchange> {
-        let card = self.exchange_card(group_ids)?;
+        let card = self.exchange_card(group_ids, display_name)?;
         let exchange_keypair = X25519KeyPair::generate();
         let opening = responder_open(payload.as_parsed(), code)
             .map_err(|e| VauchiError::InvalidState(format!("link exchange: {e}")))?;
@@ -182,6 +194,7 @@ impl ProfileEngine {
             exchange_keypair,
             card,
             groups: group_ids.to_vec(),
+            display_name: display_name.map(str::to_owned),
             finished: None,
         })
     }
@@ -308,7 +321,11 @@ impl ProfileEngine {
     fn apply_and_follow(&self, exchange: &mut LinkExchange, event: Event) {
         let own_card = |binding: &LinkExchangeBinding| {
             let card = self
-                .card_at_signing(&exchange.card, &exchange.groups)
+                .card_at_signing(
+                    &exchange.card,
+                    &exchange.groups,
+                    exchange.display_name.as_deref(),
+                )
                 .map_err(|error| OwnCardFault::Failed {
                     detail: error.to_string(),
                 })?;
@@ -345,18 +362,21 @@ impl ProfileEngine {
 
     /// The card to sign: what the picked groups may see now, within what
     /// the exchange started with, so it never sends a field granted after
-    /// the start nor one hidden since.
+    /// the start nor one hidden since, under the name chosen at the start.
     fn card_at_signing(
         &self,
         started_with: &ContactCard,
         group_ids: &[String],
+        display_name: Option<&str>,
     ) -> VauchiResult<ContactCard> {
         let started: std::collections::HashSet<String> = started_with
             .fields()
             .iter()
             .map(|field| field.id().to_owned())
             .collect();
-        Ok(self.exchange_card(group_ids)?.filtered_to(&started))
+        Ok(self
+            .exchange_card(group_ids, display_name)?
+            .filtered_to(&started))
     }
 
     /// Our card signed for `binding`, opened as the peer will open it, so a

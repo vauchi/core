@@ -143,7 +143,7 @@ fn a_link_exchange_with_work_picked_sends_work_fields_and_files_the_contact_in_w
     let (alice, _a, work) = dressed_at(&mock, "Alice");
     let (bob, _b, _) = dressed_at(&mock, "Bob");
 
-    let (link, mut sharing) = alice.start_link_exchange_for(&[work]).unwrap();
+    let (link, mut sharing) = alice.start_link_exchange_for(&[work], None).unwrap();
     let progress = bob_accepts(&alice, &mut sharing, &link, &bob);
 
     assert_both_completed(&progress);
@@ -190,7 +190,7 @@ fn a_field_hidden_while_the_link_waits_is_not_sent() {
     mock.enable_escrow_store();
     let (alice, _a, work) = dressed_at(&mock, "Alice");
     let (bob, _b, _) = dressed_at(&mock, "Bob");
-    let (link, mut sharing) = alice.start_link_exchange_for(&[work]).unwrap();
+    let (link, mut sharing) = alice.start_link_exchange_for(&[work], None).unwrap();
 
     alice
         .set_own_field_private(&own_field_id(&alice, WORK_ONLY))
@@ -212,7 +212,7 @@ fn a_field_a_link_sent_and_revoked_before_any_update_leaves_the_peer() {
     let (alice, _a, work) = dressed_at(&mock, "Alice");
     let (bob, _b, _) = dressed_at(&mock, "Bob");
     let (link, mut sharing) = alice
-        .start_link_exchange_for(std::slice::from_ref(&work))
+        .start_link_exchange_for(std::slice::from_ref(&work), None)
         .unwrap();
     bob_accepts(&alice, &mut sharing, &link, &bob);
     let sent = stored(&bob, &alice);

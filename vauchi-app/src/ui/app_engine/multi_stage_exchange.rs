@@ -462,9 +462,10 @@ impl AppEngine {
         if self.vauchi.identity().is_none() {
             return Ok(None);
         }
-        let session = self
-            .vauchi
-            .multi_stage_exchange_session(&self.pending_exchange_groups);
+        let session = self.vauchi.multi_stage_exchange_session(
+            &self.pending_exchange_groups,
+            self.pending_exchange_display_name.as_deref(),
+        );
         #[cfg(feature = "notice-core")]
         let session = session.map_err(|error| {
             crate::orchestrator::hover_refusal_text::hover_refusal_text(

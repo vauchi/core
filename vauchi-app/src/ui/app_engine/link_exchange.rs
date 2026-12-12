@@ -85,10 +85,10 @@ impl AppEngine {
     /// shown. No-op without an identity (rare, non-fatal here).
     fn build_link_initiator(&mut self) {
         #[cfg(all(feature = "network-http", feature = "storage"))]
-        let (share_url, code) = match self
-            .vauchi
-            .start_link_exchange_for(&self.pending_exchange_groups)
-        {
+        let (share_url, code) = match self.vauchi.start_link_exchange_for(
+            &self.pending_exchange_groups,
+            self.pending_exchange_display_name.as_deref(),
+        ) {
             Ok((url, exchange)) => {
                 let code = exchange.code().cloned();
                 self.link_initiator = Some(exchange);

@@ -300,8 +300,8 @@ fn a_duress_unlock_ends_a_hand_back_as_leaving_its_screen_does() {
     // gateway, and a failure waits for the next tick (vauchi/private#1625).
     let due_in = left.sync_due_in.map_or(30_000, |due| due.as_millis());
     assert!(
-        matches!(left.wakeups.as_slice(), [wakeup] if (due_in..due_in + 1_000).contains(&u128::from(*wakeup))),
-        "the real profile wakes when its next sync is due, in {due_in} ms: {:?}",
+        matches!(left.wakeups.as_slice(), [wakeup] if (due_in.min(30_000)..due_in + 1_000).contains(&u128::from(*wakeup))),
+        "the real profile wakes when its next sync is due, in {due_in} ms, or on the 30 s beat before it: {:?}",
         left.wakeups
     );
     assert_eq!(

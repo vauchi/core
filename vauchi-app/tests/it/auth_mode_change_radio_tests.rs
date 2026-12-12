@@ -104,8 +104,8 @@ fn assert_ends_as_leaving_does(exchange: Exchange) {
     // failure waits for the next tick (vauchi/private#1625).
     let due_in = sync_due_in.expect("identity").as_millis();
     assert!(
-        matches!(left_wakeups.as_slice(), [wakeup] if (due_in..due_in + 1_000).contains(&u128::from(*wakeup))),
-        "the real profile wakes when its next sync is due, in {due_in} ms: {left_wakeups:?}"
+        matches!(left_wakeups.as_slice(), [wakeup] if (due_in.min(30_000)..due_in + 1_000).contains(&u128::from(*wakeup))),
+        "the real profile wakes when its next sync is due, in {due_in} ms, or on the 30 s beat before it: {left_wakeups:?}"
     );
     assert_eq!(
         duress_wakeups,

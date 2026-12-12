@@ -23,8 +23,8 @@ use std::collections::HashSet;
 
 use super::ProfileEngine;
 use crate::api::{UpdateAudience, VauchiError, VauchiResult};
-use crate::card::ContactCard;
-use crate::contact::labels::{GroupManager, ResolvedPresentation};
+use crate::card::{ContactCard, ContactCardError, normalize_avatar, normalize_avatar_within};
+use crate::contact::labels::{GroupError, GroupManager, ResolvedPresentation};
 use crate::crypto::SigningKeyPair;
 use crate::identity::Identity;
 use crate::notice::card::{CardError, SignedCard, shared_card};
@@ -175,6 +175,63 @@ impl ProfileEngine {
     ) -> VauchiResult<T> {
         self.run_with_staged_sync_many(|| self.fitting(op))
     }
+}
+
+impl ProfileEngine {
+    /// `card` as it may go to contacts: its picture encoded again under
+    /// [`picture_cap`] when it is larger. `None` when nothing changes.
+    pub(super) fn with_travelling_picture(
+        &self,
+        card: &ContactCard,
+    ) -> VauchiResult<Option<ContactCard>> {
+        let (Some(identity), Some(picture)) = (self.identity.as_ref(), card.avatar()) else {
+            return Ok(None);
+        };
+        let cap = picture_cap(identity, picture)?;
+        if picture.len() <= cap {
+            return Ok(None);
+        }
+        let mut card = card.clone();
+        card.set_received_avatar(normalize_avatar_within(picture, cap)?)?;
+        Ok(Some(card))
+    }
+
+    /// A group's override picture, which its members receive in place of
+    /// the card's: normalized, and when that is over [`picture_cap`],
+    /// encoded again from `raw` under it.
+    pub(super) fn travelling_group_picture(&self, raw: &[u8]) -> VauchiResult<Vec<u8>> {
+        let invalid = |e: ContactCardError| {
+            VauchiError::InvalidState(GroupError::InvalidAvatar(e.to_string()).to_string())
+        };
+        let webp = normalize_avatar(raw).map_err(invalid)?;
+        let Some(identity) = self.identity.as_ref() else {
+            return Ok(webp);
+        };
+        let cap = picture_cap(identity, &webp)?;
+        if webp.len() <= cap {
+            return Ok(webp);
+        }
+        normalize_avatar_within(raw, cap).map_err(invalid)
+    }
+}
+
+/// Bytes of a card's escaped text, everything but its picture, that one
+/// update keeps room for beside a picture at the cap (vauchi/private#1618).
+const TEXT_RESERVE: usize = 1_200;
+
+/// The largest picture a card carries beside [`TEXT_RESERVE`] in one
+/// update: what the body has left after its fixed part, the reserve and the
+/// picture member's name and quotes, in base64's groups of four characters
+/// for three bytes. With today's envelope,
+/// 3 × ⌊(3,984 − 463 − 1,200 − 16) / 4⌋ = 1,728 bytes. `picture` is any
+/// valid picture, measured only for the member around it.
+fn picture_cap(identity: &Identity, picture: &[u8]) -> VauchiResult<usize> {
+    let mut probe = ContactCard::new("");
+    let without = escaped_len(&probe)?;
+    probe.set_received_avatar(picture.to_vec())?;
+    let member = escaped_len(&probe)? - without - picture.len().div_ceil(3) * 4;
+    let fixed = Measure::new(identity)?.base + TEXT_RESERVE + member;
+    Ok(MAX_BODY_BYTES.saturating_sub(fixed) / 4 * 3)
 }
 
 /// The card one audience receives, as the tick builds it.

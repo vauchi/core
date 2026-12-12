@@ -465,8 +465,13 @@ impl ProfileEngine {
             .ok_or(VauchiError::IdentityNotInitialized)
     }
 
-    /// Updates the user's own contact card.
+    /// Updates the user's own contact card. A picture too large to travel
+    /// with the card is encoded again under the travelling cap first
+    /// (vauchi/private#1618); one that cannot get under it is refused with
+    /// `AvatarTooLarge` and nothing is saved.
     pub fn update_own_card(&self, card: &ContactCard) -> VauchiResult<Vec<String>> {
+        let travelling = self.with_travelling_picture(card)?;
+        let card = travelling.as_ref().unwrap_or(card);
         self.run_with_staged_sync_many(|| {
             let old_card = self.storage.own_card().load()?;
             self.views_still_fit(&self.view_sizes(None)?, Some(card))?;

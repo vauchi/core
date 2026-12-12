@@ -38,6 +38,16 @@ pub(crate) fn validate_avatar(data: &[u8]) -> Result<(), ContactCardError> {
 /// Normalize a local PNG, JPEG, BMP, or WebP image to lossy WebP within 8 KiB.
 #[tracing::instrument(level = "debug", skip_all, fields(in_len = data.len()), name = "avatar.normalize")]
 pub fn normalize_avatar(data: &[u8]) -> Result<Vec<u8>, ContactCardError> {
+    normalize_avatar_within(data, MAX_AVATAR_SIZE)
+}
+
+/// [`normalize_avatar`] to at most `max` bytes, for a picture that must fit
+/// a smaller place than a stored one.
+pub(crate) fn normalize_avatar_within(
+    data: &[u8],
+    max: usize,
+) -> Result<Vec<u8>, ContactCardError> {
+    let max = max.min(MAX_AVATAR_SIZE);
     let mut reader = image::ImageReader::new(Cursor::new(data))
         .with_guessed_format()
         .map_err(|_| ContactCardError::AvatarInvalidFormat)?;
@@ -85,14 +95,14 @@ pub fn normalize_avatar(data: &[u8]) -> Result<Vec<u8>, ContactCardError> {
                 .encode_rgba(resized.as_raw(), resized.width(), resized.height())
                 .map_err(|_| ContactCardError::AvatarInvalidFormat)?;
             last_size = output.len();
-            if last_size <= MAX_AVATAR_SIZE {
+            if last_size <= max {
                 validate_avatar(&output)?;
                 return Ok(output);
             }
         }
     }
     Err(ContactCardError::AvatarTooLarge {
-        max: MAX_AVATAR_SIZE,
+        max,
         size: last_size,
     })
 }

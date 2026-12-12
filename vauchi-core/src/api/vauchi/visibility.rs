@@ -119,7 +119,8 @@ impl ProfileEngine {
 
     /// Sets or clears the per-group avatar override (WebP, ADR-042).
     ///
-    /// Accepts common image formats; core normalizes to WebP <= 8 KiB.
+    /// Accepts common image formats; core normalizes to WebP under the cap a
+    /// picture travelling in a card keeps (vauchi/private#1618).
     /// When set, contacts in this group see this avatar instead of the card's
     /// default avatar. Pass `None` to clear. Persists the updated label.
     pub fn set_group_avatar_override(
@@ -127,10 +128,13 @@ impl ProfileEngine {
         label_id: &str,
         avatar_override: Option<&[u8]>,
     ) -> VauchiResult<()> {
+        let picture = avatar_override
+            .map(|raw| self.travelling_group_picture(raw))
+            .transpose()?;
         self.run_fitting(|| {
             let mut label = self.storage.labels().load_group(label_id)?;
             label
-                .set_avatar_override(avatar_override, self.clock.unix_seconds())
+                .set_validated_avatar_override(picture, self.clock.unix_seconds())
                 .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
             self.storage.labels().save_group(&label)?;
             if !self.in_duress_mode() {

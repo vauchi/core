@@ -23,6 +23,8 @@ mod avatar_webp;
 pub mod catalog;
 
 pub use avatar::normalize_avatar;
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+pub(crate) use avatar::normalize_avatar_within;
 pub(crate) use avatar::validate_avatar;
 pub(crate) use avatar_serde::deserialize_avatar;
 

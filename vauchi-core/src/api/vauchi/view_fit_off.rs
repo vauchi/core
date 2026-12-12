@@ -25,6 +25,21 @@ impl ProfileEngine {
         Ok(())
     }
 
+    pub(super) fn with_travelling_picture(
+        &self,
+        _card: &ContactCard,
+    ) -> VauchiResult<Option<ContactCard>> {
+        Ok(None)
+    }
+
+    pub(super) fn travelling_group_picture(&self, raw: &[u8]) -> VauchiResult<Vec<u8>> {
+        crate::card::normalize_avatar(raw).map_err(|e| {
+            crate::api::VauchiError::InvalidState(
+                crate::contact::labels::GroupError::InvalidAvatar(e.to_string()).to_string(),
+            )
+        })
+    }
+
     pub(super) fn fitting<T>(&self, write: impl FnOnce() -> VauchiResult<T>) -> VauchiResult<T> {
         write()
     }

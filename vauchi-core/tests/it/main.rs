@@ -724,6 +724,7 @@ mod sync_state_tests;
 mod sync_store_tests;
 mod tag_tests;
 mod tcp_transport_tests;
+mod test_file_paths_tests;
 mod text_normalization_tests;
 mod tier2_api_tests;
 mod timing_obfuscation_tests;

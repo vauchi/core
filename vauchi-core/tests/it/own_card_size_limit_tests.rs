@@ -305,6 +305,35 @@ fn a_card_already_past_the_limit_can_shrink_but_not_grow() {
     assert_eq!(bytes(&stored(&vauchi)), bytes(&removed));
 }
 
+/// A social entry saved without a network id is read back with the one its
+/// label names, so the card a backup and a contact get is larger than the
+/// one given: the limit holds for the card as it is read back.
+// @internal
+#[test]
+fn a_card_is_measured_as_it_is_read_back() {
+    let vauchi = ana();
+    let mut social = stored(&vauchi);
+    social
+        .add_field(ContactField::new(FieldType::Social, "GitHub", "ana", 0))
+        .unwrap();
+    vauchi.update_own_card(&social).unwrap();
+    let gained = bytes(&stored(&vauchi)) - bytes(&social);
+    assert!(gained > 0, "the network id is resolved on reading");
+
+    let at_limit = padded(&social, &|card| card.clone(), MAX - gained);
+    vauchi.update_own_card(&at_limit).unwrap();
+    assert_eq!(bytes(&stored(&vauchi)), MAX);
+    stored(&vauchi).validate_size().unwrap();
+
+    let over = padded(&social, &|card| card.clone(), MAX - gained + 1);
+    let before = content(&stored(&vauchi));
+    assert_eq!(
+        too_large("read back", vauchi.update_own_card(&over).map(drop)),
+        (MAX, MAX + 1)
+    );
+    assert_eq!(content(&stored(&vauchi)), before);
+}
+
 #[derive(Debug, Clone)]
 enum Op {
     Add(usize),

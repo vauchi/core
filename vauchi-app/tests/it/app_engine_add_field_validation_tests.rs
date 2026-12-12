@@ -257,3 +257,126 @@ fn an_edit_that_would_take_the_card_past_the_limit_is_refused_inline() {
     assert_eq!(message, "Something went wrong");
     assert_eq!(card_bytes(&engine), before, "the edit was saved");
 }
+
+/// Shows entries to everyone until the update Ana's next contact would
+/// receive is `room` bytes short of the cohort path's limit
+/// (vauchi/private#1618).
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn fill_view_to_within(engine: &mut AppEngine, room: usize) {
+    let mut fillers = Vec::new();
+    loop {
+        let mut card = engine.vauchi().own_card().unwrap().expect("own card");
+        let entry = ContactField::new(FieldType::Custom, "filler", &"x".repeat(1_000), 0);
+        let id = entry.id().to_string();
+        card.field_visibility_mut().set_everyone(&id);
+        card.add_field(entry).unwrap();
+        match engine.vauchi_mut().update_own_card(&card) {
+            Ok(_) => fillers.push(id),
+            Err(vauchi_core::VauchiError::UpdateTooLarge { max, size, .. }) => {
+                // One character less is one byte less: this entry gives up
+                // what is over, down to one character, and the previous
+                // entry the rest.
+                let over = size - max + room;
+                let chars = 1_000 - over.min(999);
+                if over > 999 {
+                    let previous = fillers.last().expect("a filler fits");
+                    let rest = "x".repeat(1_000 - (over - 999));
+                    card.update_field_value(previous, &rest, 0).unwrap();
+                }
+                card.update_field_value(&id, &"x".repeat(chars), 0).unwrap();
+                engine
+                    .vauchi_mut()
+                    .update_own_card(&card)
+                    .expect("within the limit");
+                return;
+            }
+            Err(other) => panic!("unexpected refusal: {other:?}"),
+        }
+    }
+}
+
+// @internal
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn an_edit_that_would_take_a_view_past_the_update_limit_is_refused_inline() {
+    let mut engine = engine_on_my_info();
+    let mut card = engine.vauchi().own_card().unwrap().expect("own card");
+    let field = ContactField::new(FieldType::Custom, "Short", "a", 0);
+    let field_id = field.id().to_string();
+    card.field_visibility_mut().set_everyone(&field_id);
+    card.add_field(field).unwrap();
+    engine.vauchi_mut().update_own_card(&card).expect("saved");
+    fill_view_to_within(&mut engine, 20);
+    let before = card_bytes(&engine);
+    let _ = engine.navigate_to(AppScreen::FormDialog {
+        dialog_type: FormDialogType::EditField {
+            field_id,
+            field_label: "Short".into(),
+            current_value: "a".into(),
+            current_note: None,
+        },
+    });
+    act(
+        &mut engine,
+        UserAction::TextChanged {
+            component_id: "field_value".into(),
+            value: "v".repeat(100),
+        },
+    );
+
+    let message = inline_validation_error(submit(&mut engine), "field_value");
+    assert_eq!(message, "Something went wrong");
+    assert_eq!(card_bytes(&engine), before, "the edit was saved");
+}
+
+// @internal
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn a_name_that_would_take_a_view_past_the_update_limit_is_refused_inline() {
+    let mut engine = engine_on_my_info();
+    fill_view_to_within(&mut engine, 20);
+    let _ = engine.navigate_to(AppScreen::FormDialog {
+        dialog_type: FormDialogType::EditName {
+            current_name: "Ana".into(),
+        },
+    });
+    act(
+        &mut engine,
+        UserAction::TextChanged {
+            component_id: "display_name".into(),
+            value: "A".repeat(100),
+        },
+    );
+
+    let message = inline_validation_error(submit(&mut engine), "display_name");
+    assert_eq!(message, "Something went wrong");
+    let card = engine.vauchi().own_card().unwrap().expect("own card");
+    assert_eq!(card.display_name(), "Ana");
+}
+
+// @internal
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn a_picture_that_would_take_a_view_past_the_update_limit_shows_the_generic_text() {
+    let mut engine = engine_on_my_info();
+    fill_view_to_within(&mut engine, 20);
+    let _ = engine.navigate_to(AppScreen::AvatarEditor);
+    let picture = vauchi_core::avatar::generate_initials_avatar([0, 128, 255], 32);
+    let _ = engine.handle_hardware_event(vauchi_core::Event::ImageReceived { data: picture });
+
+    let result = submit_avatar(&mut engine);
+
+    let ActionResult::ShowAlert { message, .. } = result else {
+        panic!("expected an alert, got {result:?}");
+    };
+    assert_eq!(message, "Something went wrong");
+    let card = engine.vauchi().own_card().unwrap().expect("own card");
+    assert_eq!(card.avatar(), None);
+}
+
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn submit_avatar(engine: &mut AppEngine) -> ActionResult {
+    engine.handle_action(UserAction::ActionPressed {
+        action_id: "save".into(),
+    })
+}

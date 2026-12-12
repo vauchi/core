@@ -192,8 +192,7 @@ fn edit_email(alice: &Vauchi, value: &str) {
 }
 
 /// A valid WebP of `size` bytes whose padding runs through every byte
-/// value, as compressed picture data does: about 3.6 JSON characters a
-/// byte, against two for a zero.
+/// value, as compressed picture data does.
 fn picture(size: usize) -> Vec<u8> {
     let mut bytes = avatar_of_size(size);
     let header = valid_avatar().len() + 8;
@@ -293,70 +292,71 @@ fn one_byte_past_the_largest_body_is_refused_and_the_ticks_go_on() {
     assert_eq!(held(&m.bob), email("a2@e.co"));
 }
 
-// Turned from a fault (vauchi/private#1589): a picture of typical bytes
-// carries about 3.6 JSON characters a byte inside the body, so on an
-// otherwise small card none of 1 KiB, 4 KiB or the 8,192-byte maximum
-// fits; each is refused at the edit and the owner's ticks go on.
+// Turned from a fault (vauchi/private#1589, #1618): a picture travels as
+// base64 text, four characters for three bytes, and the own card holds it
+// to 1,728 bytes. Of 1 KiB, 4 KiB and the 8,192-byte maximum on an
+// otherwise small card, the first is kept as given and the others are
+// encoded again under the cap at the edit; each arrives.
 // @internal
 #[test]
-fn pictures_of_1_4_and_8_kib_on_a_small_card_are_refused_at_the_edit() {
-    let mut sizes = Vec::new();
+fn pictures_of_1_4_and_8_kib_on_a_small_card_arrive() {
+    let mut arrived = Vec::new();
     for size in [1_024, 4_096, 8_192] {
         let mut m = meeting();
         tick(&mut m, &mut []);
         let small = m.alice.own_card().unwrap().unwrap();
-        let (audience, max, measured) = refusal(
-            m.alice
-                .update_own_card(&pictured(&small, picture(size)))
-                .map(drop),
-        );
-        assert_eq!((audience, max), (bob(&m), MAX_BODY_BYTES), "{size}");
-        sizes.push(measured);
-        edit_email(&m.alice, "p1@e.co");
-        assert_eq!(
-            tick(&mut m, &mut []),
-            (Sync::Sent(1), [40, 2], vec![Sync::Received(1)]),
-            "{size}"
-        );
-        assert_eq!(held(&m.bob), email("p1@e.co"), "{size}");
+        m.alice
+            .update_own_card(&pictured(&small, picture(size)))
+            .unwrap();
+        let stored = m.alice.own_card().unwrap().unwrap();
+        let stored = stored.avatar().unwrap().len();
+        assert!(stored <= 1_728, "{size}: {stored}");
+        let ticks: Vec<_> = (0..4).map(|_| tick(&mut m, &mut []).2).collect();
+        assert_eq!(held(&m.bob).1, Some(stored), "{size}");
+        arrived.push((stored == size, ticks));
     }
-    assert_eq!(sizes, vec![4_215, 15_185, 29_809]);
+    let on = |n: usize| -> Vec<Vec<Sync>> {
+        (1..=4)
+            .map(|t| vec![Sync::Received(usize::from(t == n))])
+            .collect()
+    };
+    assert_eq!(arrived, vec![(true, on(3)), (false, on(2)), (false, on(2))]);
 }
 
-// The largest picture of typical bytes an otherwise small card carries:
-// it is accepted and arrives on the fourth tick, and the next valid size
-// is refused at the edit. A WebP's RIFF chunk is even, so sizes step by two.
+// The largest picture an otherwise small card keeps as given is the cap:
+// 1,728 bytes. Its body is 3,004 bytes, 980 under the limit, and it
+// arrives on the fourth tick. A WebP's RIFF chunk is even, so the next size is two bytes more,
+// and it is encoded again.
 // @internal
 #[test]
-fn the_largest_picture_a_small_card_carries_is_966_bytes() {
+fn the_largest_picture_a_small_card_keeps_as_given_is_1728_bytes() {
     let mut m = meeting();
     tick(&mut m, &mut []);
     let small = m.alice.own_card().unwrap().unwrap();
-    let smallest = (valid_avatar().len() + 9) / 2 * 2;
-    let largest = (smallest..=1_024)
-        .step_by(2)
-        .take_while(|&size| {
-            m.alice
-                .update_own_card(&pictured(&small, picture(size)))
-                .is_ok()
-        })
-        .last()
-        .unwrap();
-    assert_eq!(largest, 966);
+    let at_cap = pictured(&small, picture(1_728));
+    m.alice.update_own_card(&at_cap).unwrap();
     assert_eq!(
-        refusal(
-            m.alice
-                .update_own_card(&pictured(&small, picture(largest + 2)))
-                .map(drop)
-        ),
-        (bob(&m), MAX_BODY_BYTES, 3_991)
+        m.alice.own_card().unwrap().unwrap().avatar(),
+        at_cap.avatar()
+    );
+    assert_eq!(
+        signed(&m.alice, &at_cap).map(|body| body.len()),
+        Some(3_004)
     );
 
-    for _ in 0..3 {
-        tick(&mut m, &mut []);
-    }
-    assert_eq!(tick(&mut m, &mut []).2, vec![Sync::Received(1)]);
-    assert_eq!(held(&m.bob).1, Some(largest));
+    let ticks: Vec<Vec<Sync>> = (0..4).map(|_| tick(&mut m, &mut []).2).collect();
+    let quiet = || vec![Sync::Received(0)];
+    assert_eq!(
+        ticks,
+        vec![quiet(), quiet(), quiet(), vec![Sync::Received(1)]]
+    );
+    assert_eq!(held(&m.bob).1, Some(1_728));
+
+    let past = pictured(&small, picture(1_730));
+    m.alice.update_own_card(&past).unwrap();
+    let stored = m.alice.own_card().unwrap().unwrap();
+    assert_ne!(stored.avatar(), past.avatar());
+    assert!(stored.avatar().unwrap().len() <= 1_728);
 }
 
 // A card at the 65,536-byte card limit whose entries are hidden from Bob

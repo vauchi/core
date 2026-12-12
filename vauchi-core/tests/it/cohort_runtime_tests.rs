@@ -405,6 +405,8 @@ mod sealed;
 
 #[path = "cohort_runtime/card_size_observed.rs"]
 mod card_size_observed;
+#[path = "cohort_runtime/picture_cap.rs"]
+mod picture_cap;
 #[path = "cohort_runtime/view_fit.rs"]
 mod view_fit;
 #[path = "cohort_runtime/view_fit_property.rs"]

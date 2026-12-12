@@ -223,8 +223,8 @@ fn paths() -> Vec<Path> {
         },
         Path {
             name: "a picture",
-            pads: 1,
-            margin: 700,
+            pads: PADS,
+            margin: 150,
             prepare: |_| String::new(),
             grow: |m, _| {
                 let card = m.alice.own_card()?.unwrap();

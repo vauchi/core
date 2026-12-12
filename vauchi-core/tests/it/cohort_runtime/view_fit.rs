@@ -506,3 +506,89 @@ fn entries_added_before_the_identity_exists_are_held_to_the_update_limit() {
         "{created:?}"
     );
 }
+
+/// Deleting a contact is never refused (vauchi/private#1618), even when it
+/// takes another contact's view past the limit: Bob is in Old, with a name
+/// of 100 characters and Carol, and in New, alone and a minute younger,
+/// which lists an entry of 400 characters. Bob's update shows New's
+/// presentation, the group with fewer members; with Carol gone the two tie
+/// and the older, Old, wins, so his update grows by the longer name. This
+/// pins today's behaviour for the change that fixes it inside the reviewed
+/// sync paths: the deletion succeeds, every later tick fails until the card
+/// shrinks, a write that grows Bob's view is refused at the size it already
+/// has, and removing an entry he sees lets the ticks run again.
+// @internal
+#[test]
+fn deleting_a_contact_that_takes_a_view_past_the_limit_stops_the_ticks() {
+    let mut m = meeting();
+    let bob = bob_id(&m);
+    let carol_identity = vauchi_core::Identity::create("Carol", NOW);
+    let carol = Contact::from_exchange(
+        *carol_identity.signing_public_key(),
+        ContactCard::new("Carol"),
+        SymmetricKey::generate(),
+        NOW,
+    );
+    let carol_id = carol.id().to_owned();
+    m.alice.add_contact(carol).unwrap();
+    let old = group_with_bob(&m, "Old");
+    m.alice
+        .set_group_display_name_override(&old, Some(&"n".repeat(100)))
+        .unwrap();
+    m.alice.add_contact_to_group(&old, &carol_id).unwrap();
+    m.clock.advance(Duration::from_secs(60));
+    let new = group_with_bob(&m, "New");
+    let listed = unruled(&m.alice, "Listed", 400);
+    m.alice
+        .set_group_field_visibility(&new, &listed, true)
+        .unwrap();
+    let most = PADS * 1_000;
+    let (audience, _, size) = refused(pad(&m.alice, most, PADS).map(drop));
+    assert_eq!(audience, UpdateAudience::Contact(bob.clone()));
+    let pads = pad(&m.alice, most - (size - MAX_BODY_BYTES), PADS).unwrap();
+    tick(&mut m);
+
+    let deleted = m.alice.remove_contact(&carol_id);
+    let ticks: Vec<String> = (0..3)
+        .map(|_| {
+            let outcome = format!("{:?}", m.alice.sync().map(drop));
+            m.clock.advance(Duration::from_secs(60));
+            m.monotonic.advance(Duration::from_secs(60));
+            outcome
+        })
+        .collect();
+    let (audience, max, size) = refused(edit_card(&m.alice, |card| {
+        let value = format!(
+            "{}x",
+            card.fields()
+                .iter()
+                .find(|f| f.id() == pads[0])
+                .unwrap()
+                .value()
+        );
+        card.update_field_value(&pads[0], &value, NOW).unwrap();
+    }));
+    let shrunk = edit_card(&m.alice, |card| card.remove_field(&pads[0]).unwrap());
+    tick(&mut m);
+
+    let stalled = r#"Err(InvalidState("cohort session state unavailable"))"#;
+    assert_eq!(
+        (
+            deleted.ok(),
+            ticks,
+            audience,
+            max,
+            size > MAX_BODY_BYTES + 1,
+            shrunk.is_ok()
+        ),
+        (
+            Some(true),
+            vec![stalled.to_owned(); 3],
+            UpdateAudience::Contact(bob),
+            MAX_BODY_BYTES,
+            true,
+            true
+        ),
+        "one more character measured {size} bytes"
+    );
+}

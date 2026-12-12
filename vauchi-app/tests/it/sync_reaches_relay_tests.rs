@@ -222,6 +222,36 @@ fn an_open_app_whose_sync_failed_wakes_for_the_next_sync_not_at_once() {
     );
 }
 
+// A sync asked for inside the wait after a failure is throttled, not
+// tried; the chip keeps the failure until a sync runs again
+// (vauchi/private#1625).
+// @internal
+#[test]
+fn a_sync_asked_for_inside_the_wait_after_a_failure_keeps_the_failure_on_the_chip() {
+    let mut world = alice_with_a_contact();
+    world.gateway.answer_ohttp_action(
+        "cohort_register",
+        serde_json::json!({"status": "error", "error": "not_enabled"}),
+    );
+    let sync_now = || UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    };
+
+    drop(world.engine.handle_action(sync_now()));
+    let after_failure = sync_chip_kind(&world.engine);
+    let asked = world.gateway.ohttp_actions();
+    drop(world.engine.handle_action(sync_now()));
+    let after_the_second_ask = sync_chip_kind(&world.engine);
+
+    assert!(asked.iter().any(|action| action == "cohort_register"));
+    assert_eq!(after_failure, Some(vauchi_app::ui::IndicatorKind::Error));
+    assert_eq!(world.gateway.ohttp_actions(), asked);
+    assert_eq!(
+        after_the_second_ask,
+        Some(vauchi_app::ui::IndicatorKind::Error)
+    );
+}
+
 fn assert_fixed_cohort_slots(world: &World) {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use vauchi_core::notice::session::FAST;

@@ -98,7 +98,9 @@ fn view_for_bob(card: &ContactCard) -> ContactCard {
     view
 }
 
-/// The body Alice would sign for Bob's view, or `None` past `MAX_BODY_BYTES`.
+/// The body Alice would sign for Bob's view at revision 1, or `None` past
+/// `MAX_BODY_BYTES`. The tests here publish at revisions under 10; each
+/// digit a later revision has is one byte more.
 fn signed(alice: &Vauchi, card: &ContactCard) -> Option<Vec<u8>> {
     let identity = alice.identity().unwrap();
     let signing = alice

@@ -242,8 +242,8 @@ impl ProfileEngine {
 
     /// [`Self::periodic_sync_tick`] for a scheduler running while the app is
     /// in the background: after a tick that tried to sync, the next deadline
-    /// is drawn from the background schedule whatever the sync answered
-    /// (#603 option 2). A tick before the deadline keeps it: an OS scheduler
+    /// is drawn from the background schedule whatever the sync answered,
+    /// a failure included (#603 option 2, vauchi/private#1625). A tick before the deadline keeps it: an OS scheduler
     /// also wakes the worker early, and a fresh draw on each early wake moves
     /// the deadline away for good (vauchi/private#1093). A foreground caller
     /// keeps the 60 s schedule.
@@ -255,20 +255,18 @@ impl ProfileEngine {
         // minute's tick already ran; it tried to sync, so it draws the
         // background gap like any other (private#1375).
         let tried_to_sync = self.sync_due();
-        let outcome = self.periodic_sync_tick()?;
-        let early = matches!(outcome, VauchiSyncOutcome::TooSoon { .. }) && !tried_to_sync;
-        if early
-            || matches!(
-                outcome,
-                VauchiSyncOutcome::NoIdentity | VauchiSyncOutcome::NotConnected
-            )
-        {
-            return Ok(outcome);
+        let outcome = self.periodic_sync_tick();
+        let keeps_the_deadline = match &outcome {
+            Ok(VauchiSyncOutcome::TooSoon { .. }) | Err(_) => !tried_to_sync,
+            Ok(VauchiSyncOutcome::NoIdentity | VauchiSyncOutcome::NotConnected) => true,
+            Ok(VauchiSyncOutcome::Ok { .. }) => false,
+        };
+        if !keeps_the_deadline {
+            let gap = self.draw_background_sync_gap(budget);
+            let deadline = self.monotonic.now() + gap;
+            self.relay().next_sync_allowed = Some(deadline);
         }
-        let gap = self.draw_background_sync_gap(budget);
-        let deadline = self.monotonic.now() + gap;
-        self.relay().next_sync_allowed = Some(deadline);
-        Ok(outcome)
+        outcome
     }
 
     /// Disconnect: clear the cached OHTTP key and sync timing state.

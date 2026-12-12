@@ -380,3 +380,90 @@ fn submit_avatar(engine: &mut AppEngine) -> ActionResult {
         action_id: "save".into(),
     })
 }
+
+/// Ana with an entry of 500 characters, hidden and in no group, a group
+/// `Close`, and the update a contact met next would receive 20 bytes
+/// short of the limit: granting the entry to `Close` takes the update a
+/// member met next would receive past it (vauchi/private#1618).
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn a_grant_past_the_update_limit() -> (AppEngine, String, String) {
+    let mut engine = engine_on_my_info();
+    let entry = ContactField::new(FieldType::Custom, "Long", &"l".repeat(500), 0);
+    let entry_id = entry.id().to_string();
+    engine.vauchi_mut().add_own_field(entry).expect("saved");
+    let group = engine.vauchi().create_group("Close").expect("group");
+    fill_view_to_within(&mut engine, 20);
+    (engine, entry_id, group.id().to_string())
+}
+
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn granted(engine: &AppEngine, group: &str, entry: &str) -> bool {
+    engine
+        .vauchi()
+        .list_groups()
+        .unwrap()
+        .iter()
+        .any(|g| g.id() == group && g.visible_fields().iter().any(|f| f == entry))
+}
+
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+fn alert_message(result: ActionResult) -> String {
+    match result {
+        ActionResult::ShowAlert { message, .. } => message,
+        other => panic!("expected the refusal shown, got {other:?}"),
+    }
+}
+
+// @internal
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn a_grant_on_the_entry_past_the_update_limit_is_refused_and_stays_off() {
+    let (mut engine, entry, group) = a_grant_past_the_update_limit();
+    let _ = engine.navigate_to(AppScreen::MyInfoEntryDetail {
+        field_id: entry.clone(),
+    });
+
+    let result = engine.handle_action(UserAction::ItemToggled {
+        component_id: "group_visibility".into(),
+        item_id: group.clone(),
+    });
+
+    let message = alert_message(result);
+    let screen = engine.current_screen();
+    let toggle_on = screen.components.iter().any(|c| {
+        matches!(c, Component::ToggleList { id, items, .. }
+            if id == "group_visibility"
+                && items.iter().any(|item| item.id == group && item.selected))
+    });
+    assert_eq!(
+        (
+            message.as_str(),
+            granted(&engine, &group, &entry),
+            toggle_on
+        ),
+        ("Something went wrong", false, false)
+    );
+}
+
+// @internal
+#[cfg(all(feature = "notice-core", feature = "network-http"))]
+#[test]
+fn a_grant_on_the_group_past_the_update_limit_shows_the_generic_text() {
+    let (mut engine, entry, group) = a_grant_past_the_update_limit();
+    let _ = engine.navigate_to(AppScreen::GroupDetail {
+        group_id: group.clone(),
+    });
+
+    let result = engine.handle_action(UserAction::ItemToggled {
+        component_id: "field_visibility".into(),
+        item_id: entry.clone(),
+    });
+
+    assert_eq!(
+        (
+            alert_message(result).as_str(),
+            granted(&engine, &group, &entry)
+        ),
+        ("Something went wrong", false)
+    );
+}

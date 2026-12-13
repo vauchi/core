@@ -306,6 +306,51 @@ fn an_open_app_whose_key_fetch_failed_wakes_for_the_next_sync_not_at_once() {
     );
 }
 
+// A tap on "Sync now" inside the wait after a failed key fetch is too soon,
+// as one after a failed sync is: it fetched the key again on every tap
+// (vauchi/private#1625).
+// @internal
+#[test]
+fn a_sync_asked_for_inside_the_wait_after_a_failed_key_fetch_fetches_nothing() {
+    let mut world = alice_opened_without_a_gateway_key(
+        |config| {
+            let relay = config.relay.server_url.clone();
+            config.with_relay(relay, SignedGateway::new(0x41).anchor())
+        },
+        |_| {},
+    );
+    for _ in 0..2 {
+        world
+            .gateway
+            .queue("ohttp-key-signed", CannedResponse::status(503));
+    }
+    let sync_now = || UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    };
+
+    for _ in 0..3 {
+        drop(world.engine.handle_action(sync_now()));
+    }
+    let fetched_inside_the_wait = key_fetches(&world.gateway);
+    let chip_inside_the_wait = sync_chip_kind(&world.engine);
+    world
+        .engine
+        .vauchi_mut()
+        .set_next_sync_allowed(std::time::Instant::now());
+    drop(world.engine.handle_action(sync_now()));
+
+    assert_eq!(fetched_inside_the_wait, 1);
+    assert_eq!(
+        chip_inside_the_wait,
+        Some(vauchi_app::ui::IndicatorKind::Error)
+    );
+    assert_eq!(
+        key_fetches(&world.gateway),
+        2,
+        "a tap after the wait fetched no key"
+    );
+}
+
 fn key_fetches(gateway: &MockRelay) -> usize {
     gateway
         .received()

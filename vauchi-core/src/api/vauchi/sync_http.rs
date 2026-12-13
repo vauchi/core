@@ -309,17 +309,20 @@ impl ProfileEngine {
     /// serves as an implicit reachability check, avoiding a direct HTTPS
     /// connection that would leak the client's IP address.
     ///
-    /// A failure waits for the next tick as a failed sync does: the open app
-    /// connects before each sync it finds due (vauchi/private#1625).
+    /// A failed fetch waits for the next tick as a failed sync does: the open
+    /// app connects before each sync it finds due. A connect stopped at a
+    /// gate made no request and leaves the next sync as it was
+    /// (vauchi/private#1625).
     pub fn connect(&mut self) -> VauchiResult<()> {
-        let connected = self.fetch_the_gateway_key();
+        let relay_url = self.route_for_the_gateway_key()?;
+        let connected = self.fetch_the_gateway_key(&relay_url);
         if connected.is_err() {
             self.wait_for_the_next_tick();
         }
         connected
     }
 
-    fn fetch_the_gateway_key(&mut self) -> VauchiResult<()> {
+    fn route_for_the_gateway_key(&self) -> VauchiResult<String> {
         // 1. Identity gate
         if self.identity.is_none() {
             return Err(VauchiError::IdentityNotInitialized);
@@ -331,10 +334,12 @@ impl ProfileEngine {
                 ),
             ));
         }
+        self.distinct_ohttp_route().ok_or_else(ohttp_route_error)
+    }
 
+    fn fetch_the_gateway_key(&mut self, relay_url: &str) -> VauchiResult<()> {
         // 2. Obtain OHTTP key bytes (cached → fetch)
-        let relay_url = self.distinct_ohttp_route().ok_or_else(ohttp_route_error)?;
-        let key_bytes = self.resolve_ohttp_key(&relay_url)?;
+        let key_bytes = self.resolve_ohttp_key(relay_url)?;
 
         // 3-4. Validate and store
         let client = OhttpClient::new(key_bytes).map_err(VauchiError::Network)?;

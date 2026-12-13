@@ -419,3 +419,6 @@ mod crash_world;
 
 #[path = "cohort_runtime/crash_sweep.rs"]
 mod crash_sweep;
+
+#[path = "cohort_runtime/background_catch_up.rs"]
+mod background_catch_up;

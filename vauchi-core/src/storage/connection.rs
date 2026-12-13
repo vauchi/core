@@ -7,6 +7,8 @@
 use rusqlite::Connection;
 use std::path::Path;
 
+#[cfg(any(test, feature = "testing"))]
+use crate::crash_point;
 use crate::crypto::SymmetricKey;
 
 use super::{Storage, StorageError};
@@ -242,7 +244,11 @@ impl Storage {
         if self.commit_fault.replace(false) {
             return Err(StorageError::Database(rusqlite::Error::QueryReturnedNoRows));
         }
+        #[cfg(any(test, feature = "testing"))]
+        crash_point::point("before a storage commit");
         self.conn.execute_batch("COMMIT")?;
+        #[cfg(any(test, feature = "testing"))]
+        crash_point::point("after a storage commit");
         self.reseal()
     }
 

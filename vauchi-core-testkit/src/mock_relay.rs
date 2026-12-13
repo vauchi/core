@@ -328,6 +328,28 @@ impl MockRelay {
         });
     }
 
+    /// Every record the cohort store has filed so far.
+    pub fn cohort_store_filed(&self) -> super::cohort_store::Filed {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_ref()
+                .expect("serve_cohort_reads_as_the_relay first")
+                .filed()
+        })
+    }
+
+    /// The cohort store holds what `filed` holds, and nothing filed since.
+    pub fn put_back_cohort_store(&self, filed: super::cohort_store::Filed) {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_mut()
+                .expect("serve_cohort_reads_as_the_relay first")
+                .put_back(filed);
+        });
+    }
+
     /// What the store has served on the read path so far.
     pub fn cohort_read_meter(&self) -> super::cohort_store::ReadMeter {
         self.with_gateway(|gateway| {

@@ -25,6 +25,8 @@ use vauchi_protocol::v2::{
 use super::error::NetworkError;
 use super::ohttp_key_trust::{HeldOhttpKey, accept_signed_key};
 use crate::clock::Clock;
+#[cfg(any(test, feature = "testing"))]
+use crate::crash_point;
 use crate::version::{APP_COMPAT_VERSION, VersionPolicy};
 use vauchi_protocol::ohttp_key::{
     AnchorRollover, MAX_RECORD_BYTES, MAX_ROLLOVER_CHAIN, ROLLOVER_BYTES, SignedKeyConfig,
@@ -967,12 +969,16 @@ impl HttpTransport {
         let ohttp_url = format!("{}/v2/ohttp", self.config.relay_url);
         self.pacer.pace();
         self.check_request_window()?;
+        #[cfg(any(test, feature = "testing"))]
+        crash_point::point("before a relay request");
         let resp = agent
             .post(&ohttp_url)
             .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
             .content_type("message/ohttp-req")
             .send(encrypted)
             .map_err(Self::map_ureq_error)?;
+        #[cfg(any(test, feature = "testing"))]
+        crash_point::point("after a relay request");
         self.note_delay_window(&resp);
         let policy = self.check_response_status(&resp)?;
         if let (Some(p), Ok(mut stored)) = (policy, self.last_version_policy.lock()) {

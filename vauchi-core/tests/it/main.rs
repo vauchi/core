@@ -25,6 +25,7 @@ mod contact_move_tests;
 mod contacts_management_scenario_tests;
 mod content_over_ohttp_tests;
 mod content_update_setting_tests;
+mod crash_point_tests;
 mod duress_vocabulary_persistence_tests;
 mod e2e;
 mod emergency_wipe_sends_nothing_tests;

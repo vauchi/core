@@ -116,6 +116,11 @@ type PeriodKey = (u64, String, String, u64);
 /// replaced once.
 type Slots = BTreeMap<(String, u64), (Vec<u8>, bool)>;
 
+/// What a store has filed, to put back with [`CohortStore::put_back`]: a
+/// relay's disk as it was at one moment.
+#[derive(Clone)]
+pub struct Filed(BTreeMap<PeriodKey, Slots>);
+
 pub struct CohortStore {
     clock: Arc<dyn Clock>,
     behind_secs: i64,
@@ -172,6 +177,16 @@ impl CohortStore {
 
     pub fn fill_with(&mut self, filler: Filler) {
         self.filler = Some(filler);
+    }
+
+    /// Every record filed so far.
+    pub fn filed(&self) -> Filed {
+        Filed(self.written.clone())
+    }
+
+    /// The store holds what `filed` holds, and nothing filed since.
+    pub fn put_back(&mut self, filed: Filed) {
+        self.written = filed.0;
     }
 
     fn relay_now(&self) -> u64 {

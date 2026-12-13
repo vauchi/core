@@ -30,6 +30,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 mod byte_reader;
 mod capacity;
 pub mod clock;
+#[cfg(any(test, feature = "testing"))]
+pub mod crash_point;
 pub mod limits;
 pub mod monotonic;
 pub mod rng;

@@ -387,6 +387,79 @@ fn a_sync_asked_for_inside_the_wait_after_a_failed_key_fetch_fetches_nothing() {
     );
 }
 
+// Inside a wait no failure set, here the gap drawn when the shell reports the
+// OS's background budget, a tap shows the throttle as a connected sync would
+// and fetches no key (vauchi/private#1625).
+// @internal
+#[test]
+fn a_sync_asked_for_inside_a_wait_without_a_failure_shows_the_throttle_and_fetches_nothing() {
+    use vauchi_app::i18n::{Locale, get_string, get_string_with_args};
+    let mut world = alice_opened_without_a_gateway_key(
+        |config| {
+            let relay = config.relay.server_url.clone();
+            config.with_relay(relay, SignedGateway::new(0x41).anchor())
+        },
+        |_| {},
+    );
+    world
+        .engine
+        .dispatch(vauchi_core::Event::BackgroundBudgetObserved {
+            window_secs: 24 * 3600,
+            runs: 4,
+        })
+        .expect("budget");
+    let chip_before = sync_chip(&world.engine);
+    let wait_before = world.engine.vauchi().time_until_sync_due().expect("wait");
+
+    drop(world.engine.handle_action(UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    }));
+    let wait_after = world.engine.vauchi().time_until_sync_due().expect("wait");
+
+    assert_eq!(
+        chip_before,
+        Some((
+            vauchi_app::ui::IndicatorKind::Neutral,
+            get_string(Locale::ENGLISH, "sync.chip_idle")
+        ))
+    );
+    assert!(
+        wait_after > std::time::Duration::from_secs(60),
+        "no wait after the budget report: {wait_after:?}"
+    );
+    assert_eq!(key_fetches(&world.gateway), 0);
+    let throttles: Vec<_> = (wait_after.as_secs()..=wait_before.as_secs())
+        .map(|seconds| {
+            Some((
+                vauchi_app::ui::IndicatorKind::Neutral,
+                get_string_with_args(
+                    Locale::ENGLISH,
+                    "sync.chip_retry_in",
+                    &[("seconds", &seconds.to_string())],
+                ),
+            ))
+        })
+        .collect();
+    let chip_after = sync_chip(&world.engine);
+    assert!(
+        throttles.contains(&chip_after),
+        "chip {chip_after:?}, Core's wait {wait_before:?} to {wait_after:?}"
+    );
+}
+
+fn sync_chip(engine: &AppEngine) -> Option<(vauchi_app::ui::IndicatorKind, String)> {
+    engine
+        .current_screen()
+        .components
+        .into_iter()
+        .find_map(|component| match component {
+            vauchi_app::ui::Component::Indicator {
+                id, kind, label, ..
+            } if id == "sync" => Some((kind, label)),
+            _ => None,
+        })
+}
+
 fn key_fetches(gateway: &MockRelay) -> usize {
     gateway
         .received()

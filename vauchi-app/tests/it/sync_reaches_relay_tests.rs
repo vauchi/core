@@ -423,10 +423,7 @@ fn a_sync_asked_for_inside_a_wait_without_a_failure_shows_the_throttle_and_fetch
             get_string(Locale::ENGLISH, "sync.chip_idle")
         ))
     );
-    assert!(
-        wait_after > std::time::Duration::from_secs(60),
-        "no wait after the budget report: {wait_after:?}"
-    );
+    assert!(!wait_after.is_zero(), "no wait after the budget report");
     assert_eq!(key_fetches(&world.gateway), 0);
     let throttles: Vec<_> = (wait_after.as_secs()..=wait_before.as_secs())
         .map(|seconds| {

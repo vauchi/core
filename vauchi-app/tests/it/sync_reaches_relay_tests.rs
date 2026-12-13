@@ -264,6 +264,42 @@ fn a_sync_asked_for_inside_the_wait_after_a_failure_keeps_the_failure_on_the_chi
     );
 }
 
+// A scheduler tick that syncs clears a failure from the chip as a tapped sync
+// does; kept, a tap inside the throttle after it showed the old failure
+// (vauchi/private#1625).
+// @internal
+#[test]
+fn a_scheduler_sync_after_a_failure_clears_it_from_the_chip() {
+    let mut world = alice_with_a_contact();
+    world.gateway.queue_ohttp_action(
+        "cohort_register",
+        serde_json::json!({"status": "error", "error": "not_enabled"}),
+    );
+    let sync_now = || UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    };
+
+    drop(world.engine.handle_action(sync_now()));
+    let after_failure = sync_chip_kind(&world.engine);
+    world
+        .engine
+        .vauchi_mut()
+        .set_next_sync_allowed(std::time::Instant::now());
+    let (tick, _) = world.engine.scheduler_sync_tick().expect("tick");
+    drop(world.engine.handle_action(sync_now()));
+
+    assert_eq!(after_failure, Some(vauchi_app::ui::IndicatorKind::Error));
+    assert!(
+        matches!(tick, vauchi_core::VauchiSyncOutcome::Ok { .. }),
+        "{tick:?}"
+    );
+    assert_eq!(
+        sync_chip_kind(&world.engine),
+        Some(vauchi_app::ui::IndicatorKind::Neutral),
+        "the tap inside the throttle after the scheduler's sync"
+    );
+}
+
 // An open app that cannot fetch the gateway key, offline or refused, does
 // not try again on every wakeup (vauchi/private#1625).
 // @internal

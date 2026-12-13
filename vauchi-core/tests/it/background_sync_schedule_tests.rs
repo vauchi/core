@@ -42,6 +42,18 @@ fn client_without_a_gateway_key(
     application: &MockRelay,
     configure: impl FnOnce(VauchiConfig) -> VauchiConfig,
 ) -> (Vauchi, tempfile::TempDir) {
+    let (mut vauchi, dir) = client_without_an_identity(outer, application, configure);
+    vauchi.create_identity("Background").expect("identity");
+    (vauchi, dir)
+}
+
+/// A client before onboarding, with `configure` applied to its
+/// configuration.
+fn client_without_an_identity(
+    outer: &MockRelay,
+    application: &MockRelay,
+    configure: impl FnOnce(VauchiConfig) -> VauchiConfig,
+) -> (Vauchi, tempfile::TempDir) {
     accept_cohort_writes(outer);
     let dir = tempfile::tempdir().expect("temp dir");
     let config = configure(
@@ -51,9 +63,7 @@ fn client_without_a_gateway_key(
             .with_ohttp_relay_url(outer.url())
             .with_test_request_limit(),
     );
-    let mut vauchi = Vauchi::new(config).expect("create Vauchi");
-    vauchi.create_identity("Background").expect("identity");
-    (vauchi, dir)
+    (Vauchi::new(config).expect("create Vauchi"), dir)
 }
 
 // @internal
@@ -277,4 +287,54 @@ fn a_failed_connect_never_brings_the_next_sync_forward() {
             "{deadline}: due in {before:?} before the failed connect, {after:?} after"
         );
     }
+}
+
+// A connect stopped before any request, for want of an identity or by
+// offline mode, has nothing to wait for. Left with a deadline, the new
+// identity's first sync answered TooSoon (vauchi/private#1625).
+// @internal
+#[test]
+fn a_connect_that_made_no_request_leaves_the_next_sync_due() {
+    let outer = MockRelay::start();
+    outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
+    let application = MockRelay::start();
+    let (mut before_onboarding, _dir) =
+        client_without_an_identity(&outer, &application, |config| config);
+    let (mut offline, _offline_dir) =
+        client_without_a_gateway_key(&outer, &application, |mut config| {
+            config.offline = true;
+            config
+        });
+
+    let without_identity = before_onboarding.connect();
+    before_onboarding
+        .create_identity("Background")
+        .expect("identity");
+    let while_offline = offline.connect();
+
+    assert!(
+        matches!(without_identity, Err(VauchiError::IdentityNotInitialized)),
+        "{without_identity:?}"
+    );
+    assert!(
+        matches!(
+            while_offline,
+            Err(VauchiError::Network(NetworkError::ConnectionFailed(_)))
+        ),
+        "{while_offline:?}"
+    );
+    assert_eq!(
+        before_onboarding.time_until_sync_due(),
+        Some(Duration::ZERO),
+        "the new identity's first sync"
+    );
+    assert_eq!(
+        offline.time_until_sync_due(),
+        Some(Duration::ZERO),
+        "the sync after the offline connect"
+    );
+    assert!(
+        outer.received().is_empty(),
+        "a connect that should stop at its gate reached the relay"
+    );
 }

@@ -81,19 +81,37 @@ impl AppEngine {
         #[cfg(feature = "network-http")]
         {
             use std::time::{SystemTime, UNIX_EPOCH};
-            // A fresh process holds no OHTTP session and `sync()` would
-            // return `NotConnected` without touching the network.
-            if !self.vauchi.has_ohttp_key()
-                && let Err(error) = self.vauchi.connect()
-            {
-                self.note_sync_error(&error);
-                self.sync_chrome_status = SyncChromeStatus::Failed;
-                return;
-            }
             let now_unix = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            // A fresh process holds no OHTTP session and `sync()` would
+            // return `NotConnected` without touching the network.
+            if !self.vauchi.has_ohttp_key() {
+                // Inside the wait a connect would fetch the key on every
+                // tap; the sync it leads to would answer TooSoon anyway
+                // (vauchi/private#1625).
+                if let Some(wait) = self
+                    .vauchi
+                    .time_until_sync_due()
+                    .filter(|until| !until.is_zero())
+                {
+                    let too_soon = vauchi_core::api::VauchiSyncOutcome::TooSoon {
+                        retry_after_secs: wait.as_secs().max(1),
+                    };
+                    self.sync_chrome_status = SyncChromeStatus::after_outcome(
+                        &too_soon,
+                        self.sync_chrome_status,
+                        now_unix,
+                    );
+                    return;
+                }
+                if let Err(error) = self.vauchi.connect() {
+                    self.note_sync_error(&error);
+                    self.sync_chrome_status = SyncChromeStatus::Failed;
+                    return;
+                }
+            }
             self.sync_chrome_status = match self.vauchi.sync() {
                 Ok(outcome) => {
                     SyncChromeStatus::after_outcome(&outcome, self.sync_chrome_status, now_unix)

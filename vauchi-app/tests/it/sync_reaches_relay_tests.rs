@@ -300,6 +300,31 @@ fn a_scheduler_sync_after_a_failure_clears_it_from_the_chip() {
     );
 }
 
+// A scheduler tick that did not sync says nothing about the last sync the
+// person asked for: inside the wait it leaves the chip as it was
+// (vauchi/private#1625).
+// @internal
+#[test]
+fn a_scheduler_tick_inside_the_wait_leaves_the_chip_as_it_was() {
+    let mut world = alice_with_a_contact();
+    drop(world.engine.handle_action(UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    }));
+    let chip_before = sync_chip(&world.engine);
+
+    let (tick, _) = world.engine.scheduler_sync_tick().expect("tick");
+
+    assert_eq!(
+        chip_before.as_ref().map(|(kind, _)| kind),
+        Some(&vauchi_app::ui::IndicatorKind::Active)
+    );
+    assert!(
+        matches!(tick, vauchi_core::VauchiSyncOutcome::TooSoon { .. }),
+        "{tick:?}"
+    );
+    assert_eq!(sync_chip(&world.engine), chip_before);
+}
+
 // An open app that cannot fetch the gateway key, offline or refused, does
 // not try again on every wakeup (vauchi/private#1625).
 // @internal

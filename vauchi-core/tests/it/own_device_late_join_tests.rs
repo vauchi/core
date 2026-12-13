@@ -123,7 +123,7 @@ pub(crate) fn link_laptop(w: &mut Three) {
     link_via_channel_without_pictures(&w.phone, &mut w.laptop, "Laptop", now);
 }
 
-fn outbox(device: &Vauchi) -> usize {
+pub(crate) fn outbox(device: &Vauchi) -> usize {
     device
         .storage()
         .stream()

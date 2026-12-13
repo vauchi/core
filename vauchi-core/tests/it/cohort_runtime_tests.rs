@@ -413,3 +413,9 @@ mod stuck_view_model;
 mod view_fit;
 #[path = "cohort_runtime/view_fit_property.rs"]
 mod view_fit_property;
+
+#[path = "cohort_runtime/crash_world.rs"]
+mod crash_world;
+
+#[path = "cohort_runtime/crash_sweep.rs"]
+mod crash_sweep;

@@ -338,3 +338,33 @@ fn a_connect_that_made_no_request_leaves_the_next_sync_due() {
         "a connect that should stop at its gate reached the relay"
     );
 }
+
+// The third gate: an OHTTP relay on the application relay's own origin is
+// no route, and a connect refused for it made no request either
+// (vauchi/private#1625).
+// @internal
+#[test]
+fn a_connect_without_a_distinct_ohttp_route_leaves_the_next_sync_due() {
+    let outer = MockRelay::start();
+    outer.enable_ohttp_gateway(&SignedGateway::new(0x41), window_of(NOW));
+    let application = MockRelay::start();
+    let (mut vauchi, _dir) = client_without_a_gateway_key(&outer, &application, |config| {
+        config.with_ohttp_relay_url(application.url())
+    });
+
+    let connected = vauchi.connect();
+
+    assert!(
+        matches!(
+            &connected,
+            Err(VauchiError::Network(NetworkError::ConnectionFailed(reason)))
+                if reason.contains("distinct")
+        ),
+        "{connected:?}"
+    );
+    assert_eq!(vauchi.time_until_sync_due(), Some(Duration::ZERO));
+    assert!(
+        outer.received().is_empty() && application.received().is_empty(),
+        "a connect without a route reached a relay"
+    );
+}

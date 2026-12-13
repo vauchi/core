@@ -16,7 +16,7 @@
 //! reached the relay that the reopened profile does not account for" is
 //! read from what the reopened profile does next, not from its store.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use vauchi_core::api::VauchiSyncOutcome;
@@ -141,6 +141,10 @@ fn check_place(world: &mut CrashWorld, owed: &Owed, from: usize, place: &str) ->
     let retry_from = world.mark();
     let retry = world.sync(ALICE);
     let retried = world.offered_since(retry_from);
+    every_slot_offered(&delivered, &retried, place);
+    if let Err(error) = &retry {
+        panic!("{place}: the reopened profile's first sync failed: {error:?}");
+    }
     let second_from = world.mark();
     let second = world.sync(ALICE);
     assert_eq!(
@@ -203,6 +207,26 @@ fn accounted_for(delivered: &[Offered], retried: &[Offered], place: &str) {
             record.slot
         );
     }
+}
+
+/// The ended tick and the reopened profile's first sync, both in the swept
+/// minute, together offered every slot of Alice's tick: a slot recorded as
+/// written that never reached the relay shows here.
+fn every_slot_offered(delivered: &[Offered], retried: &[Offered], place: &str) {
+    let offered: BTreeSet<(&str, u64)> = delivered
+        .iter()
+        .chain(retried)
+        .map(|write| (&*write.class, write.slot))
+        .collect();
+    let missing: Vec<(&str, u64)> = (0..FAST.notices as u64)
+        .map(|slot| ("notice", slot))
+        .chain((0..FAST.contents as u64).map(|slot| ("content", slot)))
+        .filter(|slot| !offered.contains(slot))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{place}: the swept minute's slots {missing:?} never reached the relay"
+    );
 }
 
 /// For every minute, device, class and slot the relay saw, one record.

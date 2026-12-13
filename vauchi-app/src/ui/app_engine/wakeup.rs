@@ -67,6 +67,16 @@ impl AppEngine {
             let outcome = self.vauchi.background_sync_tick(budget)?;
             (outcome, self.next_background_gap())
         };
+        // Only a sync that ran stamps the chip: a throttle or a missing key
+        // here says nothing about the last sync the person asked for.
+        if matches!(outcome, vauchi_core::VauchiSyncOutcome::Ok { .. }) {
+            let now_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since_epoch| since_epoch.as_secs())
+                .unwrap_or(0);
+            self.sync_chrome_status =
+                super::SyncChromeStatus::after_outcome(&outcome, self.sync_chrome_status, now_unix);
+        }
         Ok((outcome, background_wakeup(gap)))
     }
 

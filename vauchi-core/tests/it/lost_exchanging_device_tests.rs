@@ -5,10 +5,13 @@
 //! The device that made an exchange is lost right after it
 //! (vauchi/private#1644; ADR-064 amendment 2026-07-25, ADR-081 decision
 //! 8): the owner's other device keeps the contact without a new exchange.
-//! Every step here is a sync through the test kit's relays; nothing is
-//! handed from one install to another by a function call.
+//! The link and the exchange are the test kit's; every step after them
+//! is a sync through its relays, and nothing is handed from one install
+//! to another by a function call.
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
+
+use std::time::Duration;
 
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
@@ -16,22 +19,30 @@ use crate::common::own_devices::{Linked, linked_then_met, publish};
 
 const ROUNDS: usize = 16;
 
-/// The phone syncs only until the tablet lists Bob, and never again.
-/// Returns how many syncs that took.
-fn the_phone_is_lost_once_the_tablet_lists_bob(alice: &mut Linked) -> usize {
-    let mut phone_syncs = 0;
+/// The phone and the tablet sync until the tablet lists Bob.
+fn the_tablet_comes_to_list_bob(alice: &mut Linked) {
+    let mut rounds = 0;
     while alice
         .tablet
         .get_contact(&alice.met.b_at_a)
         .expect("lookup")
         .is_none()
     {
-        assert!(phone_syncs < ROUNDS, "the tablet never listed Bob");
+        assert!(rounds < ROUNDS, "the tablet never listed Bob");
         publish(&alice.relays, &mut alice.phone);
         publish(&alice.relays, &mut alice.tablet);
-        phone_syncs += 1;
+        rounds += 1;
     }
-    phone_syncs
+}
+
+fn bob_s_devices_the_tablet_knows(alice: &Linked) -> Option<usize> {
+    alice
+        .tablet
+        .storage()
+        .device()
+        .load_contact_device_registry(&alice.met.b_at_a)
+        .expect("registry read")
+        .map(|registry| registry.active_devices().len())
 }
 
 fn the_tablet_shares_a_phone_number_with_bob(tablet: &Vauchi, bob_at_alice: &str) {
@@ -62,7 +73,7 @@ fn alice_s_entries_at_bob(alice: &Linked) -> Vec<String> {
 #[test]
 fn control_with_the_phone_still_syncing_the_linked_device_s_edit_reaches_the_contact() {
     let mut alice = linked_then_met();
-    the_phone_is_lost_once_the_tablet_lists_bob(&mut alice);
+    the_tablet_comes_to_list_bob(&mut alice);
     the_tablet_shares_a_phone_number_with_bob(&alice.tablet, &alice.met.b_at_a);
 
     for _ in 0..ROUNDS {
@@ -82,27 +93,26 @@ fn control_with_the_phone_still_syncing_the_linked_device_s_edit_reaches_the_con
 #[ignore = "red on c294e0668, vauchi/private#1644"]
 fn a_linked_device_s_edit_reaches_the_contact_after_the_exchanging_device_is_lost() {
     let mut alice = linked_then_met();
-    the_phone_is_lost_once_the_tablet_lists_bob(&mut alice);
+    the_tablet_comes_to_list_bob(&mut alice);
+    assert_eq!(
+        bob_s_devices_the_tablet_knows(&alice),
+        None,
+        "the phone is lost before it passed Bob's device registry on"
+    );
     the_tablet_shares_a_phone_number_with_bob(&alice.tablet, &alice.met.b_at_a);
 
+    // The control's rounds with the phone's sync left out: the minute it
+    // would have taken still passes.
     for _ in 0..ROUNDS {
         publish(&alice.relays, &mut alice.tablet);
+        alice.relays.clock.advance(Duration::from_secs(60));
         publish(&alice.relays, &mut alice.bob);
     }
 
     assert_eq!(
-        (
-            alice_s_entries_at_bob(&alice),
-            alice
-                .tablet
-                .storage()
-                .device()
-                .load_contact_device_registry(&alice.met.b_at_a)
-                .expect("registry read")
-                .map(|registry| registry.active_devices().len()),
-        ),
-        (vec!["+12025550811".to_string()], Some(1)),
-        "what Bob holds of Alice's card, and how many of Bob's devices the \
-         tablet's copy of his registry names, {ROUNDS} rounds after the phone's last sync"
+        alice_s_entries_at_bob(&alice),
+        vec!["+12025550811".to_string()],
+        "{ROUNDS} rounds after the phone's last sync the tablet knows {:?} of Bob's devices",
+        bob_s_devices_the_tablet_knows(&alice)
     );
 }

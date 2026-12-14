@@ -55,7 +55,7 @@ fn interval() -> Duration {
     Duration::from_secs(DEMO_UPDATE_INTERVAL_SECS)
 }
 
-// @internal
+// @scenario: onboarding :: Demo contact updates demonstrate value
 #[test]
 fn an_app_opened_once_a_tip_is_due_shows_the_next_tip() {
     let (vauchi, clock) = ada_with_tips();

@@ -445,6 +445,51 @@ mod tests {
         assert_eq!(server.join().unwrap(), Vec::<u8>::new());
     }
 
+    /// The count the app reads to say "Nothing was sent." (private#896): a
+    /// request the certificate check refused is not among those that may
+    /// have left; any other outcome is, a failure included.
+    // @internal
+    #[test]
+    fn only_a_request_refused_by_the_certificate_is_not_counted_as_one_that_may_have_left() {
+        let pacer = Arc::new(crate::network::request_pacer::RequestPacer::ohttp());
+        let transport_to = |relay_url: String| {
+            HttpTransport::new(HttpTransportConfig {
+                relay_url,
+                timeout_ms: 5_000,
+                allow_direct: true,
+                pinned_certs: vec![PinnedCertificate::from_cert_der(SERVER).unwrap()],
+                ..HttpTransportConfig::default()
+            })
+            .with_pacer(pacer.clone())
+        };
+        let refusing = TcpListener::bind("127.0.0.1:0").unwrap();
+        let refusing_url = format!(
+            "https://localhost:{}",
+            refusing.local_addr().unwrap().port()
+        );
+        let server = serve_once(refusing);
+        let closing = TcpListener::bind("127.0.0.1:0").unwrap();
+        let closing_url = format!("https://localhost:{}", closing.local_addr().unwrap().port());
+        let closer = std::thread::spawn(move || drop(closing.accept().unwrap()));
+
+        let refused = transport_to(refusing_url).fetch_signed_ohttp_key();
+        let after_the_refusal = pacer.requests_that_may_have_left();
+        let closed = transport_to(closing_url).fetch_signed_ohttp_key();
+
+        assert!(
+            matches!(refused, Err(NetworkError::RelayNotVerified)),
+            "{refused:?}"
+        );
+        assert_eq!(server.join().unwrap(), Vec::<u8>::new());
+        assert_eq!(after_the_refusal, 0);
+        closer.join().unwrap();
+        assert!(
+            matches!(closed, Err(ref error) if !matches!(error, NetworkError::RelayNotVerified)),
+            "{closed:?}"
+        );
+        assert_eq!(pacer.requests_that_may_have_left(), 1);
+    }
+
     /// DC-05: the cause stays in the log; the text a shell may show names
     /// none of it.
     // @internal

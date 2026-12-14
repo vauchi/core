@@ -269,6 +269,13 @@ impl ProfileEngine {
         outcome
     }
 
+    /// How many relay requests of this device may have left it so far: all
+    /// but those the relay's certificate check refused before any byte was
+    /// written. Unchanged across a failed sync, no request of it left.
+    pub fn relay_requests_that_may_have_left(&self) -> u64 {
+        self.ohttp_pacer().requests_that_may_have_left()
+    }
+
     /// Disconnect: clear the cached OHTTP key and sync timing state.
     ///
     /// After calling this, `sync()` returns `NotConnected` until `connect()` is

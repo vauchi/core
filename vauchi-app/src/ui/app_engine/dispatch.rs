@@ -85,6 +85,7 @@ impl AppEngine {
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
+            let left_before = self.vauchi.relay_requests_that_may_have_left();
             // A fresh process holds no OHTTP session and `sync()` would
             // return `NotConnected` without touching the network.
             if !self.vauchi.has_ohttp_key() {
@@ -108,7 +109,7 @@ impl AppEngine {
                 }
                 if let Err(error) = self.vauchi.connect() {
                     self.note_sync_error(&error);
-                    self.sync_chrome_status = SyncChromeStatus::Failed;
+                    self.sync_chrome_status = self.status_after_sync_error(&error, left_before);
                     return;
                 }
             }
@@ -118,10 +119,23 @@ impl AppEngine {
                 }
                 Err(error) => {
                     self.note_sync_error(&error);
-                    SyncChromeStatus::Failed
+                    self.status_after_sync_error(&error, left_before)
                 }
             };
         }
+    }
+
+    /// The chip after a sync that ended in `error`. Nothing of it was sent
+    /// when no relay request may have left since `left_before`, the count
+    /// read as the sync began.
+    #[cfg(feature = "network-http")]
+    pub(super) fn status_after_sync_error(
+        &self,
+        error: &vauchi_core::VauchiError,
+        left_before: u64,
+    ) -> SyncChromeStatus {
+        let nothing_sent = self.vauchi.relay_requests_that_may_have_left() == left_before;
+        SyncChromeStatus::after_error(error, nothing_sent)
     }
 
     /// What a failed sync means for what the app shows. A relay that

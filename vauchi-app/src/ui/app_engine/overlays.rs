@@ -90,6 +90,13 @@ pub enum SyncChromeStatus {
         /// Seconds until the next sync may run.
         retry_after_secs: u64,
     },
+    /// The most recent sync stopped because the relay's certificate could
+    /// not be verified (vauchi/private#896). A calm chip of its own, kind
+    /// `Error`, and a detail on My Info.
+    NotVerified {
+        /// No request of that sync may have left the device.
+        nothing_sent: bool,
+    },
 }
 
 impl SyncChromeStatus {
@@ -105,11 +112,46 @@ impl SyncChromeStatus {
         use vauchi_core::api::VauchiSyncOutcome;
         match outcome {
             VauchiSyncOutcome::Ok { .. } => SyncChromeStatus::Synced { unix_ts: now_unix },
-            VauchiSyncOutcome::TooSoon { .. } if previous == SyncChromeStatus::Failed => previous,
+            VauchiSyncOutcome::TooSoon { .. } if previous.is_failure() => previous,
             VauchiSyncOutcome::TooSoon { retry_after_secs } => SyncChromeStatus::Throttled {
                 retry_after_secs: *retry_after_secs,
             },
             _ => previous,
+        }
+    }
+
+    /// The status the chip shows after a sync that ended in `error`: a
+    /// relay whose certificate could not be verified has its own, and
+    /// anything else is a failed sync. `nothing_sent` is whether no request
+    /// of that sync may have left the device.
+    pub fn after_error(error: &vauchi_core::VauchiError, nothing_sent: bool) -> SyncChromeStatus {
+        use vauchi_core::network::NetworkError;
+        match error {
+            vauchi_core::VauchiError::Network(NetworkError::RelayNotVerified) => {
+                SyncChromeStatus::NotVerified { nothing_sent }
+            }
+            _ => SyncChromeStatus::Failed,
+        }
+    }
+
+    fn is_failure(&self) -> bool {
+        matches!(
+            self,
+            SyncChromeStatus::Failed | SyncChromeStatus::NotVerified { .. }
+        )
+    }
+
+    /// The sentence My Info shows under the chip, for a status that needs
+    /// more than the chip can say.
+    pub fn detail(&self, locale: Locale) -> Option<String> {
+        match self {
+            SyncChromeStatus::NotVerified { nothing_sent: true } => {
+                Some(get_string(locale, "sync.not_verified_detail_nothing_sent"))
+            }
+            SyncChromeStatus::NotVerified {
+                nothing_sent: false,
+            } => Some(get_string(locale, "sync.not_verified_detail")),
+            _ => None,
         }
     }
 
@@ -135,6 +177,10 @@ impl SyncChromeStatus {
                     &[("seconds", &retry_after_secs.to_string())],
                 ),
                 IndicatorKind::Neutral,
+            ),
+            SyncChromeStatus::NotVerified { .. } => (
+                get_string(locale, "sync.chip_not_verified"),
+                IndicatorKind::Error,
             ),
         }
     }
@@ -419,6 +465,9 @@ impl AppEngine {
     /// - `Idle`: label "Sync", kind `Neutral`, action_id `Some("sync_now")`
     /// - `Synced { .. }`: label "Synced", kind `Active`, action_id `Some("sync_now")`
     /// - `Failed`: label "Sync failed", kind `Error`, action_id `Some("sync_now")`
+    /// - `NotVerified { .. }`: label "Relay not verified", kind `Error`,
+    ///   action_id `Some("sync_now")`; on My Info a `sync_detail` caption
+    ///   under it
     ///
     /// Timestamp formatting in the `Synced` label is deferred — a
     /// follow-up MR can render "Synced HH:MM" once locale-aware
@@ -455,9 +504,21 @@ impl AppEngine {
         if already_present {
             return screen;
         }
-        let (label, kind) = self
-            .sync_chrome_status
-            .chip(self.render_context.resolved_locale());
+        let locale = self.render_context.resolved_locale();
+        if screen.screen_id == "my_info"
+            && let Some(detail) = self.sync_chrome_status.detail(locale)
+        {
+            screen.components.insert(
+                0,
+                Component::Text {
+                    id: "sync_detail".into(),
+                    content: detail,
+                    style: TextStyle::Caption,
+                    a11y: None,
+                },
+            );
+        }
+        let (label, kind) = self.sync_chrome_status.chip(locale);
         screen.components.insert(
             0,
             Component::Indicator {

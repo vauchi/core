@@ -60,12 +60,20 @@ impl AppEngine {
         &mut self,
     ) -> vauchi_core::VauchiResult<(vauchi_core::VauchiSyncOutcome, vauchi_core::Command)> {
         let budget = self.background_budget;
-        let (outcome, gap) = if self.in_foreground {
-            let outcome = self.vauchi.periodic_sync_tick()?;
-            (outcome, self.vauchi.draw_background_sync_gap(budget))
+        let left_before = self.vauchi.relay_requests_that_may_have_left();
+        let tick = if self.in_foreground {
+            self.vauchi.periodic_sync_tick()
         } else {
-            let outcome = self.vauchi.background_sync_tick(budget)?;
-            (outcome, self.next_background_gap())
+            self.vauchi.background_sync_tick(budget)
+        };
+        // A failed tick sets the chip as a failed tap does (vauchi/private#896).
+        let outcome = tick.inspect_err(|error| {
+            self.sync_chrome_status = self.status_after_sync_error(error, left_before);
+        })?;
+        let gap = if self.in_foreground {
+            self.vauchi.draw_background_sync_gap(budget)
+        } else {
+            self.next_background_gap()
         };
         // Only a sync that ran stamps the chip: a throttle or a missing key
         // here says nothing about the last sync the person asked for.

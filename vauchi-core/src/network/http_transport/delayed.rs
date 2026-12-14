@@ -228,14 +228,14 @@ impl HttpTransport {
         let ticket = hex::encode(ticket_bytes);
 
         self.pacer.pace();
-        let resp = self
-            .get_agent()?
-            .post(&format!("{}/v2/ohttp-async", self.config.relay_url))
-            .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
-            .header(TICKET_HEADER, &ticket)
-            .content_type("message/ohttp-req")
-            .send(encrypted)
-            .map_err(Self::map_ureq_error)?;
+        let resp = self.sent(
+            self.get_agent()?
+                .post(&format!("{}/v2/ohttp-async", self.config.relay_url))
+                .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
+                .header(TICKET_HEADER, &ticket)
+                .content_type("message/ohttp-req")
+                .send(encrypted),
+        )?;
         if resp.status().as_u16() == 404 {
             self.record_delay_window(DelayWindowAdvert::Withdrawn);
         }
@@ -256,7 +256,7 @@ impl HttpTransport {
             self.config.relay_url, pending.ticket
         );
         self.pacer.pace();
-        let Ok(resp) = self.get_agent()?.get(&url).call() else {
+        let Ok(resp) = self.sent(self.get_agent()?.get(&url).call()) else {
             return Ok(still_pending(pending));
         };
         match resp.status().as_u16() {

@@ -10,6 +10,7 @@
 //! and paces the rest, so in any `t` seconds a client sends at most
 //! `burst + rate·t` requests.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,7 @@ pub struct RequestPacer {
     clock: Arc<dyn MonotonicClock>,
     sleeper: Arc<dyn Sleeper>,
     bucket: Mutex<Bucket>,
+    may_have_left: AtomicU64,
 }
 
 struct Bucket {
@@ -54,7 +56,19 @@ impl RequestPacer {
                 tokens: f64::from(burst.max(1)),
                 refilled_at,
             }),
+            may_have_left: AtomicU64::new(0),
         }
+    }
+
+    /// How many requests of the transports sharing this pacer may have
+    /// left the device: every one sent, whatever its outcome, except those
+    /// the relay's certificate check refused before any byte was written.
+    pub fn requests_that_may_have_left(&self) -> u64 {
+        self.may_have_left.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn note_a_request_that_may_have_left(&self) {
+        self.may_have_left.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The OHTTP pacing with the system clock and real sleeps.

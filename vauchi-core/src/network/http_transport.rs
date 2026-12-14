@@ -316,7 +316,7 @@ impl HttpTransport {
     pub fn fetch_cdn_version_policy(&self) -> Option<VersionPolicy> {
         const CDN_URL: &str = "https://version.vauchi.app/v1/policy.json";
         let agent = self.agent.as_ref().ok()?;
-        let resp = agent.get(CDN_URL).call().ok()?;
+        let resp = self.sent(agent.get(CDN_URL).call()).ok()?;
         let body: String = resp.into_body().read_to_string().ok()?;
         VersionPolicy::from_cdn_json(&body).ok()
     }
@@ -356,11 +356,12 @@ impl HttpTransport {
     ) -> Result<Vec<u8>, NetworkError> {
         let agent = self.agent.as_ref().map_err(|e| e.clone())?;
         let url = format!("{}{path}", self.config.relay_url);
-        let resp = agent
-            .get(&url)
-            .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
-            .call()
-            .map_err(Self::map_ureq_error)?;
+        let resp = self.sent(
+            agent
+                .get(&url)
+                .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
+                .call(),
+        )?;
         let policy = self.check_response_status(&resp)?;
         if let (Some(p), Ok(mut stored)) = (policy, self.last_version_policy.lock()) {
             *stored = Some(p);
@@ -971,12 +972,13 @@ impl HttpTransport {
         self.check_request_window()?;
         #[cfg(any(test, feature = "testing"))]
         crash_point::point("before a relay request");
-        let resp = agent
-            .post(&ohttp_url)
-            .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
-            .content_type("message/ohttp-req")
-            .send(encrypted)
-            .map_err(Self::map_ureq_error)?;
+        let resp = self.sent(
+            agent
+                .post(&ohttp_url)
+                .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
+                .content_type("message/ohttp-req")
+                .send(encrypted),
+        )?;
         #[cfg(any(test, feature = "testing"))]
         crash_point::point("after a relay request");
         self.note_delay_window(&resp);
@@ -1007,6 +1009,16 @@ impl HttpTransport {
     }
 
     /// Map a ureq transport error to [`NetworkError`].
+    /// A request's outcome, mapped, and counted on the pacer as one that
+    /// may have left unless the relay's certificate refused it.
+    fn sent<T>(&self, outcome: Result<T, ureq::Error>) -> Result<T, NetworkError> {
+        let outcome = outcome.map_err(Self::map_ureq_error);
+        if !matches!(outcome, Err(NetworkError::RelayNotVerified)) {
+            self.pacer.note_a_request_that_may_have_left();
+        }
+        outcome
+    }
+
     pub(super) fn map_ureq_error(e: ureq::Error) -> NetworkError {
         if let Some(cause) = super::tls_pinning::certificate_refusal(&e) {
             tracing::warn!(%cause, "relay certificate not verified");
@@ -1083,11 +1095,12 @@ impl HttpTransport {
         body: &Req,
     ) -> Result<Resp, NetworkError> {
         let agent = self.get_agent()?;
-        let resp = agent
-            .post(url)
-            .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
-            .send_json(body)
-            .map_err(Self::map_ureq_error)?;
+        let resp = self.sent(
+            agent
+                .post(url)
+                .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
+                .send_json(body),
+        )?;
         let policy = self.check_response_status(&resp)?;
         if let (Some(p), Ok(mut stored)) = (policy, self.last_version_policy.lock()) {
             *stored = Some(p);
@@ -1100,11 +1113,12 @@ impl HttpTransport {
 
     fn get_json<Resp: serde::de::DeserializeOwned>(&self, url: &str) -> Result<Resp, NetworkError> {
         let agent = self.get_agent()?;
-        let resp = agent
-            .get(url)
-            .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
-            .call()
-            .map_err(Self::map_ureq_error)?;
+        let resp = self.sent(
+            agent
+                .get(url)
+                .header("X-App-Compat-Version", &APP_COMPAT_VERSION.to_string())
+                .call(),
+        )?;
         let policy = self.check_response_status(&resp)?;
         if let (Some(p), Ok(mut stored)) = (policy, self.last_version_policy.lock()) {
             *stored = Some(p);

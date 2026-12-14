@@ -86,6 +86,18 @@ struct Attempts<'a> {
     writer: Option<NoticeWriter<'a>>,
     transport: Option<HttpTransport>,
     refused: Option<RefusedWindow>,
+    changed: CardsChanged,
+}
+
+/// Cards a sync moved that change what the other side holds: contacts
+/// whose card received here changed this device's copy, and contacts sent
+/// a card other than the one they last had from this device. The
+/// milestones count these; `received` and `sent` count every card moved,
+/// the one a meeting's first sync repeats among them (vauchi/private#848).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CardsChanged {
+    pub(super) received: usize,
+    pub(super) sent: usize,
 }
 
 /// A window whose commit the store refused because the notice state's row
@@ -97,32 +109,35 @@ struct RefusedWindow {
 }
 
 impl ProfileEngine {
-    pub(super) fn sync_cohort(&self) -> VauchiResult<VauchiSyncOutcome> {
+    pub(super) fn sync_cohort(&self) -> VauchiResult<(VauchiSyncOutcome, CardsChanged)> {
         self.sync_cohort_with_options(false)
     }
 
     pub(super) fn sync_cohort_for_self_removal(&self) -> VauchiResult<VauchiSyncOutcome> {
         self.sync_cohort_with_options(true)
+            .map(|(outcome, _)| outcome)
     }
 
     fn sync_cohort_with_options(
         &self,
         urgent_self_removal: bool,
-    ) -> VauchiResult<VauchiSyncOutcome> {
+    ) -> VauchiResult<(VauchiSyncOutcome, CardsChanged)> {
         if self.identity.is_none() {
             return Err(unavailable());
         }
         let now = self.clock.unix_seconds();
         failing_items::forget_noted_failure(self);
         let Some(writer) = self.storage.try_notice_writer()? else {
-            return Ok(VauchiSyncOutcome::TooSoon {
+            let too_soon = VauchiSyncOutcome::TooSoon {
                 retry_after_secs: 1,
-            });
+            };
+            return Ok((too_soon, CardsChanged::default()));
         };
         let mut attempts = Attempts {
             writer: Some(writer),
             transport: None,
             refused: None,
+            changed: CardsChanged::default(),
         };
         let mut outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
         // WHY: a second engine on this profile changed something while this
@@ -140,7 +155,7 @@ impl ProfileEngine {
             failing_items::forget_noted_failure(self);
             outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
         }
-        outcome
+        outcome.map(|outcome| (outcome, attempts.changed))
     }
 
     fn sync_cohort_once(
@@ -178,7 +193,9 @@ impl ProfileEngine {
             writer,
             transport,
             refused: refused_now,
+            changed,
         } = attempts;
+        *changed = CardsChanged::default();
         let transport = &*transport.get_or_insert_with(|| {
             self.build_relay_transport(
                 &self.config.relay.server_url,
@@ -266,6 +283,10 @@ impl ProfileEngine {
                 }
                 Preparation::Read(read) => {
                     let mut read = *read;
+                    *changed = CardsChanged {
+                        received: read.incoming.len(),
+                        sent: 0,
+                    };
                     self.finish_read(
                         std::mem::take(&mut read.events),
                         std::mem::take(&mut read.incoming),
@@ -295,6 +316,10 @@ impl ProfileEngine {
             }
             let received = value.read.received;
             let fetched = value.read.fetched;
+            let changed_now = CardsChanged {
+                received: value.read.incoming.len(),
+                sent: value.edited_cards_sent,
+            };
             self.finish_read(
                 std::mem::take(&mut value.read.events),
                 std::mem::take(&mut value.read.incoming),
@@ -322,6 +347,7 @@ impl ProfileEngine {
             })();
             let count = prepared.finish(now)?;
             sent?;
+            *changed = changed_now;
             Ok(VauchiSyncOutcome::Ok {
                 received,
                 fetched,

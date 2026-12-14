@@ -141,15 +141,9 @@ impl ProfileEngine {
             ) {
                 self.notice_state_untrusted = true;
             }
-            let mut outcome = round?;
-            if let VauchiSyncOutcome::Ok {
-                received,
-                sent,
-                aha_moments,
-                ..
-            } = &mut outcome
-            {
-                *aha_moments = self.trigger_sync_aha_moments(*received, *sent);
+            let (mut outcome, changed) = round?;
+            if let VauchiSyncOutcome::Ok { aha_moments, .. } = &mut outcome {
+                *aha_moments = self.trigger_sync_aha_moments(changed.received, changed.sent);
             }
             Ok(outcome)
         }
@@ -388,9 +382,11 @@ impl ProfileEngine {
 
     /// Fires the sync-driven milestones for a completed cycle.
     ///
-    /// Counts, not storage state, decide: a cycle that moved nothing is not
-    /// a first delivery. Non-fatal for the same reason as the first-contact
-    /// moment — the sync already succeeded.
+    /// Counts of cards that changed what the other side holds decide, not
+    /// every card moved: the first sync after a meeting repeats the cards
+    /// the exchange gave and is no update (vauchi/private#848). Non-fatal
+    /// for the same reason as the first-contact moment — the sync already
+    /// succeeded.
     fn trigger_sync_aha_moments(
         &self,
         received: usize,

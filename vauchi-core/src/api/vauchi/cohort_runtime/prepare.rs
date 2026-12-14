@@ -11,8 +11,9 @@ use super::pairs::{ObservedPair, ObservedSnapshots, Pair, load_pairs};
 use super::receive::{self, ReadResult};
 use super::state::{Checkpoint, GroupMarker, KnownPair, PairId, PairTarget, unavailable};
 use crate::api::VauchiResult;
+use crate::card::{ContactCard, ContactField};
 use crate::notice::direction::Sender;
-use crate::notice::groups::{GroupsError, VisibleCard};
+use crate::notice::groups::{Groups, GroupsError, VisibleCard};
 use crate::notice::own_pairing::OwnDeviceAuth;
 use crate::notice::rollback_guard::StateId;
 use crate::notice::session::{FAST, StreamSchedule};
@@ -34,6 +35,9 @@ pub(super) struct Value {
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) read: ReadResult,
+    /// Contacts this tick sends a card that differs from the one this
+    /// device last published to them (vauchi/private#848).
+    pub(super) edited_cards_sent: usize,
 }
 
 pub(super) enum Preparation {
@@ -80,6 +84,7 @@ pub(super) fn draft(
             false,
             ReadResult::default(),
             Vec::new(),
+            0,
         );
     }
     let read_from = if state.cursors.all_set() {
@@ -132,7 +137,7 @@ pub(super) fn draft(
     read.absorb(opened);
     look_back::keep(engine, &context, window)?;
     heal::refresh_returned(&state, &mut pairs, now);
-    reconcile_groups(engine, &mut state, &context, &mut pairs)?;
+    let edited = reconcile_groups(engine, &mut state, &context, &mut pairs)?;
     let scrubbed = scrub_blocked_senders(engine, &mut state, &context, now)?;
     heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
     let roster: Vec<_> = pairs
@@ -228,6 +233,13 @@ pub(super) fn draft(
         .filter(|pair| pair.pair.sender.last_written().update > 0)
         .map(|pair| pair.pair.id.target.clone())
         .collect();
+    let edited_cards_sent = state
+        .planned_updates
+        .iter()
+        .filter_map(PairTarget::contact_id)
+        .filter(|contact| edited.contains(*contact))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
     state.plan = Some(
         SessionPlan::prepare(
             write,
@@ -241,7 +253,15 @@ pub(super) fn draft(
     state.tick = Some(tick);
     state.context = Some(context.digest);
     super::guard::stamp(&mut state, parent);
-    finish_draft(state, pairs, &context, true, read, scrubbed)
+    finish_draft(
+        state,
+        pairs,
+        &context,
+        true,
+        read,
+        scrubbed,
+        edited_cards_sent,
+    )
 }
 
 /// Whether a further catch-up step in a minute whose tick is sent reads
@@ -460,12 +480,36 @@ fn held_on_this_tick(engine: &ProfileEngine, view: &View, fit: &UpdateFit) -> Va
     Ok(signed.is_none())
 }
 
+/// Whether `view` shows its contact something other than the card this
+/// device last published to them. A contact with no publication yet holds
+/// the card the exchange gave them: the first publication repeats it and
+/// is not an update (vauchi/private#848, owner 2026-12-15).
+fn changes_what_was_published(groups: &Groups, view: &View) -> bool {
+    groups
+        .card_for_contact(view.contact.id())
+        .is_some_and(|before| shown(&before) != shown(&view.card))
+}
+
+/// What a contact sees of a card. The visibility rules are this device's
+/// settings, and their map serializes in no fixed order.
+fn shown(card: &ContactCard) -> (&[ContactField], &str, Option<&str>, Option<&[u8]>) {
+    (
+        card.fields(),
+        card.display_name(),
+        card.bio(),
+        card.avatar(),
+    )
+}
+
+/// Reconciles the published views with the contacts' pairs. Returns the
+/// contacts whose published card this changed.
 fn reconcile_groups(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
     context: &Context,
     pairs: &mut [ObservedPair],
-) -> VauchiResult<()> {
+) -> VauchiResult<std::collections::BTreeSet<String>> {
+    let mut edited = std::collections::BTreeSet::new();
     let active: std::collections::BTreeSet<_> = pairs
         .iter()
         .filter_map(|pair| pair.pair.id.contact_id())
@@ -538,6 +582,9 @@ fn reconcile_groups(
                     state.revision,
                 )
             })?;
+            if signed.is_some() && changes_what_was_published(&state.groups, view) {
+                edited.insert(view.contact.id().to_owned());
+            }
             cards.extend(signed);
         }
         state.groups.reconcile(cards).map_err(|_| unavailable())?;
@@ -623,7 +670,7 @@ fn reconcile_groups(
         });
     }
     state.known.sort_by(|left, right| left.id.cmp(&right.id));
-    Ok(())
+    Ok(edited)
 }
 
 /// Adds a pair's directions and pending keys to a draft's writes, each at
@@ -693,6 +740,7 @@ fn finish_draft(
     write_directions: bool,
     read: ReadResult,
     mut writes: Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
+    edited_cards_sent: usize,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
     let mut own_writes = Vec::new();
     let mut ready = Vec::new();
@@ -716,6 +764,7 @@ fn finish_draft(
             cohort: context.cohort,
             created_at: context.created_at,
             read,
+            edited_cards_sent,
         })),
     })
 }

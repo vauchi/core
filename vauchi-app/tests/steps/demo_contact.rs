@@ -2,16 +2,32 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
 use cucumber::{given, then, when};
+use vauchi_app::i18n;
+use vauchi_app::ui::{AppEngine, AppScreen};
+use vauchi_core::clock::FakeClock;
+use vauchi_core::demo_contact::{DEMO_UPDATE_INTERVAL_SECS, get_demo_tips};
+use vauchi_core::{Command, PresentationNode, Vauchi};
 
 use crate::VauchiWorld;
 
 // ── Demo contact setup ─────────────────────────────────────────────────────
 
-/// Initializes the demo contact in the storage (safe to call when no real contacts exist).
+/// A fresh profile with the demo contact on a clock the scenario moves, so a
+/// tip falls due when a step says so (vauchi/private#903).
 #[given("I have the demo contact")]
 fn have_demo_contact(world: &mut VauchiWorld) {
-    world.vauchi.initialize_demo_contact().unwrap();
+    let clock = Arc::new(FakeClock::new(
+        UNIX_EPOCH + Duration::from_secs(1_790_000_000),
+    ));
+    let mut vauchi = Vauchi::in_memory_with_clock(clock.clone()).unwrap();
+    vauchi.create_identity("TestUser").unwrap();
+    vauchi.initialize_demo_contact().unwrap();
+    world.vauchi = vauchi;
+    world.demo_clock = Some(clock);
 }
 
 // ── Dismiss flow ───────────────────────────────────────────────────────────
@@ -41,27 +57,59 @@ fn tips_elsewhere(_world: &mut VauchiWorld) {}
 
 // ── Demo contact updates flow ──────────────────────────────────────────────
 
-/// No-op: re-opening the app is a lifecycle concern; the demo state persists in storage.
-#[when("I open the app later")]
-fn open_app_later(_world: &mut VauchiWorld) {}
-
-/// Advances the demo contact to the next tip (simulating a "has updated" state).
-#[when(expr = "the demo contact has {string}")]
-fn demo_contact_has_updated(world: &mut VauchiWorld, _update: String) {
-    world.vauchi.advance_demo_contact().unwrap();
+#[given("its next tip is due")]
+fn next_tip_is_due(world: &mut VauchiWorld) {
+    world
+        .demo_clock
+        .as_ref()
+        .expect("no demo clock — start with `I have the demo contact`")
+        .advance(Duration::from_secs(DEMO_UPDATE_INTERVAL_SECS));
 }
 
-/// No-op: the update indicator is a frontend presentation concern.
-#[then("I should see an update indicator")]
-fn see_update_indicator(_world: &mut VauchiWorld) {}
+/// The tip opening the app shows is the one after the tip onboarding started
+/// with; Core moves it on open, with no indicator and no copy of its own.
+#[then("the demo contact should show its next tip")]
+fn demo_contact_shows_next_tip(world: &mut VauchiWorld) {
+    let engine = world
+        .engine
+        .as_mut()
+        .expect("no AppEngine — open the app first");
+    let locale = engine.render_context().resolved_locale();
+    let tips = get_demo_tips();
+    let first = i18n::get_string(locale, &tips[0].title_key);
+    let next = i18n::get_string(locale, &tips[1].title_key);
 
-/// No-op: tap behavior is a frontend concern.
-#[then("tapping should show the changed field")]
-fn tapping_shows_changed_field(_world: &mut VauchiWorld) {}
+    let shown = shown_tip(engine, &i18n::get_string(locale, "demo_tip.dismiss"));
 
-/// No-op: user understanding is a UX/copy concern, not an API assertion.
-#[then("I should understand this is how real updates work")]
-fn understand_real_updates(_world: &mut VauchiWorld) {}
+    assert!(
+        shown.contains(&next) && !shown.contains(&first),
+        "the demo contact shows {shown:?}, not its next tip {next:?}"
+    );
+}
+
+fn shown_tip(engine: &mut AppEngine, dismiss: &str) -> String {
+    engine.navigate_to(AppScreen::Contacts);
+    let commands = engine.initial_commands().unwrap();
+    commands
+        .iter()
+        .find_map(|command| match command {
+            Command::ReplaceSurface { surface } => tip_in(&surface.nodes, dismiss),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no demo tip in {commands:#?}"))
+}
+
+fn tip_in(nodes: &[PresentationNode], dismiss: &str) -> Option<String> {
+    nodes.iter().find_map(|node| match node {
+        PresentationNode::Status {
+            title,
+            activation: Some(action),
+            ..
+        } if action.label == dismiss => Some(title.clone()),
+        PresentationNode::Group { children, .. } => tip_in(children, dismiss),
+        _ => None,
+    })
+}
 
 // ── Auto-remove after first real exchange ─────────────────────────────────
 

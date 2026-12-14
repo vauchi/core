@@ -109,6 +109,8 @@ pub struct VauchiWorld {
     pub contact_actions: Box<vauchi_core_testkit::scenarios::contact_actions::Notes>,
     /// The link Core gives the own card's social entry.
     pub profile_link: Option<String>,
+    /// The clock the demo contact's tips fall due on.
+    pub demo_clock: Option<std::sync::Arc<vauchi_core::clock::FakeClock>>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -173,6 +175,7 @@ impl VauchiWorld {
             last_action: None,
             contact_actions: Box::default(),
             profile_link: None,
+            demo_clock: None,
         }
     }
 

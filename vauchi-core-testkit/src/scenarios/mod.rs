@@ -25,4 +25,5 @@ pub mod restored_install;
 pub mod secure_channel;
 pub mod security_log;
 pub mod stored_card;
+pub mod unverified_relay;
 pub mod visibility_labels;

@@ -13,67 +13,15 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
-use std::net::TcpListener;
-use std::thread::JoinHandle;
-
 use vauchi_app::ui::{AppEngine, Component, IndicatorKind, UserAction, WorkflowEngine};
-use vauchi_core::ImportSource;
-use vauchi_core::api::{Vauchi, VauchiConfig};
-use vauchi_core::contact::Contact;
-use vauchi_core::contact_card::ContactCard;
-use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::network::tls_pinning::serve_one_connection_with_the_test_certificate;
 
 use crate::common::signed_gateway::SignedGateway;
+use vauchi_core_testkit::scenarios::unverified_relay::{GATEWAY_SEED, UnverifiedRelay};
 
 const NOT_VERIFIED_NOTHING_SENT: &str = "Could not verify the relay. Nothing was sent. \
      On a public or work network, try another network.";
 const NOT_VERIFIED: &str =
     "Could not verify the relay. On a public or work network, try another network.";
-
-struct World {
-    engine: AppEngine,
-    relay_url: String,
-    _dir: tempfile::TempDir,
-}
-
-/// Alice with one contact; her OHTTP relay is `relay_url`, anchored when
-/// `anchored`, so a connect fetches its signed key there.
-fn alice_with_a_contact(listener: &TcpListener, anchored: bool) -> World {
-    let relay_url = format!(
-        "https://localhost:{}",
-        listener.local_addr().unwrap().port()
-    );
-    let dir = tempfile::tempdir().expect("tempdir");
-    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-        .with_storage_key(SymmetricKey::generate());
-    let config = if anchored {
-        config.with_relay("http://127.0.0.1:1", SignedGateway::new(0x41).anchor())
-    } else {
-        config.with_relay_url("http://127.0.0.1:1")
-    }
-    .with_ohttp_relay_url(relay_url.clone());
-    let mut vauchi = Vauchi::new(config).expect("vauchi");
-    vauchi.create_identity("Alice").expect("identity");
-    vauchi
-        .add_contact(Contact::from_import(
-            "contact-Bob".into(),
-            ContactCard::new("Bob"),
-            ImportSource::VcardFile,
-            None,
-            0,
-        ))
-        .expect("contact");
-    World {
-        engine: AppEngine::new(vauchi),
-        relay_url,
-        _dir: dir,
-    }
-}
-
-fn serve_the_test_certificate(listener: TcpListener) -> JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || serve_one_connection_with_the_test_certificate(&listener))
-}
 
 fn sync_chip(engine: &AppEngine) -> (String, IndicatorKind) {
     engine
@@ -101,26 +49,31 @@ fn sync_detail(engine: &AppEngine) -> Option<String> {
         })
 }
 
+fn tap_sync(engine: &mut AppEngine) {
+    let _ = engine.handle_action(UserAction::ActionPressed {
+        action_id: "sync_now".into(),
+    });
+}
+
 // @scenario: certificate_pinning :: Connection rejected with mismatched certificate
 #[test]
 fn a_sync_against_a_relay_with_the_wrong_certificate_says_so_not_sync_failed() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut world = alice_with_a_contact(&listener, true);
-    let relay = serve_the_test_certificate(listener);
+    let relay = UnverifiedRelay::bind();
+    let (alice, _dir) = relay.alice_with_a_contact(true);
+    let mut engine = AppEngine::new(alice);
+    let read = relay.serve_the_test_certificate();
 
-    let _ = world.engine.handle_action(UserAction::ActionPressed {
-        action_id: "sync_now".into(),
-    });
+    tap_sync(&mut engine);
 
     assert_eq!(
-        sync_chip(&world.engine),
+        sync_chip(&engine),
         ("Relay not verified".to_string(), IndicatorKind::Error)
     );
     assert_eq!(
-        sync_detail(&world.engine).as_deref(),
+        sync_detail(&engine).as_deref(),
         Some(NOT_VERIFIED_NOTHING_SENT)
     );
-    assert_eq!(relay.join().unwrap(), Vec::<u8>::new());
+    assert_eq!(read.join().unwrap(), Vec::<u8>::new());
 }
 
 /// The held key's gateway still accepts it, so a failed key fetch falls
@@ -133,38 +86,31 @@ fn a_refusal_after_a_request_that_may_have_left_does_not_say_nothing_was_sent() 
     use vauchi_core::crypto::ohttp_key_trust::HeldOhttpKey;
     use vauchi_protocol::ohttp_key::window_of;
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut world = alice_with_a_contact(&listener, true);
-    let now = world.engine.vauchi().clock().unix_seconds();
-    let window = window_of(now) - 1;
-    world
-        .engine
-        .vauchi()
+    let relay = UnverifiedRelay::bind();
+    let (alice, _dir) = relay.alice_with_a_contact(true);
+    let window = window_of(alice.clock().unix_seconds()) - 1;
+    alice
         .storage()
         .ohttp_cache()
         .save_held_ohttp_key(
-            &world.relay_url,
+            &relay.url,
             &HeldOhttpKey {
                 window,
-                key_config: SignedGateway::new(0x41).key_config(window),
+                key_config: SignedGateway::new(GATEWAY_SEED).key_config(window),
             },
         )
         .unwrap();
-    let relay = std::thread::spawn(move || {
-        drop(listener.accept().unwrap());
-        serve_one_connection_with_the_test_certificate(&listener)
-    });
+    let mut engine = AppEngine::new(alice);
+    let read = relay.close_one_then_serve_the_test_certificate();
 
-    let _ = world.engine.handle_action(UserAction::ActionPressed {
-        action_id: "sync_now".into(),
-    });
+    tap_sync(&mut engine);
 
     assert_eq!(
-        sync_chip(&world.engine),
+        sync_chip(&engine),
         ("Relay not verified".to_string(), IndicatorKind::Error)
     );
-    assert_eq!(sync_detail(&world.engine).as_deref(), Some(NOT_VERIFIED));
-    assert_eq!(relay.join().unwrap(), Vec::<u8>::new());
+    assert_eq!(sync_detail(&engine).as_deref(), Some(NOT_VERIFIED));
+    assert_eq!(read.join().unwrap(), Vec::<u8>::new());
 }
 
 /// Owner decision 2026-12-15 (Q4): a scheduler tick's failure sets the chip
@@ -174,14 +120,15 @@ fn a_refusal_after_a_request_that_may_have_left_does_not_say_nothing_was_sent() 
 fn a_scheduler_tick_refused_by_the_relay_certificate_sets_the_chip() {
     use vauchi_core::network::{NetworkError, OhttpClient};
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut world = alice_with_a_contact(&listener, false);
-    let key = OhttpClient::new(SignedGateway::new(0x41).key_config(1)).expect("key");
-    world.engine.vauchi_mut().set_ohttp_key_for_testing(key);
-    let relay = serve_the_test_certificate(listener);
-    let before = sync_chip(&world.engine);
+    let relay = UnverifiedRelay::bind();
+    let (mut alice, _dir) = relay.alice_with_a_contact(false);
+    let key = OhttpClient::new(SignedGateway::new(GATEWAY_SEED).key_config(1)).expect("key");
+    alice.set_ohttp_key_for_testing(key);
+    let mut engine = AppEngine::new(alice);
+    let read = relay.serve_the_test_certificate();
+    let before = sync_chip(&engine);
 
-    let tick = world.engine.scheduler_sync_tick();
+    let tick = engine.scheduler_sync_tick();
 
     assert!(
         matches!(
@@ -194,32 +141,31 @@ fn a_scheduler_tick_refused_by_the_relay_certificate_sets_the_chip() {
     );
     assert_eq!(before, ("Sync".to_string(), IndicatorKind::Neutral));
     assert_eq!(
-        sync_chip(&world.engine),
+        sync_chip(&engine),
         ("Relay not verified".to_string(), IndicatorKind::Error)
     );
     assert_eq!(
-        sync_detail(&world.engine).as_deref(),
+        sync_detail(&engine).as_deref(),
         Some(NOT_VERIFIED_NOTHING_SENT)
     );
-    assert_eq!(relay.join().unwrap(), Vec::<u8>::new());
+    assert_eq!(read.join().unwrap(), Vec::<u8>::new());
 }
 
 /// Another failure keeps "Sync failed" and gets no detail.
 // @internal
 #[test]
 fn a_sync_that_fails_otherwise_still_says_sync_failed_without_a_detail() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut world = alice_with_a_contact(&listener, true);
-    let relay = std::thread::spawn(move || drop(listener.accept().unwrap()));
+    let relay = UnverifiedRelay::bind();
+    let (alice, _dir) = relay.alice_with_a_contact(true);
+    let mut engine = AppEngine::new(alice);
+    let closed = relay.close_one();
 
-    let _ = world.engine.handle_action(UserAction::ActionPressed {
-        action_id: "sync_now".into(),
-    });
+    tap_sync(&mut engine);
 
-    relay.join().unwrap();
+    closed.join().unwrap();
     assert_eq!(
-        sync_chip(&world.engine),
+        sync_chip(&engine),
         ("Sync failed".to_string(), IndicatorKind::Error)
     );
-    assert_eq!(sync_detail(&world.engine), None);
+    assert_eq!(sync_detail(&engine), None);
 }

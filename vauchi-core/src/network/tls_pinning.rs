@@ -53,10 +53,7 @@ impl ServerCertVerifier for PinningVerifier {
 
         // 2. SPKI pin check on the leaf certificate
         if !verify_pin(end_entity.as_ref(), &self.pins) {
-            return Err(Error::General(
-                "certificate pin verification failed: server SPKI does not match any pinned hash"
-                    .into(),
-            ));
+            return Err(Error::Other(rustls::OtherError(Arc::new(PinMismatch))));
         }
 
         Ok(ServerCertVerified::assertion())
@@ -82,6 +79,37 @@ impl ServerCertVerifier for PinningVerifier {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.inner.supported_verify_schemes()
+    }
+}
+
+/// The relay's certificate chains to a bundled root but its key matches no
+/// pin. Carried as `rustls::Error::Other`, which rustls answers with the same
+/// `handshake_failure` alert as the `General` error it replaced.
+#[derive(Debug)]
+struct PinMismatch;
+
+impl std::fmt::Display for PinMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "certificate pin verification failed: server SPKI does not match any pinned hash",
+        )
+    }
+}
+
+impl std::error::Error for PinMismatch {}
+
+/// The verifier's refusal inside a failed request, when the relay's
+/// certificate failed its chain check (any `InvalidCertificate`) or its pin.
+/// rustls hands it to ureq inside the `io::Error` of the failed write.
+pub(super) fn certificate_refusal(error: &ureq::Error) -> Option<&Error> {
+    let ureq::Error::Io(io) = error else {
+        return None;
+    };
+    let refusal = io.get_ref()?.downcast_ref::<Error>()?;
+    match refusal {
+        Error::InvalidCertificate(_) => Some(refusal),
+        Error::Other(other) if other.0.downcast_ref::<PinMismatch>().is_some() => Some(refusal),
+        _ => None,
     }
 }
 

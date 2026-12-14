@@ -65,4 +65,11 @@ pub enum NetworkError {
         /// The minimum app compat version the relay requires.
         min_version: u16,
     },
+
+    /// The relay's certificate failed verification: its chain, its name,
+    /// its dates or its pin. The handshake stopped before any request byte
+    /// was written. The exact cause is logged where it is detected and
+    /// kept out of this text, which a shell may show.
+    #[error("Relay not verified")]
+    RelayNotVerified,
 }

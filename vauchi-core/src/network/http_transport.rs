@@ -1008,6 +1008,10 @@ impl HttpTransport {
 
     /// Map a ureq transport error to [`NetworkError`].
     pub(super) fn map_ureq_error(e: ureq::Error) -> NetworkError {
+        if let Some(cause) = super::tls_pinning::certificate_refusal(&e) {
+            tracing::warn!(%cause, "relay certificate not verified");
+            return NetworkError::RelayNotVerified;
+        }
         match e {
             ureq::Error::Timeout(_) => NetworkError::Timeout,
             other => NetworkError::ConnectionFailed(other.to_string()),

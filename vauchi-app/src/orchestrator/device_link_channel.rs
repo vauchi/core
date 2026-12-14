@@ -41,7 +41,8 @@ pub(crate) enum ClaimOutcome {
     /// Transient transport failure *after* connect (request may have been stored);
     /// next attempt marks `retried = true` so `AlreadyClaimed` counts as `Stored`.
     RetryAfterSend(String),
-    /// Connection failed before transmission (nothing was stored on the broker);
+    /// Connection failed before transmission, or the relay's certificate was
+    /// refused before any byte was written (nothing was stored on the broker);
     /// next attempt retries without treating `AlreadyClaimed` as `Stored`.
     RetryBeforeSend(String),
     /// Unrecoverable broker refusal or error.
@@ -91,6 +92,7 @@ pub(crate) fn classify_claim_result(
             ClaimOutcome::RetryAfterSend(e.to_string())
         }
         Err(NetworkError::ConnectionFailed(msg)) => ClaimOutcome::RetryBeforeSend(msg),
+        Err(e @ NetworkError::RelayNotVerified) => ClaimOutcome::RetryBeforeSend(e.to_string()),
         Err(e) => ClaimOutcome::Fatal(e.to_string()),
     }
 }
@@ -113,6 +115,7 @@ pub(crate) fn classify_ack_claim_result(
             ClaimOutcome::RetryAfterSend(e.to_string())
         }
         Err(NetworkError::ConnectionFailed(msg)) => ClaimOutcome::RetryBeforeSend(msg),
+        Err(e @ NetworkError::RelayNotVerified) => ClaimOutcome::RetryBeforeSend(e.to_string()),
         Err(e) => ClaimOutcome::Fatal(e.to_string()),
     }
 }

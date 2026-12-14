@@ -440,6 +440,7 @@ mod storage_lock_hardware_routing_tests;
 mod storage_lock_presentation_tests;
 mod surface_colors_tests;
 mod sync_chrome_overlay_tests;
+mod sync_milestone_toast_tests;
 mod system_locale_tests;
 mod ui_types_tests;
 mod untrusted_unlock_tests;

@@ -1007,7 +1007,7 @@ impl HttpTransport {
     }
 
     /// Map a ureq transport error to [`NetworkError`].
-    fn map_ureq_error(e: ureq::Error) -> NetworkError {
+    pub(super) fn map_ureq_error(e: ureq::Error) -> NetworkError {
         match e {
             ureq::Error::Timeout(_) => NetworkError::Timeout,
             other => NetworkError::ConnectionFailed(other.to_string()),

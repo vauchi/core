@@ -264,6 +264,7 @@ fn agent_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::{HttpTransport, HttpTransportConfig, NetworkError};
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
@@ -344,5 +345,85 @@ mod tests {
 
         sent.unwrap();
         assert_eq!(received, REQUEST);
+    }
+
+    /// Posts once through the agent Core builds, over a TLS configuration
+    /// trusting the test CA and pinning `pins`; returns the error the
+    /// transport maps the outcome to and what the server read.
+    fn post_through_the_agent(pins: &[PinnedCertificate]) -> (NetworkError, Vec<u8>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_once(listener);
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(CA.to_vec())).unwrap();
+        let agent = agent_over(
+            pinned_tls_config_over(roots, pins).unwrap(),
+            Duration::from_secs(5),
+            None,
+        );
+        let refusal = agent
+            .post(&format!("https://localhost:{port}/v2/fetch"))
+            .send("request body")
+            .expect_err("the server answers no HTTP");
+        let received = server.join().unwrap();
+        (HttpTransport::map_ureq_error(refusal), received)
+    }
+
+    // @scenario: certificate_pinning :: Connection rejected with mismatched certificate
+    #[test]
+    fn a_wrong_pin_through_the_agent_is_relay_not_verified_and_no_byte_is_read() {
+        let (error, received) = post_through_the_agent(&[PinnedCertificate::new([0xAB; 32])]);
+
+        assert!(matches!(error, NetworkError::RelayNotVerified), "{error:?}");
+        assert!(received.is_empty(), "the server read {received:?}");
+    }
+
+    // @internal
+    #[test]
+    fn the_right_pin_through_the_agent_reaches_the_server_and_is_not_a_refusal() {
+        let pin = PinnedCertificate::from_cert_der(SERVER).unwrap();
+
+        let (error, received) = post_through_the_agent(&[pin]);
+
+        assert!(
+            received.starts_with(b"POST /v2/fetch HTTP/1.1"),
+            "the server read {received:?}"
+        );
+        assert!(
+            !matches!(error, NetworkError::RelayNotVerified),
+            "{error:?}"
+        );
+    }
+
+    // @scenario: certificate_pinning :: Connection rejected with mismatched certificate
+    #[test]
+    fn a_chain_the_bundled_roots_do_not_trust_is_relay_not_verified_through_the_transport() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = serve_once(listener);
+        let transport = HttpTransport::new(HttpTransportConfig {
+            relay_url: format!("https://localhost:{port}"),
+            timeout_ms: 5_000,
+            allow_direct: true,
+            pinned_certs: vec![PinnedCertificate::from_cert_der(SERVER).unwrap()],
+            ..HttpTransportConfig::default()
+        });
+
+        let error = transport
+            .fetch_signed_ohttp_key()
+            .expect_err("the test CA is not a bundled root");
+
+        assert!(matches!(error, NetworkError::RelayNotVerified), "{error:?}");
+        assert_eq!(server.join().unwrap(), Vec::<u8>::new());
+    }
+
+    /// DC-05: the cause stays in the log; the text a shell may show names
+    /// none of it.
+    // @internal
+    #[test]
+    fn a_refused_certificate_shows_no_cause_in_its_text() {
+        let (error, _) = post_through_the_agent(&[PinnedCertificate::new([0xAB; 32])]);
+
+        assert_eq!(error.to_string(), "Relay not verified");
     }
 }

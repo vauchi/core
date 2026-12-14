@@ -414,3 +414,28 @@ fn throttled_sync_outcome_puts_the_remaining_wait_on_the_chip() {
         SyncChromeStatus::Failed
     ));
 }
+
+// A throttle after a refused relay certificate keeps the refusal on the
+// chip, as it keeps a failure (vauchi/private#896).
+// @internal
+#[test]
+fn a_throttle_after_relay_not_verified_keeps_it_on_the_chip() {
+    use vauchi_app::ui::SyncChromeStatus;
+    use vauchi_core::api::VauchiSyncOutcome;
+
+    let refused = SyncChromeStatus::NotVerified { nothing_sent: true };
+
+    let status = SyncChromeStatus::after_outcome(
+        &VauchiSyncOutcome::TooSoon {
+            retry_after_secs: 42,
+        },
+        refused,
+        1_000,
+    );
+
+    assert_eq!(status, refused);
+    assert_eq!(
+        status.chip(vauchi_app::i18n::Locale::ENGLISH),
+        ("Relay not verified".to_string(), IndicatorKind::Error)
+    );
+}

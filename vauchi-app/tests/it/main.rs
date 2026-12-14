@@ -120,6 +120,7 @@ mod recovery_hand_back_screens_tests;
 mod recovery_passphrase_screen_tests;
 mod refused_card_edit_tests;
 mod relay_like_broker_tests;
+mod relay_not_verified_tests;
 mod schedule_wakeup_tests;
 // The multi-stage half needs FakeClock (gated inside the file); the
 // BLE half runs featureless.

@@ -226,12 +226,20 @@ pub fn build_pinned_agent(
     proxy: Option<ureq::Proxy>,
 ) -> Result<ureq::Agent, super::error::NetworkError> {
     use super::error::NetworkError;
-    use ureq::unversioned::resolver::DefaultResolver;
-    use ureq::unversioned::transport::{Connector, TcpConnector};
 
-    // Build pinned TLS config
     let tls_config = build_pinned_tls_config(pins)
         .map_err(|e| NetworkError::ConnectionFailed(format!("TLS pin config: {e}")))?;
+    Ok(agent_over(tls_config, timeout, proxy))
+}
+
+/// The agent [`build_pinned_agent`] builds, over a given TLS configuration.
+fn agent_over(
+    tls_config: rustls::ClientConfig,
+    timeout: std::time::Duration,
+    proxy: Option<ureq::Proxy>,
+) -> ureq::Agent {
+    use ureq::unversioned::resolver::DefaultResolver;
+    use ureq::unversioned::transport::{Connector, TcpConnector};
 
     let mut config_builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
@@ -248,11 +256,7 @@ pub fn build_pinned_agent(
         tls_config: Arc::new(tls_config),
     });
 
-    Ok(ureq::Agent::with_parts(
-        config,
-        connector,
-        DefaultResolver::default(),
-    ))
+    ureq::Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
 // INLINE_TEST_REQUIRED: drives the private `pinned_tls_config_over` seam with

@@ -233,4 +233,19 @@ mod tests {
             "A storage Err is not an OHTTP key error and must NOT refetch"
         );
     }
+
+    /// A relay whose certificate was refused is not a stale key: a refetch
+    /// would dial the same unverified host (vauchi/private#896).
+    // @internal
+    #[test]
+    fn a_relay_not_verified_does_not_refetch_the_key() {
+        let refused: VauchiResult<VauchiSyncOutcome> =
+            Err(VauchiError::Network(NetworkError::RelayNotVerified));
+        let masked_decap: VauchiResult<VauchiSyncOutcome> = Err(VauchiError::Network(
+            NetworkError::ConnectionFailed("HTTP 502".to_string()),
+        ));
+
+        assert!(!should_refetch_key_and_retry(&refused));
+        assert!(should_refetch_key_and_retry(&masked_decap));
+    }
 }

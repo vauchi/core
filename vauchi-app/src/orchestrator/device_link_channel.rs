@@ -739,3 +739,25 @@ fn has_duplicate_part_indices(window: &LinkPullWindow) -> bool {
             .any(|(other, _)| other == idx)
     })
 }
+
+// INLINE_TEST_REQUIRED: the claim classifiers are pub(crate); a refused
+// relay certificate cannot reach them through a public path without a
+// whole device-link session.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refused relay certificate stops the handshake before the claim is
+    /// written, so the claim is retried as one never sent (vauchi/private#896).
+    // @internal
+    #[test]
+    fn a_relay_not_verified_claim_is_retried_as_never_sent() {
+        let first = classify_claim_result(Err(NetworkError::RelayNotVerified), false);
+        let after_a_send = classify_claim_result(Err(NetworkError::RelayNotVerified), true);
+        let ack = classify_ack_claim_result(Err(NetworkError::RelayNotVerified), false);
+
+        assert!(matches!(first, ClaimOutcome::RetryBeforeSend(_)));
+        assert!(matches!(after_a_send, ClaimOutcome::RetryBeforeSend(_)));
+        assert!(matches!(ack, ClaimOutcome::RetryBeforeSend(_)));
+    }
+}

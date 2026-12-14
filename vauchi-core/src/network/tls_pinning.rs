@@ -287,49 +287,63 @@ fn agent_over(
     ureq::Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
+#[cfg(any(test, feature = "testing"))]
+const TEST_SERVER_CERTIFICATE: &[u8] =
+    include_bytes!("../../tests/fixtures/tls-pinning/server.der");
+
+/// For tests: accepts one connection on `listener`, answers its TLS
+/// handshake with a certificate for `localhost` issued by a test CA that no
+/// bundled root trusts, and returns the application bytes it read up to the
+/// end of the first request's headers. Not a trust root: no client in Core
+/// can be made to accept this certificate.
+#[cfg(any(test, feature = "testing"))]
+pub fn serve_one_connection_with_the_test_certificate(listener: &std::net::TcpListener) -> Vec<u8> {
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    const SERVER_KEY: &[u8] = include_bytes!("../../tests/fixtures/tls-pinning/server.key.der");
+
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![CertificateDer::from(TEST_SERVER_CERTIFICATE.to_vec())],
+        PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(SERVER_KEY.to_vec())),
+    )
+    .unwrap();
+    let (tcp, _) = listener.accept().unwrap();
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+    let mut tls = StreamOwned::new(connection, tcp);
+    let mut received = Vec::new();
+    let mut chunk = [0u8; 512];
+    while let Ok(n @ 1..) = tls.read(&mut chunk) {
+        received.extend_from_slice(&chunk[..n]);
+        if received.ends_with(b"\r\n\r\n") {
+            break;
+        }
+    }
+    received
+}
+
 // INLINE_TEST_REQUIRED: drives the private `pinned_tls_config_over` seam with
 // a test root; no public API accepts a root store.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::network::{HttpTransport, HttpTransportConfig, NetworkError};
-    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     use std::net::{TcpListener, TcpStream};
     use std::time::Duration;
 
     const CA: &[u8] = include_bytes!("../../tests/fixtures/tls-pinning/ca.der");
-    const SERVER: &[u8] = include_bytes!("../../tests/fixtures/tls-pinning/server.der");
-    const SERVER_KEY: &[u8] = include_bytes!("../../tests/fixtures/tls-pinning/server.key.der");
+    const SERVER: &[u8] = TEST_SERVER_CERTIFICATE;
     const REQUEST: &[u8] = b"POST /v2/fetch HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
-    /// Serves one TLS connection and returns the application bytes it read.
+    /// Serves one TLS connection on its own thread.
     fn serve_once(listener: TcpListener) -> std::thread::JoinHandle<Vec<u8>> {
-        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![CertificateDer::from(SERVER.to_vec())],
-            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(SERVER_KEY.to_vec())),
-        )
-        .unwrap();
-        std::thread::spawn(move || {
-            let (tcp, _) = listener.accept().unwrap();
-            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
-            let mut tls = StreamOwned::new(connection, tcp);
-            let mut received = Vec::new();
-            let mut chunk = [0u8; 512];
-            while let Ok(n @ 1..) = tls.read(&mut chunk) {
-                received.extend_from_slice(&chunk[..n]);
-                if received.ends_with(b"\r\n\r\n") {
-                    break;
-                }
-            }
-            received
-        })
+        std::thread::spawn(move || serve_one_connection_with_the_test_certificate(&listener))
     }
 
     /// Sends one request to a server holding the test certificate, trusting

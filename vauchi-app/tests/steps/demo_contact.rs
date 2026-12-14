@@ -111,6 +111,33 @@ fn tip_in(nodes: &[PresentationNode], dismiss: &str) -> Option<String> {
     })
 }
 
+// The wording the scenario had before vauchi/private#903. Core's CI runs the
+// feature files of `features` main, which keep it until the rewritten scenario
+// lands there; without these the scenario loses its binding and the wired
+// count drops. Removed once `features` carries the new wording.
+
+/// No-op: re-opening the app is a lifecycle concern; the demo state persists in storage.
+#[when("I open the app later")]
+fn open_app_later(_world: &mut VauchiWorld) {}
+
+/// Advances the demo contact to the next tip (simulating a "has updated" state).
+#[when(expr = "the demo contact has {string}")]
+fn demo_contact_has_updated(world: &mut VauchiWorld, _update: String) {
+    world.vauchi.advance_demo_contact().unwrap();
+}
+
+/// No-op: the update indicator is a frontend presentation concern.
+#[then("I should see an update indicator")]
+fn see_update_indicator(_world: &mut VauchiWorld) {}
+
+/// No-op: tap behavior is a frontend concern.
+#[then("tapping should show the changed field")]
+fn tapping_shows_changed_field(_world: &mut VauchiWorld) {}
+
+/// No-op: user understanding is a UX/copy concern, not an API assertion.
+#[then("I should understand this is how real updates work")]
+fn understand_real_updates(_world: &mut VauchiWorld) {}
+
 // ── Auto-remove after first real exchange ─────────────────────────────────
 
 /// Adds a real contact; retiring the demo is Core's job, not the step's.

@@ -475,6 +475,8 @@
   "contact_detail.recovery_trusted_label": "Affidabile per il recupero",
   "contact_detail.remove_location_a11y_label": "Rimuovi il luogo di scambio registrato",
   "contact_detail.remove_location_label": "Rimuovi posizione",
+  "contact_detail.save_to_address_book": "Salva nella rubrica del telefono",
+  "contact_detail.save_to_address_book_hint": "Copia i campi condivisi di questo contatto nella rubrica del tuo telefono. Altre app con accesso ai contatti possono leggerli, e su iPhone vengono sincronizzati su iCloud se attivo.",
   "contact_detail.select_items_hint": "Seleziona gli elementi da includere",
   "contact_detail.shared_with_title": "Condiviso con {name}",
   "contact_detail.tag_name_too_long": "Il nome di un tag può contenere al massimo 50 caratteri.",

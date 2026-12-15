@@ -475,6 +475,8 @@
   "contact_detail.recovery_trusted_label": "Fiable pour la récupération",
   "contact_detail.remove_location_a11y_label": "Supprimer le lieu d'échange enregistré",
   "contact_detail.remove_location_label": "Supprimer la position",
+  "contact_detail.save_to_address_book": "Enregistrer dans le carnet d'adresses du téléphone",
+  "contact_detail.save_to_address_book_hint": "Copie les champs partagés de ce contact dans le carnet d'adresses de votre téléphone. D'autres applications ayant accès aux contacts peuvent les lire, et sur iPhone ils se synchronisent avec iCloud s'il est activé.",
   "contact_detail.select_items_hint": "Sélectionnez les éléments à inclure",
   "contact_detail.shared_with_title": "Partagé avec {name}",
   "contact_detail.tag_name_too_long": "Le nom d'une étiquette peut contenir au plus 50 caractères.",

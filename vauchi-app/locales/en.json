@@ -475,6 +475,8 @@
   "contact_detail.recovery_trusted_label": "Recovery Trusted",
   "contact_detail.remove_location_a11y_label": "Remove the recorded exchange location",
   "contact_detail.remove_location_label": "Remove location",
+  "contact_detail.save_to_address_book": "Save to phone address book",
+  "contact_detail.save_to_address_book_hint": "Copies this contact's shared fields into your phone's address book. Other apps with contacts access can read them, and on iPhone they sync to iCloud if enabled.",
   "contact_detail.select_items_hint": "Select items to include",
   "contact_detail.shared_with_title": "Shared with {name}",
   "contact_detail.tag_name_too_long": "A tag name can be at most 50 characters long.",

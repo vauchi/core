@@ -475,6 +475,8 @@
   "contact_detail.recovery_trusted_label": "Für Wiederherstellung vertrauenswürdig",
   "contact_detail.remove_location_a11y_label": "Aufgezeichneten Austauschort entfernen",
   "contact_detail.remove_location_label": "Standort entfernen",
+  "contact_detail.save_to_address_book": "Im Telefonadressbuch speichern",
+  "contact_detail.save_to_address_book_hint": "Kopiert die freigegebenen Felder dieses Kontakts in das Adressbuch deines Telefons. Andere Apps mit Kontakte-Zugriff können sie lesen, und auf dem iPhone werden sie bei aktiviertem iCloud synchronisiert.",
   "contact_detail.select_items_hint": "Wähle Elemente zum Einschließen aus",
   "contact_detail.shared_with_title": "Geteilt mit {name}",
   "contact_detail.tag_name_too_long": "Der Name eines Tags darf höchstens 50 Zeichen lang sein.",

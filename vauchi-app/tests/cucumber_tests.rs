@@ -111,6 +111,9 @@ pub struct VauchiWorld {
     pub profile_link: Option<String>,
     /// The clock the demo contact's tips fall due on.
     pub demo_clock: Option<std::sync::Arc<vauchi_core::clock::FakeClock>>,
+    /// The profile directory of the app pointed at a relay it cannot verify,
+    /// and what that relay read, until a step takes it.
+    pub unverified_relay: Option<(tempfile::TempDir, Option<std::thread::JoinHandle<Vec<u8>>>)>,
 }
 
 impl std::fmt::Debug for VauchiWorld {
@@ -176,6 +179,7 @@ impl VauchiWorld {
             contact_actions: Box::default(),
             profile_link: None,
             demo_clock: None,
+            unverified_relay: None,
         }
     }
 

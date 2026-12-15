@@ -9,6 +9,7 @@ pub mod backup_versioning;
 pub mod batch4;
 pub mod ble_payload;
 pub mod card_management;
+pub mod certificate_pinning;
 pub mod common_context;
 pub mod contact_actions;
 pub mod contacts;

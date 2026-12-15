@@ -269,9 +269,12 @@ fn agent_over(
     use ureq::unversioned::resolver::DefaultResolver;
     use ureq::unversioned::transport::{Connector, TcpConnector};
 
+    // No relay redirects. A followed one would send the request elsewhere
+    // after it left, and a refusal there must not read as nothing sent.
     let mut config_builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
-        .http_status_as_error(false);
+        .http_status_as_error(false)
+        .max_redirects(0);
 
     if let Some(proxy) = proxy {
         config_builder = config_builder.proxy(Some(proxy));

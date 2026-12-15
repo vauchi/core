@@ -1142,10 +1142,12 @@ impl HttpTransport {
             return super::tls_pinning::build_pinned_agent(&config.pinned_certs, timeout, proxy);
         }
 
-        // Standard agent (no pinning)
+        // Standard agent (no pinning); like the pinned one, it follows no
+        // redirect.
         let mut builder = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
-            .http_status_as_error(false);
+            .http_status_as_error(false)
+            .max_redirects(0);
 
         if let Some(proxy) = Self::build_proxy_from_config(config)? {
             builder = builder.proxy(Some(proxy));

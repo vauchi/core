@@ -93,6 +93,22 @@ impl ProfileEngine {
         Ok(None)
     }
 
+    /// Keeps the wipe a block synced from another own device asked for as
+    /// this device's request too, so every device of the blocker publishes it.
+    pub(super) fn keep_synced_wipe(&self, item: &crate::sync::SyncItem) -> VauchiResult<()> {
+        if let crate::sync::SyncItem::ContactBlocked {
+            contact_id,
+            timestamp,
+            wipe_name: Some(name),
+        } = item
+        {
+            self.storage
+                .block_wipes()
+                .request(contact_id, name, *timestamp)?;
+        }
+        Ok(())
+    }
+
     /// Unblocks a contact.
     pub fn unblock_contact(&self, id: &str) -> VauchiResult<()> {
         // Notice-core's `prepare_runtime` opens its own transaction; mark

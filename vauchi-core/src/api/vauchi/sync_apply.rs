@@ -544,18 +544,10 @@ impl ProfileEngine {
             SyncItem::ContactUnignored { ref contact_id, .. } => {
                 self.mutate_present_contact(contact_id, event, |c| c.unignore())
             }
-            SyncItem::ContactBlocked {
-                ref contact_id,
-                timestamp,
-                ref wipe_name,
-            } => {
+            SyncItem::ContactBlocked { ref contact_id, .. } => {
                 let outcome = self.mutate_present_contact(contact_id, event, |c| c.block())?;
                 let _ = self.remove_from_emergency_contacts(contact_id)?;
-                if let Some(name) = wipe_name {
-                    self.storage
-                        .block_wipes()
-                        .request(contact_id, name, timestamp)?;
-                }
+                self.keep_synced_wipe(&item)?;
                 Ok(outcome)
             }
             SyncItem::ContactUnblocked { ref contact_id, .. } => {

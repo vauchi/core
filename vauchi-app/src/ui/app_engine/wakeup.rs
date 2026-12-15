@@ -66,10 +66,8 @@ impl AppEngine {
         } else {
             self.vauchi.background_sync_tick(budget)
         };
-        // A failed tick sets the chip as a failed tap does (vauchi/private#896).
-        let outcome = tick.inspect_err(|error| {
-            self.sync_chrome_status = self.status_after_sync_error(error, left_before);
-        })?;
+        // A failed tick does what a failed tap does (vauchi/private#896).
+        let outcome = tick.inspect_err(|error| self.after_sync_error(error, left_before))?;
         let gap = if self.in_foreground {
             self.vauchi.draw_background_sync_gap(budget)
         } else {

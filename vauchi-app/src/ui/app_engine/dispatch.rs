@@ -108,34 +108,32 @@ impl AppEngine {
                     return;
                 }
                 if let Err(error) = self.vauchi.connect() {
-                    self.note_sync_error(&error);
-                    self.sync_chrome_status = self.status_after_sync_error(&error, left_before);
+                    self.after_sync_error(&error, left_before);
                     return;
                 }
             }
-            self.sync_chrome_status = match self.vauchi.sync() {
+            match self.vauchi.sync() {
                 Ok(outcome) => {
-                    SyncChromeStatus::after_outcome(&outcome, self.sync_chrome_status, now_unix)
+                    self.sync_chrome_status = SyncChromeStatus::after_outcome(
+                        &outcome,
+                        self.sync_chrome_status,
+                        now_unix,
+                    );
                 }
-                Err(error) => {
-                    self.note_sync_error(&error);
-                    self.status_after_sync_error(&error, left_before)
-                }
-            };
+                Err(error) => self.after_sync_error(&error, left_before),
+            }
         }
     }
 
-    /// The chip after a sync that ended in `error`. Nothing of it was sent
-    /// when no relay request may have left since `left_before`, the count
-    /// read as the sync began.
+    /// What a sync that ended in `error` changes, a tap's and a scheduler
+    /// tick's alike: the error is noted, then the chip set. Nothing of it
+    /// was sent when no relay request may have left since `left_before`,
+    /// the count read as the sync began.
     #[cfg(feature = "network-http")]
-    pub(super) fn status_after_sync_error(
-        &self,
-        error: &vauchi_core::VauchiError,
-        left_before: u64,
-    ) -> SyncChromeStatus {
+    pub(super) fn after_sync_error(&mut self, error: &vauchi_core::VauchiError, left_before: u64) {
+        self.note_sync_error(error);
         let nothing_sent = self.vauchi.relay_requests_that_may_have_left() == left_before;
-        SyncChromeStatus::after_error(error, nothing_sent)
+        self.sync_chrome_status = SyncChromeStatus::after_error(error, nothing_sent);
     }
 
     /// What a failed sync means for what the app shows. A relay that

@@ -552,30 +552,25 @@ mod tests {
         })
     }
 
-    /// Serves the test certificate on `listener` if a client connects
-    /// before `done` is set; `None` when none did.
+    /// Serves the test certificate on `listener` to the first connection if
+    /// it came before `done` was set; `None` when it is [`stop_serving`]'s.
     fn serve_if_reached(
         listener: TcpListener,
         done: Arc<std::sync::atomic::AtomicBool>,
     ) -> std::thread::JoinHandle<Option<Vec<u8>>> {
         std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            loop {
-                match listener.accept() {
-                    Ok((tcp, _)) => {
-                        tcp.set_nonblocking(false).unwrap();
-                        return Some(serve_the_test_certificate_on(tcp));
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                        if done.load(std::sync::atomic::Ordering::SeqCst) {
-                            return None;
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(e) => panic!("accept: {e}"),
-                }
-            }
+            let (tcp, _) = listener.accept().unwrap();
+            (!done.load(std::sync::atomic::Ordering::SeqCst))
+                .then(|| serve_the_test_certificate_on(tcp))
         })
+    }
+
+    /// Ends a [`serve_if_reached`] that no client reached: sets `done`, then
+    /// makes the connection its accept waits for.
+    fn stop_serving(address: std::net::SocketAddr, done: &std::sync::atomic::AtomicBool) {
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        // May be refused: once a client was served, the listener is gone.
+        drop(TcpStream::connect(address));
     }
 
     /// Red-team F1 (private#896): a relay answers with a redirect to a host
@@ -596,10 +591,8 @@ mod tests {
             for status in [301u16, 302, 303, 307, 308] {
                 let pacer = Arc::new(crate::network::request_pacer::RequestPacer::ohttp());
                 let refusing = TcpListener::bind("127.0.0.1:0").unwrap();
-                let refusing_url = format!(
-                    "https://localhost:{}/",
-                    refusing.local_addr().unwrap().port()
-                );
+                let refusing_address = refusing.local_addr().unwrap();
+                let refusing_url = format!("https://localhost:{}/", refusing_address.port());
                 let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let refusing = serve_if_reached(refusing, done.clone());
                 let relay = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -615,7 +608,7 @@ mod tests {
                 .with_pacer(pacer.clone());
 
                 let fetched = transport.fetch_signed_ohttp_key();
-                done.store(true, std::sync::atomic::Ordering::SeqCst);
+                stop_serving(refusing_address, &done);
 
                 assert!(
                     relay.join().unwrap().starts_with(b"GET "),

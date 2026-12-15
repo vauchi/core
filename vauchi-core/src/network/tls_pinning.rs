@@ -298,6 +298,14 @@ const TEST_SERVER_CERTIFICATE: &[u8] =
 /// can be made to accept this certificate.
 #[cfg(any(test, feature = "testing"))]
 pub fn serve_one_connection_with_the_test_certificate(listener: &std::net::TcpListener) -> Vec<u8> {
+    let (tcp, _) = listener.accept().unwrap();
+    serve_the_test_certificate_on(tcp)
+}
+
+/// [`serve_one_connection_with_the_test_certificate`] on a connection
+/// already accepted.
+#[cfg(any(test, feature = "testing"))]
+fn serve_the_test_certificate_on(tcp: std::net::TcpStream) -> Vec<u8> {
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     const SERVER_KEY: &[u8] = include_bytes!("../../tests/fixtures/tls-pinning/server.key.der");
 
@@ -312,7 +320,6 @@ pub fn serve_one_connection_with_the_test_certificate(listener: &std::net::TcpLi
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(SERVER_KEY.to_vec())),
     )
     .unwrap();
-    let (tcp, _) = listener.accept().unwrap();
     tcp.set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();

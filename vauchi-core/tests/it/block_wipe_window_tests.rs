@@ -324,31 +324,22 @@ impl AliceRuns {
     }
 }
 
-/// What the returning contacts held, by the day each came back: right
-/// after it read all it missed and synced with Alice for a few minutes,
-/// and on day 29 of its own clock, after reading all it missed since.
-struct Back {
-    right_after: Vec<(u64, Vec<String>)>,
-    later: Vec<(u64, Vec<String>)>,
-}
-
-/// Note test 7: Bob, Carol and Dan go offline right after Alice blocks
-/// them with the wipe and come back on the days `returns` names, each on a
-/// clock set back `set_back`. While it runs Alice's phone syncs hourly, and
-/// reads all it missed when it runs again.
-fn contacts_back_on(returns: [u64; 3], alice: AliceRuns, set_back: Duration) -> Back {
-    let mut world = alice_showing(&["Bob", "Carol", "Dan"]);
+/// Note test 7: Bob goes offline right after Alice blocks him with the
+/// wipe and comes back on `day`, on a clock set back `set_back`. While it
+/// runs Alice's phone syncs hourly, and reads all it missed when it runs
+/// again. Bob syncs until he has read all he missed, then he and Alice
+/// sync for a few minutes. The fields and the name of Alice's card he then
+/// holds; with his clock set back, once it has reached the hour Alice
+/// answered his return, since he reads her answer only from then.
+fn back_on(day: u64, alice: AliceRuns, set_back: Duration) -> (Vec<String>, String) {
+    let mut world = alice_showing(&["Bob"]);
     let blocked_at = world.now();
-    for index in 0..returns.len() {
-        assert!(world.blocks(index, true), "contact {index}");
-    }
+    assert!(world.blocks(0, true));
     world.alice_syncs(ROUNDS);
-    let mut right_after = Vec::new();
     let mut behind = false;
-    for hour in 1..=29 * 24 {
+    for hour in 1..=day * 24 {
         world.advance_to(blocked_at + hour * HOUR);
-        let day = hour / 24;
-        match (alice.on(day), behind) {
+        match (alice.on(hour / 24), behind) {
             (true, true) => {
                 catch_up(&world.relays, &mut world.alice, 2_000);
                 behind = false;
@@ -358,75 +349,94 @@ fn contacts_back_on(returns: [u64; 3], alice: AliceRuns, set_back: Duration) -> 
             }
             (false, _) => behind = true,
         }
-        let back = returns.iter().position(|back| back * 24 == hour);
-        if let Some(index) = back {
-            world.reopen_set_back(index, set_back);
-            world.catch_up(index, 1_000);
-            for _ in 0..ROUNDS {
-                world.relays.clock.advance(Duration::from_secs(MINUTE));
-                if alice.on(day) {
-                    sync(&mut world.alice);
-                }
-                sync(&mut world.peers[index].device);
-            }
-            right_after.push((day, world.seen_by(index)));
-        }
     }
-    world.advance_to(blocked_at + 29 * DAY + set_back.as_secs());
-    let later = returns
-        .iter()
-        .enumerate()
-        .map(|(index, day)| {
-            world.catch_up(index, 1_000);
-            (*day, world.seen_by(index))
-        })
-        .collect();
-    Back { right_after, later }
+    world.reopen_set_back(0, set_back);
+    world.catch_up(0, 1_000);
+    for _ in 0..ROUNDS {
+        world.relays.clock.advance(Duration::from_secs(MINUTE));
+        sync(&mut world.alice);
+        sync(&mut world.peers[0].device);
+    }
+    if !set_back.is_zero() {
+        world.advance_to(blocked_at + day * DAY + set_back.as_secs() + HOUR);
+        world.catch_up(0, 1_000);
+    }
+    let name = world.alice_at(0).card().display_name().to_owned();
+    (world.seen_by(0), name)
 }
 
-fn all_empty(returns: [u64; 3]) -> Vec<(u64, Vec<String>)> {
-    returns.map(|day| (day, Vec::new())).to_vec()
+fn emptied() -> (Vec<String>, String) {
+    (Vec::new(), "Alice".to_owned())
 }
 
-/// Days the returning contacts come back on: weeks two, three and four
-/// of the window, the last its last whole day.
-const IN_THE_WINDOW: [u64; 3] = [14, 20, 27];
+const SET_BACK: Duration = Duration::from_secs(3 * DAY);
 
 // @scenario: visibility_control :: Blocking offers a final wipe of my info
 #[test]
-fn contacts_back_in_weeks_two_three_and_four_hold_an_empty_card() {
-    let back = contacts_back_on(IN_THE_WINDOW, AliceRuns::Always, Duration::ZERO);
-    assert_eq!(back.right_after, all_empty(IN_THE_WINDOW));
-}
-
-// A contact whose clock is three days behind reads Alice's answer to its
-// return only once its clock has reached the day she wrote it.
-// @scenario: visibility_control :: Blocking offers a final wipe of my info
-#[test]
-fn contacts_back_on_clocks_set_back_three_days_hold_an_empty_card() {
-    let set_back = Duration::from_secs(3 * DAY);
-    let back = contacts_back_on(IN_THE_WINDOW, AliceRuns::Always, set_back);
-    assert_eq!(back.later, all_empty(IN_THE_WINDOW));
+fn a_contact_back_on_day_14_holds_an_empty_card() {
+    assert_eq!(back_on(14, AliceRuns::Always, Duration::ZERO), emptied());
 }
 
 // @scenario: visibility_control :: Blocking offers a final wipe of my info
 #[test]
-fn contacts_back_while_alice_was_off_from_day_2_to_12_hold_an_empty_card() {
-    let back = contacts_back_on(IN_THE_WINDOW, AliceRuns::OffFromDay2To12, Duration::ZERO);
-    assert_eq!(back.right_after, all_empty(IN_THE_WINDOW));
+fn a_contact_back_on_day_20_holds_an_empty_card() {
+    assert_eq!(back_on(20, AliceRuns::Always, Duration::ZERO), emptied());
+}
+
+// Day 27 is the window's last whole day.
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_27_holds_an_empty_card() {
+    assert_eq!(back_on(27, AliceRuns::Always, Duration::ZERO), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_14_on_a_clock_three_days_behind_holds_an_empty_card() {
+    assert_eq!(back_on(14, AliceRuns::Always, SET_BACK), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_20_on_a_clock_three_days_behind_holds_an_empty_card() {
+    assert_eq!(back_on(20, AliceRuns::Always, SET_BACK), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_27_on_a_clock_three_days_behind_holds_an_empty_card() {
+    assert_eq!(back_on(27, AliceRuns::Always, SET_BACK), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_14_after_alice_was_off_from_day_2_to_12_holds_an_empty_card() {
+    let off = AliceRuns::OffFromDay2To12;
+    assert_eq!(back_on(14, off, Duration::ZERO), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_20_after_alice_was_off_from_day_2_to_12_holds_an_empty_card() {
+    let off = AliceRuns::OffFromDay2To12;
+    assert_eq!(back_on(20, off, Duration::ZERO), emptied());
+}
+
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_contact_back_on_day_27_after_alice_was_off_from_day_2_to_12_holds_an_empty_card() {
+    let off = AliceRuns::OffFromDay2To12;
+    assert_eq!(back_on(27, off, Duration::ZERO), emptied());
 }
 
 // The note's day 28. Red: the blocker's 28 days end a minute after her
 // sync on day 28, before the contact back that day has read what it
-// missed and Alice could answer its return; the same with its clock set
-// back three days and with Alice off from day 2 to 12.
+// missed and Alice could answer its return.
 // @scenario: visibility_control :: Blocking offers a final wipe of my info
 #[test]
 #[ignore = "red: a contact back on day 28 keeps the card; the window's end needs the owner's decision (vauchi/private#1656)"]
 fn a_contact_back_on_day_28_holds_an_empty_card() {
-    let returns = [14, 20, 28];
-    let back = contacts_back_on(returns, AliceRuns::Always, Duration::ZERO);
-    assert_eq!(back.later, all_empty(returns));
+    assert_eq!(back_on(28, AliceRuns::Always, Duration::ZERO), emptied());
 }
 
 // Note test 12: a block made in duress sends no wipe; the control without

@@ -126,6 +126,7 @@ impl AppEngine {
         self.end_sessions_from_another_auth_mode();
         self.run_pending_restore();
         self.sync_if_due();
+        self.sync_opted_in_address_book();
         let notifications = self.poll_notifications();
         super::overlays::advance_due_demo_tip(&self.vauchi);
         if self.current_screen() != before {
@@ -319,6 +320,25 @@ impl AppEngine {
         let remaining = self.vauchi.unlock_wait().ok()?.remaining?.as_secs();
         let changes_in = remaining.checked_sub(1)? % 60 + 1;
         u32::try_from(changes_in).ok()
+    }
+
+    /// Emit `UpsertAddressBookContact` / `RemoveAddressBookContact` commands
+    /// for every contact opted in to system address book sync (`private#1659`).
+    fn sync_opted_in_address_book(&mut self) {
+        if self.is_locked() {
+            return;
+        }
+        let Ok(contacts) = self.vauchi.list_contacts() else {
+            return;
+        };
+        let cmds: Vec<vauchi_core::Command> = contacts
+            .iter()
+            .filter(|c| c.is_save_to_address_book())
+            .map(super::intercept::address_book_command_for_contact)
+            .collect();
+        if !cmds.is_empty() {
+            self.extend_pending_commands(cmds);
+        }
     }
 }
 

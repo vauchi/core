@@ -110,7 +110,12 @@ const FILLED_ON_FOLD: &[&str] = &[
 
 /// The owner's marks on a contact, which a fold keeps when either contact
 /// had them (a guardian stays one).
-const KEPT_SET_ON_FOLD: &[&str] = &["favorite", "proposal_trusted", "recovery_trusted"];
+const KEPT_SET_ON_FOLD: &[&str] = &[
+    "favorite",
+    "proposal_trusted",
+    "recovery_trusted",
+    "save_to_address_book",
+];
 
 /// Tables holding the old identity's devices, their pinned keys and its
 /// device-registry handshake, which end with the old relationship: the new

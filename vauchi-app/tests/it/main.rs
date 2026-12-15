@@ -7,6 +7,7 @@
 mod accessibility_tests;
 mod accessibility_tokens_tests;
 mod activity_log_engine_tests;
+mod address_book_opt_in_tests;
 mod affected_screens_tests;
 mod aha_toast_wiring_tests;
 mod app_engine_activity_log_tests;

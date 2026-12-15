@@ -4590,8 +4590,8 @@ dependencies = [
 
 [[package]]
 name = "vauchi-contract"
-version = "0.104.0"
-source = "git+https://gitlab.com/vauchi/contract.git?tag=v0.104.0#da7e38b2d83b9481b3ad1535c7f8386f63673700"
+version = "0.105.0"
+source = "git+https://gitlab.com/vauchi/contract.git?tag=v0.105.0#1b8522a416de42cfe2075499ecd8e001e75572da"
 dependencies = [
  "schemars 0.8.22",
  "serde",

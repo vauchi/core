@@ -98,6 +98,8 @@ pub struct ContactDetailEngine {
     guardian_designation_offered: bool,
     /// Whether this contact is trusted for simplified contact proposals (user-editable).
     proposal_trusted: bool,
+    /// Whether this contact's shared fields are mirrored to the phone's system address book (private#1659).
+    save_to_address_book: bool,
     /// Whether this contact is hidden from the main contact list.
     is_hidden: bool,
     /// Whether this is an imported (non-crypto) contact vs. exchanged.
@@ -323,20 +325,36 @@ impl ContactDetailEngine {
         components.push(Component::SettingsGroup {
             id: "trust_permissions".into(),
             label: self.t("contact_detail.trust_permissions_label"),
-            items: vec![SettingsItem {
-                id: "proposal_trusted".into(),
-                subtitle: None,
-                label: self.t("contact_detail.can_propose_contacts_label"),
-                kind: SettingsItemKind::Toggle {
-                    enabled: self.proposal_trusted,
+            items: vec![
+                SettingsItem {
+                    id: "proposal_trusted".into(),
+                    subtitle: None,
+                    label: self.t("contact_detail.can_propose_contacts_label"),
+                    kind: SettingsItemKind::Toggle {
+                        enabled: self.proposal_trusted,
+                    },
+                    a11y: Some(A11y {
+                        label: Some(self.t("contact_detail.can_propose_contacts_a11y")),
+                        hint: Some(self.t("contact_detail.can_propose_contacts_hint")),
+                        role: None,
+                    }),
+                    info_key: None,
                 },
-                a11y: Some(A11y {
-                    label: Some(self.t("contact_detail.can_propose_contacts_a11y")),
-                    hint: Some(self.t("contact_detail.can_propose_contacts_hint")),
-                    role: None,
-                }),
-                info_key: None,
-            }],
+                SettingsItem {
+                    id: "save_to_address_book".into(),
+                    subtitle: Some(self.t("contact_detail.save_to_address_book_hint")),
+                    label: self.t("contact_detail.save_to_address_book"),
+                    kind: SettingsItemKind::Toggle {
+                        enabled: self.save_to_address_book,
+                    },
+                    a11y: Some(A11y {
+                        label: Some(self.t("contact_detail.save_to_address_book")),
+                        hint: Some(self.t("contact_detail.save_to_address_book_hint")),
+                        role: None,
+                    }),
+                    info_key: None,
+                },
+            ],
         });
         if self.guardian_designation_offered {
             components.extend(self.guardian_components());
@@ -763,6 +781,9 @@ impl WorkflowEngine for ContactDetailEngine {
         };
         match update {
             U::ToggleProposalTrusted => self.toggle_proposal_trusted(),
+            U::ToggleSaveToAddressBook => {
+                self.save_to_address_book = !self.save_to_address_book;
+            }
             U::ToggleRecoveryTrusted => self.toggle_recovery_trusted(),
             U::AskGuardianGroup(groups) => self.guardian_group_question = Some(groups),
             U::CloseGuardianGroup => self.guardian_group_question = None,
@@ -807,6 +828,13 @@ impl WorkflowEngine for ContactDetailEngine {
                 ref item_id,
             } if component_id == "trust_permissions" && item_id == "proposal_trusted" => {
                 self.proposal_trusted = !self.proposal_trusted;
+                ActionResult::UpdateScreen(self.build_screen())
+            }
+            UserAction::SettingsToggled {
+                ref component_id,
+                ref item_id,
+            } if component_id == "trust_permissions" && item_id == "save_to_address_book" => {
+                self.save_to_address_book = !self.save_to_address_book;
                 ActionResult::UpdateScreen(self.build_screen())
             }
             // Recovery trust toggle (local state; AppEngine intercept persists)

@@ -29,6 +29,7 @@ impl ContactDetailEngine {
             guardian_group_question: None,
             guardian_designation_offered: false,
             proposal_trusted: false,
+            save_to_address_book: false,
             is_hidden: false,
             is_imported: false,
             is_ignored: false,
@@ -158,6 +159,12 @@ impl ContactDetailEngine {
     pub fn with_trust(mut self, trust_level: String, proposal_trusted: bool) -> Self {
         self.trust_level = trust_level;
         self.proposal_trusted = proposal_trusted;
+        self
+    }
+
+    /// Attach system address book opt-in state (private#1659).
+    pub fn with_save_to_address_book(mut self, enabled: bool) -> Self {
+        self.save_to_address_book = enabled;
         self
     }
 

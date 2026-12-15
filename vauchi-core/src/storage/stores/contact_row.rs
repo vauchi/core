@@ -17,7 +17,7 @@ use crate::exchange::reciprocity::{ConfirmationChannel, Reciprocity};
 use crate::exchange_types::ExchangeTransport;
 
 /// Columns `ContactRow::from_row` reads, for every contact SELECT.
-pub(super) const CONTACT_COLUMNS: &str = "id, public_key, card_encrypted, shared_key_encrypted, visibility_rules_encrypted, exchange_timestamp, fingerprint_verified, blocked, hidden, favorite, recovery_trusted, proposal_trusted, cek_encrypted, exchange_transport, has_recovered, card_updated_at, relay_url_encrypted, trust_metrics, contact_kind, import_source, imported_at, original_uid_encrypted, deleted_at, archived, archived_at, ignored, ignored_at, reciprocity, confirmation_channel";
+pub(super) const CONTACT_COLUMNS: &str = "id, public_key, card_encrypted, shared_key_encrypted, visibility_rules_encrypted, exchange_timestamp, fingerprint_verified, blocked, hidden, favorite, recovery_trusted, proposal_trusted, cek_encrypted, exchange_transport, has_recovered, card_updated_at, relay_url_encrypted, trust_metrics, contact_kind, import_source, imported_at, original_uid_encrypted, deleted_at, archived, archived_at, ignored, ignored_at, reciprocity, confirmation_channel, save_to_address_book";
 
 /// Internal struct for database row data.
 #[allow(dead_code)] // Fields are used via destructuring in row_to_contact
@@ -52,6 +52,7 @@ pub(super) struct ContactRow {
     pub ignored_at: Option<i64>,
     pub reciprocity: Option<String>,
     pub confirmation_channel: Option<String>,
+    pub save_to_address_book: i32,
 }
 
 impl ContactRow {
@@ -87,6 +88,7 @@ impl ContactRow {
             ignored_at: row.get("ignored_at")?,
             reciprocity: row.get("reciprocity")?,
             confirmation_channel: row.get("confirmation_channel")?,
+            save_to_address_book: row.get("save_to_address_book")?,
         })
     }
 }
@@ -267,6 +269,7 @@ impl ContactStore<'_> {
             ignored_at: contact.ignored_at().map(|t| t as i64),
             reciprocity,
             confirmation_channel,
+            save_to_address_book: contact.is_save_to_address_book() as i32,
         })
     }
 
@@ -345,6 +348,9 @@ impl ContactStore<'_> {
         if row.favorite != 0 {
             contact.set_favorite(true);
         }
+        if row.save_to_address_book != 0 {
+            contact.set_save_to_address_book(true);
+        }
         contact.set_card_updated_at(row.card_updated_at.map(|t| t as u64));
 
         if let Some(ts) = row.deleted_at {
@@ -412,6 +418,9 @@ impl ContactStore<'_> {
 
         if row.favorite != 0 {
             contact.set_favorite(true);
+        }
+        if row.save_to_address_book != 0 {
+            contact.set_save_to_address_book(true);
         }
 
         // Restore proposal_trusted flag from storage. best-effort: if

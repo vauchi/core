@@ -11,6 +11,7 @@
 mod card;
 mod contact_block;
 mod contact_detail;
+pub(in crate::ui::app_engine) use contact_detail::address_book_command_for_contact;
 mod contact_lifecycle;
 mod duress_setup;
 mod emergency_broadcast;

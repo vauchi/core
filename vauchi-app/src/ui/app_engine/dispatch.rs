@@ -388,6 +388,9 @@ impl AppEngine {
             if let Some(result) = self.intercept_proposal_trust_toggle(&contact_id, action) {
                 return Some(result);
             }
+            if let Some(result) = self.intercept_save_to_address_book_toggle(&contact_id, action) {
+                return Some(result);
+            }
             if let Some(result) = self.intercept_recovery_trust_toggle(&contact_id, action) {
                 return Some(result);
             }

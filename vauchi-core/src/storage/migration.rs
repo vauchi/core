@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 133] = [
+const MIGRATIONS: [Migration; 134] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -954,6 +954,13 @@ const MIGRATIONS: [Migration; 133] = [
         version: 133,
         name: "block_wipes",
         action: MigrationAction::Sql(MIGRATION_V133_BLOCK_WIPES),
+    },
+    Migration {
+        version: 134,
+        name: "contact_save_to_address_book",
+        action: MigrationAction::Sql(
+            "ALTER TABLE contacts ADD COLUMN save_to_address_book INTEGER DEFAULT 0;",
+        ),
     },
 ];
 

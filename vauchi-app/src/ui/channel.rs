@@ -344,6 +344,7 @@ pub enum LinkExchangeUpdate {
 /// hub persisted the corresponding change.
 pub enum ContactDetailUpdate {
     ToggleProposalTrusted,
+    ToggleSaveToAddressBook,
     ToggleRecoveryTrusted,
     /// Recovery trust is being turned on and a guardian group exists:
     /// ask which group the contact joins (vauchi/private#796, D17).
@@ -530,6 +531,9 @@ impl EngineUpdate {
             Self::ContactDetail(u) => match u {
                 ContactDetailUpdate::ToggleProposalTrusted => {
                     "ContactDetail::ToggleProposalTrusted"
+                }
+                ContactDetailUpdate::ToggleSaveToAddressBook => {
+                    "ContactDetail::ToggleSaveToAddressBook"
                 }
                 ContactDetailUpdate::ToggleRecoveryTrusted => {
                     "ContactDetail::ToggleRecoveryTrusted"

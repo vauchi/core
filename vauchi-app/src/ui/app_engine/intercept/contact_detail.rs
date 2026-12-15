@@ -82,6 +82,39 @@ impl AppEngine {
             .then(|| ActionResult::UpdateScreen(self.engine.current_screen()))
     }
 
+    /// Intercept save_to_address_book toggle on ContactDetail, persist to
+    /// storage, and queue the matching OS address book Command (private#1659).
+    pub(in crate::ui::app_engine) fn intercept_save_to_address_book_toggle(
+        &mut self,
+        contact_id: &str,
+        action: &UserAction,
+    ) -> Option<ActionResult> {
+        let UserAction::SettingsToggled {
+            component_id,
+            item_id,
+        } = action
+        else {
+            return None;
+        };
+        if component_id != "trust_permissions" || item_id != "save_to_address_book" {
+            return None;
+        }
+
+        if let Ok(Some(mut contact)) = self.vauchi.get_contact(contact_id) {
+            contact.set_save_to_address_book(!contact.is_save_to_address_book());
+            if self.vauchi.update_contact(&contact).is_ok() {
+                let cmd = address_book_command_for_contact(&contact);
+                self.extend_pending_commands(vec![cmd]);
+            }
+        }
+
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::ContactDetail(
+                crate::ui::ContactDetailUpdate::ToggleSaveToAddressBook,
+            ))
+            .then(|| ActionResult::UpdateScreen(self.engine.current_screen()))
+    }
+
     /// Intercept the recovery-trust SettingsToggled on ContactDetail and
     /// persist to storage. Mirror of `intercept_proposal_trust_toggle`,
     /// added 2026-04-28 for the Pair 3 (ContactDetail) Pure Humble UI
@@ -270,5 +303,48 @@ impl AppEngine {
                 crate::ui::ContactDetailUpdate::ToggleIgnored,
             ))
             .then(|| ActionResult::UpdateScreen(self.engine.current_screen()))
+    }
+}
+
+/// Build the hardware `Command` to mirror (or remove) `contact` in the
+/// phone's system address book (`vauchi/private#1659`, Option B).
+pub(in crate::ui::app_engine) fn address_book_command_for_contact(
+    contact: &vauchi_core::Contact,
+) -> vauchi_core::Command {
+    use vauchi_core::contact_card::FieldType;
+    if !contact.is_save_to_address_book() || contact.is_blocked() || contact.deleted_at().is_some()
+    {
+        return vauchi_core::Command::RemoveAddressBookContact {
+            contact_id: contact.id().to_owned(),
+        };
+    }
+    let fields: Vec<vauchi_core::AddressBookField> = contact
+        .card()
+        .fields()
+        .iter()
+        .map(|f| vauchi_core::AddressBookField {
+            field_type: match f.field_type() {
+                FieldType::Phone => "phone",
+                FieldType::Email => "email",
+                FieldType::Website => "website",
+                FieldType::Address => "address",
+                FieldType::Social => "social",
+                FieldType::Birthday => "birthday",
+                FieldType::Custom | _ => "custom",
+            }
+            .to_owned(),
+            label: f.label().to_owned(),
+            value: f.value().to_owned(),
+        })
+        .collect();
+    if fields.is_empty() {
+        return vauchi_core::Command::RemoveAddressBookContact {
+            contact_id: contact.id().to_owned(),
+        };
+    }
+    vauchi_core::Command::UpsertAddressBookContact {
+        contact_id: contact.id().to_owned(),
+        display_name: contact.display_name().to_owned(),
+        fields,
     }
 }

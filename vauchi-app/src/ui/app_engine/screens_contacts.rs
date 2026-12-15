@@ -151,6 +151,7 @@ impl AppEngine {
                     let trust_level = contact.trust_level().to_string();
                     let trust_level_enum = contact.trust_level();
                     let proposal_trusted = contact.is_proposal_trusted();
+                    let save_to_address_book = contact.is_save_to_address_book();
                     let is_hidden = contact.is_hidden();
                     let is_imported = contact.is_imported();
                     let is_ignored = contact.is_ignored();
@@ -238,6 +239,7 @@ impl AppEngine {
                             .with_field_notes(field_notes)
                             .with_field_links(field_links)
                             .with_trust(trust_level, proposal_trusted)
+                            .with_save_to_address_book(save_to_address_book)
                             .with_reciprocity(reciprocity_status)
                             .with_hidden(is_hidden)
                             .with_imported(is_imported)

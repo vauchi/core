@@ -61,8 +61,8 @@ impl ContactStore<'_> {
               relay_url_encrypted, trust_metrics,
               contact_kind, import_source, imported_at, original_uid_encrypted, original_uid_hmac,
               deleted_at, archived, archived_at, ignored, ignored_at,
-              reciprocity, confirmation_channel)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
+              reciprocity, confirmation_channel, save_to_address_book)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
              ON CONFLICT(id) DO UPDATE SET
                public_key              = excluded.public_key,
                card_encrypted          = excluded.card_encrypted,
@@ -92,7 +92,8 @@ impl ContactStore<'_> {
                ignored                 = excluded.ignored,
                ignored_at              = excluded.ignored_at,
                reciprocity             = excluded.reciprocity,
-               confirmation_channel    = excluded.confirmation_channel",
+               confirmation_channel    = excluded.confirmation_channel,
+               save_to_address_book    = excluded.save_to_address_book",
             params![
                 row.id,
                 row.public_key,
@@ -125,6 +126,7 @@ impl ContactStore<'_> {
                 row.ignored_at,
                 row.reciprocity,
                 row.confirmation_channel,
+                row.save_to_address_book,
             ],
         )?;
 

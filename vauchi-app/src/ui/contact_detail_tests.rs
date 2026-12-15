@@ -650,3 +650,48 @@ fn test_contact_detail_keeps_the_verified_row_under_another_trust_level() {
         vec!["Trust", "Verified"]
     );
 }
+
+// @internal
+#[test]
+fn test_contact_detail_save_to_address_book_defaults_off_and_toggles() {
+    let mut engine = ContactDetailEngine::new(sample_contact(), sample_fields(), String::new());
+    let screen = engine.current_screen();
+    let toggle = screen.components.iter().find_map(|c| match c {
+        Component::SettingsGroup { id, items, .. } if id == "trust_permissions" => items
+            .iter()
+            .find(|i| i.id == "save_to_address_book")
+            .cloned(),
+        _ => None,
+    });
+    let toggle = toggle.expect("save_to_address_book toggle must exist in trust_permissions");
+    assert!(
+        matches!(toggle.kind, SettingsItemKind::Toggle { enabled: false }),
+        "save_to_address_book must default to off"
+    );
+    assert!(
+        toggle.subtitle.as_deref().is_some_and(|s| !s.is_empty()),
+        "save_to_address_book must carry the plaintext/cloud-sync warning subtitle"
+    );
+
+    let result = engine.handle_action(UserAction::SettingsToggled {
+        component_id: "trust_permissions".into(),
+        item_id: "save_to_address_book".into(),
+    });
+    assert!(matches!(result, ActionResult::UpdateScreen(_)));
+    let screen = engine.current_screen();
+    let toggled = screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::SettingsGroup { id, items, .. } if id == "trust_permissions" => items
+                .iter()
+                .find(|i| i.id == "save_to_address_book")
+                .cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(matches!(
+        toggled.kind,
+        SettingsItemKind::Toggle { enabled: true }
+    ));
+}

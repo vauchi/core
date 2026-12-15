@@ -101,6 +101,8 @@ pub struct Contact {
     blocked: bool,
     /// Whether this contact is marked as a favorite (local-only, never shared).
     favorite: bool,
+    /// Whether this contact's shared fields are mirrored to the phone's system address book (local-only, off by default, private#1659).
+    save_to_address_book: bool,
     /// Optional Content Encryption Key for crypto-shredding.
     cek: Option<ContentEncryptionKey>,
     /// Timestamp of the last card update (separate from exchange_timestamp).
@@ -152,6 +154,7 @@ impl Contact {
             hidden: false,
             blocked: false,
             favorite: false,
+            save_to_address_book: false,
             cek: None,
             card_updated_at: None,
             deleted_at: None,
@@ -273,6 +276,7 @@ impl Contact {
             hidden,
             blocked,
             favorite: false,
+            save_to_address_book: false,
             cek: None,
             card_updated_at: None,
             deleted_at: None,
@@ -311,6 +315,7 @@ impl Contact {
             hidden: false,
             blocked: false,
             favorite: false,
+            save_to_address_book: false,
             cek: None,
             card_updated_at: None,
             deleted_at: None,
@@ -346,6 +351,7 @@ impl Contact {
             hidden: false,
             blocked: false,
             favorite: false,
+            save_to_address_book: false,
             cek: None,
             card_updated_at: None,
             deleted_at: None,
@@ -743,6 +749,16 @@ impl Contact {
     /// Sets the favorite status for this contact.
     pub fn set_favorite(&mut self, favorite: bool) {
         self.favorite = favorite;
+    }
+
+    /// Returns whether this contact is opted in to system address book sync (private#1659).
+    pub fn is_save_to_address_book(&self) -> bool {
+        self.save_to_address_book
+    }
+
+    /// Sets whether this contact's shared fields are mirrored to the system address book.
+    pub fn set_save_to_address_book(&mut self, enabled: bool) {
+        self.save_to_address_book = enabled;
     }
 
     /// Returns a sort key that places favorites first, then alphabetical.

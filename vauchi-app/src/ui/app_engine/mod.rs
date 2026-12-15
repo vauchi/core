@@ -42,6 +42,7 @@ mod device_link_responder;
 mod dispatch;
 mod entry_points;
 mod entry_viewers;
+mod error_type;
 mod export_verification;
 mod help_catalog;
 // INLINE_TEST_REQUIRED: drives the `pub(super)` create_engine factory and the

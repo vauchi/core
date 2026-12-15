@@ -7,6 +7,7 @@
 //! `complete_form_dialog` + the per-`FormDialogType` helpers and the
 //! shared `form_saved` tail.
 
+use super::error_type::ErrorType;
 use super::{AppEngine, AppScreen};
 use crate::ui::action::ActionResult;
 use crate::ui::form_dialog::FormDialogType;
@@ -167,15 +168,16 @@ impl AppEngine {
                 let screen = self.navigate_back();
                 ActionResult::NavigateTo(screen)
             }
-            Err(error) => self.form_not_saved(&error),
+            Err(error) => self.form_not_saved((&error).into()),
         }
     }
 
     /// A refused save with no sentence of its own: the shared one on
-    /// screen, the cause in the log. An error's text is English written for
-    /// developers and never reaches the alert (vauchi/private#888).
-    fn form_not_saved(&self, error: &dyn std::fmt::Display) -> ActionResult {
-        tracing::warn!(%error, "[Form] Failed: save refused");
+    /// screen, the error's type in the log. An error's text is English
+    /// written for developers and can name a contact, so it reaches
+    /// neither (vauchi/private#888).
+    fn form_not_saved(&self, error_type: ErrorType) -> ActionResult {
+        tracing::warn!(%error_type, "[Form] Failed: save refused");
         ActionResult::ShowAlert {
             title: self.t("error.title"),
             message: self.t("form.save_failed"),
@@ -294,11 +296,11 @@ impl AppEngine {
                     return invalid;
                 }
                 if let Err(e) = card.update_field_value(field_id, &value, now) {
-                    return self.form_not_saved(&e);
+                    return self.form_not_saved((&e).into());
                 }
                 let note_opt = if note.is_empty() { None } else { Some(note) };
                 if let Err(e) = card.update_field_note(field_id, note_opt) {
-                    return self.form_not_saved(&e);
+                    return self.form_not_saved((&e).into());
                 }
                 self.vauchi.update_own_card(&card).map(|_| ())
             }

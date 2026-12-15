@@ -92,7 +92,7 @@ mutation:nightly:
     # contention, NOT hangs. So lowering this value recovers no hang time; it
     # only relabels slow survivors MISSED -> TIMEOUT (both already flag a gap)
     # and re-triggers the spurious-survivor-timeout regression noted above.
-    MUTATION_TIMEOUT_NIGHTLY: "600"
+    MUTATION_TIMEOUT_NIGHTLY: "900"
     # `--in-place` was previously required because vauchi-platform's THEMES_JSON
     # const did include_bytes!("../../../themes/generated/themes.json") — a path
     # relative to a *sibling* of the cargo workspace that cargo-mutants' temp

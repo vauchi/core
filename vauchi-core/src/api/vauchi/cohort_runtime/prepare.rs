@@ -490,15 +490,11 @@ fn changes_what_was_published(groups: &Groups, view: &View) -> bool {
         .is_some_and(|before| shown(&before) != shown(&view.card))
 }
 
-/// What a contact sees of a card. The visibility rules are this device's
-/// settings, and their map serializes in no fixed order.
-fn shown(card: &ContactCard) -> (&[ContactField], &str, Option<&str>, Option<&[u8]>) {
-    (
-        card.fields(),
-        card.display_name(),
-        card.bio(),
-        card.avatar(),
-    )
+/// What a contact sees of a card, as the receiving side counts a change
+/// (`ContactManager::compute_changed_fields`): no screen shows a contact's
+/// bio, and the visibility rules are this device's settings.
+fn shown(card: &ContactCard) -> (&[ContactField], &str, Option<&[u8]>) {
+    (card.fields(), card.display_name(), card.avatar())
 }
 
 /// Reconciles the published views with the contacts' pairs. Returns the

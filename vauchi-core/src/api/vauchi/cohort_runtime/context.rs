@@ -13,6 +13,7 @@ use crate::contact::Contact;
 use crate::contact::labels::ResolvedPresentation;
 use crate::crypto::{PublicKey, SigningKeyPair};
 use crate::notice::keys::{Label, own_device_seed_epoch, seed_epoch};
+use crate::storage::WipeState;
 
 pub(super) struct Peer {
     pub(super) id: PairId,
@@ -26,6 +27,18 @@ pub(super) struct View {
     pub(super) contact: Contact,
     pub(super) card: ContactCard,
     pub(super) peers: Vec<Peer>,
+}
+
+/// How long each device publishes a wipe, from its first tick of it
+/// (owner, 2026-12-15, ADR-056 amendment).
+pub(super) const WIPE_SECONDS: u64 = 28 * 86_400;
+
+/// A contact blocked with the wipe, inside this device's window: the
+/// empty card the tick publishes to them, and the bytes this device signed
+/// for it on its first tick, which every later tick publishes unchanged.
+pub(super) struct Wiping {
+    pub(super) view: View,
+    pub(super) signed: Option<Zeroizing<Vec<u8>>>,
 }
 
 /// Cohort-capable active sibling device of this identity, with its directional
@@ -52,6 +65,10 @@ pub(super) struct Context {
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) views: Vec<View>,
+    pub(super) wiping: Vec<Wiping>,
+    /// Contacts whose wipe window ended by this device's clock, still
+    /// holding their signed card.
+    pub(super) wipes_ended: Vec<String>,
     pub(super) own_peers: Vec<OwnPeer>,
     pub(super) own_device_ids: std::collections::BTreeSet<[u8; 32]>,
     pub(super) contacts: std::collections::BTreeSet<String>,
@@ -125,6 +142,7 @@ impl Context {
             .filter(|contact| contact.is_blocked())
             .map(|contact| contact.id().to_owned())
             .collect();
+        let (wiping, wipes_ended) = wiping(engine, &all_contacts, &own_card)?;
         let contacts: Vec<_> = all_contacts
             .into_iter()
             .filter(|contact| !contact.is_archived())
@@ -231,6 +249,13 @@ impl Context {
                     .map(|peer| (&peer.id, peer.capability, peer.registry))
             })
             .collect();
+        let wiping_routing: Vec<_> = wiping
+            .iter()
+            .map(|wiping| {
+                let peers: Vec<_> = wiping.view.peers.iter().map(|peer| &peer.id).collect();
+                (wiping.view.contact.id(), peers, wiping.signed.is_some())
+            })
+            .collect();
         let own_picture_owed = engine.is_own_picture_owed()?;
         let scope = relay_scope(&engine.config.relay)?;
         let digest = digest(&(
@@ -244,6 +269,10 @@ impl Context {
             routing,
             &own_peers,
         ))?;
+        let digest = match wiping_routing.is_empty() {
+            true => digest,
+            false => self::digest(&(digest, wiping_routing))?,
+        };
         Ok(Some(Self {
             identity_public,
             device: own_id,
@@ -253,6 +282,8 @@ impl Context {
             cohort: 1,
             created_at: own.created_at,
             views,
+            wiping,
+            wipes_ended,
             own_peers,
             own_device_ids,
             contacts: ids,
@@ -262,6 +293,95 @@ impl Context {
             scope,
         }))
     }
+}
+
+/// The wipes inside this device's window, as views of an empty card with
+/// the name stored at the block (ADR-056 amendment 2026-12-15); and the
+/// contacts whose window ended by the clock now. The card is the own card
+/// filtered to no field, so it keeps the card id every view carries.
+fn wiping(
+    engine: &ProfileEngine,
+    contacts: &[Contact],
+    own_card: &ContactCard,
+) -> VauchiResult<(Vec<Wiping>, Vec<String>)> {
+    let now = engine.clock.unix_seconds();
+    let mut wiping = Vec::new();
+    let mut ended = Vec::new();
+    for wipe in engine.storage.block_wipes().list()? {
+        let signed = match wipe.state {
+            WipeState::Requested => None,
+            WipeState::Frozen { card, started_at } => {
+                if now >= started_at.saturating_add(WIPE_SECONDS) {
+                    ended.push(wipe.contact_id);
+                    continue;
+                }
+                Some(card)
+            }
+            WipeState::Ended => continue,
+        };
+        let Some(contact) = contacts
+            .iter()
+            .find(|contact| contact.id() == wipe.contact_id)
+        else {
+            continue;
+        };
+        if !contact.is_exchanged()
+            || !contact.is_blocked()
+            || engine.restored_waiting_for_rekey(contact.id())?
+        {
+            continue;
+        }
+        let peers = peers(engine, contact)?;
+        if peers.is_empty() {
+            continue;
+        }
+        let mut card = own_card.filtered_to(&std::collections::HashSet::new());
+        card.set_display_name(&wipe.name)
+            .map_err(|_| unavailable())?;
+        card.set_bio("").map_err(|_| unavailable())?;
+        card.clear_avatar();
+        wiping.push(Wiping {
+            view: View {
+                contact: contact.clone(),
+                card: crate::notice::card::shared_card(&card),
+                peers,
+            },
+            signed,
+        });
+    }
+    Ok((wiping, ended))
+}
+
+/// The name a block's wipe of `contact` carries: the one their view shows
+/// now. `None` when no device of theirs is in the cohort, since nothing
+/// could reach them.
+pub(in crate::api::vauchi) fn wipe_name(
+    engine: &ProfileEngine,
+    contact: &Contact,
+) -> VauchiResult<Option<String>> {
+    if !contact.is_exchanged() || peers(engine, contact)?.is_empty() {
+        return Ok(None);
+    }
+    let display_name = match engine.storage.own_card().load()? {
+        Some(card) => card.display_name().to_owned(),
+        None => engine
+            .identity
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .display_name()
+            .to_owned(),
+    };
+    let default = ResolvedPresentation {
+        display_name,
+        bio: None,
+        avatar: None,
+    };
+    let groups = engine.storage.labels().load_group_manager()?;
+    Ok(Some(
+        groups
+            .resolve_presentation(contact.id(), &default)
+            .display_name,
+    ))
 }
 
 fn peers(engine: &ProfileEngine, contact: &Contact) -> VauchiResult<Vec<Peer>> {

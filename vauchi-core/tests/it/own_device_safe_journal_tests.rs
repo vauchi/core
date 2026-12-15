@@ -213,6 +213,7 @@ fn parked_item_for_removed_contact_is_dropped() {
         .apply_sync_items(vec![SyncItem::ContactBlocked {
             contact_id: carol_id.clone(),
             timestamp: 100,
+            wipe_name: None,
         }])
         .expect("park");
     assert_eq!(
@@ -279,6 +280,7 @@ fn apply_sync_items_propagates_storage_failure_instead_of_swallowing_it() {
     let result = tablet.apply_sync_items(vec![SyncItem::ContactBlocked {
         contact_id: bob_id.clone(),
         timestamp: 500,
+        wipe_name: None,
     }]);
 
     tablet
@@ -445,6 +447,7 @@ fn parked_table_enforces_per_contact_and_per_profile_caps_with_typed_error() {
         &SyncItem::ContactBlocked {
             contact_id: "absent-contact-overflow".into(),
             timestamp: 2000,
+            wipe_name: None,
         },
     );
     assert!(
@@ -475,6 +478,7 @@ fn parked_table_enforces_per_contact_and_per_profile_caps_with_typed_error() {
     let err = tablet.apply_sync_items(vec![SyncItem::ContactBlocked {
         contact_id: cid.into(),
         timestamp: 500,
+        wipe_name: None,
     }]);
     assert!(
         matches!(

@@ -482,6 +482,12 @@ pub enum SyncItem {
         contact_id: String,
         /// Timestamp of blocking.
         timestamp: u64,
+        /// The name the contact's view showed, when the block asked to
+        /// empty my card on their device: every own device then publishes
+        /// that empty card (ADR-056 amendment 2026-12-15). Older devices
+        /// ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wipe_name: Option<String>,
     },
 
     /// A contact was unblocked on another device.

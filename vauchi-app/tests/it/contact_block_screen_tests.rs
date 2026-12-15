@@ -14,7 +14,6 @@ use vauchi_core::api::Vauchi;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::{ContactCard, ContactField, FieldType};
 use vauchi_core::crypto::SymmetricKey;
-use vauchi_core::exchange::X25519KeyPair;
 
 fn engine_ready() -> AppEngine {
     let mut vauchi: Vauchi = Vauchi::in_memory().unwrap();
@@ -31,23 +30,6 @@ fn add_exchanged_contact(engine: &AppEngine, name: &str, key_byte: u8) -> String
     );
     let id = contact.id().to_string();
     engine.vauchi().add_contact(contact).unwrap();
-    id
-}
-
-/// A contact Alice can seal updates for: a shared field and a session.
-fn add_reachable_contact(engine: &AppEngine, name: &str, key_byte: u8) -> String {
-    engine
-        .vauchi()
-        .add_own_field(ContactField::new(FieldType::Email, "work", "a@co.com", 0))
-        .unwrap();
-    let shared = SymmetricKey::generate();
-    let contact = Contact::from_exchange([key_byte; 32], ContactCard::new(name), shared.clone(), 0);
-    let id = contact.id().to_string();
-    engine.vauchi().add_contact(contact).unwrap();
-    engine
-        .vauchi()
-        .create_ratchet_as_initiator(&id, &shared, *X25519KeyPair::generate().public_key())
-        .unwrap();
     id
 }
 
@@ -207,33 +189,6 @@ fn the_block_question_can_be_cancelled() {
     );
     assert!(
         !engine
-            .vauchi()
-            .get_contact(&bob)
-            .unwrap()
-            .unwrap()
-            .is_blocked()
-    );
-}
-
-// @scenario: visibility_control :: Blocking offers a final wipe of my info
-#[test]
-fn choosing_the_wipe_sends_one_last_update_and_says_so() {
-    let mut engine = engine_ready();
-    let bob = add_reachable_contact(&engine, "Bob", 7);
-    open_detail(&mut engine, &bob);
-    screen_of(press(&mut engine, "block_contact"));
-    let armed = screen_of(toggle(&mut engine, "block_options", "wipe_their_copy"));
-    assert_eq!(wipe_toggle_selected(&armed), Some(true));
-
-    let toast = toast_of(press(&mut engine, "confirm_block_contact"));
-
-    assert_eq!(
-        toast,
-        "Blocked Bob. Your info will be removed from their device."
-    );
-    assert_eq!(pending_for(&engine, &bob), 1, "exactly one final update");
-    assert!(
-        engine
             .vauchi()
             .get_contact(&bob)
             .unwrap()

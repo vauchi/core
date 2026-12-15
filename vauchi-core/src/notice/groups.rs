@@ -18,6 +18,7 @@ pub struct VisibleCard {
     contact: String,
     card: ContactCard,
     publication: Option<Zeroizing<Vec<u8>>>,
+    alone: bool,
 }
 
 impl VisibleCard {
@@ -27,6 +28,7 @@ impl VisibleCard {
             contact,
             card: super::card::shared_card(&card),
             publication: None,
+            alone: false,
         }
     }
 
@@ -48,7 +50,39 @@ impl VisibleCard {
             contact,
             card,
             publication: Some(publication),
+            alone: false,
         })
+    }
+
+    /// A card published in a group of its own, whatever other card has its
+    /// fields and presentation: a blocked contact's wipe (ADR-056 amendment
+    /// 2026-12-15), whose body never changes with the others' and whose end
+    /// tells no other contact anything.
+    pub fn alone(self) -> Self {
+        Self {
+            alone: true,
+            ..self
+        }
+    }
+
+    /// A card signed earlier, published as those bytes; in a group of its
+    /// own, as [`Self::alone`].
+    pub fn signed_before(
+        contact: String,
+        card: ContactCard,
+        publication: Zeroizing<Vec<u8>>,
+    ) -> Self {
+        Self {
+            contact,
+            card: super::card::shared_card(&card),
+            publication: Some(publication),
+            alone: true,
+        }
+    }
+
+    /// The signed bytes this card is published as.
+    pub fn publication(&self) -> Option<&[u8]> {
+        self.publication.as_deref().map(Vec::as_slice)
     }
 }
 
@@ -248,9 +282,17 @@ fn partition(cards: Vec<VisibleCard>) -> Result<BTreeMap<ViewKey, Desired>, Grou
             ))
             .map_err(|_| GroupsError::Encoding)?,
         );
+        let mut presentation: [u8; 32] = Sha256::digest(presentation.as_slice()).into();
+        if view.alone {
+            presentation = Sha256::new()
+                .chain_update(b"Vauchi_Group_Of_One_v1")
+                .chain_update(view.contact.as_bytes())
+                .finalize()
+                .into();
+        }
         let key = ViewKey {
             fields,
-            presentation: Sha256::digest(presentation.as_slice()).into(),
+            presentation,
         };
         let card_json =
             Zeroizing::new(serde_json::to_vec(&view.card).map_err(|_| GroupsError::Encoding)?);

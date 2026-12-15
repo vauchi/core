@@ -13,6 +13,7 @@
 //! `2026-06-09-storage-per-domain-store-boundaries`.
 
 mod activity_log;
+mod block_wipe;
 mod card_ordering;
 mod consent;
 mod contact;
@@ -56,6 +57,7 @@ mod tag;
 mod ux;
 
 pub use activity_log::ActivityLogStore;
+pub use block_wipe::{BlockWipe, BlockWipeStore, WipeState};
 pub use consent::ConsentStore;
 pub use contact::ContactStore;
 pub use contact_ops::RevokedSender;

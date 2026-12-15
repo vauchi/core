@@ -83,18 +83,18 @@ pub use error::{
 pub use secure::{FileKeyStorage, KeyAccess, SecureStorage};
 pub use stores::RevokedSender;
 pub use stores::{
-    ActivityLogStore, ConsentStore, ContactCardRevisionRow, ContactStore, DecoyStore,
-    DeliveryStore, DeviceDeliveryStore, DeviceLinkCeremonyStore, DeviceStore, EmergencyStore,
-    FailedUnlocks, FieldNoteStore, GENESIS_CONTACT_ATTEMPTS_PER_WINDOW,
-    GENESIS_GLOBAL_ATTEMPTS_PER_WINDOW, GENESIS_WINDOW_SECS, GenesisFactWrite, GenesisLimitStore,
-    GuardianBackupStore, HostLinkCeremonyRecord, HostLinkCeremonyState, IdentityStore,
-    JoinerLinkCeremonyRecord, KeptPiece, LabelStore, MAX_PARKED_ITEMS_PER_CONTACT,
-    MAX_PARKED_ITEMS_PER_PROFILE, MaskPublicValues, MaskPublicValuesStore, MaskSeed, MaskSeedStore,
-    NoticeStateKind, NoticeStore, OhttpCacheStore, OwedPictureStore, OwnCardStore,
-    OwnDeviceNoticeKind, OwnDeviceNoticeStore, ParkedSyncItem, PendingStore, PlaceStore,
-    RatchetStore, ReceiveCheckpoint, ReceiveScope, RecoveryStore, ReplayStore, RetryStore,
-    SafetyAlertFactStore, SelfRemovalState, SelfRemovalStore, StoredSafetyAlertFact, SyncStore,
-    TagStore, UxStore,
+    ActivityLogStore, BlockWipe, BlockWipeStore, ConsentStore, ContactCardRevisionRow,
+    ContactStore, DecoyStore, DeliveryStore, DeviceDeliveryStore, DeviceLinkCeremonyStore,
+    DeviceStore, EmergencyStore, FailedUnlocks, FieldNoteStore,
+    GENESIS_CONTACT_ATTEMPTS_PER_WINDOW, GENESIS_GLOBAL_ATTEMPTS_PER_WINDOW, GENESIS_WINDOW_SECS,
+    GenesisFactWrite, GenesisLimitStore, GuardianBackupStore, HostLinkCeremonyRecord,
+    HostLinkCeremonyState, IdentityStore, JoinerLinkCeremonyRecord, KeptPiece, LabelStore,
+    MAX_PARKED_ITEMS_PER_CONTACT, MAX_PARKED_ITEMS_PER_PROFILE, MaskPublicValues,
+    MaskPublicValuesStore, MaskSeed, MaskSeedStore, NoticeStateKind, NoticeStore, OhttpCacheStore,
+    OwedPictureStore, OwnCardStore, OwnDeviceNoticeKind, OwnDeviceNoticeStore, ParkedSyncItem,
+    PendingStore, PlaceStore, RatchetStore, ReceiveCheckpoint, ReceiveScope, RecoveryStore,
+    ReplayStore, RetryStore, SafetyAlertFactStore, SelfRemovalState, SelfRemovalStore,
+    StoredSafetyAlertFact, SyncStore, TagStore, UxStore, WipeState,
 };
 #[cfg(feature = "notice-core")]
 pub(crate) use stores::{NoticeRuntimeDraft, NoticeRuntimeSnapshot};

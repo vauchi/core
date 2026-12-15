@@ -148,7 +148,8 @@ pub(super) fn load_pairs(
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
     let own_exchange = identity.device_info().exchange_keypair();
     let mut pairs = Vec::new();
-    for view in &context.views {
+    let wiping = context.wiping.iter().map(|wiping| &wiping.view);
+    for view in context.views.iter().chain(wiping) {
         for peer in &view.peers {
             let peer_device = peer.id.peer();
             let sender =

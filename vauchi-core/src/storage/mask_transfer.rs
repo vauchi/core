@@ -192,6 +192,7 @@ impl Storage {
              DELETE FROM owed_pictures;
              DELETE FROM host_link_owed_pictures;
              DELETE FROM self_removal_state;
+             UPDATE block_wipes SET card_encrypted = NULL, started_at = NULL;
              DELETE FROM device_info;
              DELETE FROM device_sync_state;
              DELETE FROM device_sync_pending;

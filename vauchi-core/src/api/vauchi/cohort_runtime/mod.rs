@@ -4,6 +4,7 @@
 //! The cohort sync writer: owned preparation, fixed traffic and durable receipts.
 
 mod context;
+pub(super) use context::wipe_name;
 mod failing_items;
 mod fetch;
 mod guard;

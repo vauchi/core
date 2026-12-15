@@ -83,6 +83,7 @@ fn sync_items_for_block_round_trip_with_timestamp() {
         SyncItem::ContactBlocked {
             contact_id: "abc123".to_string(),
             timestamp: 1_700_000_000,
+            wipe_name: None,
         },
         SyncItem::ContactUnblocked {
             contact_id: "abc123".to_string(),
@@ -105,6 +106,7 @@ fn applying_synced_block_blocks_the_contact_and_dispatches() {
         .apply_sync_items(vec![SyncItem::ContactBlocked {
             contact_id: bob.clone(),
             timestamp: 1_700_000_000,
+            wipe_name: None,
         }])
         .unwrap();
 
@@ -162,6 +164,7 @@ fn applying_synced_block_for_unknown_contact_parks_until_contact_arrives() {
         .apply_sync_items(vec![SyncItem::ContactBlocked {
             contact_id: carol_id.clone(),
             timestamp: 1_700_000_010,
+            wipe_name: None,
         }])
         .unwrap();
 

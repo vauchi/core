@@ -147,8 +147,11 @@ pub(super) fn draft(
     }
     look_back::keep(engine, &context, window)?;
     heal::refresh_returned(&state, &mut pairs, now);
-    let edited = reconcile_groups(engine, &mut state, &context, &mut pairs)?;
-    let scrubbed = scrub_blocked_senders(engine, &mut state, &context, now)?;
+    let edited = reconcile_groups(engine, &mut state, &context, &mut pairs, now)?;
+    for contact in &context.wipes_ended {
+        engine.storage.block_wipes().end(contact)?;
+    }
+    let scrubbed = scrub_blocked_senders(engine, &mut state, &context, &pairs, now)?;
     heal::mark_passed_over(&mut state, &context.blocked, &pairs, now);
     let roster: Vec<_> = pairs
         .iter()
@@ -532,6 +535,20 @@ fn shown(card: &ContactCard) -> (&[ContactField], &str, Option<&[u8]>) {
     (card.fields(), card.display_name(), card.avatar())
 }
 
+/// What the publication groups are made from: the views, the contact
+/// pairs they reach, and the contacts a wipe is published to. Without a
+/// wipe, the digest a device made before wipes existed.
+fn projection_of(
+    context: &Context,
+    live: &[&PairId],
+    wiping: &std::collections::BTreeSet<&str>,
+) -> VauchiResult<[u8; 32]> {
+    match wiping.is_empty() {
+        true => digest(&(context.own_picture_owed, context.projection, live)),
+        false => digest(&(context.own_picture_owed, context.projection, live, wiping)),
+    }
+}
+
 /// Reconciles the published views with the contacts' pairs. Returns the
 /// contacts whose published card this changed.
 fn reconcile_groups(
@@ -539,38 +556,66 @@ fn reconcile_groups(
     state: &mut Checkpoint,
     context: &Context,
     pairs: &mut [ObservedPair],
+    now: u64,
 ) -> VauchiResult<std::collections::BTreeSet<String>> {
     let mut edited = std::collections::BTreeSet::new();
     let active: std::collections::BTreeSet<_> = pairs
         .iter()
         .filter_map(|pair| pair.pair.id.contact_id())
         .collect();
-    let projection = digest(&(
-        context.own_picture_owed,
-        context.projection,
-        pairs
-            .iter()
-            .filter(|pair| pair.pair.id.contact_id().is_some())
-            .map(|pair| &pair.pair.id)
-            .collect::<Vec<_>>(),
-    ))?;
-    let views: Vec<_> = if context.own_picture_owed {
-        Vec::new()
+    let (views, wiping): (Vec<_>, Vec<_>) = if context.own_picture_owed {
+        (Vec::new(), Vec::new())
     } else {
-        context
-            .views
-            .iter()
-            .filter(|view| active.contains(view.contact.id()))
-            .collect()
+        (
+            context
+                .views
+                .iter()
+                .filter(|view| active.contains(view.contact.id()))
+                .collect(),
+            context
+                .wiping
+                .iter()
+                .filter(|wiping| active.contains(wiping.view.contact.id()))
+                .collect(),
+        )
     };
+    let wiping_ids: std::collections::BTreeSet<&str> = wiping
+        .iter()
+        .map(|wiping| wiping.view.contact.id())
+        .collect();
+    let live: Vec<_> = pairs
+        .iter()
+        .filter(|pair| {
+            pair.pair
+                .id
+                .contact_id()
+                .is_some_and(|contact| !wiping_ids.contains(contact))
+        })
+        .map(|pair| &pair.pair.id)
+        .collect();
+    let projection = projection_of(context, &live, &wiping_ids)?;
+    // WHY: a wipe's end changes the projection but no card; raising the
+    // revision for it would re-sign every other contact's card for no edit
+    // (design 2026-12-15, 4.2.5). A wipe's first tick raises it whatever
+    // else changed, or with no view left its card would not be newer than
+    // the one the contact holds (4.2.4).
+    let only_wipes_ended = !context.wipes_ended.is_empty() && {
+        let before: std::collections::BTreeSet<&str> = wiping_ids
+            .iter()
+            .copied()
+            .chain(context.wipes_ended.iter().map(String::as_str))
+            .collect();
+        state.projection == Some(projection_of(context, &live, &before)?)
+    };
+    let first_wipe_tick = wiping.iter().any(|wiping| wiping.signed.is_none());
     let viewed: std::collections::BTreeMap<&str, &View> = views
         .iter()
         .map(|view| (view.contact.id(), *view))
         .collect();
     let mut fit = None;
-    if state.projection != Some(projection) {
+    if state.projection != Some(projection) || first_wipe_tick {
         let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
-        if !views.is_empty() {
+        if (!views.is_empty() && !only_wipes_ended) || first_wipe_tick {
             // A freshly linked joiner starts at `Checkpoint.revision == 0`
             // while the host may already have published at `revision >= 1`.
             // Floor linked joiners' initial revision at `1` so their first
@@ -617,6 +662,31 @@ fn reconcile_groups(
                 edited.insert(view.contact.id().to_owned());
             }
             cards.extend(signed);
+        }
+        for wiping in &wiping {
+            let contact = wiping.view.contact.id();
+            let card = match &wiping.signed {
+                Some(signed) => VisibleCard::signed_before(
+                    contact.to_owned(),
+                    wiping.view.card.clone(),
+                    signed.clone(),
+                ),
+                None => {
+                    let card = VisibleCard::signed(
+                        contact.to_owned(),
+                        wiping.view.card.clone(),
+                        identity,
+                        &signing,
+                        state.revision,
+                    )
+                    .map_err(|_| unavailable())?
+                    .alone();
+                    let signed = card.publication().ok_or_else(unavailable)?;
+                    engine.storage.block_wipes().freeze(contact, signed, now)?;
+                    card
+                }
+            };
+            cards.push(card);
         }
         state.groups.reconcile(cards).map_err(|_| unavailable())?;
         state.projection = Some(projection);
@@ -727,10 +797,15 @@ fn save_into(
 /// MC-10 M6 (Codex A1 F6): scrub any persisted `GroupUpdate` keys from blocked
 /// contacts' `Sender` rows so a later state copy of S cannot recover superseded
 /// group update keys. Runs once per blocked pair while `known.group.is_some()`.
+///
+/// A blocked contact whose pair this tick loads, as a wipe's does for its
+/// 28 days, is left as it is: the pair writes its row, and a second write
+/// of it from the same snapshot fails the whole tick as moved.
 fn scrub_blocked_senders(
     engine: &ProfileEngine,
     state: &mut Checkpoint,
     context: &Context,
+    pairs: &[ObservedPair],
     now: u64,
 ) -> VauchiResult<Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>> {
     let mut writes = Vec::new();
@@ -745,7 +820,11 @@ fn scrub_blocked_senders(
         let PairTarget::Contact { contact, peer } = &known.id.target else {
             continue;
         };
-        if !context.blocked.contains(contact) {
+        if !context.blocked.contains(contact)
+            || pairs
+                .iter()
+                .any(|observed| observed.pair.id.target == known.id.target)
+        {
             continue;
         }
         let snap = notices.snapshot(contact, NoticeStateKind::Sender, peer)?;

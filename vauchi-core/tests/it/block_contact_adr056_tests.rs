@@ -122,39 +122,6 @@ fn blocking_takes_the_contact_out_of_every_group_and_unblocking_leaves_them_out(
     );
 }
 
-// @scenario: visibility_control :: Blocking offers a final wipe of my info
-#[test]
-fn blocking_with_the_wipe_sends_one_last_update_that_empties_the_card_and_nothing_after() {
-    let (alice, mut dave) = alice_sharing_work_with("Dave");
-
-    let report = alice
-        .block_contact_and_report(&dave.id_at_sharer, true)
-        .unwrap();
-
-    assert!(report.wipe_queued, "the wipe went out");
-    assert_eq!(deliver(&alice, &mut dave), 1, "exactly one final update");
-    assert!(
-        !stored_card_has(&dave, "work"),
-        "Dave's copy of Alice's card is empty"
-    );
-
-    let before = alice.own_card().unwrap().unwrap();
-    alice
-        .add_own_field(ContactField::new(FieldType::Email, "home", "a@home.ch", 0))
-        .unwrap();
-    let after = alice.own_card().unwrap().unwrap();
-    assert_eq!(
-        alice.propagate_card_update(&before, &after).unwrap(),
-        0,
-        "no later edit reaches a blocked contact"
-    );
-    assert_eq!(
-        deliver(&alice, &mut dave),
-        0,
-        "nothing is ever sent afterwards"
-    );
-}
-
 // @scenario: visibility_control :: Block contact removes all their visibility
 #[test]
 fn blocking_without_the_wipe_sends_nothing_and_leaves_their_copy_as_it_was() {
@@ -290,6 +257,7 @@ fn a_block_synced_from_another_device_also_drops_the_contact_from_this_devices_t
         .apply_sync_items(vec![SyncItem::ContactBlocked {
             contact_id: dave_id.clone(),
             timestamp: 1_700_000_000,
+            wipe_name: None,
         }])
         .unwrap();
 

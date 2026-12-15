@@ -314,6 +314,7 @@ fn a_block_and_unblock_from_another_device_between_two_syncs_ask_nothing() {
         SyncItem::ContactBlocked {
             contact_id: id.clone(),
             timestamp: at,
+            wipe_name: None,
         },
         SyncItem::ContactUnblocked {
             contact_id: id,

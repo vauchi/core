@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 132] = [
+const MIGRATIONS: [Migration; 133] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -950,7 +950,25 @@ const MIGRATIONS: [Migration; 132] = [
         name: "failed_unlocks",
         action: MigrationAction::Callback(migrate_v132_failed_unlocks),
     },
+    Migration {
+        version: 133,
+        name: "block_wipes",
+        action: MigrationAction::Sql(MIGRATION_V133_BLOCK_WIPES),
+    },
 ];
+
+/// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
+/// block asked for, one row a contact (`stores/block_wipe.rs`). The name
+/// and the signed card are sealed; the times say when.
+const MIGRATION_V133_BLOCK_WIPES: &str = "
+CREATE TABLE IF NOT EXISTS block_wipes (
+    contact_id TEXT PRIMARY KEY NOT NULL,
+    name_encrypted BLOB NOT NULL,
+    requested_at INTEGER NOT NULL,
+    card_encrypted BLOB,
+    started_at INTEGER
+);
+";
 
 /// v132 (vauchi/private#1593): the wrong unlock attempts since the last
 /// unlock and the time of the last one, so the wait they set survives a

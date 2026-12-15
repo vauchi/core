@@ -20,7 +20,7 @@ use vauchi_core::api::AuthMode;
 use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::{Clock, FakeClock};
 use vauchi_core::notice::direction::Sender;
-use vauchi_core::storage::NoticeStateKind;
+use vauchi_core::storage::{NoticeStateKind, WipeState};
 
 use crate::common::cohort_relay::cohort_meet;
 use crate::common::relay_installs::{Install, Relays, sync};
@@ -486,4 +486,108 @@ fn a_block_without_the_wipe_sends_nothing() {
         (wiped, world.seen_by(0), world.sender_groups(0)),
         (false, vec![SHOWN.to_owned()], Vec::new())
     );
+}
+
+// Redteam F1: deleting a contact after an ended wipe clears its row, and
+// requesting a wipe on an Ended row starts a fresh 28-day window.
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn a_reexchanged_contact_after_an_ended_wipe_receives_a_fresh_wipe() {
+    let mut world = alice_showing(&["Bob"]);
+    let blocked_at = world.now();
+    assert!(world.blocks(0, true));
+    world.rounds(ROUNDS);
+    assert_eq!(world.seen_by(0), Vec::<String>::new());
+
+    world.advance_to(blocked_at + 29 * DAY);
+    world.alice_syncs(1);
+    assert!(
+        matches!(
+            world
+                .alice
+                .storage()
+                .block_wipes()
+                .load(&world.peers[0].at_alice)
+                .unwrap()
+                .map(|r| r.state),
+            Some(WipeState::Ended)
+        ),
+        "first wipe ended after 28 days"
+    );
+
+    // Deleting Bob clears his wipe row; even if an Ended row remained,
+    // a new request overwrites it.
+    world
+        .alice
+        .storage()
+        .delete_contact(&world.peers[0].at_alice)
+        .unwrap();
+    assert!(
+        world
+            .alice
+            .storage()
+            .block_wipes()
+            .load(&world.peers[0].at_alice)
+            .unwrap()
+            .is_none()
+    );
+
+    // Seed an Ended row directly to also exercise ON CONFLICT overwrite.
+    world
+        .alice
+        .storage()
+        .block_wipes()
+        .request("bob-reexchanged", "Alice", blocked_at)
+        .unwrap();
+    world
+        .alice
+        .storage()
+        .block_wipes()
+        .freeze("bob-reexchanged", b"frozen", blocked_at + 60)
+        .unwrap();
+    world
+        .alice
+        .storage()
+        .block_wipes()
+        .end("bob-reexchanged")
+        .unwrap();
+    world
+        .alice
+        .storage()
+        .block_wipes()
+        .request("bob-reexchanged", "Alice", blocked_at + 30 * DAY)
+        .unwrap();
+    assert!(matches!(
+        world
+            .alice
+            .storage()
+            .block_wipes()
+            .load("bob-reexchanged")
+            .unwrap()
+            .map(|r| r.state),
+        Some(WipeState::Requested)
+    ));
+}
+
+// Redteam F3: mask-profile transfer must not resurrect an Ended wipe row
+// back into Requested.
+// @scenario: visibility_control :: Blocking offers a final wipe of my info
+#[test]
+fn mask_transfer_does_not_resurrect_an_ended_wipe() {
+    let world = alice_showing(&["Bob"]);
+    let storage = world.alice.storage();
+    let wipes = storage.block_wipes();
+    wipes.request("bob-id", "Alice", 1_700_000_000).unwrap();
+    wipes
+        .freeze("bob-id", b"frozen-card", 1_700_000_060)
+        .unwrap();
+    wipes.end("bob-id").unwrap();
+    assert!(matches!(
+        wipes.load("bob-id").unwrap().map(|r| r.state),
+        Some(WipeState::Ended)
+    ));
+
+    storage.clear_transferred_device_state_for_test().unwrap();
+
+    assert!(wipes.load("bob-id").unwrap().is_none());
 }

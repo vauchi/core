@@ -57,8 +57,14 @@ impl BlockWipeStore<'_> {
         let name = crate::crypto::encrypt(self.key, name.as_bytes())
             .map_err(|e| StorageError::Encryption(e.to_string()))?;
         self.conn.execute(
-            "INSERT OR IGNORE INTO block_wipes (contact_id, name_encrypted, requested_at)
-             VALUES (?1, ?2, ?3)",
+            "INSERT INTO block_wipes (contact_id, name_encrypted, requested_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(contact_id) DO UPDATE SET
+                 name_encrypted = excluded.name_encrypted,
+                 requested_at = excluded.requested_at,
+                 card_encrypted = NULL,
+                 started_at = NULL
+             WHERE block_wipes.card_encrypted IS NULL AND block_wipes.started_at IS NOT NULL",
             params![contact_id, name, at as i64],
         )?;
         Ok(())

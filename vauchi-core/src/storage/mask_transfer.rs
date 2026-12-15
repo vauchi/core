@@ -192,6 +192,7 @@ impl Storage {
              DELETE FROM owed_pictures;
              DELETE FROM host_link_owed_pictures;
              DELETE FROM self_removal_state;
+             DELETE FROM block_wipes WHERE card_encrypted IS NULL AND started_at IS NOT NULL;
              UPDATE block_wipes SET card_encrypted = NULL, started_at = NULL;
              DELETE FROM device_info;
              DELETE FROM device_sync_state;
@@ -208,6 +209,12 @@ impl Storage {
              DELETE FROM resync_honored;",
         )?;
         Ok(())
+    }
+
+    /// Testing wrapper for [`Self::clear_transferred_device_state`].
+    #[cfg(feature = "testing")]
+    pub fn clear_transferred_device_state_for_test(&self) -> Result<(), StorageError> {
+        self.clear_transferred_device_state()
     }
 
     fn clear_rows(&self) -> Result<(), StorageError> {

@@ -429,14 +429,16 @@ fn a_contact_back_on_day_27_after_alice_was_off_from_day_2_to_12_holds_an_empty_
     assert_eq!(back_on(27, off, Duration::ZERO), emptied());
 }
 
-// The note's day 28. Red: the blocker's 28 days end a minute after her
-// sync on day 28, before the contact back that day has read what it
-// missed and Alice could answer its return.
+// The note's day 28 (owner Option A, 2026-12-15, vauchi/private#1656):
+// the 28-day window ends before a contact returning on day 28 completes
+// the refresh round trip, so their device keeps the pre-block card.
 // @scenario: visibility_control :: Blocking offers a final wipe of my info
 #[test]
-#[ignore = "red: a contact back on day 28 keeps the card; the window's end needs the owner's decision (vauchi/private#1656)"]
-fn a_contact_back_on_day_28_holds_an_empty_card() {
-    assert_eq!(back_on(28, AliceRuns::Always, Duration::ZERO), emptied());
+fn a_contact_back_on_day_28_keeps_the_card() {
+    assert_eq!(
+        back_on(28, AliceRuns::Always, Duration::ZERO),
+        (vec![SHOWN.to_owned()], "Alice".to_owned())
+    );
 }
 
 // Note test 12: a block made in duress sends no wipe; the control without

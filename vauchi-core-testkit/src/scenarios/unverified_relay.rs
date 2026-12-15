@@ -40,30 +40,7 @@ impl UnverifiedRelay {
     /// Alice with one contact, her OHTTP relay this one; with an OHTTP
     /// anchor when `anchored`, so a connect fetches the signed key here.
     pub fn alice_with_a_contact(&self, anchored: bool) -> (Vauchi, tempfile::TempDir) {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
-            .with_storage_key(SymmetricKey::generate());
-        let config = if anchored {
-            config.with_relay(
-                "http://127.0.0.1:1",
-                SignedGateway::new(GATEWAY_SEED).anchor(),
-            )
-        } else {
-            config.with_relay_url("http://127.0.0.1:1")
-        }
-        .with_ohttp_relay_url(self.url.clone());
-        let mut vauchi = Vauchi::new(config).expect("vauchi");
-        vauchi.create_identity("Alice").expect("identity");
-        vauchi
-            .add_contact(Contact::from_import(
-                "contact-Bob".into(),
-                ContactCard::new("Bob"),
-                ImportSource::VcardFile,
-                None,
-                0,
-            ))
-            .expect("contact");
-        (vauchi, dir)
+        alice_with_a_contact_at(&self.url, anchored)
     }
 
     /// Answers the next connection with the test certificate; the handle
@@ -85,4 +62,36 @@ impl UnverifiedRelay {
     pub fn close_one(self) -> JoinHandle<()> {
         std::thread::spawn(move || drop(self.listener.accept().unwrap()))
     }
+}
+
+/// Alice with one contact, her OHTTP relay at `ohttp_relay_url`; with an
+/// OHTTP anchor when `anchored`, so a connect fetches the signed key there.
+pub fn alice_with_a_contact_at(
+    ohttp_relay_url: &str,
+    anchored: bool,
+) -> (Vauchi, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_storage_key(SymmetricKey::generate());
+    let config = if anchored {
+        config.with_relay(
+            "http://127.0.0.1:1",
+            SignedGateway::new(GATEWAY_SEED).anchor(),
+        )
+    } else {
+        config.with_relay_url("http://127.0.0.1:1")
+    }
+    .with_ohttp_relay_url(ohttp_relay_url.to_string());
+    let mut vauchi = Vauchi::new(config).expect("vauchi");
+    vauchi.create_identity("Alice").expect("identity");
+    vauchi
+        .add_contact(Contact::from_import(
+            "contact-Bob".into(),
+            ContactCard::new("Bob"),
+            ImportSource::VcardFile,
+            None,
+            0,
+        ))
+        .expect("contact");
+    (vauchi, dir)
 }

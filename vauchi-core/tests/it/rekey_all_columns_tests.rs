@@ -480,6 +480,20 @@ fn populate_every_column(storage: &Storage, key: &SymmetricKey) {
     )
     .unwrap();
 
+    // ── block_wipes ───────────────────────────────────────────
+    conn.execute(
+        "INSERT INTO block_wipes \
+         (contact_id, name_encrypted, requested_at, card_encrypted, started_at) \
+         VALUES (?1, ?2, ?3, ?4, ?3)",
+        params![
+            CONTACT_ID,
+            enc("block_wipes", "name_encrypted"),
+            now,
+            enc("block_wipes", "card_encrypted"),
+        ],
+    )
+    .unwrap();
+
     // ── recovery_responses ────────────────────────────────────
     conn.execute(
         "INSERT INTO recovery_responses \
@@ -1016,6 +1030,11 @@ fn assert_every_column_round_trips(storage: &Storage, new_key: &SymmetricKey) {
         decrypt(new_key, &blob).unwrap(),
         fx("device_sync_checkpoints", "items_json_encrypted")
     );
+
+    // ── block_wipes ─────────────────────────────────────────
+    for column in ["name_encrypted", "card_encrypted"] {
+        check_one("block_wipes", column, "contact_id = 'c1'", &[]);
+    }
 
     // ── recovery_responses ──────────────────────────────────
     check_one(

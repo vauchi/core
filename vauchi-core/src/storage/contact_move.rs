@@ -36,6 +36,7 @@ pub enum ContactReference {
 /// The columns naming a contact without a foreign key to `contacts(id)`.
 pub const CONTACT_REFERENCES: &[(&str, &str, ContactReference)] = &[
     ("activity_log", "contact_id", ContactReference::Id),
+    ("block_wipes", "contact_id", ContactReference::Id),
     (
         "contact_device_delta_versions",
         "contact_id",

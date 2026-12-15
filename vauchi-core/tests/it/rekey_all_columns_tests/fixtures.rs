@@ -23,6 +23,8 @@ const KEPT_PERIOD_SEVEN: [u8; 104] = {
 pub(super) fn fixtures() -> Vec<(&'static str, &'static str, &'static [u8])> {
     vec![
         ("contacts", "card_encrypted", b"{\"name\":\"Bob\"}" as &[u8]),
+        ("block_wipes", "name_encrypted", b"Alice, as Bob was shown"),
+        ("block_wipes", "card_encrypted", b"signed-empty-card"),
         (
             "contact_device_registries",
             "broadcast_encrypted",

@@ -97,6 +97,8 @@ mod ble_registry_bootstrap_tests;
 mod ble_state_serde_tests;
 mod block_contact_adr056_tests;
 mod block_contact_api_tests;
+mod block_wipe_devices_tests;
+mod block_wipe_window_tests;
 mod blocked_reexchange_tests;
 mod both_initiator_ratchet_tests;
 mod capability_tests;

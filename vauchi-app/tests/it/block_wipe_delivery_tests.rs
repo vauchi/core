@@ -188,7 +188,6 @@ fn an_edit_reaches_the_contacts_device_through_the_sync() {
 
 // @scenario: visibility_control :: Blocking offers a final wipe of my info
 #[test]
-#[ignore = "red on 2bd7901bf: the final empty card stays queued and Bob keeps Alice's card (vauchi/private#1656)"]
 fn a_block_with_the_wipe_empties_my_card_on_their_device() {
     let mut met = met_and_showing("alice-1@example.invalid");
 

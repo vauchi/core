@@ -505,7 +505,9 @@ impl AppEngine {
             return screen;
         }
         let locale = self.render_context.resolved_locale();
+        // Not in "Viewing as …": that preview shows what a contact sees.
         if screen.screen_id == "my_info"
+            && self.preview_as_contact.is_none()
             && let Some(detail) = self.sync_chrome_status.detail(locale)
         {
             screen.components.insert(

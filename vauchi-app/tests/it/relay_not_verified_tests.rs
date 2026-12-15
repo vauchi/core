@@ -76,6 +76,43 @@ fn a_sync_against_a_relay_with_the_wrong_certificate_says_so_not_sync_failed() {
     assert_eq!(read.join().unwrap(), Vec::<u8>::new());
 }
 
+/// Red-team F2: My Info previewed as a contact shows what that contact
+/// sees, so the sync detail stays out of it. In My Info's own view the
+/// detail sits right under the chip it explains; the chip, which every
+/// screen carries, stays on the preview too.
+// @internal
+#[test]
+fn my_info_previewed_as_a_contact_shows_no_sync_detail() {
+    let relay = UnverifiedRelay::bind();
+    let (alice, _dir) = relay.alice_with_a_contact(true);
+    let mut engine = AppEngine::new(alice);
+    let read = relay.serve_the_test_certificate();
+    tap_sync(&mut engine);
+    read.join().unwrap();
+    let own_view = engine.current_screen().components;
+    assert!(
+        matches!(&own_view[0], Component::Indicator { id, .. } if id == "sync")
+            && matches!(&own_view[1], Component::Text { id, .. } if id == "sync_detail"),
+        "{:?}",
+        &own_view[..2]
+    );
+
+    engine.preview_as("contact-Bob".into());
+
+    let preview = engine.current_screen();
+    assert_eq!(preview.title, "Viewing as Bob");
+    assert_eq!(sync_detail(&engine), None);
+    assert!(
+        matches!(&preview.components[1], Component::Banner { .. }),
+        "{:?}",
+        &preview.components[..2]
+    );
+    assert_eq!(
+        sync_chip(&engine),
+        ("Relay not verified".to_string(), IndicatorKind::Error)
+    );
+}
+
 /// The held key's gateway still accepts it, so a failed key fetch falls
 /// back to it and the sync goes on to the refused request. The fetch's
 /// connection was closed, not refused by the certificate: something may

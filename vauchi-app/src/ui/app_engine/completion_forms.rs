@@ -11,6 +11,12 @@ use super::{AppEngine, AppScreen};
 use crate::ui::action::ActionResult;
 use crate::ui::form_dialog::FormDialogType;
 use vauchi_core::contact_card::FieldType;
+use vauchi_core::{VauchiError, VauchiResult, storage::StorageError};
+
+/// The most characters Core's group store takes in a group name. A longer
+/// one is refused there with no error of its own to tell it by, so the
+/// form refuses it first, on its input.
+const MAX_GROUP_NAME_CHARS: usize = 50;
 
 impl AppEngine {
     /// Form dialog complete: dispatch by dialog type, then the common
@@ -93,7 +99,7 @@ impl AppEngine {
                         },
                     }
                 }
-                _ => self.form_saved(Ok::<(), std::convert::Infallible>(())),
+                _ => self.form_saved(Ok(())),
             },
         }
     }
@@ -154,18 +160,68 @@ impl AppEngine {
     /// Common tail for a saved form dialog: invalidate the parent cache
     /// (except Onboarding, whose state must survive round-trips) and
     /// navigate back, or surface the save error.
-    fn form_saved<E: std::fmt::Display>(&mut self, result: Result<(), E>) -> ActionResult {
+    fn form_saved(&mut self, result: VauchiResult<()>) -> ActionResult {
         match result {
             Ok(()) => {
                 self.invalidate_parent_screen_cache();
                 let screen = self.navigate_back();
                 ActionResult::NavigateTo(screen)
             }
-            Err(e) => ActionResult::ShowAlert {
-                title: self.t("error.title"),
-                message: format!("{e}"),
-            },
+            Err(error) => self.form_not_saved(&error),
         }
+    }
+
+    /// A refused save with no sentence of its own: the shared one on
+    /// screen, the cause in the log. An error's text is English written for
+    /// developers and never reaches the alert (vauchi/private#888).
+    fn form_not_saved(&self, error: &dyn std::fmt::Display) -> ActionResult {
+        tracing::warn!(%error, "[Form] Failed: save refused");
+        ActionResult::ShowAlert {
+            title: self.t("error.title"),
+            message: self.t("form.save_failed"),
+        }
+    }
+
+    /// The inline refusal on `component_id` for a value longer than `max`
+    /// characters once trimmed, counted as Core counts it.
+    fn too_long(&self, component_id: &str, value: &str, max: usize) -> Option<ActionResult> {
+        (value.trim().chars().count() > max).then(|| ActionResult::ValidationError {
+            component_id: component_id.into(),
+            message: crate::i18n::get_string_with_args(
+                self.render_context.resolved_locale(),
+                "validation.too_long",
+                &[("max", &max.to_string())],
+            ),
+        })
+    }
+
+    /// The inline refusal for a group name Core would refuse: empty, or
+    /// longer than a group name may be.
+    fn group_name_invalid(&self, name: &str) -> Option<ActionResult> {
+        if name.trim().is_empty() {
+            return Some(ActionResult::ValidationError {
+                component_id: "group_name".into(),
+                message: self.t("groups.error_empty_name"),
+            });
+        }
+        self.too_long("group_name", name, MAX_GROUP_NAME_CHARS)
+    }
+
+    /// The alert for a group save Core refused because another group is
+    /// already called `name`.
+    fn group_name_taken(&self, name: &str, result: &VauchiResult<()>) -> Option<ActionResult> {
+        matches!(
+            result,
+            Err(VauchiError::Storage(StorageError::AlreadyExists(_)))
+        )
+        .then(|| ActionResult::ShowAlert {
+            title: self.t("error.title"),
+            message: crate::i18n::get_string_with_args(
+                self.render_context.resolved_locale(),
+                "groups.error_name_taken",
+                &[("name", name)],
+            ),
+        })
     }
 
     /// A save Core refused because the card, or what a contact receives of
@@ -174,14 +230,12 @@ impl AppEngine {
     fn card_too_large(
         &mut self,
         component_id: &str,
-        result: &vauchi_core::VauchiResult<()>,
+        result: &VauchiResult<()>,
     ) -> Option<ActionResult> {
         match result {
             Err(
-                e @ (vauchi_core::VauchiError::Storage(
-                    vauchi_core::storage::StorageError::OwnCardTooLarge { .. },
-                )
-                | vauchi_core::VauchiError::UpdateTooLarge { .. }),
+                e @ (VauchiError::Storage(StorageError::OwnCardTooLarge { .. })
+                | VauchiError::UpdateTooLarge { .. }),
             ) => Some(self.annotation_refused(component_id, e)),
             _ => None,
         }
@@ -210,6 +264,13 @@ impl AppEngine {
                 message: self.t("settings.error_empty_name"),
             };
         }
+        if let Some(too_long) = self.too_long(
+            "display_name",
+            &name,
+            vauchi_core::card::MAX_DISPLAY_NAME_LENGTH,
+        ) {
+            return too_long;
+        }
         let result = self.vauchi.update_display_name(&name);
         if let Some(refused) = self.card_too_large("display_name", &result) {
             return refused;
@@ -233,17 +294,11 @@ impl AppEngine {
                     return invalid;
                 }
                 if let Err(e) = card.update_field_value(field_id, &value, now) {
-                    return ActionResult::ShowAlert {
-                        title: self.t("error.title"),
-                        message: format!("Failed to update field: {e}"),
-                    };
+                    return self.form_not_saved(&e);
                 }
                 let note_opt = if note.is_empty() { None } else { Some(note) };
                 if let Err(e) = card.update_field_note(field_id, note_opt) {
-                    return ActionResult::ShowAlert {
-                        title: self.t("error.title"),
-                        message: format!("Failed to update field note: {e}"),
-                    };
+                    return self.form_not_saved(&e);
                 }
                 self.vauchi.update_own_card(&card).map(|_| ())
             }
@@ -389,13 +444,28 @@ impl AppEngine {
     /// `FormDialogType::CreateGroup` — create a new group.
     fn form_create_group(&mut self, input: Option<String>) -> ActionResult {
         let name = input.unwrap_or_default();
-        if name.trim().is_empty() {
-            return ActionResult::ValidationError {
-                component_id: "group_name".into(),
-                message: self.t("groups.error_empty_name"),
+        if let Some(invalid) = self.group_name_invalid(&name) {
+            return invalid;
+        }
+        let max = vauchi_core::contact::MAX_LABELS;
+        if self
+            .vauchi
+            .list_groups()
+            .is_ok_and(|groups| groups.len() >= max)
+        {
+            return ActionResult::ShowAlert {
+                title: self.t("error.title"),
+                message: crate::i18n::get_string_with_args(
+                    self.render_context.resolved_locale(),
+                    "groups.error_limit_reached",
+                    &[("max", &max.to_string())],
+                ),
             };
         }
         let result = self.vauchi.create_group(name.trim()).map(|_| ());
+        if let Some(taken) = self.group_name_taken(name.trim(), &result) {
+            return taken;
+        }
         if result.is_ok() {
             self.evict_group_snapshots();
         }
@@ -426,13 +496,13 @@ impl AppEngine {
     /// `FormDialogType::RenameGroup` — rename an existing group.
     fn form_rename_group(&mut self, group_id: &str, input: Option<String>) -> ActionResult {
         let name = input.unwrap_or_default();
-        if name.trim().is_empty() {
-            return ActionResult::ValidationError {
-                component_id: "group_name".into(),
-                message: self.t("groups.error_empty_name"),
-            };
+        if let Some(invalid) = self.group_name_invalid(&name) {
+            return invalid;
         }
         let result = self.vauchi.rename_group(group_id, name.trim());
+        if let Some(taken) = self.group_name_taken(name.trim(), &result) {
+            return taken;
+        }
         if result.is_ok() {
             self.evict_group_snapshots();
         }

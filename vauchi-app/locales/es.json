@@ -414,7 +414,7 @@
   "contact_detail.block_contact_button": "Bloquear contacto",
   "contact_detail.block_options_label": "Al bloquear",
   "contact_detail.block_wipe_option": "Quitar también mi información de su dispositivo",
-  "contact_detail.block_wipe_option_hint": "Una última actualización vacía tu tarjeta en su dispositivo. Después no se envía nada más.",
+  "contact_detail.block_wipe_option_hint": "Una última actualización vacía tu tarjeta en su dispositivo. Después no se envía nada más. Si su dispositivo permanece sin conexión más de cuatro semanas, o ejecuta una aplicación modificada, conserva lo que tenía.",
   "contact_detail.blocked_status": "Bloqueado",
   "contact_detail.blocked_status_detail": "No recibe ninguna de tus actualizaciones y tú ninguna de las suyas.",
   "contact_detail.can_propose_contacts_a11y": "Interruptor: puede proponer contactos",

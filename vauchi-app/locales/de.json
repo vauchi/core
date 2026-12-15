@@ -414,7 +414,7 @@
   "contact_detail.block_contact_button": "Kontakt blockieren",
   "contact_detail.block_options_label": "Beim Blockieren",
   "contact_detail.block_wipe_option": "Meine Infos auch von ihrem Gerät entfernen",
-  "contact_detail.block_wipe_option_hint": "Ein letztes Update leert deine Karte auf ihrem Gerät. Danach wird nichts mehr gesendet.",
+  "contact_detail.block_wipe_option_hint": "Ein letztes Update leert deine Karte auf ihrem Gerät. Danach wird nichts mehr gesendet. Bleibt ihr Gerät länger als vier Wochen offline oder läuft darauf eine veränderte App, behält es den bisherigen Stand.",
   "contact_detail.blocked_status": "Blockiert",
   "contact_detail.blocked_status_detail": "Die Person bekommt keine Updates von dir und du keine von ihr.",
   "contact_detail.can_propose_contacts_a11y": "Schalter: Kann Kontakte vorschlagen",

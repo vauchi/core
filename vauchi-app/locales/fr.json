@@ -414,7 +414,7 @@
   "contact_detail.block_contact_button": "Bloquer le contact",
   "contact_detail.block_options_label": "Lors du blocage",
   "contact_detail.block_wipe_option": "Retirer aussi mes infos de son appareil",
-  "contact_detail.block_wipe_option_hint": "Une dernière mise à jour vide votre carte sur son appareil. Plus rien n'est envoyé ensuite.",
+  "contact_detail.block_wipe_option_hint": "Une dernière mise à jour vide votre carte sur son appareil. Plus rien n'est envoyé ensuite. Si son appareil reste hors ligne pendant plus de quatre semaines, ou exécute une application modifiée, il conserve ce qu'il avait.",
   "contact_detail.blocked_status": "Bloqué",
   "contact_detail.blocked_status_detail": "Cette personne ne reçoit aucune de vos mises à jour et vous aucune des siennes.",
   "contact_detail.can_propose_contacts_a11y": "Bascule : peut proposer des contacts",

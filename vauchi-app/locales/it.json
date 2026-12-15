@@ -414,7 +414,7 @@
   "contact_detail.block_contact_button": "Blocca contatto",
   "contact_detail.block_options_label": "Quando blocchi",
   "contact_detail.block_wipe_option": "Rimuovi anche le mie informazioni dal suo dispositivo",
-  "contact_detail.block_wipe_option_hint": "Un ultimo aggiornamento svuota la tua scheda sul suo dispositivo. Dopo non viene inviato più nulla.",
+  "contact_detail.block_wipe_option_hint": "Un ultimo aggiornamento svuota la tua scheda sul suo dispositivo. Dopo non viene inviato più nulla. Se il suo dispositivo rimane offline per più di quattro settimane, o esegue un'app modificata, mantiene ciò che aveva.",
   "contact_detail.blocked_status": "Bloccato",
   "contact_detail.blocked_status_detail": "Non riceve nessuno dei tuoi aggiornamenti e tu nessuno dei suoi.",
   "contact_detail.can_propose_contacts_a11y": "Interruttore: può proporre contatti",

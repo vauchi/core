@@ -414,7 +414,7 @@
   "contact_detail.block_contact_button": "Block Contact",
   "contact_detail.block_options_label": "When blocking",
   "contact_detail.block_wipe_option": "Also remove my info from their device",
-  "contact_detail.block_wipe_option_hint": "One last update empties your card on their device. Nothing is sent after that.",
+  "contact_detail.block_wipe_option_hint": "One last update empties your card on their device. Nothing is sent after that. If their device stays offline for more than four weeks, or runs a changed app, it keeps what it had.",
   "contact_detail.blocked_status": "Blocked",
   "contact_detail.blocked_status_detail": "They get none of your updates and you get none of theirs.",
   "contact_detail.can_propose_contacts_a11y": "Can propose contacts toggle",

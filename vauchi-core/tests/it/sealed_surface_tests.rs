@@ -373,6 +373,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::rekey_pending_contacts, read),
         row!(ProfileEngine::rekey_waiting, read),
         row!(ProfileEngine::relay_list, read),
+        row!(ProfileEngine::relay_requests_that_may_have_left, read),
         row!(ProfileEngine::relay_server_url, read),
         row!(ProfileEngine::remove_contact, StandIn),
         row!(ProfileEngine::remove_contact_from_group, StandIn),
@@ -794,7 +795,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            136 + 2 * usize::from(cfg!(feature = "notice-core")),
+            137 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

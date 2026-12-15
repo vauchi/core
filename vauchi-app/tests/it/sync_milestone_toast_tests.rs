@@ -275,6 +275,59 @@ fn an_edit_before_the_first_sync_after_the_meeting_toasts_update_received() {
     );
 }
 
+fn set_bio(owner: &Vauchi, bio: &str) {
+    let mut card = owner.own_card().unwrap().unwrap();
+    card.set_bio(bio).unwrap();
+    owner.update_own_card(&card).unwrap();
+}
+
+fn bio_of(contact: Option<vauchi_core::Contact>) -> Option<String> {
+    let contact = contact.expect("the contact is known");
+    contact.card().bio().map(str::to_owned)
+}
+
+/// No screen shows a contact's bio, so a bio-only edit is no update on
+/// either side: the bio arrives, neither milestone is spent, and the first
+/// field edit after it is toasted.
+// @internal
+#[test]
+fn a_bio_only_edit_toasts_neither_milestone() {
+    let mut met = met(|_| {});
+    met.wakeups(ROUNDS);
+
+    set_bio(&met.peers[0].vauchi, "Bob-bio");
+    let bob_bio = met.wakeups(ROUNDS);
+    set_bio(met.alice.vauchi(), "Alice-bio");
+    let alice_bio = met.wakeups(ROUNDS);
+    let peer = &met.peers[0];
+    let bios = (
+        bio_of(met.alice.vauchi().get_contact(&peer.peer_at_alice).unwrap()),
+        bio_of(peer.vauchi.get_contact(&peer.alice_at_peer).unwrap()),
+    );
+    let bob_field = met.update(Editor::Bob, 1);
+    let alice_field = met.update(Editor::Alice, 1);
+
+    let toasted = |toasts: &[String]| {
+        [UPDATE_RECEIVED, OUTBOUND_SENT].map(|milestone| times_toasted(toasts, milestone))
+    };
+    assert_eq!(
+        (
+            toasted(&bob_bio),
+            toasted(&alice_bio),
+            bios,
+            toasted(&bob_field),
+            toasted(&alice_field),
+        ),
+        (
+            [0, 0],
+            [0, 0],
+            (Some("Bob-bio".to_owned()), Some("Alice-bio".to_owned())),
+            [1, 0],
+            [0, 1],
+        )
+    );
+}
+
 /// The milestone is once per profile: after Carol's first edit is toasted,
 /// Bob's first edit is not, and meeting either toasts nothing.
 // @internal

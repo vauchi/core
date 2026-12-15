@@ -58,7 +58,13 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 
 # Day-20..28 block-wipe window tests simulate hundreds of hourly cohort syncs
 # on disk-backed stores; running all 7 concurrently starves CI I/O past 180 s.
-# Reserve the pool without extending the 180-second limit (private#1656).
+# Reserve the pool for day 20..28, and give the 4 day-27/28 tests 360 s
+# (owner, 2026-12-15, asked directly); day-20 keeps the 180-second limit (private#1656).
 [[profile.ci.overrides]]
-filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(20|27|28)/)"
+filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_20/)"
 threads-required = "num-test-threads"
+
+[[profile.ci.overrides]]
+filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(27|28)/)"
+threads-required = "num-test-threads"
+slow-timeout = { period = "60s", terminate-after = 6 }

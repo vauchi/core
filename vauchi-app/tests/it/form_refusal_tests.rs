@@ -238,7 +238,7 @@ fn a_display_name_over_the_limit_is_refused_on_its_input() {
 // @internal
 #[cfg(feature = "testing")]
 #[test]
-fn a_refusal_with_no_sentence_of_its_own_shows_the_shared_one_and_logs_the_cause() {
+fn a_refusal_with_no_sentence_of_its_own_shows_the_shared_one_and_logs_its_type() {
     let mut engine = engine();
     let friends = engine.vauchi().create_group("Friends").unwrap();
     engine.navigate_to(AppScreen::GroupDetail {
@@ -255,9 +255,10 @@ fn a_refusal_with_no_sentence_of_its_own_shows_the_shared_one_and_logs_the_cause
     assert_eq!(message, get_string(Locale::ENGLISH, "form.save_failed"));
     assert!(!message.contains("not found"), "{message}");
     assert!(
-        log.contains("Label not found"),
-        "the cause is logged: {log}"
+        log.contains("Storage::NotFound"),
+        "the type is logged: {log}"
     );
+    assert!(!log.contains("Label not found"), "no payload: {log}");
 }
 
 /// The entry was removed while its edit form was open.
@@ -292,7 +293,33 @@ fn an_entry_edit_refused_by_the_card_shows_the_shared_sentence() {
     assert_eq!(message, get_string(Locale::ENGLISH, "form.save_failed"));
     assert!(!message.contains("Field not found"), "{message}");
     assert!(
-        log.contains("Field not found"),
-        "the cause is logged: {log}"
+        log.contains("ContactCard::FieldNotFound"),
+        "the type is logged: {log}"
     );
+    assert!(!log.contains("Field not found"), "no payload: {log}");
+}
+
+/// Core's refusal names the contact, "Contact <id> has no exchange
+/// location"; a contact id is not for the log (logging rules).
+// @internal
+#[cfg(feature = "testing")]
+#[test]
+fn a_refusal_naming_a_contact_logs_its_type_without_the_contact() {
+    let (vauchi, dave) =
+        vauchi_core_testkit::helpers::create_vauchi_with_contact("Alice", "Dave", [7; 32]);
+    let mut engine = AppEngine::new(vauchi);
+    engine.navigate_to(AppScreen::FormDialog {
+        dialog_type: FormDialogType::NamePlace {
+            contact_ids: vec![dave.clone()],
+        },
+    });
+    type_into(&mut engine, "place_name", "Café Central");
+
+    let (result, log) = crate::trace_capture::warnings(|| press(&mut engine, "submit"));
+
+    let (_, message) = alert(result);
+    assert_eq!(message, get_string(Locale::ENGLISH, "form.save_failed"));
+    assert!(!message.contains(&dave), "{message}");
+    assert!(log.contains("InvalidState"), "the type is logged: {log}");
+    assert!(!log.contains(&dave), "no contact id: {log}");
 }

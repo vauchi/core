@@ -273,6 +273,7 @@ mod fingerprint_verify_engine_tests;
 mod first_sync_refusal_tests;
 mod follow_system_colors_tests;
 mod form_dialog_i18n_tests;
+mod form_refusal_tests;
 mod gdpr_i18n_tests;
 mod group_delete_tests;
 mod group_detail_screen_tests;

@@ -25,9 +25,12 @@ fn rounds(alice: &mut Linked) {
     }
 }
 
+/// Each of Alice's devices Bob installed from, with its last revision.
+type Revisions = Vec<([u8; 32], u32)>;
+
 /// The revision Bob installed last from each of Alice's devices, and the
 /// device whose card he shows.
-fn installed_at_bob(alice: &Linked) -> (Vec<([u8; 32], u32)>, Option<[u8; 32]>) {
+fn installed_at_bob(alice: &Linked) -> (Revisions, Option<[u8; 32]>) {
     let rows = alice
         .bob
         .storage()

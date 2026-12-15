@@ -520,4 +520,127 @@ mod tests {
 
         assert_eq!(error.to_string(), "Relay not verified");
     }
+
+    /// Answers the first request on `listener` with `status` and a
+    /// `Location`; returns what it read of that request.
+    fn redirect_once(
+        listener: TcpListener,
+        status: u16,
+        location: String,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        use std::io::{Read, Write};
+        std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut received = Vec::new();
+            let mut chunk = [0u8; 512];
+            while let Ok(n @ 1..) = tcp.read(&mut chunk) {
+                received.extend_from_slice(&chunk[..n]);
+                if received.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let answer = format!(
+                "HTTP/1.1 {status} Redirect\r\nLocation: {location}\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            tcp.write_all(answer.as_bytes()).unwrap();
+            received
+        })
+    }
+
+    /// Serves the test certificate on `listener` if a client connects
+    /// before `done` is set; `None` when none did.
+    fn serve_if_reached(
+        listener: TcpListener,
+        done: Arc<std::sync::atomic::AtomicBool>,
+    ) -> std::thread::JoinHandle<Option<Vec<u8>>> {
+        std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            loop {
+                match listener.accept() {
+                    Ok((tcp, _)) => {
+                        tcp.set_nonblocking(false).unwrap();
+                        return Some(serve_the_test_certificate_on(tcp));
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if done.load(std::sync::atomic::Ordering::SeqCst) {
+                            return None;
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("accept: {e}"),
+                }
+            }
+        })
+    }
+
+    /// Red-team F1 (private#896): a relay answers with a redirect to a host
+    /// whose certificate is refused. Its request left the device, so the
+    /// call must not end as an uncounted refusal, which would let the app say
+    /// "Nothing was sent.". Neither relay agent follows a redirect: the 3xx
+    /// is an ordinary failed request, and the other host is never reached.
+    /// The first hop is plain HTTP here, as no test can present a
+    /// certificate the client accepts.
+    // @internal
+    #[test]
+    fn a_redirect_is_not_followed_and_counts_as_a_request_that_may_have_left() {
+        crate::network::ensure_rustls_provider_installed();
+        let pinned = || vec![PinnedCertificate::from_cert_der(SERVER).unwrap()];
+        let mut outcomes = Vec::new();
+        let mut expected = Vec::new();
+        for (agent, pins) in [("pinned", pinned()), ("unpinned", Vec::new())] {
+            for status in [301u16, 302, 303, 307, 308] {
+                let pacer = Arc::new(crate::network::request_pacer::RequestPacer::ohttp());
+                let refusing = TcpListener::bind("127.0.0.1:0").unwrap();
+                let refusing_url = format!(
+                    "https://localhost:{}/",
+                    refusing.local_addr().unwrap().port()
+                );
+                let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let refusing = serve_if_reached(refusing, done.clone());
+                let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+                let relay_url = format!("http://127.0.0.1:{}", relay.local_addr().unwrap().port());
+                let relay = redirect_once(relay, status, refusing_url);
+                let transport = HttpTransport::new(HttpTransportConfig {
+                    relay_url,
+                    timeout_ms: 5_000,
+                    allow_direct: true,
+                    pinned_certs: pins.clone(),
+                    ..HttpTransportConfig::default()
+                })
+                .with_pacer(pacer.clone());
+
+                let fetched = transport.fetch_signed_ohttp_key();
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+
+                assert!(
+                    relay.join().unwrap().starts_with(b"GET "),
+                    "{agent} agent, {status}: the relay read no request"
+                );
+                outcomes.push((
+                    agent,
+                    status,
+                    refusing.join().unwrap().is_some(),
+                    format!("{fetched:?}"),
+                    pacer.requests_that_may_have_left(),
+                ));
+                expected.push((
+                    agent,
+                    status,
+                    false,
+                    format!(
+                        "{:?}",
+                        Err::<(), _>(NetworkError::ConnectionFailed(format!("HTTP {status}")))
+                    ),
+                    1,
+                ));
+            }
+        }
+
+        assert_eq!(
+            outcomes, expected,
+            "(agent, status, redirect followed, outcome, counted)"
+        );
+    }
 }

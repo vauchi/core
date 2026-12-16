@@ -324,6 +324,7 @@ mod locale_provenance_tests;
 mod lock_screen_back_tests;
 mod lock_screen_biometric_first_tests;
 mod lock_screen_biometric_unlock_tests;
+mod lock_screen_event_path_tests;
 mod lock_screen_feedback_tests;
 mod lock_session_tests;
 mod loss_safeguard_prompt_tests;

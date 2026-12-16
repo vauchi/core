@@ -56,15 +56,15 @@ filter = "binary(it) & (test(=own_device_look_back_tests::a_moved_row_holding_th
 slow-timeout = { period = "60s", terminate-after = 6 }
 
 
-# Day-20..28 block-wipe window tests simulate hundreds of hourly cohort syncs
-# on disk-backed stores; running all 7 concurrently starves CI I/O past 180 s.
-# Reserve the pool for day 20..28, and give the 4 day-27/28 tests 360 s
-# (owner, 2026-12-15, asked directly); day-20 keeps the 180-second limit (private#1656).
-[[profile.ci.overrides]]
-filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_20/)"
+# Day-14..28 block-wipe window tests simulate hundreds of hourly cohort syncs
+# on disk-backed stores. Reserve the pool in default (inherited by ci and used
+# by coverage, private#1562): day-14 keeps 180 s; day-20..28 get 360 s because
+# day-20 alone reached 180.03 s on CI (owner Option A, 2026-12-15, private#1656).
+[[profile.default.overrides]]
+filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_14/)"
 threads-required = "num-test-threads"
 
-[[profile.ci.overrides]]
-filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(27|28)/)"
+[[profile.default.overrides]]
+filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(20|27|28)/)"
 threads-required = "num-test-threads"
 slow-timeout = { period = "60s", terminate-after = 6 }

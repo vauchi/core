@@ -57,14 +57,16 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 
 
 # Day-14..28 block-wipe window tests simulate hundreds of hourly cohort syncs
-# on disk-backed stores. Reserve the pool in default (inherited by ci and used
-# by coverage, private#1562): day-14 keeps 180 s; day-20..28 get 360 s because
-# day-20 alone reached 180.03 s on CI (owner Option A, 2026-12-15, private#1656).
-[[profile.default.overrides]]
-filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_14/)"
-threads-required = "num-test-threads"
+# on disk-backed stores. Serializing all 10 with num-test-threads took ~38 min
+# and hit test:core's 30m0s job timeout (jobs 19022629875, 19023222601), while
+# unconstrained concurrency on 24 threads starved disk I/O past 180s. Cap
+# concurrent window tests to 3 via a dedicated test-group (and 4 slots each)
+# with a 360s slow-timeout in default (inherited by ci and coverage, #1656).
+[test-groups.block-wipe-window]
+max-threads = 3
 
 [[profile.default.overrides]]
-filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(20|27|28)/)"
-threads-required = "num-test-threads"
+filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(14|20|27|28)/)"
+test-group = "block-wipe-window"
+threads-required = 4
 slow-timeout = { period = "60s", terminate-after = 6 }

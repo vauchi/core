@@ -56,6 +56,10 @@ pub use window::{StreamDelivery, StreamWindow};
 /// Application class tag for an empty low-advance message (ordered design 3.3).
 pub const KIND_LOW_ADVANCE: u8 = 0x00;
 
+/// Application class tag for a signed `IdentityRevoked` record on the
+/// contact stream (`vauchi/private#1375`, `SC-81`).
+pub const KIND_IDENTITY_REVOKED: u8 = 0x07;
+
 /// Receive window width in sequences (engineering default E11).
 pub const STREAM_WINDOW_WIDTH: u32 = 64;
 

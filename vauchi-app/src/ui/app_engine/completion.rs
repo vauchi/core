@@ -579,10 +579,23 @@ impl AppEngine {
                         .scheduled_erases_guardian_set()
                         .unwrap_or(false);
                 let deliveries = match self.vauchi.identity() {
-                    Some(identity) => vauchi_core::api::DeletionManager::new(self.vauchi.storage())
-                        .execute_deletion(identity)
-                        .ok()
-                        .map(|result| result.deliveries),
+                    Some(identity) => {
+                        let dm = vauchi_core::api::DeletionManager::new(self.vauchi.storage());
+                        #[cfg(feature = "network-http")]
+                        if let Ok(revocations) = dm.build_identity_revocations(identity)
+                            && self
+                                .vauchi
+                                .publish_identity_revocations_to_cohorts(&revocations)
+                                .is_err()
+                        {
+                            tracing::warn!(
+                                "cohort identity revocation publish failed; local deletion continues"
+                            );
+                        }
+                        dm.execute_deletion(identity)
+                            .ok()
+                            .map(|result| result.deliveries)
+                    }
                     None => None,
                 };
                 match deliveries {

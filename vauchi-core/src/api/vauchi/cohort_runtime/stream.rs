@@ -20,9 +20,10 @@ use crate::crypto::PublicKey;
 use crate::identity::RegistryBroadcast;
 use crate::notice::direction::{MessageKeyRead, StreamAckRead};
 use crate::notice::stream::{
-    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, RegistryPartAssembler, RegistryPushPart, StreamDelivery,
-    StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamRegistryAck, direction_label_digest,
-    enqueue_registry_ack_v1, enqueue_registry_push_v1,
+    EnqueueRequest, KIND_IDENTITY_REVOKED, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH,
+    RegistryPartAssembler, RegistryPushPart, StreamDelivery, StreamDirectionId, StreamEnvelopeV1,
+    StreamOutbox, StreamRegistryAck, direction_label_digest, enqueue_registry_ack_v1,
+    enqueue_registry_push_v1,
 };
 use crate::storage::StorageError;
 use crate::sync::registry_activation::{ActivationState, ActivationTracker};
@@ -263,6 +264,7 @@ fn handle_contact_stream_message(
             result,
         ),
         KIND_REGISTRY_ACK => handle_registry_ack(engine, contact.id(), &env.payload, result),
+        KIND_IDENTITY_REVOKED => handle_identity_revoked(contact.id(), &env.payload, result),
         _ => Ok(()),
     }
 }
@@ -639,4 +641,79 @@ pub(super) fn queue_pending_transport_acks(
         }
     }
     Ok(())
+}
+
+/// Maximum accepted `IdentityRevoked` (`KIND_IDENTITY_REVOKED = 0x07`)
+/// postcard payload in bytes (DC-01 bounded decode).
+const MAX_IDENTITY_REVOKED_BYTES: usize = 1_024;
+
+/// Verifies and queues an inbound `KIND_IDENTITY_REVOKED` (`0x07`) record
+/// received on `expected_contact_id`'s contact stream (`private#1375`).
+fn handle_identity_revoked(
+    expected_contact_id: &str,
+    payload: &[u8],
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    if payload.len() > MAX_IDENTITY_REVOKED_BYTES {
+        return Ok(());
+    }
+    let Ok(revoked) = postcard::from_bytes::<crate::network::IdentityRevoked>(payload) else {
+        return Ok(());
+    };
+    if revoked.sender_id != expected_contact_id {
+        return Ok(());
+    }
+    result.revocations.push(revoked);
+    Ok(())
+}
+
+/// Enqueues one `KIND_IDENTITY_REVOKED` (`0x07`) record per peer device of
+/// each contact matching a generated `IdentityRevoked` (`private#1375`).
+pub(super) fn enqueue_identity_revocations(
+    context: &Context,
+    own_exchange_pk: &[u8; 32],
+    outbox: &mut StreamOutbox,
+    revocations: &[crate::network::IdentityRevoked],
+    now: u64,
+) -> usize {
+    let mut enqueued = 0usize;
+    for revoked in revocations {
+        let Ok(payload) = postcard::to_allocvec(revoked) else {
+            continue;
+        };
+        if payload.len() > MAX_IDENTITY_REVOKED_BYTES {
+            continue;
+        }
+        let mut subject = [0u8; 16];
+        subject[..8].copy_from_slice(&revoked.timestamp.to_be_bytes());
+        for view in &context.views {
+            if revoked.recipient_id != view.contact.id() {
+                continue;
+            }
+            for peer in &view.peers {
+                let dir = StreamDirectionId::Contact(peer.id.peer());
+                let digest = direction_label_digest(own_exchange_pk, &peer.public);
+                if outbox
+                    .enqueue_v1(
+                        dir,
+                        digest,
+                        &context.own_signing,
+                        EnqueueRequest {
+                            kind: KIND_IDENTITY_REVOKED,
+                            barrier_key: [0u8; 16],
+                            subject_key: subject,
+                            payload: payload.clone(),
+                            coalesce: false,
+                            bypass_admission: true,
+                        },
+                        now,
+                    )
+                    .is_ok()
+                {
+                    enqueued += 1;
+                }
+            }
+        }
+    }
+    enqueued
 }

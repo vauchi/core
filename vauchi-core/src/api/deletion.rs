@@ -234,6 +234,33 @@ impl<'a> DeletionManager<'a> {
     ///
     /// CEKs are destroyed before the state is marked as Executed, so even if the
     /// process is interrupted, card data is already unreadable.
+    pub fn build_identity_revocations(
+        &self,
+        identity: &Identity,
+    ) -> Result<Vec<IdentityRevoked>, DeletionError> {
+        let current = self.storage.consent().load_deletion_state()?;
+        match current {
+            DeletionState::Scheduled { execute_at, .. } => {
+                let now = self.storage.clock().unix_seconds();
+                if now < execute_at {
+                    return Err(DeletionError::GracePeriodNotElapsed);
+                }
+                let contacts = self
+                    .storage
+                    .contacts()
+                    .list_contacts()
+                    .map_err(|e| DeletionError::DeletionFailed(e.to_string()))?;
+                Ok(contacts
+                    .iter()
+                    .map(|contact| IdentityRevoked::create(identity, contact.id(), now))
+                    .collect())
+            }
+            _ => Err(DeletionError::DeletionFailed(
+                "No deletion scheduled".to_string(),
+            )),
+        }
+    }
+
     pub fn execute_deletion(&self, identity: &Identity) -> Result<DeletionResult, DeletionError> {
         let current = self.storage.consent().load_deletion_state()?;
         match current {

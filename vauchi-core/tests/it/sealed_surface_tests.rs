@@ -345,6 +345,11 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::prepare_card_updates_for_contact, StandIn),
         row!(ProfileEngine::propagate_card_update, StandIn),
         row!(ProfileEngine::public_id, read),
+        #[cfg(feature = "notice-core")]
+        row!(
+            ProfileEngine::publish_identity_revocations_to_cohorts,
+            StandIn
+        ),
         row!(ProfileEngine::pull_sync_deadline_within, StandIn),
         row!(ProfileEngine::purge_relay_data, StandIn),
         row!(ProfileEngine::qr_exchange_session, StandIn),

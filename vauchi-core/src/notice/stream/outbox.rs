@@ -729,6 +729,16 @@ impl StreamOutbox {
             .is_some_and(|dir| dir.entries.iter().any(|e| e.kind == kind))
     }
 
+    /// Returns `true` iff `direction` holds an entry of `kind` whose coupled
+    /// record-0 + notice write has not yet been acknowledged by the relay.
+    pub fn has_unwritten_kind(&self, direction: &StreamDirectionId, kind: u8) -> bool {
+        self.directions.get(direction).is_some_and(|dir| {
+            dir.entries.iter().any(|e| {
+                e.kind == kind && (!e.notice_acked || e.acked_records.first() == Some(&false))
+            })
+        })
+    }
+
     #[cfg(any(test, feature = "testing"))]
     pub fn set_next_sequence_for_testing(&mut self, dir: StreamDirectionId, seq: u32) {
         self.directions.entry(dir).or_default().next_sequence = seq;

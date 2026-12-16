@@ -581,7 +581,7 @@ impl AppEngine {
                 let deliveries = match self.vauchi.identity() {
                     Some(identity) => {
                         let dm = vauchi_core::api::DeletionManager::new(self.vauchi.storage());
-                        #[cfg(feature = "network-http")]
+                        #[cfg(all(feature = "network-http", feature = "notice-core"))]
                         if let Ok(revocations) = dm.build_identity_revocations(identity)
                             && self
                                 .vauchi

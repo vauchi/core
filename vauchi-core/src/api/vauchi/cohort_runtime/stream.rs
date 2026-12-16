@@ -14,7 +14,7 @@ use super::fetch::BatchWindow;
 use super::pairs::ObservedPair;
 use super::receive::ReadResult;
 use super::state::unavailable;
-use crate::api::VauchiResult;
+use crate::api::{VauchiError, VauchiResult};
 use crate::contact::Contact;
 use crate::crypto::PublicKey;
 use crate::identity::RegistryBroadcast;
@@ -675,14 +675,15 @@ pub(super) fn enqueue_identity_revocations(
     outbox: &mut StreamOutbox,
     revocations: &[crate::network::IdentityRevoked],
     now: u64,
-) -> usize {
-    let mut enqueued = 0usize;
+) -> VauchiResult<Vec<StreamDirectionId>> {
+    let mut dirs = Vec::new();
     for revoked in revocations {
-        let Ok(payload) = postcard::to_allocvec(revoked) else {
-            continue;
-        };
+        let payload = postcard::to_allocvec(revoked)
+            .map_err(|e| VauchiError::Serialization(e.to_string()))?;
         if payload.len() > MAX_IDENTITY_REVOKED_BYTES {
-            continue;
+            return Err(VauchiError::InvalidState(
+                "identity revocation exceeds stream payload bound".into(),
+            ));
         }
         let mut subject = [0u8; 16];
         subject[..8].copy_from_slice(&revoked.timestamp.to_be_bytes());
@@ -693,7 +694,7 @@ pub(super) fn enqueue_identity_revocations(
             for peer in &view.peers {
                 let dir = StreamDirectionId::Contact(peer.id.peer());
                 let digest = direction_label_digest(own_exchange_pk, &peer.public);
-                if outbox
+                outbox
                     .enqueue_v1(
                         dir,
                         digest,
@@ -708,12 +709,12 @@ pub(super) fn enqueue_identity_revocations(
                         },
                         now,
                     )
-                    .is_ok()
-                {
-                    enqueued += 1;
-                }
+                    .map_err(|e| {
+                        VauchiError::InvalidState(format!("identity revocation outbox full: {e:?}"))
+                    })?;
+                dirs.push(dir);
             }
         }
     }
-    enqueued
+    Ok(dirs)
 }

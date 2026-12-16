@@ -400,7 +400,7 @@ impl Session {
         let skip_card_for_revocation = stream.as_ref().is_some_and(|s| {
             s.directions.iter().any(|d| {
                 s.outbox
-                    .has_active_kind(d, super::stream::KIND_IDENTITY_REVOKED)
+                    .has_unwritten_kind(d, super::stream::KIND_IDENTITY_REVOKED)
             })
         });
         let mut contents = if urgent_subject_key.is_some() || skip_card_for_revocation {

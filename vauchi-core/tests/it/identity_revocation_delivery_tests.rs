@@ -130,6 +130,7 @@ fn cohort_identity_revocation_with_mismatched_sender_id_is_rejected() {
     // addressed to Alice's `recipient_id` for Bob so Alice's stream carries it.
     // Only the `revoked.sender_id == expected_contact_id` check stops Bob from
     // applying Carol's valid revocation off Alice's stream (Review F6).
+    relays.clock.advance(Duration::from_secs(MINUTE));
     let mut forged = vauchi_core::network::IdentityRevoked::create(
         carol.identity().unwrap(),
         &carol_bob.b_at_a,

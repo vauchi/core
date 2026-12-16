@@ -135,6 +135,16 @@ pub(super) fn draft(
         pairs = refresh_pairs_preserving_read(engine, &state, &context, pairs, now)?;
     }
     read.absorb(opened);
+    let revoked_contacts = apply_draft_revocations(engine, &read.revocations)?;
+    if !revoked_contacts.is_empty() {
+        context = Context::read(engine)?.ok_or_else(unavailable)?;
+        pairs.retain(|p| {
+            p.pair
+                .id
+                .contact_id()
+                .is_none_or(|cid| !revoked_contacts.contains(cid))
+        });
+    }
     look_back::keep(engine, &context, window)?;
     heal::refresh_returned(&state, &mut pairs, now);
     let edited = reconcile_groups(engine, &mut state, &context, &mut pairs)?;
@@ -264,6 +274,22 @@ pub(super) fn draft(
     )
 }
 
+fn apply_draft_revocations(
+    engine: &ProfileEngine,
+    revocations: &[crate::network::IdentityRevoked],
+) -> VauchiResult<std::collections::BTreeSet<String>> {
+    let mut deleted = std::collections::BTreeSet::new();
+    if engine.is_mask() {
+        return Ok(deleted);
+    }
+    for revoked in revocations {
+        if crate::network::revocation::process_revocation(revoked, &engine.storage)? {
+            deleted.insert(revoked.sender_id.as_str().to_owned());
+        }
+    }
+    Ok(deleted)
+}
+
 /// Whether a further catch-up step in a minute whose tick is sent reads
 /// on (vauchi/private#1489). `sync_cohort_with_options` downloads the step
 /// only then and `draft` applies it only then, so a step that will not be
@@ -322,6 +348,15 @@ fn read_on(
     // does not.
     pairs.retain(|pair| state.roster.iter().any(|(id, _)| *id == pair.pair.id));
     let read = receive::apply(engine, &mut state, context, &mut pairs, window, now)?;
+    let revoked_contacts = apply_draft_revocations(engine, &read.revocations)?;
+    if !revoked_contacts.is_empty() {
+        pairs.retain(|p| {
+            p.pair
+                .id
+                .contact_id()
+                .is_none_or(|cid| !revoked_contacts.contains(cid))
+        });
+    }
     look_back::keep(engine, context, window)?;
     if read.registry_changed {
         let refreshed = Context::read(engine)?.ok_or_else(unavailable)?;

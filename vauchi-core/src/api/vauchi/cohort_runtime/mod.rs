@@ -137,18 +137,30 @@ impl ProfileEngine {
         let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
         let now = self.clock.unix_seconds();
         let mut outbox_snap = self.storage.stream().load_outbox_snapshot()?;
-        let enqueued = stream::enqueue_identity_revocations(
+        let dirs = stream::enqueue_identity_revocations(
             &context,
             &own_exchange_pk,
             &mut outbox_snap.outbox,
             revocations,
             now,
-        );
-        if enqueued > 0 {
-            self.storage.stream().save_outbox_cas(&outbox_snap)?;
-            let _ = self.sync_cohort()?;
+        )?;
+        if dirs.is_empty() {
+            return Ok(0);
         }
-        Ok(enqueued)
+        self.storage.stream().save_outbox_cas(&outbox_snap)?;
+        let (outcome, _) = self.sync_cohort()?;
+        if !matches!(outcome, VauchiSyncOutcome::Ok { ref errors, .. } if errors.is_empty()) {
+            return Ok(0);
+        }
+        let after = self.storage.stream().load_outbox_snapshot()?;
+        Ok(dirs
+            .iter()
+            .filter(|d| {
+                !after
+                    .outbox
+                    .has_unwritten_kind(d, crate::notice::stream::KIND_IDENTITY_REVOKED)
+            })
+            .count())
     }
 
     fn sync_cohort_with_options(
@@ -328,7 +340,6 @@ impl ProfileEngine {
                         read.wipe_requested,
                         std::mem::take(&mut read.deferred_covers),
                     );
-                    self.apply_identity_revocations(&read.revocations)?;
                     return Ok(VauchiSyncOutcome::Ok {
                         received: read.received,
                         fetched: read.fetched,
@@ -362,7 +373,6 @@ impl ProfileEngine {
                 value.read.wipe_requested,
                 std::mem::take(&mut value.read.deferred_covers),
             );
-            let revocations = std::mem::take(&mut value.read.revocations);
             let allow_locked = self.auth_mode() == crate::api::AuthMode::Normal
                 && !self.is_mask()
                 && self.storage.has_receive_key();
@@ -381,7 +391,6 @@ impl ProfileEngine {
                 prepared.send(transport)
             })();
             let count = prepared.finish(now)?;
-            self.apply_identity_revocations(&revocations)?;
             sent?;
             *changed = changed_now;
             Ok(VauchiSyncOutcome::Ok {
@@ -403,19 +412,5 @@ impl ProfileEngine {
         self.relay().cohort_reads_pending = more && result.is_ok();
         self.keep_delay_window_advert(transport.delay_window_advert());
         result
-    }
-
-    fn apply_identity_revocations(
-        &self,
-        revocations: &[crate::network::IdentityRevoked],
-    ) -> VauchiResult<()> {
-        if self.is_mask() {
-            return Ok(());
-        }
-        for revoked in revocations {
-            let _applied: bool =
-                crate::network::revocation::process_revocation(revoked, &self.storage)?;
-        }
-        Ok(())
     }
 }

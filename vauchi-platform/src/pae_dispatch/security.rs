@@ -77,6 +77,16 @@ impl PlatformAppEngine {
                         detail: "Identity not initialized".into(),
                     })?;
                     let manager = vauchi_core::api::DeletionManager::new(vauchi.storage());
+                    #[cfg(feature = "notice-core")]
+                    if let Ok(revs) = manager.build_identity_revocations(identity)
+                        && vauchi
+                            .publish_identity_revocations_to_cohorts(&revs)
+                            .is_err()
+                    {
+                        tracing::warn!(
+                            "cohort identity revocation publish failed; continuing local deletion"
+                        );
+                    }
                     let result =
                         manager
                             .execute_deletion(identity)
@@ -183,6 +193,24 @@ impl PlatformAppEngine {
                         detail: "Identity not initialized".into(),
                     })?;
                     let sender_id = identity.public_id();
+                    #[cfg(feature = "notice-core")]
+                    let cohort_notified = {
+                        let dm = vauchi_core::api::DeletionManager::new(vauchi.storage());
+                        let token_ok = match dm.deletion_state() {
+                            Ok(vauchi_core::storage::DeletionState::Scheduled {
+                                scheduled_at,
+                                ..
+                            }) => core_token.created_at() >= scheduled_at,
+                            _ => false,
+                        };
+                        if token_ok && let Ok(revs) = dm.build_identity_revocations(identity) {
+                            vauchi
+                                .publish_identity_revocations_to_cohorts(&revs)
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        }
+                    };
                     let (mut purge, mut rev) = self.shred_senders(vauchi, &sender_id);
                     let manager = vauchi_core::api::ShredManager::new(
                         vauchi.storage(),
@@ -190,11 +218,16 @@ impl PlatformAppEngine {
                         identity,
                         data_dir,
                     );
-                    manager
+                    let mut report = manager
                         .hard_shred(core_token, Some(&mut purge), Some(&mut rev))
                         .map_err(|e| MobileError::Other {
                             detail: e.to_string(),
-                        })?
+                        })?;
+                    #[cfg(feature = "notice-core")]
+                    {
+                        report.contacts_notified = report.contacts_notified.max(cohort_notified);
+                    }
+                    report
                 };
                 engine.invalidate_screen(&AppScreen::Settings);
                 engine.invalidate_screen(&AppScreen::Privacy);

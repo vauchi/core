@@ -754,26 +754,45 @@ impl AppEngine {
         // success copy + optional undo id; on Err we surface ShowAlert
         // so the user sees the DB/CEK failure instead of a fake success.
         match kind {
-            ContactActionKind::Archive => match self.vauchi.archive_contact(contact_id) {
+            ContactActionKind::Archive => {
+                let was_opted_in = self
+                    .vauchi
+                    .get_contact(contact_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.is_save_to_address_book());
+                match self.vauchi.archive_contact(contact_id) {
+                    Ok(()) => {
+                        if was_opted_in {
+                            self.queue_remove_address_book_contact(contact_id);
+                        }
+                        self.pending_contact_undo = Some(super::PendingContactUndo::Archive);
+                        ActionResult::ShowToast {
+                            message: self.t("contacts.toast_archived"),
+                            undo_action_id: Some(format!("undo_archive_contact:{contact_id}")),
+                            undo_label: Some(self.t("action.undo")),
+                        }
+                    }
+                    Err(e) => ActionResult::ShowAlert {
+                        title: self.t("contacts.archive_failed_title"),
+                        message: format!("{e}"),
+                    },
+                }
+            }
+            ContactActionKind::Unarchive => match self.vauchi.unarchive_contact(contact_id) {
                 Ok(()) => {
-                    self.pending_contact_undo = Some(super::PendingContactUndo::Archive);
+                    if let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
+                        && contact.is_save_to_address_book()
+                        && !contact.is_blocked()
+                    {
+                        self.record_and_queue_address_book_command(&contact);
+                    }
                     ActionResult::ShowToast {
-                        message: self.t("contacts.toast_archived"),
-                        undo_action_id: Some(format!("undo_archive_contact:{contact_id}")),
-                        undo_label: Some(self.t("action.undo")),
+                        message: self.t("contacts.toast_unarchived"),
+                        undo_action_id: None,
+                        undo_label: None,
                     }
                 }
-                Err(e) => ActionResult::ShowAlert {
-                    title: self.t("contacts.archive_failed_title"),
-                    message: format!("{e}"),
-                },
-            },
-            ContactActionKind::Unarchive => match self.vauchi.unarchive_contact(contact_id) {
-                Ok(()) => ActionResult::ShowToast {
-                    message: self.t("contacts.toast_unarchived"),
-                    undo_action_id: None,
-                    undo_label: None,
-                },
                 Err(e) => ActionResult::ShowAlert {
                     title: self.t("contacts.unarchive_failed_title"),
                     message: format!("{e}"),
@@ -801,25 +820,45 @@ impl AppEngine {
                     message: format!("{e}"),
                 },
             },
-            ContactActionKind::Delete => match self.vauchi.soft_delete_imported_contact(contact_id)
-            {
-                Ok(()) => ActionResult::ShowToast {
-                    message: self.t("contacts.toast_deleted"),
-                    undo_action_id: Some(format!("undo_delete_contact:{contact_id}")),
-                    undo_label: Some(self.t("action.undo")),
-                },
-                Err(e) => ActionResult::ShowAlert {
-                    title: self.t("contacts.delete_failed_title"),
-                    message: format!("{e}"),
-                },
-            },
+            ContactActionKind::Delete => {
+                let was_opted_in = self
+                    .vauchi
+                    .get_contact(contact_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.is_save_to_address_book());
+                match self.vauchi.soft_delete_imported_contact(contact_id) {
+                    Ok(()) => {
+                        if was_opted_in {
+                            self.queue_remove_address_book_contact(contact_id);
+                        }
+                        ActionResult::ShowToast {
+                            message: self.t("contacts.toast_deleted"),
+                            undo_action_id: Some(format!("undo_delete_contact:{contact_id}")),
+                            undo_label: Some(self.t("action.undo")),
+                        }
+                    }
+                    Err(e) => ActionResult::ShowAlert {
+                        title: self.t("contacts.delete_failed_title"),
+                        message: format!("{e}"),
+                    },
+                }
+            }
             ContactActionKind::Undelete => {
                 match self.vauchi.undo_delete_imported_contact(contact_id) {
-                    Ok(()) => ActionResult::ShowToast {
-                        message: self.t("contacts.toast_restored"),
-                        undo_action_id: None,
-                        undo_label: None,
-                    },
+                    Ok(()) => {
+                        if let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
+                            && contact.is_save_to_address_book()
+                            && !contact.is_blocked()
+                        {
+                            self.record_and_queue_address_book_command(&contact);
+                        }
+                        ActionResult::ShowToast {
+                            message: self.t("contacts.toast_restored"),
+                            undo_action_id: None,
+                            undo_label: None,
+                        }
+                    }
                     Err(e) => ActionResult::ShowAlert {
                         title: self.t("contacts.restore_failed_title"),
                         message: format!("{e}"),

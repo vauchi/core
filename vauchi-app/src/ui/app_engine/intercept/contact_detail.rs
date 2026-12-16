@@ -99,14 +99,31 @@ impl AppEngine {
         if component_id != "trust_permissions" || item_id != "save_to_address_book" {
             return None;
         }
-
-        if let Ok(Some(mut contact)) = self.vauchi.get_contact(contact_id) {
-            contact.set_save_to_address_book(!contact.is_save_to_address_book());
-            if self.vauchi.update_contact(&contact).is_ok() {
-                let cmd = address_book_command_for_contact(&contact);
-                self.extend_pending_commands(vec![cmd]);
-            }
+        if self.vauchi.auth_mode() == vauchi_core::api::AuthMode::Duress {
+            return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
         }
+
+        let mut contact = match self.vauchi.get_contact(contact_id) {
+            Ok(Some(c)) => c,
+            Ok(None) => return Some(ActionResult::UpdateScreen(self.engine.current_screen())),
+            Err(e) => {
+                return Some(ActionResult::ShowAlert {
+                    title: self.t("error.title"),
+                    message: e.to_string(),
+                });
+            }
+        };
+        if !contact.is_save_to_address_book() && contact.is_blocked() {
+            return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
+        }
+        contact.set_save_to_address_book(!contact.is_save_to_address_book());
+        if let Err(e) = self.vauchi.update_contact(&contact) {
+            return Some(ActionResult::ShowAlert {
+                title: self.t("error.title"),
+                message: e.to_string(),
+            });
+        }
+        self.record_and_queue_address_book_command(&contact);
 
         self.engine
             .apply_update(crate::ui::EngineUpdate::ContactDetail(
@@ -312,7 +329,10 @@ pub(in crate::ui::app_engine) fn address_book_command_for_contact(
     contact: &vauchi_core::Contact,
 ) -> vauchi_core::Command {
     use vauchi_core::contact_card::FieldType;
-    if !contact.is_save_to_address_book() || contact.is_blocked() || contact.deleted_at().is_some()
+    if !contact.is_save_to_address_book()
+        || contact.is_blocked()
+        || contact.deleted_at().is_some()
+        || contact.is_archived()
     {
         return vauchi_core::Command::RemoveAddressBookContact {
             contact_id: contact.id().to_owned(),
@@ -337,14 +357,39 @@ pub(in crate::ui::app_engine) fn address_book_command_for_contact(
             value: f.value().to_owned(),
         })
         .collect();
-    if fields.is_empty() {
-        return vauchi_core::Command::RemoveAddressBookContact {
-            contact_id: contact.id().to_owned(),
-        };
-    }
     vauchi_core::Command::UpsertAddressBookContact {
         contact_id: contact.id().to_owned(),
         display_name: contact.display_name().to_owned(),
         fields,
+    }
+}
+
+impl AppEngine {
+    /// Emit and cache the address-book command for `contact`, dropping the
+    /// cache entry when removing.
+    pub(in crate::ui::app_engine) fn record_and_queue_address_book_command(
+        &mut self,
+        contact: &vauchi_core::Contact,
+    ) {
+        let cmd = address_book_command_for_contact(contact);
+        if matches!(cmd, vauchi_core::Command::RemoveAddressBookContact { .. }) {
+            self.address_book_synced.remove(contact.id());
+        } else {
+            self.address_book_synced
+                .insert(contact.id().to_owned(), cmd.clone());
+        }
+        self.extend_pending_commands(vec![cmd]);
+    }
+
+    /// Clear any cached sync state for `contact_id` and queue
+    /// `RemoveAddressBookContact`.
+    pub(in crate::ui::app_engine) fn queue_remove_address_book_contact(
+        &mut self,
+        contact_id: &str,
+    ) {
+        self.address_book_synced.remove(contact_id);
+        self.extend_pending_commands(vec![vauchi_core::Command::RemoveAddressBookContact {
+            contact_id: contact_id.to_owned(),
+        }]);
     }
 }

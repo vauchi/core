@@ -43,11 +43,14 @@ impl AppEngine {
         {
             Ok(report) => {
                 self.set_blocked_on_screen(true);
-                self.extend_pending_commands(vec![
-                    vauchi_core::Command::RemoveAddressBookContact {
-                        contact_id: contact_id.to_owned(),
-                    },
-                ]);
+                if let Ok(Some(mut blocked_contact)) = self.vauchi.get_contact(contact_id)
+                    && blocked_contact.is_save_to_address_book()
+                {
+                    blocked_contact.set_save_to_address_book(false);
+                    #[allow(clippy::let_underscore_must_use)]
+                    let _ = self.vauchi.update_contact(&blocked_contact);
+                }
+                self.queue_remove_address_book_contact(contact_id);
                 ActionResult::ShowToast {
                     message: self.blocked_toast(&name, wipe_their_copy, report),
                     undo_action_id: None,
@@ -69,8 +72,7 @@ impl AppEngine {
                 if let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
                     && contact.is_save_to_address_book()
                 {
-                    let cmd = super::contact_detail::address_book_command_for_contact(&contact);
-                    self.extend_pending_commands(vec![cmd]);
+                    self.record_and_queue_address_book_command(&contact);
                 }
                 ActionResult::ShowToast {
                     message: self.t_name("contacts.toast_unblocked", &name),

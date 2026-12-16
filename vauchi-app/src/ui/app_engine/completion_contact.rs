@@ -23,8 +23,15 @@ impl AppEngine {
         // navigate-back regardless. Propagating would force every
         // plain back press to surface ShowAlert — the user-intent
         // gate belongs in the InlineConfirm engine, not here.
-        #[allow(clippy::let_underscore_must_use)]
-        let _ = self.vauchi.hard_delete_imported_contact(contact_id);
+        let was_opted_in = self
+            .vauchi
+            .get_contact(contact_id)
+            .ok()
+            .flatten()
+            .is_some_and(|c| c.is_save_to_address_book());
+        if self.vauchi.hard_delete_imported_contact(contact_id).is_ok() && was_opted_in {
+            self.queue_remove_address_book_contact(contact_id);
+        }
         self.engine_cache.remove(&AppScreen::Contacts);
         let screen = self.navigate_back();
         ActionResult::NavigateTo(screen)
@@ -81,6 +88,12 @@ impl AppEngine {
         self.engine_cache.remove(&AppScreen::ContactDetail {
             contact_id: contact_id.to_string(),
         });
+        if let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
+            && contact.is_save_to_address_book()
+            && !contact.is_blocked()
+        {
+            self.record_and_queue_address_book_command(&contact);
+        }
         let screen = self.navigate_back();
         ActionResult::NavigateTo(screen)
     }
@@ -123,8 +136,20 @@ impl AppEngine {
     pub(super) fn complete_contact_merge(&mut self) -> ActionResult {
         match self.pending_merge.take() {
             Some((primary_id, secondary_id)) => {
+                let secondary_opted_in = self
+                    .vauchi
+                    .get_contact(&secondary_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.is_save_to_address_book());
                 match self.vauchi.merge_contacts(&primary_id, &secondary_id) {
-                    Ok(_merged) => {
+                    Ok(merged) => {
+                        if secondary_opted_in {
+                            self.queue_remove_address_book_contact(&secondary_id);
+                        }
+                        if merged.is_save_to_address_book() && !merged.is_blocked() {
+                            self.record_and_queue_address_book_command(&merged);
+                        }
                         self.engine_cache.remove(&AppScreen::Contacts);
                         self.engine_cache.remove(&AppScreen::ContactDuplicates);
                         // Navigate back to ContactDuplicates (or wherever we came from).

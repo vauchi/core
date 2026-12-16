@@ -323,19 +323,36 @@ impl AppEngine {
     }
 
     /// Emit `UpsertAddressBookContact` / `RemoveAddressBookContact` commands
-    /// for every contact opted in to system address book sync (`private#1659`).
+    /// for opted-in contacts when their mirrored state changed (`private#1659`).
     fn sync_opted_in_address_book(&mut self) {
-        if self.is_locked() {
+        if self.is_locked() || self.vauchi.auth_mode() == vauchi_core::api::AuthMode::Duress {
             return;
         }
         let Ok(contacts) = self.vauchi.list_contacts() else {
             return;
         };
-        let cmds: Vec<vauchi_core::Command> = contacts
-            .iter()
-            .filter(|c| c.is_save_to_address_book())
-            .map(super::intercept::address_book_command_for_contact)
-            .collect();
+        let mut cmds = Vec::new();
+        for contact in &contacts {
+            if !contact.is_save_to_address_book() {
+                continue;
+            }
+            let cmd = super::intercept::address_book_command_for_contact(contact);
+            match &cmd {
+                vauchi_core::Command::UpsertAddressBookContact { .. } => {
+                    if self.address_book_synced.get(contact.id()) != Some(&cmd) {
+                        self.address_book_synced
+                            .insert(contact.id().to_owned(), cmd.clone());
+                        cmds.push(cmd);
+                    }
+                }
+                vauchi_core::Command::RemoveAddressBookContact { .. } => {
+                    if self.address_book_synced.remove(contact.id()).is_some() {
+                        cmds.push(cmd);
+                    }
+                }
+                _ => {}
+            }
+        }
         if !cmds.is_empty() {
             self.extend_pending_commands(cmds);
         }

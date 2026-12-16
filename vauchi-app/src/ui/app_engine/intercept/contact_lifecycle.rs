@@ -28,11 +28,15 @@ impl AppEngine {
             // The actual deletion happens in handle_completion for ContactDetail.
             "delete_contact" | "confirm_delete_contact" | "cancel_delete_contact" => None,
             "archive_contact" => {
-                // best-effort: contact_list rebuild reflects truth on next
-                // open; the canonical archive path is `apply_contact_action`
-                // which surfaces ShowAlert on failure
-                #[allow(clippy::let_underscore_must_use)]
-                let _ = self.vauchi.archive_contact(contact_id);
+                let was_opted_in = self
+                    .vauchi
+                    .get_contact(contact_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|c| c.is_save_to_address_book());
+                if self.vauchi.archive_contact(contact_id).is_ok() && was_opted_in {
+                    self.queue_remove_address_book_contact(contact_id);
+                }
                 self.pending_contact_undo = Some(super::super::PendingContactUndo::Archive);
                 self.engine_cache.remove(&AppScreen::Contacts);
                 self.navigate_back();

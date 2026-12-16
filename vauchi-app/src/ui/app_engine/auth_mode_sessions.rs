@@ -115,6 +115,7 @@ impl AppEngine {
         self.retained_detail_screen = None;
         self.validation_error = None;
         self.contextual_actions.clear();
+        self.address_book_synced.clear();
         let dismissed = self.dismiss_open_overlay();
         self.pending_commands.extend(dismissed);
         while self.event_rx.try_recv().is_ok() {}

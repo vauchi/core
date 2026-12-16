@@ -75,10 +75,13 @@ impl AppEngine {
             if self.pending_contact_undo.take().is_none() {
                 return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
             }
-            // best-effort undo: user can retry by archiving again if this
-            // failed; the navigation below shows the actual state
-            #[allow(clippy::let_underscore_must_use)]
-            let _ = self.vauchi.unarchive_contact(contact_id);
+            if self.vauchi.unarchive_contact(contact_id).is_ok()
+                && let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
+                && contact.is_save_to_address_book()
+                && !contact.is_blocked()
+            {
+                self.record_and_queue_address_book_command(&contact);
+            }
             self.engine_cache.remove(&AppScreen::Contacts);
             let screen = self.navigate_to(AppScreen::ContactDetail {
                 contact_id: contact_id.to_string(),
@@ -96,9 +99,13 @@ impl AppEngine {
         }
 
         if let Some(contact_id) = action_id.strip_prefix("undo_delete_contact:") {
-            // best-effort undo (see undo_archive comment above)
-            #[allow(clippy::let_underscore_must_use)]
-            let _ = self.vauchi.undo_delete_imported_contact(contact_id);
+            if self.vauchi.undo_delete_imported_contact(contact_id).is_ok()
+                && let Ok(Some(contact)) = self.vauchi.get_contact(contact_id)
+                && contact.is_save_to_address_book()
+                && !contact.is_blocked()
+            {
+                self.record_and_queue_address_book_command(&contact);
+            }
             self.engine_cache.remove(&AppScreen::Contacts);
             return Some(ActionResult::UpdateScreen(self.engine.current_screen()));
         }

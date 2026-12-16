@@ -198,6 +198,7 @@ impl AppEngine {
     /// Locks the session; Core seals the profile until the next unlock.
     fn lock_session(&mut self) {
         self.session_locked = true;
+        self.address_book_synced.clear();
         self.cancel_file_pick();
         super::startup::seal(&mut self.vauchi);
     }

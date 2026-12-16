@@ -381,6 +381,10 @@ pub struct AppEngine {
     /// Set when the reducer was constructed at a single-purpose entry point
     /// rather than booted as a full app (ADR-069).
     entry_flow: Option<EntryFlow>,
+    /// Last `UpsertAddressBookContact` command emitted per `contact_id` in the
+    /// current unlocked session, so idle/heartbeat wakeups are no-ops unless
+    /// a contact's name or fields actually changed (`private#1659`).
+    address_book_synced: HashMap<String, vauchi_core::Command>,
 }
 
 /// A reducer constructed to carry out one task and then hand control back.
@@ -689,6 +693,7 @@ impl AppEngine {
             contextual_actions: HashMap::new(),
             open_overlay: None,
             entry_flow: None,
+            address_book_synced: HashMap::new(),
         }
     }
 

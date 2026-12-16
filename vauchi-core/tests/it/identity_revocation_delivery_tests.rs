@@ -100,31 +100,44 @@ fn deleting_identity_notifies_cohort_contact_of_revocation() {
     );
 }
 
-// @internal
-#[test]
-fn cohort_identity_revocation_with_mismatched_sender_id_is_rejected() {
+fn start_cohort_relays() -> Relays {
     let relays = Relays::start();
     relays
         .outer
         .serve_cohort_reads_as_the_relay(relays.clock.clone(), 0);
+    relays
+}
+
+fn open_named(relays: &Relays, install: &Install, name: &str) -> vauchi_core::Vauchi {
+    let mut device = install.open(relays);
+    device.create_identity(name).unwrap();
+    device
+}
+
+fn sync_rounds(relays: &Relays, devices: &mut [&mut vauchi_core::Vauchi], rounds: usize) {
+    for _ in 0..rounds {
+        relays.clock.advance(Duration::from_secs(MINUTE));
+        for device in devices.iter_mut() {
+            sync(device);
+        }
+    }
+}
+
+// @internal
+#[test]
+fn cohort_identity_revocation_with_mismatched_sender_id_is_rejected() {
+    let relays = start_cohort_relays();
     let alice_install = Install::new();
     let bob_install = Install::new();
     let carol_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    let mut carol = carol_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    carol.create_identity("Carol").unwrap();
+    let mut alice = open_named(&relays, &alice_install, "Alice");
+    let mut bob = open_named(&relays, &bob_install, "Bob");
+    let mut carol = open_named(&relays, &carol_install, "Carol");
 
-    let met = cohort_meet(&alice, &bob, relays.clock.unix_seconds());
-    let carol_bob = cohort_meet(&carol, &bob, relays.clock.unix_seconds());
-    for _ in 0..6 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut alice);
-        sync(&mut carol);
-        sync(&mut bob);
-    }
+    let now = relays.clock.unix_seconds();
+    let met = cohort_meet(&alice, &bob, now);
+    let carol_bob = cohort_meet(&carol, &bob, now);
+    sync_rounds(&relays, &mut [&mut alice, &mut carol, &mut bob], 6);
 
     // Build a real, validly-signed IdentityRevoked from Carol targeting Bob,
     // addressed to Alice's `recipient_id` for Bob so Alice's stream carries it.
@@ -145,10 +158,7 @@ fn cohort_identity_revocation_with_mismatched_sender_id_is_rejected() {
         "cohort stream accepted mismatched-sender record for delivery"
     );
 
-    for _ in 0..10 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut bob);
-    }
+    sync_rounds(&relays, &mut [&mut bob], 10);
 
     assert!(
         bob.get_contact(&met.a_at_b)
@@ -167,23 +177,14 @@ fn cohort_identity_revocation_with_mismatched_sender_id_is_rejected() {
 // @internal
 #[test]
 fn same_minute_publish_reports_zero_flushed_when_tick_deferred() {
-    let relays = Relays::start();
-    relays
-        .outer
-        .serve_cohort_reads_as_the_relay(relays.clock.clone(), 0);
+    let relays = start_cohort_relays();
     let alice_install = Install::new();
     let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
+    let mut alice = open_named(&relays, &alice_install, "Alice");
+    let mut bob = open_named(&relays, &bob_install, "Bob");
 
     let met = cohort_meet(&alice, &bob, relays.clock.unix_seconds());
-    for _ in 0..6 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut alice);
-        sync(&mut bob);
-    }
+    sync_rounds(&relays, &mut [&mut alice, &mut bob], 6);
 
     // `alice` just consumed the current minute's tick; publishing without
     // advancing to the next minute hits `TooSoon` and writes nothing to relay.
@@ -204,28 +205,18 @@ fn same_minute_publish_reports_zero_flushed_when_tick_deferred() {
 // @internal
 #[test]
 fn published_unacked_revocation_does_not_starve_other_contacts_card_updates() {
-    let relays = Relays::start();
-    relays
-        .outer
-        .serve_cohort_reads_as_the_relay(relays.clock.clone(), 0);
+    let relays = start_cohort_relays();
     let alice_install = Install::new();
     let bob_install = Install::new();
     let carol_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    let mut carol = carol_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
-    carol.create_identity("Carol").unwrap();
+    let mut alice = open_named(&relays, &alice_install, "Alice");
+    let mut bob = open_named(&relays, &bob_install, "Bob");
+    let mut carol = open_named(&relays, &carol_install, "Carol");
 
-    let met_bob = cohort_meet(&alice, &bob, relays.clock.unix_seconds());
-    let met_carol = cohort_meet(&alice, &carol, relays.clock.unix_seconds());
-    for _ in 0..6 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut alice);
-        sync(&mut bob);
-        sync(&mut carol);
-    }
+    let now = relays.clock.unix_seconds();
+    let met_bob = cohort_meet(&alice, &bob, now);
+    let met_carol = cohort_meet(&alice, &carol, now);
+    sync_rounds(&relays, &mut [&mut alice, &mut bob, &mut carol], 6);
 
     // Publish 0x07 only to Bob while Bob stays offline (never sends kind-4 ACK).
     relays.clock.advance(Duration::from_secs(MINUTE));
@@ -253,11 +244,7 @@ fn published_unacked_revocation_does_not_starve_other_contacts_card_updates() {
         .set_contact_visibility_override(&met_carol.b_at_a, &phone_id, true)
         .unwrap();
 
-    for _ in 0..6 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut alice);
-        sync(&mut carol);
-    }
+    sync_rounds(&relays, &mut [&mut alice, &mut carol], 6);
 
     assert_eq!(
         carol
@@ -275,23 +262,14 @@ fn published_unacked_revocation_does_not_starve_other_contacts_card_updates() {
 // @internal
 #[test]
 fn full_contact_outbox_propagates_error_on_revocation_publish() {
-    let relays = Relays::start();
-    relays
-        .outer
-        .serve_cohort_reads_as_the_relay(relays.clock.clone(), 0);
+    let relays = start_cohort_relays();
     let alice_install = Install::new();
     let bob_install = Install::new();
-    let mut alice = alice_install.open(&relays);
-    let mut bob = bob_install.open(&relays);
-    alice.create_identity("Alice").unwrap();
-    bob.create_identity("Bob").unwrap();
+    let mut alice = open_named(&relays, &alice_install, "Alice");
+    let mut bob = open_named(&relays, &bob_install, "Bob");
 
     let met = cohort_meet(&alice, &bob, relays.clock.unix_seconds());
-    for _ in 0..6 {
-        relays.clock.advance(Duration::from_secs(MINUTE));
-        sync(&mut alice);
-        sync(&mut bob);
-    }
+    sync_rounds(&relays, &mut [&mut alice, &mut bob], 6);
 
     // Small per-direction budget is 32; attempting 33 entries must error rather
     // than silently dropping the 33rd revocation.

@@ -421,6 +421,7 @@ mod migration_backup_contract_tests;
 mod migration_backup_ownership_tests;
 mod migration_history_error_tests;
 mod migration_tests;
+mod migration_v134_test;
 mod migration_v37_test;
 mod migration_v67_test;
 mod migration_v70_test;

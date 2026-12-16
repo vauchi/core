@@ -958,9 +958,7 @@ const MIGRATIONS: [Migration; 134] = [
     Migration {
         version: 134,
         name: "contact_save_to_address_book",
-        action: MigrationAction::Sql(
-            "ALTER TABLE contacts ADD COLUMN save_to_address_book INTEGER DEFAULT 0;",
-        ),
+        action: MigrationAction::Callback(migrate_v134_contact_save_to_address_book),
     },
 ];
 
@@ -976,6 +974,21 @@ CREATE TABLE IF NOT EXISTS block_wipes (
     started_at INTEGER
 );
 ";
+
+/// v134 (vauchi/private#1659): per-contact opt-in flag controlling whether
+/// `AppEngine` syncs the contact to the OS address book. Checked before
+/// adding because SQLite lacks `ADD COLUMN IF NOT EXISTS`.
+fn migrate_v134_contact_save_to_address_book(
+    conn: &Connection,
+    _key: &SymmetricKey,
+) -> Result<(), StorageError> {
+    add_column_if_not_exists(
+        conn,
+        "contacts",
+        "save_to_address_book",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+}
 
 /// v132 (vauchi/private#1593): the wrong unlock attempts since the last
 /// unlock and the time of the last one, so the wait they set survives a

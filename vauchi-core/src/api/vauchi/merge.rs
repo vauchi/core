@@ -98,10 +98,21 @@ impl ProfileEngine {
         }
 
         let merged = merge_contacts(&primary, &secondary)?;
-        let merged = self.storage.with_transaction(|| {
+        let merged = self.run_with_staged_sync_many(|| {
+            let groups_left = self.get_groups_for_contact(secondary_id)?;
             self.storage.contacts().save_contact(&merged)?;
             self.storage.delete_contact(secondary_id)?;
-            Ok::<_, VauchiError>(merged)
+
+            let timestamp = self.now_timestamp();
+            let mut items = vec![crate::sync::SyncItem::ContactRemoved {
+                contact_id: secondary_id.to_string(),
+                timestamp,
+            }];
+            items.extend(self.groups_left_sync_items(&groups_left)?);
+            if let Some(item) = self.merged_contact_sync_item(&merged, timestamp)? {
+                items.push(item);
+            }
+            Ok((merged, items))
         })?;
 
         // Dispatch events
@@ -114,5 +125,31 @@ impl ProfileEngine {
         });
 
         Ok(merged)
+    }
+
+    fn merged_contact_sync_item(
+        &self,
+        contact: &crate::contact::Contact,
+        timestamp: u64,
+    ) -> VauchiResult<Option<crate::sync::SyncItem>> {
+        if contact.is_exchanged() {
+            let card_json = serde_json::to_string(contact.card())
+                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+            return Ok(Some(crate::sync::SyncItem::ContactCardUpdated {
+                contact_id: contact.id().to_string(),
+                card_json,
+                timestamp,
+                source_device: None,
+                revision: None,
+            }));
+        }
+        Ok(
+            crate::sync::ImportedContactSyncData::from_contact(contact).map(|contact_data| {
+                crate::sync::SyncItem::ImportedContactUpdated {
+                    contact_data,
+                    timestamp,
+                }
+            }),
+        )
     }
 }

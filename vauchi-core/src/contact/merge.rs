@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use crate::card::{ContactField, FieldType};
+use crate::card::{ContactCardError, ContactField, FieldType};
 use crate::contact::Contact;
 
 /// A detected duplicate pair with similarity score.
@@ -129,7 +129,7 @@ fn weighted_similarity(a: &Contact, b: &Contact) -> f64 {
 /// - Returns the merged contact (based on primary) with the secondary's unique fields added.
 ///
 /// The caller is responsible for deleting the secondary contact from storage.
-pub fn merge_contacts(primary: &Contact, secondary: &Contact) -> Contact {
+pub fn merge_contacts(primary: &Contact, secondary: &Contact) -> Result<Contact, ContactCardError> {
     let mut merged = primary.clone();
 
     // Collect primary field signatures (type + label) for dedup
@@ -147,14 +147,12 @@ pub fn merge_contacts(primary: &Contact, secondary: &Contact) -> Contact {
             field.label().to_string(),
         );
         if !primary_signatures.contains(&sig) {
-            // Ignore errors from max fields limit — best effort merge
-            #[allow(clippy::let_underscore_must_use)]
-            let _ = merged_card.add_field(field.clone());
+            merged_card.add_field(field.clone())?;
         }
     }
 
     merged.update_card(merged_card, 0);
-    merged
+    Ok(merged)
 }
 
 /// Returns fields from the secondary contact that are not present on the primary.

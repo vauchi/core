@@ -139,6 +139,7 @@ mod contact_ignore_tests;
 mod contact_kind_tests;
 mod contact_limit_tests;
 mod contact_merge_action_tests;
+mod contact_merge_atomicity_tests;
 mod contact_merge_tests;
 mod contact_name_at_rest_tests;
 mod contact_relay_metadata_tests;

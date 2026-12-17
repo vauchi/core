@@ -97,13 +97,12 @@ impl ProfileEngine {
             ));
         }
 
-        let merged = merge_contacts(&primary, &secondary);
-
-        // Save merged contact
-        self.storage.contacts().save_contact(&merged)?;
-
-        // Delete secondary
-        self.storage.delete_contact(secondary_id)?;
+        let merged = merge_contacts(&primary, &secondary)?;
+        let merged = self.storage.with_transaction(|| {
+            self.storage.contacts().save_contact(&merged)?;
+            self.storage.delete_contact(secondary_id)?;
+            Ok::<_, VauchiError>(merged)
+        })?;
 
         // Dispatch events
         self.events.dispatch(VauchiEvent::ContactRemoved {

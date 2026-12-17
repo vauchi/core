@@ -36,7 +36,7 @@ fn test_merge_contacts_preserves_primary_display_name() {
     let primary = make_contact("Bob Smith", &[]);
     let secondary = make_contact("Robert Smith", &[]);
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     assert_eq!(
         merged.display_name(),
         "Bob Smith",
@@ -50,7 +50,7 @@ fn test_merge_contacts_preserves_primary_id() {
     let primary = make_contact("Bob Smith", &[]);
     let secondary = make_contact("Robert Smith", &[]);
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     assert_eq!(
         merged.id(),
         primary.id(),
@@ -67,7 +67,7 @@ fn test_merge_contacts_adds_unique_fields_from_secondary() {
         &[(FieldType::Phone, "mobile", "+1-555-123-4567")],
     );
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     let fields = merged.card().fields();
     assert_eq!(fields.len(), 2, "Merged contact should have both fields");
 
@@ -86,7 +86,7 @@ fn test_merge_contacts_does_not_duplicate_same_field() {
         &[(FieldType::Email, "work", "robert@work.com")],
     );
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     let fields = merged.card().fields();
     // Same type + label, so secondary's field should not be added
     assert_eq!(
@@ -110,7 +110,7 @@ fn test_merge_contacts_different_labels_both_kept() {
         &[(FieldType::Email, "personal", "bob@home.com")],
     );
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     let fields = merged.card().fields();
     assert_eq!(
         fields.len(),
@@ -137,7 +137,7 @@ fn test_merge_contacts_preserves_all_info() {
         ],
     );
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     let fields = merged.card().fields();
     // Primary: email(work), phone(home)
     // Secondary adds: phone(mobile), address(office)
@@ -155,7 +155,7 @@ fn test_merge_contacts_preserves_favorite_from_primary() {
     primary.set_favorite(true);
     let secondary = make_contact("Robert Smith", &[]);
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     assert!(
         merged.is_favorite(),
         "Primary's favorite status should be preserved"
@@ -169,7 +169,7 @@ fn test_merge_contacts_preserves_blocked_from_primary() {
     primary.block();
     let secondary = make_contact("Robert Smith", &[]);
 
-    let merged = merge_contacts(&primary, &secondary);
+    let merged = merge_contacts(&primary, &secondary).unwrap();
     assert!(
         merged.is_blocked(),
         "Primary's blocked status should be preserved"

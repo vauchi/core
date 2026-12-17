@@ -1157,7 +1157,9 @@ metric:audit-mobile-surface:
     - mkdir -p target/archive-run
 
 test:core:
-  extends: [.run-archive]
+  # Full ~8,000-test core integration archive (~19m solo before #1656, >30m
+  # under merge-train sibling-job contention on allyson-shell).
+  extends: [.run-archive, .timeout-long]
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]

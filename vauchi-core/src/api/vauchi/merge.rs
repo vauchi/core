@@ -133,15 +133,14 @@ impl ProfileEngine {
         timestamp: u64,
     ) -> VauchiResult<Option<crate::sync::SyncItem>> {
         if contact.is_exchanged() {
-            let card_json = serde_json::to_string(contact.card())
-                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
-            return Ok(Some(crate::sync::SyncItem::ContactCardUpdated {
-                contact_id: contact.id().to_string(),
-                card_json,
-                timestamp,
-                source_device: None,
-                revision: None,
-            }));
+            return Ok(
+                crate::sync::ContactSyncData::from_contact(contact).map(|contact_data| {
+                    crate::sync::SyncItem::ContactAdded {
+                        contact_data,
+                        timestamp,
+                    }
+                }),
+            );
         }
         Ok(
             crate::sync::ImportedContactSyncData::from_contact(contact).map(|contact_data| {

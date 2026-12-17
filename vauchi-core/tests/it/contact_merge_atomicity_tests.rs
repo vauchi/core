@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use vauchi_core::{
-    Contact, ContactCard, ContactField, FieldType, ImportSource, Vauchi, sync::SyncItem,
+    Contact, ContactCard, ContactField, FieldType, ImportSource, SymmetricKey, Vauchi,
+    sync::SyncItem,
 };
 
 use super::common::own_devices::{own_devices, take_journal};
@@ -18,6 +19,17 @@ fn imported(id: &str, name: &str, fields: Vec<ContactField>) -> Contact {
         card.add_field(field).unwrap();
     }
     Contact::from_import(id.into(), card, ImportSource::VcardFile, None, 0)
+}
+
+fn exchanged(fields: Vec<ContactField>) -> Contact {
+    let public_key = *vauchi_core::SigningKeyPair::generate()
+        .public_key()
+        .as_bytes();
+    let mut card = ContactCard::new("Person");
+    for field in fields {
+        card.add_field(field).unwrap();
+    }
+    Contact::from_exchange(public_key, card, SymmetricKey::generate(), 0)
 }
 
 fn install_pair(vauchi: &Vauchi, primary: Contact, secondary: Contact) {
@@ -141,4 +153,52 @@ fn test_merge_journals_removal_groups_and_updated_card() {
         }
         _ => false,
     }));
+}
+
+// @internal
+#[test]
+fn test_merge_converges_on_sibling() {
+    let devices = own_devices(1);
+    let primary_device = &devices[0];
+    let sibling = &devices[1];
+    let primary = exchanged(vec![]);
+    let secondary = exchanged(vec![field("unique")]);
+    let primary_id = primary.id().to_string();
+    let secondary_id = secondary.id().to_string();
+    install_pair(primary_device, primary.clone(), secondary.clone());
+    install_pair(sibling, primary, secondary);
+    let group = primary_device.create_group("Friends").unwrap();
+    primary_device
+        .add_contact_to_group(group.id(), &secondary_id)
+        .unwrap();
+    let initial = take_journal(primary_device, sibling);
+    let initial = super::common::own_devices::accept(primary_device, sibling, initial);
+    sibling.apply_sync_items(initial).unwrap();
+    primary_device
+        .merge_contacts(&primary_id, &secondary_id)
+        .unwrap();
+    assert_eq!(stored(primary_device, &primary_id).card().fields().len(), 1);
+    let items = take_journal(primary_device, sibling);
+    for item in &items {
+        if let SyncItem::ContactAdded { contact_data, .. } = item {
+            assert_eq!(contact_data.to_contact().unwrap().card().fields().len(), 1);
+        }
+    }
+
+    let accepted = super::common::own_devices::accept(primary_device, sibling, items);
+    sibling.apply_sync_items(accepted.clone()).unwrap();
+    assert!(
+        accepted
+            .iter()
+            .any(|item| matches!(item, SyncItem::ContactAdded { .. }))
+    );
+
+    assert_eq!(stored(sibling, &primary_id).card().fields().len(), 1);
+    assert!(sibling.get_contact(&secondary_id).unwrap().is_none());
+    assert!(
+        sibling
+            .get_groups_for_contact(&secondary_id)
+            .unwrap()
+            .is_empty()
+    );
 }

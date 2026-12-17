@@ -83,6 +83,14 @@ fn stored(vauchi: &Vauchi, id: &str) -> Contact {
         .expect("contact must remain stored")
 }
 
+fn assert_storage_merge_failure(result: vauchi_core::api::VauchiResult<Contact>) {
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
+        "{error:?}"
+    );
+}
+
 // @internal
 #[test]
 fn test_merge_field_overflow_preserves_both_contacts() {
@@ -125,11 +133,7 @@ fn test_merge_delete_failure_rolls_back_primary() {
 
     let result = vauchi.merge_contacts("primary", "secondary");
 
-    let error = result.unwrap_err();
-    assert!(
-        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
-        "{error:?}"
-    );
+    assert_storage_merge_failure(result);
     assert_eq!(stored(&vauchi, "primary").card().fields().len(), 0);
     assert_eq!(stored(&vauchi, "secondary").card().fields().len(), 1);
 }
@@ -142,11 +146,7 @@ fn test_merge_commit_failure_preserves_both_contacts() {
 
     let result = vauchi.merge_contacts("primary", "secondary");
 
-    let error = result.unwrap_err();
-    assert!(
-        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
-        "{error:?}"
-    );
+    assert_storage_merge_failure(result);
     assert_eq!(stored(&vauchi, "primary").card().fields().len(), 0);
     assert_eq!(stored(&vauchi, "secondary").card().fields().len(), 1);
 }

@@ -91,7 +91,11 @@ fn test_merge_delete_failure_rolls_back_primary() {
 
     let result = vauchi.merge_contacts("primary", "secondary");
 
-    assert!(result.is_err());
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
+        "{error:?}"
+    );
     assert_eq!(stored(&vauchi, "primary").card().fields().len(), 0);
     assert_eq!(stored(&vauchi, "secondary").card().fields().len(), 1);
 }
@@ -109,7 +113,11 @@ fn test_merge_commit_failure_preserves_both_contacts() {
 
     let result = vauchi.merge_contacts("primary", "secondary");
 
-    assert!(result.is_err());
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
+        "{error:?}"
+    );
     assert_eq!(stored(&vauchi, "primary").card().fields().len(), 0);
     assert_eq!(stored(&vauchi, "secondary").card().fields().len(), 1);
 }
@@ -231,7 +239,11 @@ fn test_merge_journal_failure_rolls_back_every_write() {
 
     let result = primary_device.merge_contacts("primary", "secondary");
 
-    assert!(result.is_err());
+    let error = result.unwrap_err();
+    assert!(
+        matches!(error, vauchi_core::api::VauchiError::DeviceSync(_)),
+        "{error:?}"
+    );
     assert_eq!(stored(primary_device, "primary").card().fields().len(), 0);
     assert_eq!(stored(primary_device, "secondary").card().fields().len(), 1);
     assert_eq!(

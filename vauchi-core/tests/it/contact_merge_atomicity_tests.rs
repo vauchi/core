@@ -37,6 +37,45 @@ fn install_pair(vauchi: &Vauchi, primary: Contact, secondary: Contact) {
     vauchi.add_contact(secondary).unwrap();
 }
 
+fn vauchi_with_imported_pair() -> Vauchi {
+    let vauchi = Vauchi::in_memory().unwrap();
+    install_pair(
+        &vauchi,
+        imported("primary", "Primary", vec![]),
+        imported("secondary", "Secondary", vec![field("unique")]),
+    );
+    vauchi
+}
+
+fn own_devices_with_imported_pair() -> Vec<Vauchi> {
+    let devices = own_devices(1);
+    install_pair(
+        &devices[0],
+        imported("primary", "Primary", vec![]),
+        imported("secondary", "Secondary", vec![field("unique")]),
+    );
+    let group = devices[0].create_group("Friends").unwrap();
+    devices[0]
+        .add_contact_to_group(group.id(), "secondary")
+        .unwrap();
+    let _before_merge = take_journal(&devices[0], &devices[1]);
+    devices
+}
+
+fn exchanged_pair_on_both(devices: &[Vauchi]) -> (String, String) {
+    let primary = exchanged(vec![]);
+    let secondary = exchanged(vec![field("unique")]);
+    let primary_id = primary.id().to_string();
+    let secondary_id = secondary.id().to_string();
+    install_pair(&devices[0], primary.clone(), secondary.clone());
+    install_pair(&devices[1], primary, secondary);
+    let group = devices[0].create_group("Friends").unwrap();
+    devices[0]
+        .add_contact_to_group(group.id(), &secondary_id)
+        .unwrap();
+    (primary_id, secondary_id)
+}
+
 fn stored(vauchi: &Vauchi, id: &str) -> Contact {
     vauchi
         .get_contact(id)
@@ -73,12 +112,7 @@ fn test_merge_field_overflow_preserves_both_contacts() {
 // @internal
 #[test]
 fn test_merge_delete_failure_rolls_back_primary() {
-    let vauchi = Vauchi::in_memory().unwrap();
-    install_pair(
-        &vauchi,
-        imported("primary", "Primary", vec![]),
-        imported("secondary", "Secondary", vec![field("unique")]),
-    );
+    let vauchi = vauchi_with_imported_pair();
     vauchi
         .storage()
         .connection()
@@ -103,12 +137,7 @@ fn test_merge_delete_failure_rolls_back_primary() {
 // @internal
 #[test]
 fn test_merge_commit_failure_preserves_both_contacts() {
-    let vauchi = Vauchi::in_memory().unwrap();
-    install_pair(
-        &vauchi,
-        imported("primary", "Primary", vec![]),
-        imported("secondary", "Secondary", vec![field("unique")]),
-    );
+    let vauchi = vauchi_with_imported_pair();
     vauchi.storage().arm_commit_fault();
 
     let result = vauchi.merge_contacts("primary", "secondary");
@@ -125,19 +154,9 @@ fn test_merge_commit_failure_preserves_both_contacts() {
 // @internal
 #[test]
 fn test_merge_journals_removal_groups_and_updated_card() {
-    let devices = own_devices(1);
+    let devices = own_devices_with_imported_pair();
     let primary_device = &devices[0];
     let sibling = &devices[1];
-    install_pair(
-        primary_device,
-        imported("primary", "Primary", vec![]),
-        imported("secondary", "Secondary", vec![field("unique")]),
-    );
-    let group = primary_device.create_group("Friends").unwrap();
-    primary_device
-        .add_contact_to_group(group.id(), "secondary")
-        .unwrap();
-    let _before_merge = take_journal(primary_device, sibling);
 
     primary_device
         .merge_contacts("primary", "secondary")
@@ -169,16 +188,7 @@ fn test_merge_converges_on_sibling() {
     let devices = own_devices(1);
     let primary_device = &devices[0];
     let sibling = &devices[1];
-    let primary = exchanged(vec![]);
-    let secondary = exchanged(vec![field("unique")]);
-    let primary_id = primary.id().to_string();
-    let secondary_id = secondary.id().to_string();
-    install_pair(primary_device, primary.clone(), secondary.clone());
-    install_pair(sibling, primary, secondary);
-    let group = primary_device.create_group("Friends").unwrap();
-    primary_device
-        .add_contact_to_group(group.id(), &secondary_id)
-        .unwrap();
+    let (primary_id, secondary_id) = exchanged_pair_on_both(&devices);
     let initial = take_journal(primary_device, sibling);
     let initial = super::common::own_devices::accept(primary_device, sibling, initial);
     sibling.apply_sync_items(initial).unwrap();
@@ -214,19 +224,9 @@ fn test_merge_converges_on_sibling() {
 // @internal
 #[test]
 fn test_merge_journal_failure_rolls_back_every_write() {
-    let devices = own_devices(1);
+    let devices = own_devices_with_imported_pair();
     let primary_device = &devices[0];
     let sibling = &devices[1];
-    install_pair(
-        primary_device,
-        imported("primary", "Primary", vec![]),
-        imported("secondary", "Secondary", vec![field("unique")]),
-    );
-    let group = primary_device.create_group("Friends").unwrap();
-    primary_device
-        .add_contact_to_group(group.id(), "secondary")
-        .unwrap();
-    let _before_merge = take_journal(primary_device, sibling);
     primary_device
         .storage()
         .connection()
@@ -262,16 +262,7 @@ fn test_delayed_and_duplicate_history_does_not_resurrect_secondary() {
     let devices = own_devices(1);
     let primary_device = &devices[0];
     let sibling = &devices[1];
-    let primary = exchanged(vec![]);
-    let secondary = exchanged(vec![field("unique")]);
-    let primary_id = primary.id().to_string();
-    let secondary_id = secondary.id().to_string();
-    install_pair(primary_device, primary.clone(), secondary.clone());
-    install_pair(sibling, primary, secondary);
-    let group = primary_device.create_group("Friends").unwrap();
-    primary_device
-        .add_contact_to_group(group.id(), &secondary_id)
-        .unwrap();
+    let (primary_id, secondary_id) = exchanged_pair_on_both(&devices);
     let initial = super::common::own_devices::take_sequenced_journal(primary_device, sibling);
     primary_device
         .merge_contacts(&primary_id, &secondary_id)

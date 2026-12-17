@@ -202,3 +202,76 @@ fn test_merge_converges_on_sibling() {
             .is_empty()
     );
 }
+
+// @internal
+#[test]
+fn test_merge_journal_failure_rolls_back_every_write() {
+    let devices = own_devices(1);
+    let primary_device = &devices[0];
+    let sibling = &devices[1];
+    install_pair(
+        primary_device,
+        imported("primary", "Primary", vec![]),
+        imported("secondary", "Secondary", vec![field("unique")]),
+    );
+    let group = primary_device.create_group("Friends").unwrap();
+    primary_device
+        .add_contact_to_group(group.id(), "secondary")
+        .unwrap();
+    let _before_merge = take_journal(primary_device, sibling);
+    primary_device
+        .storage()
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER reject_merge_journal
+         BEFORE INSERT ON device_sync_pending
+         BEGIN SELECT RAISE(ABORT, 'injected merge journal failure'); END;",
+        )
+        .unwrap();
+
+    let result = primary_device.merge_contacts("primary", "secondary");
+
+    assert!(result.is_err());
+    assert_eq!(stored(primary_device, "primary").card().fields().len(), 0);
+    assert_eq!(stored(primary_device, "secondary").card().fields().len(), 1);
+    assert_eq!(
+        primary_device
+            .get_groups_for_contact("secondary")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(take_journal(primary_device, sibling).is_empty());
+}
+
+// @internal
+#[test]
+fn test_delayed_and_duplicate_history_does_not_resurrect_secondary() {
+    let devices = own_devices(1);
+    let primary_device = &devices[0];
+    let sibling = &devices[1];
+    let primary = exchanged(vec![]);
+    let secondary = exchanged(vec![field("unique")]);
+    let primary_id = primary.id().to_string();
+    let secondary_id = secondary.id().to_string();
+    install_pair(primary_device, primary.clone(), secondary.clone());
+    install_pair(sibling, primary, secondary);
+    let group = primary_device.create_group("Friends").unwrap();
+    primary_device
+        .add_contact_to_group(group.id(), &secondary_id)
+        .unwrap();
+    let initial = super::common::own_devices::take_sequenced_journal(primary_device, sibling);
+    primary_device
+        .merge_contacts(&primary_id, &secondary_id)
+        .unwrap();
+    let merged = super::common::own_devices::take_sequenced_journal(primary_device, sibling);
+    super::common::own_devices::carry_sequenced(primary_device, sibling, merged.clone());
+
+    let delayed = super::common::own_devices::carry_sequenced(primary_device, sibling, initial);
+    let duplicated = super::common::own_devices::carry_sequenced(primary_device, sibling, merged);
+
+    assert_eq!(delayed, 0);
+    assert_eq!(duplicated, 0);
+    assert_eq!(stored(sibling, &primary_id).card().fields().len(), 1);
+    assert!(sibling.get_contact(&secondary_id).unwrap().is_none());
+}

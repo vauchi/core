@@ -320,6 +320,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::mark_onboarding_complete, read),
         row!(ProfileEngine::mark_own_card_repropagate, read),
         row!(ProfileEngine::merge_contacts, StandIn),
+        row!(ProfileEngine::replay_unclaimed_merge_events, StandIn),
         row!(ProfileEngine::migrate_to_smk, read),
         row!(ProfileEngine::missed_background_run, read),
         row!(ProfileEngine::monotonic, Seam),

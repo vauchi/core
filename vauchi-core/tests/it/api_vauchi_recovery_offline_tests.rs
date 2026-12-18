@@ -375,6 +375,8 @@ impl Recovery {
     }
 }
 
+// @scenario: contact_recovery :: Isolated contact meets in person and vouches
+// @scenario: contact_recovery :: Recovery after losing all devices
 // @internal
 #[test]
 fn add_recovery_voucher_b64_counts_each_helpers_voucher() {

@@ -353,6 +353,7 @@ fn test_claim_exchange_with_identity_fails_at_network() {
 }
 
 // The full comparison is the HMAC of the sorted identities (private#925).
+// @scenario: relay_exchange :: Authentication comparison preserves the full tag
 // @internal
 #[test]
 fn the_sas_is_the_hmac_of_the_identities_in_ascending_order() {

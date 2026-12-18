@@ -941,33 +941,49 @@ mod tests {
     // ── Shake mode envelope exchange tests ───────────────────────
 
     /// Feed accelerometer samples to a Shake flow in Exchanging step.
-    fn feed_accel_samples(flow: &mut BleExchangeFlow, count: usize) {
+    fn feed_accel_samples(flow: &mut BleExchangeFlow, count: usize) -> Vec<Command> {
+        let mut commands = Vec::new();
         for i in 0..count {
-            flow.handle_event(&Event::AccelerometerData {
+            let outcome = flow.handle_event(&Event::AccelerometerData {
                 x_milli_g: ((i as f32 * 0.1).sin() * 2000.0) as i32,
                 y_milli_g: ((i as f32 * 0.1).cos() * 1500.0) as i32,
                 z_milli_g: 1000,
                 timestamp_ms: i as u64 * 10,
             });
+            match outcome {
+                BleHardwareOutcome::StepAdvanced { commands: emitted }
+                | BleHardwareOutcome::Complete {
+                    commands: emitted, ..
+                }
+                | BleHardwareOutcome::Consumed { commands: emitted } => {
+                    commands.extend(emitted);
+                }
+                BleHardwareOutcome::FailedWithFallback { .. } | BleHardwareOutcome::Ignored => {}
+            }
         }
+        commands
     }
 
+    // @scenario: ble_exchange_modes :: Shake mode records and exchanges envelopes
     // @internal
     #[test]
     fn shake_sends_envelope_after_recording() {
         let mut flow = BleExchangeFlow::new(ExchangeMode::Shake, vec![]);
         advance_to_exchanging(&mut flow);
 
-        // Feed enough samples
-        feed_accel_samples(&mut flow, 10);
+        let commands = feed_accel_samples(&mut flow, 10);
 
-        // Manually finish recording via the runner
-        let runner = flow.proximity_runner.as_mut().unwrap();
-        let (envelope, _) = runner.finish_recording().unwrap();
-
-        // Verify envelope is non-empty and versioned
-        assert!(!envelope.is_empty());
-        assert_eq!(envelope[0], 0x01); // ENVELOPE_VERSION
+        assert!(commands.contains(&Command::AccelerometerStop));
+        let write = commands
+            .iter()
+            .find_map(|command| match command {
+                Command::BleWriteCharacteristic { uuid, data, .. } => Some((uuid, data)),
+                _ => None,
+            })
+            .expect("the finished recording must be sent to the peer");
+        assert_eq!(write.0, SHAKE_ENVELOPE_CHAR);
+        assert!(!write.1.is_empty());
+        assert_eq!(write.1[0], 0x01);
     }
 
     // @scenario: ble_exchange_modes :: Shake mode verifies proximity by correlating the peer's envelope

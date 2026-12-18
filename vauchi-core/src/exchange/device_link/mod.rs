@@ -130,6 +130,7 @@ mod tests {
         assert_eq!(restored.timestamp(), qr.timestamp());
     }
 
+    // @scenario: identity_management :: Generate device linking QR code
     #[test]
     fn test_device_link_qr_expired() {
         let identity = create_test_identity();
@@ -204,6 +205,7 @@ mod tests {
         assert_eq!(decrypted.device_number(), DeviceNumber::from_u32(1));
     }
 
+    // @scenario: identity_management :: Generate device linking QR code
     #[test]
     fn test_device_link_full_flow() {
         let master_seed_a = [0x42u8; 32];

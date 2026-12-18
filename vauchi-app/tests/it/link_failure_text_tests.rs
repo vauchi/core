@@ -48,6 +48,7 @@ fn both(text: &str) -> [Option<String>; 2] {
     [Some(text.to_owned()), Some(text.to_owned())]
 }
 
+// @scenario: accessibility :: Helpful error messages
 // @internal
 #[test]
 fn a_failure_over_the_own_card_says_what_to_do_on_both_link_screens() {

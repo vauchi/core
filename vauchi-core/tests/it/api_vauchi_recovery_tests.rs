@@ -341,6 +341,7 @@ fn add_exchanged_contact(wb: &Vauchi, identity: &Identity, name: &str) {
     wb.add_contact(contact).unwrap();
 }
 
+// @scenario: contact_recovery :: Isolated contact meets in person and vouches
 // @internal
 #[test]
 fn verify_recovery_proof_high_confidence_when_known_vouchers_meet_threshold() {

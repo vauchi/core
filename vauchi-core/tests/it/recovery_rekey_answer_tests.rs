@@ -60,6 +60,7 @@ fn accepted() -> Accepted {
     }
 }
 
+// @scenario: contact_recovery :: What is NOT recovered
 // @internal
 #[test]
 fn accepting_moves_alice_to_her_new_key_with_the_key_both_sides_derive() {
@@ -88,6 +89,18 @@ fn accepting_moves_alice_to_her_new_key_with_the_key_both_sides_derive() {
     )
     .unwrap();
     assert_eq!(alice.shared_key().unwrap().as_bytes(), at_phone.as_bytes());
+    assert_ne!(
+        alice.shared_key().unwrap().as_bytes(),
+        a.old_shared.as_bytes()
+    );
+    assert!(
+        dave.storage()
+            .ratchets()
+            .load_ratchet_state(&a.old_id)
+            .unwrap()
+            .is_none(),
+        "the old encryption history stays inaccessible"
+    );
     assert!(
         dave.storage()
             .ratchets()

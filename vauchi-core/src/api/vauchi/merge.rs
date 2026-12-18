@@ -124,9 +124,11 @@ impl ProfileEngine {
             contact_id: primary_id.to_string(),
             changed_fields: vec!["merged".to_string()],
         });
-        self.storage
-            .activity_log()
-            .mark_merge_notifications_dispatched(primary_id, secondary_id, timestamp)?;
+        if self.events.handler_count() > 0 {
+            self.storage
+                .activity_log()
+                .mark_merge_notifications_dispatched(primary_id, secondary_id, timestamp)?;
+        }
 
         Ok(merged)
     }

@@ -116,7 +116,7 @@ impl ProfileEngine {
             Ok((merged, items))
         })?;
 
-        // Dispatch events
+        let delivered = self.events.handler_count() > 0;
         self.events.dispatch(VauchiEvent::ContactRemoved {
             contact_id: secondary_id.to_string(),
         });
@@ -124,7 +124,7 @@ impl ProfileEngine {
             contact_id: primary_id.to_string(),
             changed_fields: vec!["merged".to_string()],
         });
-        if self.events.handler_count() > 0 {
+        if delivered {
             self.storage
                 .activity_log()
                 .mark_merge_notifications_dispatched(primary_id, secondary_id, timestamp)?;

@@ -410,9 +410,14 @@ fn test_merge_replay_decode_failure_keeps_events_pending() {
 #[test]
 fn test_successful_merge_dispatch_is_not_replayed() {
     let vauchi = vauchi_with_imported_pair();
-    vauchi.events().add_handler(Arc::new(|_| {}));
+    let dispatcher = vauchi.events().clone();
+    let clearing = dispatcher.clone();
+    dispatcher.on_event(move |_| {
+        clearing.clear_handlers();
+    });
 
     vauchi.merge_contacts("primary", "secondary").unwrap();
+    assert_eq!(dispatcher.handler_count(), 0);
 
     assert_eq!(vauchi.replay_unclaimed_merge_events().unwrap(), 0);
 }

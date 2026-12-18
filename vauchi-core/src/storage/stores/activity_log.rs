@@ -80,6 +80,24 @@ impl ActivityLogStore<'_> {
         Ok(entries)
     }
 
+    /// Marks one completed merge's UI events as consumed after dispatch.
+    pub fn mark_merge_notifications_dispatched(
+        &self,
+        primary_id: &str,
+        secondary_id: &str,
+        timestamp: u64,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE activity_log SET notification_claimed = 1
+             WHERE event_key IN (?1, ?2)",
+            params![
+                format!("contact_merge_removed:{secondary_id}:{timestamp}"),
+                format!("contact_merge_updated:{primary_id}:{secondary_id}:{timestamp}"),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Inserts an activity log entry.
     ///
     /// Uses `INSERT OR IGNORE` so duplicate `event_key` values are silently

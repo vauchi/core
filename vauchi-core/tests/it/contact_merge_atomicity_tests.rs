@@ -405,3 +405,13 @@ fn test_merge_replay_decode_failure_keeps_events_pending() {
     assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 2);
     assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 0);
 }
+
+// @internal
+#[test]
+fn test_successful_merge_dispatch_is_not_replayed() {
+    let vauchi = vauchi_with_imported_pair();
+
+    vauchi.merge_contacts("primary", "secondary").unwrap();
+
+    assert_eq!(vauchi.replay_unclaimed_merge_events().unwrap(), 0);
+}

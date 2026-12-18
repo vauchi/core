@@ -98,12 +98,12 @@ impl ProfileEngine {
         }
 
         let merged = merge_contacts(&primary, &secondary)?;
+        let timestamp = self.now_timestamp();
         let merged = self.run_with_staged_sync_many(|| {
             let groups_left = self.get_groups_for_contact(secondary_id)?;
             self.storage.contacts().save_contact(&merged)?;
             self.storage.delete_contact(secondary_id)?;
 
-            let timestamp = self.now_timestamp();
             let mut items = vec![crate::sync::SyncItem::ContactRemoved {
                 contact_id: secondary_id.to_string(),
                 timestamp,
@@ -124,6 +124,9 @@ impl ProfileEngine {
             contact_id: primary_id.to_string(),
             changed_fields: vec!["merged".to_string()],
         });
+        self.storage
+            .activity_log()
+            .mark_merge_notifications_dispatched(primary_id, secondary_id, timestamp)?;
 
         Ok(merged)
     }

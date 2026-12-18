@@ -46,6 +46,10 @@ pub enum ActivityLogEntry {
     ContactRemoved {
         contact_id: String,
     },
+    ContactUpdated {
+        contact_id: String,
+        changed_fields: Vec<String>,
+    },
 }
 
 impl ActivityLogEntry {
@@ -60,6 +64,7 @@ impl ActivityLogEntry {
             Self::EmergencyAlertReceived { .. } => "emergency_alert_received",
             Self::OwnCardUpdated { .. } => "own_card_updated",
             Self::ContactRemoved { .. } => "contact_removed",
+            Self::ContactUpdated { .. } => "contact_updated",
         }
     }
 
@@ -74,7 +79,8 @@ impl ActivityLogEntry {
             | Self::CardUpdateFailed { contact_id, .. }
             | Self::ContactAdded { contact_id, .. }
             | Self::EmergencyAlertReceived { contact_id }
-            | Self::ContactRemoved { contact_id } => contact_id,
+            | Self::ContactRemoved { contact_id }
+            | Self::ContactUpdated { contact_id, .. } => contact_id,
             Self::OwnCardUpdated { .. } => "me",
         }
     }

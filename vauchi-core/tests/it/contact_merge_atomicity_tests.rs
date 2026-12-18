@@ -2,8 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::sync::{Arc, Mutex};
+
 use vauchi_core::{
     Contact, ContactCard, ContactField, FieldType, ImportSource, SymmetricKey, Vauchi,
+    api::{VauchiConfig, VauchiEvent},
     sync::SyncItem,
 };
 
@@ -60,6 +63,20 @@ fn own_devices_with_imported_pair() -> Vec<Vauchi> {
         .unwrap();
     let _before_merge = take_journal(&devices[0], &devices[1]);
     devices
+}
+
+fn merged_vauchi_config() -> (VauchiConfig, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_storage_key(SymmetricKey::generate());
+    let first = Vauchi::new(config.clone()).unwrap();
+    install_pair(
+        &first,
+        imported("primary", "Primary", vec![]),
+        imported("secondary", "Secondary", vec![field("unique")]),
+    );
+    first.merge_contacts("primary", "secondary").unwrap();
+    (config, dir)
 }
 
 fn exchanged_pair_on_both(devices: &[Vauchi]) -> (String, String) {
@@ -277,4 +294,114 @@ fn test_delayed_and_duplicate_history_does_not_resurrect_secondary() {
     assert_eq!(duplicated, 0);
     assert_eq!(stored(sibling, &primary_id).card().fields().len(), 1);
     assert!(sibling.get_contact(&secondary_id).unwrap().is_none());
+}
+
+// @internal
+#[test]
+fn test_merge_outbox_replays_exact_events_once_after_restart() {
+    let (config, _dir) = merged_vauchi_config();
+    let second = Vauchi::new(config).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    second.events().add_handler(Arc::new(move |event| {
+        sink.lock().unwrap().push(event);
+    }));
+
+    assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 2);
+    assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 0);
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(matches!(
+        seen[0],
+        VauchiEvent::ContactRemoved { ref contact_id } if contact_id == "secondary"
+    ));
+    assert!(matches!(
+        seen[1],
+        VauchiEvent::ContactUpdated { ref contact_id, ref changed_fields }
+            if contact_id == "primary" && changed_fields == &vec!["merged".to_string()]
+    ));
+}
+
+// @internal
+#[test]
+fn test_merge_replay_preserves_other_notification_categories() {
+    let (config, _dir) = merged_vauchi_config();
+    let second = Vauchi::new(config).unwrap();
+    second
+        .storage()
+        .activity_log()
+        .activity_log_insert(&vauchi_core::storage::ActivityLogRow {
+            event_key: "other".into(),
+            category: "card_update_received".into(),
+            contact_id: Some("other".into()),
+            payload: "{}".into(),
+            created_at: 0,
+        })
+        .unwrap();
+
+    assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 2);
+
+    let other = second
+        .storage()
+        .activity_log()
+        .claim_notifications()
+        .unwrap();
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].event_key, "other");
+}
+
+// @internal
+#[test]
+fn test_merge_outbox_failure_rolls_back_contacts() {
+    let vauchi = vauchi_with_imported_pair();
+    vauchi
+        .storage()
+        .connection()
+        .execute_batch(
+            "CREATE TRIGGER reject_merge_outbox
+             BEFORE INSERT ON activity_log
+             BEGIN SELECT RAISE(ABORT, 'injected merge outbox failure'); END;",
+        )
+        .unwrap();
+
+    let result = vauchi.merge_contacts("primary", "secondary");
+
+    assert_storage_merge_failure(result);
+    assert_eq!(stored(&vauchi, "primary").card().fields().len(), 0);
+    assert_eq!(stored(&vauchi, "secondary").card().fields().len(), 1);
+}
+
+// @internal
+#[test]
+fn test_merge_replay_decode_failure_keeps_events_pending() {
+    let (config, _dir) = merged_vauchi_config();
+    let second = Vauchi::new(config).unwrap();
+    second
+        .storage()
+        .connection()
+        .execute(
+            "UPDATE activity_log SET payload = 'not-json'
+             WHERE event_key LIKE 'contact_merge_updated:%'",
+            [],
+        )
+        .unwrap();
+
+    let error = second.replay_unclaimed_merge_events().unwrap_err();
+    assert!(
+        matches!(error, vauchi_core::api::VauchiError::Storage(_)),
+        "{error:?}"
+    );
+
+    second
+        .storage()
+        .connection()
+        .execute(
+            "UPDATE activity_log SET payload = '{\"type\":\"ContactUpdated\",\"contact_id\":\"primary\",\"changed_fields\":[\"merged\"]}'
+             WHERE event_key LIKE 'contact_merge_updated:%'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 2);
+    assert_eq!(second.replay_unclaimed_merge_events().unwrap(), 0);
 }

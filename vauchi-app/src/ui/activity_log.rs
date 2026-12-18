@@ -87,7 +87,8 @@ impl ActivityLogEngine {
 /// Format an `ActivityLogEntry` into a (label, detail) pair for display.
 fn format_entry(entry: &ActivityLogEntry, name: &str, locale: Locale) -> (String, Option<String>) {
     match entry {
-        ActivityLogEntry::CardUpdateReceived { changed_fields, .. } => {
+        ActivityLogEntry::CardUpdateReceived { changed_fields, .. }
+        | ActivityLogEntry::ContactUpdated { changed_fields, .. } => {
             let detail = if changed_fields.is_empty() {
                 None
             } else {

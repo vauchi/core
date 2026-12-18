@@ -10,6 +10,7 @@ use rusqlite::{Connection, params};
 
 use super::super::activity_log::ActivityLogRow;
 use super::super::{Storage, StorageError};
+use crate::activity_log::ActivityLogEntry;
 
 /// Scoped persistence view for the activity_log domain.
 pub struct ActivityLogStore<'a> {
@@ -51,6 +52,32 @@ impl ActivityLogStore<'_> {
         };
         tx.commit()?;
         Ok(rows)
+    }
+
+    /// Claims only merge UI events, decoding them before the handoff commits.
+    pub fn claim_merge_notifications(&self) -> Result<Vec<ActivityLogEntry>, StorageError> {
+        let tx = self.conn.unchecked_transaction()?;
+        let entries = {
+            let mut stmt = tx.prepare(
+                "UPDATE activity_log SET notification_claimed = 1
+                 WHERE notification_claimed = 0
+                   AND category IN ('contact_removed', 'contact_updated')
+                 RETURNING payload",
+            )?;
+            stmt.query_map([], |row| {
+                let payload: String = row.get(0)?;
+                serde_json::from_str(&payload).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })
+            })?
+            .collect::<Result<Vec<ActivityLogEntry>, _>>()?
+        };
+        tx.commit()?;
+        Ok(entries)
     }
 
     /// Inserts an activity log entry.

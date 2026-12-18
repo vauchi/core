@@ -582,6 +582,9 @@ impl AppEngine {
             std::sync::Arc::new(presentation_invalidation::PresentationInvalidation::default());
         let (event_rx, event_handler_id) =
             presentation_invalidation.subscribe_to_domain_events(&vauchi);
+        if let Err(error) = vauchi.replay_unclaimed_merge_events() {
+            tracing::warn!(%error, "replaying committed merge events failed");
+        }
 
         if !session_locked {
             startup::run_start_up_work(&vauchi);

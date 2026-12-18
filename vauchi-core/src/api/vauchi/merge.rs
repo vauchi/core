@@ -112,6 +112,7 @@ impl ProfileEngine {
             if let Some(item) = self.merged_contact_sync_item(&merged, timestamp)? {
                 items.push(item);
             }
+            self.persist_merge_outbox(primary_id, secondary_id, timestamp)?;
             Ok((merged, items))
         })?;
 
@@ -125,6 +126,76 @@ impl ProfileEngine {
         });
 
         Ok(merged)
+    }
+
+    /// Replays merge events that were committed but not yet handed to a handler.
+    /// The durable claim makes a second replay a no-op.
+    pub fn replay_unclaimed_merge_events(&self) -> VauchiResult<usize> {
+        let entries = self.storage.activity_log().claim_merge_notifications()?;
+        let count = entries.len();
+        for entry in entries {
+            match entry {
+                crate::activity_log::ActivityLogEntry::ContactRemoved { contact_id } => {
+                    self.events
+                        .dispatch(VauchiEvent::ContactRemoved { contact_id });
+                }
+                crate::activity_log::ActivityLogEntry::ContactUpdated {
+                    contact_id,
+                    changed_fields,
+                } => {
+                    self.events.dispatch(VauchiEvent::ContactUpdated {
+                        contact_id,
+                        changed_fields,
+                    });
+                }
+                _ => {
+                    return Err(VauchiError::InvalidState(
+                        "invalid merge outbox entry".into(),
+                    ));
+                }
+            }
+        }
+        Ok(count)
+    }
+
+    fn persist_merge_outbox(
+        &self,
+        primary_id: &str,
+        secondary_id: &str,
+        timestamp: u64,
+    ) -> VauchiResult<()> {
+        let entries = [
+            (
+                format!("contact_merge_removed:{secondary_id}:{timestamp}"),
+                crate::activity_log::ActivityLogEntry::ContactRemoved {
+                    contact_id: secondary_id.to_string(),
+                },
+            ),
+            (
+                format!("contact_merge_updated:{primary_id}:{secondary_id}:{timestamp}"),
+                crate::activity_log::ActivityLogEntry::ContactUpdated {
+                    contact_id: primary_id.to_string(),
+                    changed_fields: vec!["merged".to_string()],
+                },
+            ),
+        ];
+        for (event_key, entry) in entries {
+            let payload = serde_json::to_string(&entry)
+                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+            self.storage
+                .activity_log()
+                .activity_log_insert(&crate::storage::ActivityLogRow {
+                    event_key,
+                    category: entry.category_str().to_string(),
+                    contact_id: Some(entry.contact_id().to_string()),
+                    payload,
+                    created_at: timestamp,
+                })?;
+        }
+        self.storage
+            .activity_log()
+            .activity_log_prune(timestamp, crate::activity_log::RETENTION_SECS)?;
+        Ok(())
     }
 
     fn merged_contact_sync_item(

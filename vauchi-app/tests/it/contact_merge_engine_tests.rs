@@ -11,6 +11,8 @@
 //! - Caches are invalidated after merge
 //! - Missing pending_merge state returns a safe fallback
 
+use std::sync::{Arc, Mutex};
+
 use vauchi_app::ui::ActionResult;
 use vauchi_app::ui::AppEngine;
 use vauchi_app::ui::AppScreen;
@@ -19,7 +21,8 @@ use vauchi_app::ui::UserAction;
 use vauchi_app::ui::WorkflowEngine;
 use vauchi_app::ui::*;
 use vauchi_core::ImportSource;
-use vauchi_core::api::Vauchi;
+use vauchi_core::SymmetricKey;
+use vauchi_core::api::{Vauchi, VauchiConfig, VauchiEvent};
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 
@@ -275,4 +278,33 @@ fn contact_merge_unknown_action_returns_update_screen() {
         }
         other => panic!("Expected UpdateScreen, got {:?}", other),
     }
+}
+
+// @internal
+#[test]
+fn app_engine_replays_merge_outbox_after_subscribing() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_storage_key(SymmetricKey::generate());
+    let mut first = Vauchi::new(config.clone()).unwrap();
+    first.create_identity("Test User").unwrap();
+    add_imported(&first, "Alice Smith");
+    add_imported(&first, "Alice Smith");
+    let ids = first.list_contacts().unwrap();
+    first.merge_contacts(ids[0].id(), ids[1].id()).unwrap();
+    drop(first);
+
+    let second = Vauchi::new(config).unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    second.events().add_handler(Arc::new(move |event| {
+        sink.lock().unwrap().push(event);
+    }));
+
+    let _engine = AppEngine::new(second);
+
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(matches!(seen[0], VauchiEvent::ContactRemoved { .. }));
+    assert!(matches!(seen[1], VauchiEvent::ContactUpdated { .. }));
 }

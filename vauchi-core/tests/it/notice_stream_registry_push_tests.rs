@@ -1155,3 +1155,62 @@ fn rt_f6_read_on_catch_up_persists_kind4_transport_ack_across_restart() {
         "Alice must receive Bob's post-restart kind-4 transport ACK and erase her outbox entry"
     );
 }
+
+// @internal
+#[test]
+fn waiting_reciprocity_converges_over_cohort_stream_without_legacy_pending_rows() {
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        bob_id,
+        ..
+    } = CohortPairFixture::new();
+
+    for (profile, contact_id) in [(&alice, &bob_id), (&bob, &alice_id)] {
+        let mut contact = profile.get_contact(contact_id).unwrap().unwrap();
+        contact.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
+        profile.storage().contacts().save_contact(&contact).unwrap();
+    }
+
+    for _ in 0..12 {
+        tick_and_deliver(&relays, &mut alice);
+        tick_and_deliver(&relays, &mut bob);
+        let confirmed = |profile: &vauchi_core::Vauchi, contact_id: &str| {
+            profile
+                .get_contact(contact_id)
+                .unwrap()
+                .unwrap()
+                .reciprocity(relays.clock.unix_seconds())
+                == vauchi_core::exchange::reciprocity::Reciprocity::Confirmed
+        };
+        if confirmed(&alice, &bob_id) && confirmed(&bob, &alice_id) {
+            break;
+        }
+    }
+
+    for (profile, contact_id) in [(&alice, &bob_id), (&bob, &alice_id)] {
+        let contact = profile.get_contact(contact_id).unwrap().unwrap();
+        assert_eq!(
+            contact.reciprocity(relays.clock.unix_seconds()),
+            vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+            "cohort sync must confirm the waiting contact"
+        );
+        assert_eq!(
+            contact.confirmation_channel(),
+            Some(vauchi_core::exchange::reciprocity::ConfirmationChannel::RelaySync)
+        );
+        assert_eq!(
+            profile
+                .storage()
+                .pending()
+                .count_all_pending_updates()
+                .unwrap(),
+            0,
+            "reciprocity must not recreate the retired mailbox outbox"
+        );
+    }
+}

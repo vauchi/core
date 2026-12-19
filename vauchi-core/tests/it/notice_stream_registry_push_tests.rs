@@ -1399,3 +1399,45 @@ fn a_confirmed_contact_answers_a_waiting_peer_over_the_cohort_stream() {
         "a confirmed peer stops producing confirmations"
     );
 }
+
+// @internal
+#[test]
+fn resync_request_defers_explicitly_when_the_stream_outbox_is_full() {
+    let CohortPairFixture {
+        relays: _relays,
+        _alice_install,
+        bob_install: _bob_install,
+        alice,
+        bob,
+        ..
+    } = CohortPairFixture::new();
+    let direction = StreamDirectionId::Contact(*bob.identity().unwrap().device_id());
+    let signer = SigningKeyPair::generate();
+    let now = alice.storage().clock().unix_seconds();
+    let mut snapshot = alice.storage().stream().load_outbox_snapshot().unwrap();
+    for i in 0..SMALL_BUDGET_PER_DIRECTION {
+        snapshot
+            .outbox
+            .enqueue_v1(
+                direction,
+                [0x99; 16],
+                &signer,
+                EnqueueRequest {
+                    kind: 0x01,
+                    barrier_key: [0; 16],
+                    subject_key: [0; 16],
+                    payload: vec![i as u8; 16],
+                    coalesce: false,
+                    bypass_admission: true,
+                },
+                now,
+            )
+            .expect("fill the small-message outbox");
+    }
+    alice.storage().stream().save_outbox_cas(&snapshot).unwrap();
+
+    assert!(matches!(
+        alice.request_card_resync(),
+        Err(vauchi_core::VauchiError::SendDeferred)
+    ));
+}

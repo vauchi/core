@@ -2,13 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use vauchi_core::Vauchi;
 use vauchi_core::crypto::ratchet::DoubleRatchetState;
 use vauchi_core::exchange::X25519KeyPair;
+use vauchi_core::{SymmetricKey, Vauchi};
 
 use super::helpers::setup_alice_bob_exchange;
 
 pub(crate) fn bob_initiator() -> (Vauchi, Vauchi, String, String) {
+    let (alice, bob, _, bob_contact_id, alice_contact_id) = bob_initiator_with_secret();
+    (alice, bob, bob_contact_id, alice_contact_id)
+}
+
+pub(crate) fn bob_initiator_with_secret() -> (Vauchi, Vauchi, SymmetricKey, String, String) {
     let (alice_wb, bob_wb, shared_secret, bob_contact_id, alice_contact_id) =
         setup_alice_bob_exchange();
 
@@ -28,5 +33,11 @@ pub(crate) fn bob_initiator() -> (Vauchi, Vauchi, String, String) {
         .save_ratchet_state(&alice_contact_id, &bob_ratchet, true)
         .unwrap();
 
-    (alice_wb, bob_wb, bob_contact_id, alice_contact_id)
+    (
+        alice_wb,
+        bob_wb,
+        shared_secret,
+        bob_contact_id,
+        alice_contact_id,
+    )
 }

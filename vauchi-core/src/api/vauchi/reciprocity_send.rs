@@ -15,12 +15,19 @@ impl ProfileEngine {
     /// Queue a reciprocity confirmation for every still-`Pending` confirmable
     /// contact. Returns the number of contacts newly queued. An unacknowledged
     /// confirmation is not duplicated on later cycles.
+    #[cfg(all(feature = "notice-core", feature = "network-http"))]
     pub fn queue_reciprocity_confirmations(&self) -> VauchiResult<usize> {
         super::cohort_runtime::queue_reciprocity(self, None, true, self.clock.unix_seconds())
     }
 
+    #[cfg(not(all(feature = "notice-core", feature = "network-http")))]
+    pub fn queue_reciprocity_confirmations(&self) -> VauchiResult<usize> {
+        Ok(0)
+    }
+
     /// Queue our confirmation, as an answer, for a peer still waiting for it
     /// (private#663). Returns whether it was newly queued.
+    #[cfg(all(feature = "notice-core", feature = "network-http"))]
     pub fn queue_reciprocity_answer(&self, contact_id: &str) -> VauchiResult<usize> {
         super::cohort_runtime::queue_reciprocity(
             self,
@@ -28,5 +35,10 @@ impl ProfileEngine {
             false,
             self.clock.unix_seconds(),
         )
+    }
+
+    #[cfg(not(all(feature = "notice-core", feature = "network-http")))]
+    pub fn queue_reciprocity_answer(&self, _contact_id: &str) -> VauchiResult<usize> {
+        Ok(0)
     }
 }

@@ -21,8 +21,14 @@ impl ProfileEngine {
     /// Asks every exchanged contact this device can reach to repropagate
     /// its visible card. Returns how many contacts were newly asked; blocked
     /// contacts and directions already holding a request are skipped.
+    #[cfg(all(feature = "notice-core", feature = "network-http"))]
     pub fn request_card_resync(&self) -> VauchiResult<usize> {
         super::cohort_runtime::request_resync(self, self.clock.unix_seconds())
+    }
+
+    #[cfg(not(all(feature = "notice-core", feature = "network-http")))]
+    pub fn request_card_resync(&self) -> VauchiResult<usize> {
+        Ok(0)
     }
 
     /// Honors `contact_id`'s resync request: queues our visible card for

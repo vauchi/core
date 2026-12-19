@@ -19,6 +19,8 @@ pub use vauchi_core_testkit::{
 pub mod annotated_profile;
 pub mod avatars;
 #[cfg(feature = "notice-core")]
+pub mod cohort_pair;
+#[cfg(feature = "notice-core")]
 pub mod cohort_peer;
 pub mod direct_engine;
 #[cfg(feature = "notice-core")]

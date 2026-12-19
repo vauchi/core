@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use vauchi_core::api::{Vauchi, VauchiConfig, VauchiError, VauchiSyncOutcome};
+use vauchi_core::card::{ContactField, FieldType};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::rng::OsSecureRng;
@@ -170,7 +171,11 @@ fn an_owed_hand_back_stays_owed_across_a_sync() {
     let mut guardian = owner.guardians.remove(0).into_vauchi();
     guardian.create_voucher_from_claim_b64(&claim).unwrap();
     let (phone_at_g, g_at_phone) = meet(&guardian, &phone, false);
-    phone.request_card_resync().unwrap();
+    let field = ContactField::new(FieldType::Email, "Email", "alice@example.invalid", 0);
+    let field_id = field.id().to_owned();
+    phone.add_own_field(field).unwrap();
+    phone.set_own_field_public(&field_id).unwrap();
+    phone.queue_initial_card_for_contact(&g_at_phone).unwrap();
     deliver(&phone, &g_at_phone, &guardian, &phone_at_g);
     relays.serve(&mut guardian);
     let queued_for_phone = |g: &Vauchi| {

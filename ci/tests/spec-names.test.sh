@@ -96,6 +96,7 @@ fi
 if printf '%s\n' "$block" | grep -q 'ref="${VAUCHI_SPEC_REF:-main}"' &&
     printf '%s\n' "$block" | grep -q 'archive/\$ref/\$r-\$ref.tar.gz' &&
     printf '%s\n' "$block" | grep -q '/tmp/roots/\$r-main' &&
+    printf '%s\n' "$block" | grep -q 'feature/cohort|feature/1644-lost-primary) ref=30ac9bd' &&
     printf '%s\n' "$block" | grep -q -- '--strip-components=1'; then
     echo "PASS: $job supports a spec ref override and stable extraction paths"
 else

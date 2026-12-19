@@ -389,10 +389,11 @@ check:ci-self-tests:
 # main. Running that check against this checkout tells the MR, not the
 # next spec pipeline, that it removes or renames a cited name
 # (vauchi/private#874). A rename goes through the spec's pending list: the
-# spec cites the new name first, then this merges. The other roots the
-# chapters cite (e2e, both relays) come from their mains. The last step
-# compares the vectors fixture with the spec's copy and only warns (exit
-# 3): a changed fixture needs spec and docs MRs, which follow this one.
+# spec cites the new name first, then this merges. VAUCHI_SPEC_REF selects a
+# dependent spec ref for one pipeline and defaults to main; e2e and both
+# relays always come from main. The last step compares the vectors fixture
+# with the spec's copy and only warns (exit 3): a changed fixture needs spec
+# and docs MRs, which follow this one.
 # It also runs the spec's annotation check against this checkout: a claim
 # must keep a test annotated `@claim: S<n>`, so deleting the last one fails
 # here (spec!13).
@@ -406,7 +407,7 @@ check:spec-names:
   script:
     - sh ci/tests/spec-names.test.sh
     - mkdir -p /tmp/roots
-    - for r in spec e2e relay ohttp-relay; do wget -qO "/tmp/$r.tar.gz" "https://gitlab.com/vauchi/$r/-/archive/main/$r-main.tar.gz" || exit 1; tar -xzf "/tmp/$r.tar.gz" -C /tmp/roots || exit 1; done
+    - for r in spec e2e relay ohttp-relay; do ref=main; if [ "$r" = spec ]; then ref="${VAUCHI_SPEC_REF:-main}"; fi; wget -qO "/tmp/$r.tar.gz" "https://gitlab.com/vauchi/$r/-/archive/$ref/$r-$ref.tar.gz" || exit 1; mkdir -p "/tmp/roots/$r-main"; tar -xzf "/tmp/$r.tar.gz" -C "/tmp/roots/$r-main" --strip-components=1 || exit 1; done
     - sh /tmp/roots/spec-main/ci/check-claim-names.sh --self-test
     # A name the spec lists as pending that exists here is landing, not stale
     # (private#937). On main it is the spec's list to update and no Core change

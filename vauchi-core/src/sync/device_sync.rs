@@ -67,7 +67,7 @@ pub enum DeviceLinkIntent {
 /// This is safe to copy between owner devices; each receiving owner device
 /// uses it to bootstrap fresh pairwise sessions. Live ratchet state is never
 /// copied for concurrent operation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContactDeviceRegistrySyncData {
     pub contact_id: String,
     pub broadcast_json: String,
@@ -149,6 +149,17 @@ pub enum SyncItem {
         /// Full contact data for reconstruction.
         contact_data: ContactSyncData,
         /// Timestamp when the contact was added.
+        timestamp: u64,
+    },
+
+    /// A new contact and its verified signed active-device registry, applied
+    /// atomically so a sibling never exposes a contact it cannot address.
+    ContactAddedWithRegistry {
+        /// Full contact data for reconstruction.
+        contact_data: ContactSyncData,
+        /// The contact's identity-signed registry and pinned device keys.
+        registry: ContactDeviceRegistrySyncData,
+        /// Timestamp when the contact and registry were added.
         timestamp: u64,
     },
 
@@ -596,7 +607,8 @@ impl SyncItem {
     pub fn timestamp(&self) -> u64 {
         match self {
             SyncItem::Cover { timestamp, .. } => *timestamp,
-            SyncItem::ContactAdded { timestamp, .. } => *timestamp,
+            SyncItem::ContactAdded { timestamp, .. }
+            | SyncItem::ContactAddedWithRegistry { timestamp, .. } => *timestamp,
             SyncItem::ContactRemoved { timestamp, .. } => *timestamp,
             SyncItem::ContactCardUpdated { timestamp, .. } => *timestamp,
             SyncItem::ContactRekeyed { timestamp, .. } => *timestamp,

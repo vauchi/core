@@ -90,7 +90,10 @@ fn slot_key(field_type: &crate::card::FieldType) -> Option<String> {
 /// independent.
 pub(crate) fn conflict_key(item: &SyncItem) -> String {
     match item {
-        SyncItem::ContactAdded { contact_data, .. } => format!("contact:{}", contact_data.id),
+        SyncItem::ContactAdded { contact_data, .. }
+        | SyncItem::ContactAddedWithRegistry { contact_data, .. } => {
+            format!("contact:{}", contact_data.id)
+        }
         SyncItem::ContactRemoved { contact_id, .. } => format!("contact:{}", contact_id),
         SyncItem::ContactCardUpdated { contact_id, .. } => {
             format!("contact_card:{}", contact_id)

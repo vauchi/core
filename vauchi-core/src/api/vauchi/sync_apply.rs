@@ -115,6 +115,7 @@ impl ProfileEngine {
                 | SyncItem::ContactRegistryReceived { .. }
                 | SyncItem::ContactActivationChanged { .. }
                 | SyncItem::ContactAdded { .. }
+                | SyncItem::ContactAddedWithRegistry { .. }
                 | SyncItem::ContactRemoved { .. }
                 | SyncItem::ContactRekeyed { .. }
                 | SyncItem::RekeySettled { .. }
@@ -164,6 +165,7 @@ impl ProfileEngine {
         let event = sync_item_event(&item);
         match item {
             SyncItem::ContactAdded { .. }
+            | SyncItem::ContactAddedWithRegistry { .. }
             | SyncItem::ContactRemoved { .. }
             | SyncItem::ContactCardUpdated { .. }
             | SyncItem::ContactRekeyed { .. }
@@ -266,6 +268,23 @@ impl ProfileEngine {
                         .owed_pictures()
                         .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
                 }
+                let mut events: Vec<VauchiEvent> = event.into_iter().collect();
+                events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
+                Ok(ApplyOutcome::applied(events))
+            }
+            SyncItem::ContactAddedWithRegistry {
+                contact_data,
+                registry,
+                ..
+            } => {
+                let contact = contact_data.to_contact()?;
+                let contact_id = contact.id().to_string();
+                self.storage.contacts().save_contact(&contact)?;
+                self.apply_contact_registry_received(
+                    &contact_id,
+                    &registry.broadcast_json,
+                    &registry.pins,
+                )?;
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
                 events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
                 Ok(ApplyOutcome::applied(events))

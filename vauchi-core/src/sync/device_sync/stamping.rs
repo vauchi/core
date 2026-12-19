@@ -49,6 +49,7 @@ impl super::SyncItem {
         match self {
             I::Cover { timestamp, .. }
             | I::ContactAdded { timestamp, .. }
+            | I::ContactAddedWithRegistry { timestamp, .. }
             | I::ContactRemoved { timestamp, .. }
             | I::ContactCardUpdated { timestamp, .. }
             | I::ContactRekeyed { timestamp, .. }

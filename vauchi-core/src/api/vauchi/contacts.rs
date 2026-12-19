@@ -15,7 +15,7 @@ use super::ProfileEngine;
 
 pub(super) struct ContactUpsert {
     event: VauchiEvent,
-    deferred_cover: Option<(String, crate::sync::SyncItem)>,
+    pub(super) deferred_cover: Option<(String, crate::sync::SyncItem)>,
 }
 
 impl ProfileEngine {
@@ -260,6 +260,60 @@ impl ProfileEngine {
         Ok(())
     }
 
+    pub(super) fn stage_contact_added_with_registry(
+        &self,
+        contact: &Contact,
+        registry: Option<crate::sync::ContactDeviceRegistrySyncData>,
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
+        match (
+            crate::sync::ContactSyncData::from_contact(contact),
+            registry,
+        ) {
+            (Some(contact_data), Some(registry)) => {
+                self.stage_sync_item(crate::sync::SyncItem::ContactAddedWithRegistry {
+                    contact_data,
+                    registry,
+                    timestamp: self.now_timestamp(),
+                })
+            }
+            (Some(_), None) => self.stage_contact_added(contact),
+            (None, _) => Ok(None),
+        }
+    }
+
+    pub(super) fn stage_contact_added(
+        &self,
+        contact: &Contact,
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
+        match crate::sync::ContactSyncData::from_contact(contact) {
+            Some(sync_data) => self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
+                contact_data: sync_data,
+                timestamp: self.now_timestamp(),
+            }),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn persist_new_contact_without_journal(
+        &self,
+        contact: &Contact,
+    ) -> VauchiResult<ContactUpsert> {
+        let manager = ContactManager::new(&self.storage, self.events.clone());
+        match manager.persist_contact_update(contact) {
+            Err(VauchiError::ContactNotFound(_)) => {
+                self.storage.contacts().save_contact(contact)?;
+                Ok(ContactUpsert {
+                    event: VauchiEvent::contact_added(contact.id().to_string(), EventOrigin::Local),
+                    deferred_cover: None,
+                })
+            }
+            Ok(_) => Err(VauchiError::InvalidState(
+                "new-contact persistence called for an existing contact".into(),
+            )),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn persist_contact_upsert(
         &self,
         contact: &Contact,
@@ -274,20 +328,9 @@ impl ProfileEngine {
                 deferred_cover: None,
             })),
             Err(VauchiError::ContactNotFound(_)) => {
-                let deferred_cover = match crate::sync::ContactSyncData::from_contact(contact) {
-                    Some(sync_data) => {
-                        self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
-                            contact_data: sync_data,
-                            timestamp: self.now_timestamp(),
-                        })?
-                    }
-                    None => None,
-                };
-                self.storage.contacts().save_contact(contact)?;
-                Ok(Some(ContactUpsert {
-                    event: VauchiEvent::contact_added(contact.id().to_string(), EventOrigin::Local),
-                    deferred_cover,
-                }))
+                let mut upsert = self.persist_new_contact_without_journal(contact)?;
+                upsert.deferred_cover = self.stage_contact_added(contact)?;
+                Ok(Some(upsert))
             }
             Err(e) => Err(e),
         }

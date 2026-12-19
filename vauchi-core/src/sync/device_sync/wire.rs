@@ -165,7 +165,10 @@ const RAW_AVATAR_HEADER_BYTES: usize = 5;
 
 fn card_json_mut(item: &mut SyncItem) -> Option<&mut String> {
     match item {
-        SyncItem::ContactAdded { contact_data, .. } => Some(&mut contact_data.card_json),
+        SyncItem::ContactAdded { contact_data, .. }
+        | SyncItem::ContactAddedWithRegistry { contact_data, .. } => {
+            Some(&mut contact_data.card_json)
+        }
         SyncItem::ContactCardUpdated { card_json, .. } => Some(card_json),
         SyncItem::ImportedContactAdded { contact_data, .. }
         | SyncItem::ImportedContactUpdated { contact_data, .. } => {

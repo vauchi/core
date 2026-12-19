@@ -62,11 +62,11 @@ impl StagedExchange {
 }
 
 impl ProfileEngine {
-    pub(super) fn save_exchange_registry(
+    pub(super) fn save_exchange_registry_data(
         &self,
         contact: &Contact,
         registry: Option<&crate::identity::RegistryBroadcast>,
-    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
+    ) -> VauchiResult<Option<crate::sync::ContactDeviceRegistrySyncData>> {
         if let Some(registry) = registry {
             let identity = contact.public_key().ok_or_else(|| {
                 VauchiError::InvalidState("an exchange bootstrap requires a peer identity".into())
@@ -123,16 +123,35 @@ impl ProfileEngine {
                 .device()
                 .load_contact_device_pins(contact.id())?
                 .unwrap_or_default();
-            return self.stage_sync_item(crate::sync::SyncItem::ContactRegistryReceived {
+            return Ok(Some(crate::sync::ContactDeviceRegistrySyncData {
                 contact_id: contact.id().to_owned(),
-                registry_json: registry.to_json(),
-                version: registry.version(),
+                broadcast_json: registry.to_json(),
                 pins,
-                timestamp: self.now_timestamp(),
-            });
+            }));
         }
         Ok(None)
     }
+
+    pub(super) fn save_exchange_registry(
+        &self,
+        contact: &Contact,
+        registry: Option<&crate::identity::RegistryBroadcast>,
+    ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
+        let Some(registry_data) = self.save_exchange_registry_data(contact, registry)? else {
+            return Ok(None);
+        };
+        let Some(registry) = registry else {
+            return Ok(None);
+        };
+        self.stage_sync_item(crate::sync::SyncItem::ContactRegistryReceived {
+            contact_id: registry_data.contact_id,
+            registry_json: registry_data.broadcast_json,
+            version: registry.version(),
+            pins: registry_data.pins,
+            timestamp: self.now_timestamp(),
+        })
+    }
+
     /// Generates exchange QR data for contact exchange.
     ///
     /// Uses the QR session of [`Self::qr_exchange_session`] with no group
@@ -279,11 +298,13 @@ impl ProfileEngine {
             self.adopt_exchange_key(&mut stored, contact)?;
             contact_event = self.persist_exchanged_card(&stored)?;
             self.storage.recovery().mark_rekey_met_again(contact.id())?;
+            registry_cover = self.save_exchange_registry(contact, registry)?;
         } else {
-            contact_event = self.persist_exchanged_card(contact)?;
+            contact_event = Some(self.persist_new_contact_without_journal(contact)?);
+            let registry_data = self.save_exchange_registry_data(contact, registry)?;
+            registry_cover = self.stage_contact_added_with_registry(contact, registry_data)?;
             first_contact_name = Some(contact.card().display_name().to_owned());
         }
-        registry_cover = self.save_exchange_registry(contact, registry)?;
         self.save_exchange_ratchet(contact.id(), ratchet, is_initiator)?;
         // Bootstrap card-update sync to the freshly-exchanged contact. The
         // initiator's first send establishes the responder's Double-Ratchet

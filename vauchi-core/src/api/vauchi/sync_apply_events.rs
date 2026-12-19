@@ -19,15 +19,14 @@ use super::super::events::{EventOrigin, VauchiEvent};
 /// relay-receive fix).
 pub(super) fn sync_item_event(item: &SyncItem) -> Option<VauchiEvent> {
     match item {
-        SyncItem::ContactAdded { contact_data, .. } => {
-            contact_data
-                .to_contact()
-                .ok()
-                .map(|contact| VauchiEvent::ContactAdded {
-                    contact_id: contact.id().to_string(),
-                    origin: EventOrigin::Synced,
-                })
-        }
+        SyncItem::ContactAdded { contact_data, .. }
+        | SyncItem::ContactAddedWithRegistry { contact_data, .. } => contact_data
+            .to_contact()
+            .ok()
+            .map(|contact| VauchiEvent::ContactAdded {
+                contact_id: contact.id().to_string(),
+                origin: EventOrigin::Synced,
+            }),
         SyncItem::ContactRemoved { contact_id, .. } => Some(VauchiEvent::ContactRemoved {
             contact_id: contact_id.clone(),
         }),

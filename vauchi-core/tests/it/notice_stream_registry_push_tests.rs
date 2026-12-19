@@ -1214,3 +1214,117 @@ fn waiting_reciprocity_converges_over_cohort_stream_without_legacy_pending_rows(
         );
     }
 }
+
+// @internal
+#[test]
+fn direct_reciprocity_producer_uses_the_stream_outbox() {
+    let CohortPairFixture {
+        relays: _relays,
+        _alice_install,
+        bob_install: _bob_install,
+        alice,
+        bob,
+        bob_id,
+        ..
+    } = CohortPairFixture::new();
+    let bob_device = *bob.identity().unwrap().device_id();
+    let mut contact = alice.get_contact(&bob_id).unwrap().unwrap();
+    contact.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
+    alice.storage().contacts().save_contact(&contact).unwrap();
+
+    assert_eq!(alice.queue_reciprocity_confirmations().unwrap(), 1);
+    assert_eq!(
+        alice
+            .storage()
+            .pending()
+            .count_all_pending_updates()
+            .unwrap(),
+        0
+    );
+    assert!(
+        alice
+            .storage()
+            .stream()
+            .load_outbox()
+            .unwrap()
+            .has_active_kind(
+                &StreamDirectionId::Contact(bob_device),
+                vauchi_core::notice::stream::KIND_RECIPROCITY_CONFIRM,
+            ),
+        "the direct producer must enqueue a stream confirmation"
+    );
+}
+
+// @internal
+#[test]
+fn resync_request_uses_the_stream_and_is_honored_by_the_contact() {
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        alice,
+        mut bob,
+        alice_id,
+        ..
+    } = CohortPairFixture::new();
+    let bob_device = *bob.identity().unwrap().device_id();
+
+    assert_eq!(alice.request_card_resync().unwrap(), 1);
+    assert_eq!(
+        alice
+            .storage()
+            .pending()
+            .count_all_pending_updates()
+            .unwrap(),
+        0,
+        "resync must not use the retired mailbox outbox"
+    );
+    assert!(
+        alice
+            .storage()
+            .stream()
+            .load_outbox()
+            .unwrap()
+            .has_active_kind(
+                &StreamDirectionId::Contact(bob_device),
+                vauchi_core::notice::stream::KIND_RESYNC_REQUEST,
+            ),
+        "the request must wait in the durable stream outbox"
+    );
+
+    for _ in 0..6 {
+        tick_and_deliver(&relays, &mut bob);
+    }
+    assert_eq!(
+        bob.storage()
+            .sync()
+            .load_resync_honored_day(&alice_id)
+            .unwrap(),
+        Some(vauchi_core::network::mailbox_token::current_day_epoch(
+            relays.clock.unix_seconds(),
+        )),
+        "Bob must honor Alice's resync request once on this day"
+    );
+}
+
+// @internal
+#[test]
+fn contact_stream_control_kinds_do_not_collide() {
+    use vauchi_core::notice::stream::{
+        KIND_IDENTITY_REVOKED, KIND_RECIPROCITY_ANSWER, KIND_RECIPROCITY_CONFIRM,
+        KIND_RESYNC_REQUEST,
+    };
+
+    assert_eq!(KIND_RECIPROCITY_CONFIRM, 0x03);
+    assert_eq!(KIND_RECIPROCITY_ANSWER, 0x07);
+    assert_eq!(KIND_RESYNC_REQUEST, 0x0a);
+    assert_eq!(KIND_IDENTITY_REVOKED, 0x14);
+    let mut kinds = [
+        KIND_RECIPROCITY_CONFIRM,
+        KIND_RECIPROCITY_ANSWER,
+        KIND_RESYNC_REQUEST,
+        KIND_IDENTITY_REVOKED,
+    ];
+    kinds.sort_unstable();
+    assert!(kinds.windows(2).all(|pair| pair[0] != pair[1]));
+}

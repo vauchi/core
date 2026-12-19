@@ -12,6 +12,7 @@
 
 use vauchi_core::Vauchi;
 use vauchi_core::api::ReceiveOutcome;
+use vauchi_core::card::{ContactField, FieldType};
 
 use crate::common::helpers::create_vauchi_with_identity;
 use crate::common::meeting::{deliver, meet, signing_pk};
@@ -89,7 +90,11 @@ fn a_responding_guardian_owes_the_hand_back_until_the_phone_has_written_and_send
         0
     );
 
-    phone.request_card_resync().unwrap();
+    let field = ContactField::new(FieldType::Email, "Email", "alice@example.invalid", 0);
+    let field_id = field.id().to_owned();
+    phone.add_own_field(field).unwrap();
+    phone.set_own_field_public(&field_id).unwrap();
+    phone.queue_initial_card_for_contact(&g_at_phone).unwrap();
     deliver(&phone, &g_at_phone, g, &phone_at_g);
 
     assert_eq!(g.hand_back_owed().unwrap(), 1);

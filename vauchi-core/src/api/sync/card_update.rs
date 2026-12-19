@@ -388,41 +388,7 @@ fn process_single_card_update_for_device_with_budget(
     let (mut ratchet, is_initiator) = match existing {
         Some(session) => session,
         None if *peer_device_id != [0; 32] => {
-            let Some(peer_device) = storage
-                .device()
-                .load_contact_active_devices(sender_id)?
-                .into_iter()
-                .find(|device| &device.device_id == peer_device_id)
-            else {
-                // A restored install has no peer registry yet; the genesis
-                // handshake reply carries it (vauchi/private#1247).
-                return try_receive_genesis_alert(
-                    identity,
-                    storage,
-                    sender_id,
-                    &contact,
-                    ciphertext,
-                    None,
-                    CardUpdateError::NoRatchetState,
-                    device_route_budget,
-                );
-            };
-            let relationship_key = contact
-                .shared_key()
-                .ok_or(CardUpdateError::NoRatchetState)?;
-            let peer_identity = contact
-                .public_key()
-                .ok_or(CardUpdateError::NoRatchetState)?;
-            crate::exchange::ratchet_bootstrap::bootstrap_device_pair_ratchet(
-                relationship_key,
-                identity.signing_public_key(),
-                identity.device_id(),
-                identity.device_info().exchange_keypair(),
-                peer_identity,
-                peer_device_id,
-                &peer_device.exchange_public_key,
-            )
-            .map_err(|_| CardUpdateError::NoRatchetState)?
+            return Err(CardUpdateError::NoRatchetState);
         }
         // No `[0;32]` session and no peer registry — a first-contact genesis
         // envelope from a secondary device is the ONLY way to make progress, so

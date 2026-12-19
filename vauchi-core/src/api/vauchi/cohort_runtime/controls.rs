@@ -232,7 +232,7 @@ pub(in crate::api) fn request_resync(engine: &ProfileEngine, now: u64) -> Vauchi
                 now,
             ) {
                 Ok(_) => contact_queued = true,
-                Err(OutboxError::OutboxFull) => {}
+                Err(OutboxError::OutboxFull) => return Err(VauchiError::SendDeferred),
                 Err(error) => return Err(envelope_error(error)),
             }
         }

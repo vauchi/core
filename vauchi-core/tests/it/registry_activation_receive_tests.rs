@@ -253,7 +253,7 @@ fn received_echo_ack_after_activation_yields_no_reply() {
     }
 }
 
-// @scenario: multi_device_sync :: No legacy ack is produced without cohort support
+// @internal
 // @internal
 #[test]
 fn queue_registry_ack_without_cohort_produces_no_legacy_ack() {
@@ -285,7 +285,7 @@ fn queue_registry_ack_without_cohort_produces_no_legacy_ack() {
     );
 }
 
-// @scenario: multi_device_sync :: A no-op ack never clobbers an in-flight push
+// @internal
 // @internal
 #[test]
 fn queue_registry_ack_without_cohort_keeps_the_existing_tracker() {

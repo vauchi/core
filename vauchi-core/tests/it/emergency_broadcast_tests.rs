@@ -179,7 +179,7 @@ fn test_send_emergency_broadcast_without_config_fails() {
     );
 }
 
-// @scenario: emergency_broadcast :: Alert delivery defers without a cohort carrier
+// @internal
 #[test]
 fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
@@ -216,7 +216,7 @@ fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
     assert_eq!(alice_wb.emergency_broadcast_cooldown_remaining_secs(), 0);
 }
 
-// @scenario: emergency_broadcast :: Alert delivery defers without a cohort carrier
+// @internal
 #[test]
 fn test_send_emergency_broadcast_deferral_is_explicit_for_every_recipient() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();

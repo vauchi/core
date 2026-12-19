@@ -183,7 +183,7 @@ fn test_prepare_card_update_rejects_blocked_contact() {
     );
 }
 
-// @scenario: multi_device_sync :: A contact without cohort support defers explicitly
+// @internal
 #[test]
 fn test_prepare_card_update_without_cohort_defers() {
     let wb = setup_with_card("Alice");
@@ -258,7 +258,7 @@ fn test_prepare_card_update_without_cohort_defers() {
     assert!(matches!(error, vauchi_core::api::VauchiError::SendDeferred));
 }
 
-// @scenario: multi_device_sync :: Deferred fan-out changes no send state
+// @internal
 #[test]
 fn test_propagate_card_update_without_cohort_changes_no_device_state() {
     let wb = setup_with_card("Alice");

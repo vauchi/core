@@ -300,3 +300,51 @@ fn resync_request_defers_explicitly_when_the_stream_outbox_is_full() {
         Err(vauchi_core::VauchiError::SendDeferred)
     ));
 }
+
+// @internal
+#[test]
+fn direct_registry_push_producer_uses_the_stream_outbox() {
+    let CohortPairFixture {
+        relays: _relays,
+        _alice_install,
+        bob_install: _bob_install,
+        alice,
+        bob,
+        bob_id,
+        ..
+    } = CohortPairFixture::new();
+    let bob_device = *bob.identity().unwrap().device_id();
+
+    assert_eq!(alice.queue_registry_pushes().unwrap(), 1);
+    assert_eq!(
+        alice
+            .storage()
+            .pending()
+            .count_all_pending_updates()
+            .unwrap(),
+        0,
+        "registry pushes must not use the retired mailbox outbox"
+    );
+    assert!(
+        alice
+            .storage()
+            .stream()
+            .load_outbox()
+            .unwrap()
+            .has_active_kind(
+                &StreamDirectionId::Contact(bob_device),
+                vauchi_core::notice::stream::KIND_REGISTRY_PUSH,
+            ),
+        "the direct producer must enqueue the cohort registry push"
+    );
+    let tracker = alice
+        .storage()
+        .registry_activation()
+        .load_activation(&bob_id)
+        .unwrap()
+        .expect("activation tracker");
+    assert_eq!(
+        tracker.state(),
+        vauchi_core::sync::registry_activation::ActivationState::Pushed
+    );
+}

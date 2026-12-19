@@ -12,6 +12,7 @@
 //! batch-aborting early return.
 
 use super::ProfileEngine;
+use super::sync_apply::same_shared_key;
 use crate::api::error::{VauchiError, VauchiResult};
 use crate::identity::Reconciled;
 use crate::sync::registry_activation::ActivationTracker;
@@ -126,6 +127,51 @@ impl ProfileEngine {
                 }
             }
         }
+    }
+
+    /// Applies a new contact, replacing a prior relationship when its shared
+    /// key changed, then drains items parked while the contact was absent.
+    pub(super) fn apply_contact_added(
+        &self,
+        contact_data: &crate::sync::ContactSyncData,
+        depth: u8,
+    ) -> VauchiResult<Vec<crate::api::events::VauchiEvent>> {
+        let contact = contact_data
+            .to_contact()
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+        let contact_id = contact.id().to_string();
+        if let Some(existing) = self.storage.contacts().load_contact(&contact_id)?
+            && !same_shared_key(existing.shared_key(), contact.shared_key())
+        {
+            self.storage.delete_contact(&contact_id)?;
+        }
+        self.storage.contacts().save_contact(&contact)?;
+        if !self.in_duress_mode() {
+            let _ = self
+                .storage
+                .owed_pictures()
+                .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
+        }
+        self.drain_parked_for_contact(&contact_id, depth + 1)
+    }
+
+    /// Applies a new contact and its registry atomically, then drains items
+    /// parked while the contact was absent.
+    pub(super) fn apply_contact_added_with_registry(
+        &self,
+        contact_data: &crate::sync::ContactSyncData,
+        registry: &crate::sync::ContactDeviceRegistrySyncData,
+        depth: u8,
+    ) -> VauchiResult<Vec<crate::api::events::VauchiEvent>> {
+        let contact = contact_data.to_contact()?;
+        let contact_id = contact.id().to_string();
+        self.storage.contacts().save_contact(&contact)?;
+        self.apply_contact_registry_received(
+            &contact_id,
+            &registry.broadcast_json,
+            &registry.pins,
+        )?;
+        self.drain_parked_for_contact(&contact_id, depth + 1)
     }
 
     /// Merge a relayed activation snapshot into this sibling's tracker.

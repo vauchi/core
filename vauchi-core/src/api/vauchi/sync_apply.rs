@@ -249,27 +249,8 @@ impl ProfileEngine {
     ) -> VauchiResult<ApplyOutcome> {
         match item {
             SyncItem::ContactAdded { contact_data, .. } => {
-                let contact = contact_data
-                    .to_contact()
-                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-                let contact_id = contact.id().to_string();
-                // A fresh re-exchange with a new shared key replaces a prior
-                // relationship (for example when remove + re-add coalesced
-                // before sync): clear old notes and ratchets first.
-                if let Some(existing) = self.storage.contacts().load_contact(&contact_id)?
-                    && !same_shared_key(existing.shared_key(), contact.shared_key())
-                {
-                    self.storage.delete_contact(&contact_id)?;
-                }
-                self.storage.contacts().save_contact(&contact)?;
-                if !self.in_duress_mode() {
-                    let _ = self
-                        .storage
-                        .owed_pictures()
-                        .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
-                }
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
-                events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
+                events.extend(self.apply_contact_added(&contact_data, depth)?);
                 Ok(ApplyOutcome::applied(events))
             }
             SyncItem::ContactAddedWithRegistry {
@@ -277,16 +258,12 @@ impl ProfileEngine {
                 registry,
                 ..
             } => {
-                let contact = contact_data.to_contact()?;
-                let contact_id = contact.id().to_string();
-                self.storage.contacts().save_contact(&contact)?;
-                self.apply_contact_registry_received(
-                    &contact_id,
-                    &registry.broadcast_json,
-                    &registry.pins,
-                )?;
                 let mut events: Vec<VauchiEvent> = event.into_iter().collect();
-                events.extend(self.drain_parked_for_contact(&contact_id, depth + 1)?);
+                events.extend(self.apply_contact_added_with_registry(
+                    &contact_data,
+                    &registry,
+                    depth,
+                )?);
                 Ok(ApplyOutcome::applied(events))
             }
             SyncItem::ImportedContactAdded { contact_data, .. } => {
@@ -903,7 +880,7 @@ impl ProfileEngine {
         Ok(ApplyOutcome::applied(Vec::new()))
     }
 
-    fn drain_parked_for_contact(
+    pub(super) fn drain_parked_for_contact(
         &self,
         contact_id: &str,
         depth: u8,
@@ -966,7 +943,7 @@ pub(super) fn group_if_present(
     }
 }
 
-fn same_shared_key(
+pub(super) fn same_shared_key(
     a: Option<&crate::crypto::SymmetricKey>,
     b: Option<&crate::crypto::SymmetricKey>,
 ) -> bool {

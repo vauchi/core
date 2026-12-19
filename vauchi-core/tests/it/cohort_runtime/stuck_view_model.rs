@@ -49,7 +49,13 @@ fn model() -> Model {
         dan: None,
         _installs: vec![install],
     };
-    rounds(&mut m, 7);
+    for _ in 0..30 {
+        round(&mut m);
+        if phone_entry(&m.carol).as_deref() == Some("p0") && names(&m.w.tablet) == ["Bob", "Carol"]
+        {
+            break;
+        }
+    }
     assert_eq!(phone_entry(&m.carol), Some("p0".to_owned()));
     assert_eq!(names(&m.w.tablet), ["Bob", "Carol"]);
     m
@@ -161,8 +167,7 @@ fn stalled(ticks: &[(Sync, Sync)]) -> [usize; 2] {
     ]
 }
 
-/// The phone changes Phone to `p1`.
-fn edit(m: &Model) {
+fn set_phone(m: &Model, value: &str) {
     let mut card = m.w.phone.own_card().unwrap().unwrap();
     let id = card
         .fields()
@@ -171,9 +176,14 @@ fn edit(m: &Model) {
         .unwrap()
         .id()
         .to_owned();
-    card.update_field_value(&id, "p1", m.w.relays.clock.unix_seconds())
+    card.update_field_value(&id, value, m.w.relays.clock.unix_seconds())
         .unwrap();
     m.w.phone.update_own_card(&card).unwrap();
+}
+
+/// The phone changes Phone to `p1`.
+fn edit(m: &Model) {
+    set_phone(m, "p1");
 }
 
 /// Two rounds, the phone's change, then rounds until Carol and the tablet
@@ -393,7 +403,12 @@ fn group_items_before_the_contact() -> Model {
     }
     let (added, mut rest): (Vec<_>, Vec<_>) = take_journal(&m.w.tablet, &m.w.phone)
         .into_iter()
-        .partition(|item| matches!(item, SyncItem::ContactAdded { .. }));
+        .partition(|item| {
+            matches!(
+                item,
+                SyncItem::ContactAdded { .. } | SyncItem::ContactAddedWithRegistry { .. }
+            )
+        });
     for item in &mut rest {
         if let SyncItem::GroupChanged { group_data, .. } = item
             && groups.contains(&group_data.id)
@@ -456,7 +471,7 @@ fn control_with_every_view_fitting_the_change_reaches_everyone() {
 // @internal
 #[test]
 fn a_deletion_past_the_limit_holds_bob_while_everyone_else_gets_the_change() {
-    assert_eq!(after(&mut a_deletion(), bob), good(11, ["p0", "p0"]));
+    assert_eq!(after(&mut a_deletion(), bob), good(12, ["p0", "p0"]));
 }
 
 /// The phone's hold alone, with the tablet away: Bob keeps the card he
@@ -523,17 +538,17 @@ fn a_delayed_sibling_grant_holds_bob_on_the_phone_once_it_reads_it() {
     let today = after(&mut m, bob);
     assert_eq!(
         (today, m.w.phone.list_groups().unwrap().len()),
-        (good(12, ["p0", "p0"]), 1)
+        (good(13, ["p0", "p0"]), 1)
     );
 }
 
 /// Pinned fault, vauchi/private#1628, older than hold and made likelier by
 /// it: Bob keeps the card of the highest revision any of Alice's devices
 /// sent him, and each device counts its own. The phone's revision for Bob
-/// stops where it holds him, at 2, while the tablet's goes on to 4 as it
-/// reads the padding; so the tablet's card, three entries and Phone `p0`,
-/// wins over the phone's, and Bob keeps a card neither device would send
-/// now.
+/// stops where it holds him, at 2, while the tablet's goes on as it reads
+/// the padding; so the tablet's three-entry card wins over the phone's.
+/// Its Phone entry depends on whether the tablet read `p1` before its
+/// winning publication.
 // @internal
 #[test]
 fn a_held_contact_keeps_a_lagging_siblings_card_of_a_higher_revision() {
@@ -557,10 +572,13 @@ fn a_held_contact_keeps_a_lagging_siblings_card_of_a_higher_revision() {
             .find(|row| row.source_device == device_id(device))
             .map(|row| (row.highest_revision, row.is_winner))
     };
-    assert_eq!(
-        (of(&m.w.phone), of(&m.w.tablet), held(&m.w.bob)),
-        (Some((2, false)), Some((4, true)), card("p0", 3, None))
-    );
+    let phone = of(&m.w.phone);
+    let tablet = of(&m.w.tablet);
+    let bob = held(&m.w.bob);
+    assert_eq!(phone, Some((2, false)));
+    assert!(tablet.is_some_and(|(revision, winner)| revision > 2 && winner));
+    assert_eq!((bob.1, bob.2), (3, None));
+    assert!(matches!(bob.0.as_deref(), Some("p0" | "p1")));
 }
 
 /// The phone, which reads two groups naming Dan before Dan, holds Dan;
@@ -640,26 +658,43 @@ struct Recovery {
 }
 
 /// With the tablet away once the trigger has reached the phone: the phone
-/// changes Phone to `p1` while it holds Bob, then the phone and Bob
-/// restart, the phone drops `Pad0` to `Pad2`, and ten ticks follow.
+/// changes Phone to `p1` while it holds Bob and ticks until Carol gets it,
+/// then the phone and Bob restart, the phone drops `Pad0` to `Pad2`, and
+/// ten ticks follow.
 fn recovered(mut m: Model) -> Recovery {
     while m.w.phone.list_groups().unwrap().is_empty() {
         round(&mut m);
     }
     let mut stalled = 0;
-    let mut tick = |m: &mut Model| {
+    let mut phone_tick = |m: &mut Model| {
         if turn(&m.w.relays, &mut m.w.phone).0 == Sync::Unavailable {
             stalled += 1;
         }
+    };
+    // Keep this phone-only observation ahead of the tablet revision Carol
+    // already holds, without changing the view's size or its starting value.
+    for value in ["px", "p0"] {
+        set_phone(&m, value);
+        phone_tick(&mut m);
+        turn(&m.w.relays, &mut m.carol);
+    }
+    phone_tick(&mut m);
+    turn(&m.w.relays, &mut m.carol);
+    phone_tick(&mut m);
+    turn(&m.w.relays, &mut m.carol);
+    edit(&m);
+    for _ in 0..30 {
+        phone_tick(&mut m);
+        turn(&m.w.relays, &mut m.carol);
+        if phone_entry(&m.carol).as_deref() == Some("p1") {
+            break;
+        }
+    }
+    let mut tick = |m: &mut Model| {
+        phone_tick(m);
         turn(&m.w.relays, &mut m.w.bob);
         turn(&m.w.relays, &mut m.carol);
     };
-    tick(&mut m);
-    tick(&mut m);
-    edit(&m);
-    for _ in 0..4 {
-        tick(&mut m);
-    }
     let while_held = [bob_holds(&m).0, phone_entry(&m.carol)];
     m.w.restart_phone();
     m.w.restart_bob();

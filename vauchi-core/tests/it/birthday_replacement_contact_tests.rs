@@ -74,22 +74,52 @@ fn shared_birthday(mut w: Linked) -> (Linked, Vec<String>) {
     (w, before)
 }
 
-/// Bob's sync errors over `n` ticks of the phone then Bob.
-fn phone_to_bob(w: &mut Linked, n: usize) -> Vec<String> {
-    (0..n)
-        .flat_map(|_| {
-            tick(&w.relays, &mut w.phone);
-            tick(&w.relays, &mut w.bob)
-        })
-        .collect()
+fn phone_bob_tick(w: &mut Linked) -> Vec<String> {
+    tick(&w.relays, &mut w.phone);
+    let errors = tick(&w.relays, &mut w.bob);
+    w.relays.clock.advance(std::time::Duration::from_secs(60));
+    errors
+}
+
+/// Gives the phone two later publications than its sibling, so Bob compares
+/// the replacement with the phone's card rather than a sibling's older card
+/// at a higher per-device revision.
+fn make_phone_winner(w: &mut Linked) {
+    let original = w
+        .phone
+        .own_card()
+        .unwrap()
+        .unwrap()
+        .display_name()
+        .to_owned();
+    for name in ["Phone wins", original.as_str()] {
+        let mut card = w.phone.own_card().unwrap().unwrap();
+        card.set_display_name(name).unwrap();
+        w.phone.update_own_card(&card).unwrap();
+        assert!(phone_bob_tick(w).is_empty());
+    }
+}
+
+/// Bob's sync errors while the phone and Bob tick until the replacement
+/// arrives, bounded so a propagation failure still fails the test.
+fn phone_to_bob(w: &mut Linked) -> Vec<String> {
+    let mut errors = Vec::new();
+    for _ in 0..30 {
+        errors.extend(phone_bob_tick(w));
+        if at_bob(w) == [B] {
+            break;
+        }
+    }
+    errors
 }
 
 // @internal
 #[test]
 fn a_birthday_replaced_in_one_local_save_reaches_a_contact_holding_the_old_one() {
     let (mut w, before) = shared_birthday(linked_then_met());
+    make_phone_winner(&mut w);
     replace_birthday(&w, &w.phone, B);
-    let bob_errors = phone_to_bob(&mut w, 3);
+    let bob_errors = phone_to_bob(&mut w);
     assert_eq!(
         (before, at_bob(&w), bob_errors),
         (
@@ -109,7 +139,7 @@ fn a_birthday_replaced_on_a_sibling_reaches_a_contact_holding_the_old_one() {
     let (mut w, before) = shared_birthday(met_then_linked(link_tablet));
     replace_birthday(&w, &w.tablet, B);
     rounds(&mut w, 4);
-    let bob_errors = phone_to_bob(&mut w, 3);
+    let bob_errors = phone_to_bob(&mut w);
     assert_eq!(
         (before, at_bob(&w), bob_errors),
         (

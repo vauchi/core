@@ -659,8 +659,13 @@ fn after_a_refused_edit_the_phone_and_its_tablet_still_exchange() {
     refused_growth(&w.phone, &bob, 'x');
     set_entry(&w.phone, "Phone", "p1");
     w.phone.add_personal_note(&bob, "n1").unwrap();
-    for _ in 0..2 {
+    for _ in 0..30 {
         round(&mut w);
+        if w.tablet.read_personal_note(&bob).unwrap().as_deref() == Some("n1")
+            && own(&w.tablet) == ["Phone=p1"]
+        {
+            break;
+        }
     }
     assert_eq!(
         w.tablet.read_personal_note(&bob).unwrap().as_deref(),
@@ -669,8 +674,11 @@ fn after_a_refused_edit_the_phone_and_its_tablet_still_exchange() {
     assert_eq!(own(&w.tablet), ["Phone=p1"]);
 
     w.tablet.add_personal_note(&bob, "n2").unwrap();
-    for _ in 0..2 {
+    for _ in 0..30 {
         round(&mut w);
+        if w.phone.read_personal_note(&bob).unwrap().as_deref() == Some("n2") {
+            break;
+        }
     }
     assert_eq!(
         w.phone.read_personal_note(&bob).unwrap().as_deref(),

@@ -1331,3 +1331,71 @@ fn contact_stream_control_kinds_do_not_collide() {
     kinds.sort_unstable();
     assert!(kinds.windows(2).all(|pair| pair[0] != pair[1]));
 }
+
+// @internal
+#[test]
+fn a_confirmed_contact_answers_a_waiting_peer_over_the_cohort_stream() {
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        bob_id,
+        ..
+    } = CohortPairFixture::new();
+
+    let mut alice_of_bob = alice.get_contact(&bob_id).unwrap().unwrap();
+    alice_of_bob.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Confirmed);
+    alice
+        .storage()
+        .contacts()
+        .save_contact(&alice_of_bob)
+        .unwrap();
+    let mut bob_of_alice = bob.get_contact(&alice_id).unwrap().unwrap();
+    bob_of_alice.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
+    bob.storage()
+        .contacts()
+        .save_contact(&bob_of_alice)
+        .unwrap();
+
+    for _ in 0..12 {
+        tick_and_deliver(&relays, &mut bob);
+        tick_and_deliver(&relays, &mut alice);
+        if bob
+            .get_contact(&alice_id)
+            .unwrap()
+            .unwrap()
+            .reciprocity(relays.clock.unix_seconds())
+            == vauchi_core::exchange::reciprocity::Reciprocity::Confirmed
+        {
+            break;
+        }
+    }
+
+    let confirmed = bob.get_contact(&alice_id).unwrap().unwrap();
+    assert_eq!(
+        confirmed.reciprocity(relays.clock.unix_seconds()),
+        vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+        "Alice's answer must confirm Bob"
+    );
+    assert_eq!(
+        confirmed.confirmation_channel(),
+        Some(vauchi_core::exchange::reciprocity::ConfirmationChannel::RelaySync)
+    );
+    assert_eq!(
+        alice
+            .get_contact(&bob_id)
+            .unwrap()
+            .unwrap()
+            .reciprocity(relays.clock.unix_seconds()),
+        vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+        "Alice remains confirmed and never needs another answer"
+    );
+    assert_eq!(
+        bob.queue_reciprocity_confirmations().unwrap(),
+        0,
+        "a confirmed peer stops producing confirmations"
+    );
+}

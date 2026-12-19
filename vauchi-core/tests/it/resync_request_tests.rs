@@ -150,7 +150,7 @@ fn honoring_a_request_queues_one_repropagation_per_day_and_contact() {
 
 // @scenario: message_delivery :: A client away longer than retention asks its contacts for their cards
 #[test]
-fn requesting_a_resync_queues_one_request_per_ratcheted_contact() {
+fn requesting_a_resync_without_a_cohort_direction_does_not_use_the_mailbox() {
     // Alice as the initiator: she can send Bob a message first.
     let alice = create_vauchi_with_identity("Alice");
     let bob = Contact::from_exchange(
@@ -176,13 +176,10 @@ fn requesting_a_resync_queues_one_request_per_ratcheted_contact() {
 
     let requested = alice.request_card_resync().unwrap();
 
-    assert_eq!(requested, 1);
-    assert_eq!(pending(&alice), before + 1);
-    let queued = alice
-        .storage()
-        .pending()
-        .get_pending_updates(&bob_id)
-        .unwrap();
-    assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].update_type, "card_delta");
+    assert_eq!(requested, 0);
+    assert_eq!(
+        pending(&alice),
+        before,
+        "a contact without cohort routing must not fall back to the mailbox"
+    );
 }

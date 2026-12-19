@@ -5,6 +5,7 @@
 
 mod context;
 pub(super) use context::wipe_name;
+mod controls;
 mod failing_items;
 mod fetch;
 mod guard;

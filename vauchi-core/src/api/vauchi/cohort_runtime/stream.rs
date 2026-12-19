@@ -20,10 +20,10 @@ use crate::crypto::PublicKey;
 use crate::identity::RegistryBroadcast;
 use crate::notice::direction::{MessageKeyRead, StreamAckRead};
 use crate::notice::stream::{
-    EnqueueRequest, KIND_IDENTITY_REVOKED, KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH,
-    RegistryPartAssembler, RegistryPushPart, StreamDelivery, StreamDirectionId, StreamEnvelopeV1,
-    StreamOutbox, StreamRegistryAck, direction_label_digest, enqueue_registry_ack_v1,
-    enqueue_registry_push_v1,
+    EnqueueRequest, KIND_IDENTITY_REVOKED, KIND_RECIPROCITY_ANSWER, KIND_RECIPROCITY_CONFIRM,
+    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, RegistryPartAssembler, RegistryPushPart, StreamDelivery,
+    StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamRegistryAck, direction_label_digest,
+    enqueue_registry_ack_v1, enqueue_registry_push_v1,
 };
 use crate::storage::StorageError;
 use crate::sync::registry_activation::{ActivationState, ActivationTracker};
@@ -264,6 +264,9 @@ fn handle_contact_stream_message(
             result,
         ),
         KIND_REGISTRY_ACK => handle_registry_ack(engine, contact.id(), &env.payload, result),
+        KIND_RECIPROCITY_CONFIRM | KIND_RECIPROCITY_ANSWER => {
+            super::controls::handle_reciprocity(engine, context, contact, env, now, result)
+        }
         KIND_IDENTITY_REVOKED => handle_identity_revoked(contact.id(), &env.payload, result),
         _ => Ok(()),
     }
@@ -465,6 +468,7 @@ pub(super) fn maintain_contact_outbox(
             .copied()
             .map(|d| (d, &context.own_signing))
     };
+    super::controls::maintain_reciprocity(engine, context, outbox, now)?;
     let expired = outbox.expire_v1(now, &sign_ctx);
     outbox.ensure_low_advance_v1(now, &sign_ctx);
 
@@ -643,11 +647,11 @@ pub(super) fn queue_pending_transport_acks(
     Ok(())
 }
 
-/// Maximum accepted `IdentityRevoked` (`KIND_IDENTITY_REVOKED = 0x07`)
+/// Maximum accepted `IdentityRevoked` (`KIND_IDENTITY_REVOKED = 0x14`)
 /// postcard payload in bytes (DC-01 bounded decode).
 const MAX_IDENTITY_REVOKED_BYTES: usize = 1_024;
 
-/// Verifies and queues an inbound `KIND_IDENTITY_REVOKED` (`0x07`) record
+/// Verifies and queues an inbound `KIND_IDENTITY_REVOKED` (`0x14`) record
 /// received on `expected_contact_id`'s contact stream (`private#1375`).
 fn handle_identity_revoked(
     expected_contact_id: &str,
@@ -667,7 +671,7 @@ fn handle_identity_revoked(
     Ok(())
 }
 
-/// Enqueues one `KIND_IDENTITY_REVOKED` (`0x07`) record per peer device of
+/// Enqueues one `KIND_IDENTITY_REVOKED` (`0x14`) record per peer device of
 /// each contact matching a generated `IdentityRevoked` (`private#1375`).
 pub(super) fn enqueue_identity_revocations(
     context: &Context,

@@ -45,7 +45,7 @@ pub(super) struct ReadResult {
     /// Set when the draft read the kept notices for every own-device pair
     /// that needed them (vauchi/private#1559).
     pub(super) looked_back: bool,
-    /// Verified inbound `KIND_IDENTITY_REVOKED` (`0x07`) records deferred until
+    /// Verified inbound `KIND_IDENTITY_REVOKED` (`0x14`) records deferred until
     /// `Prepared::finish` saves `notice_direction_state` (`vauchi/private#1375`).
     pub(super) revocations: Vec<crate::network::IdentityRevoked>,
 }

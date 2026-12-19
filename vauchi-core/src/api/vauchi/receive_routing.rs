@@ -306,7 +306,7 @@ fn note_heard_from(storage: &crate::storage::Storage, contact_id: &str) {
 /// (or an imported/absent contact) leaves state unchanged — fail-safe Pending —
 /// and returns `false`. A valid signature over a non-matching token never
 /// confirms, so the relay cannot manufacture a false Confirmed (design G1).
-fn resolve_reciprocity_confirm(
+pub(crate) fn resolve_reciprocity_confirm(
     identity: &crate::identity::Identity,
     storage: &crate::storage::Storage,
     sender_id: &str,

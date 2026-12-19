@@ -97,8 +97,8 @@ fn a_sibling_applying_the_rekey_holds_the_contact_under_the_new_key() {
     );
     assert_eq!(
         tablet.queue_registry_pushes().unwrap(),
-        1,
-        "the tablet starts its own handshake with the new identity"
+        0,
+        "a contact without cohort support produces no legacy handshake"
     );
 }
 

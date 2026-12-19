@@ -2,11 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Reproduction of `IdentityRevoked` (`VRV1`) delivery on deletion
-//! (`vauchi/private#1375`, `SC-81`): Alice executes deletion and sends
-//! `VRV1` blobs via `RevocationSender` to the relay, then cohort-exchanged
-//! Bob syncs. Cohort contacts never read the per-contact mailbox token, so
-//! Bob keeps Alice's card and active contact state.
+//! `IdentityRevoked` (`VRV1`) delivery on deletion
+//! (`vauchi/private#1375`, `SC-81`): Alice publishes signed revocations to
+//! the ordered contact stream before executing deletion, then cohort-exchanged
+//! Bob syncs and retires Alice's active contact.
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 

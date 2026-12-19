@@ -18,7 +18,6 @@ use vauchi_core_testkit::scenarios::full_backup::{AtomicImport, WeakPassword};
 use vauchi_core_testkit::scenarios::identity_backup::{
     IdentityBackupFile, VERSION, build_parameters,
 };
-use vauchi_core_testkit::scenarios::restored_install::RestoredInstall;
 
 const PASSWORD: &str = "SecureP@ssw0rd!2024";
 const ANOTHER_PASSWORD: &str = "another password";
@@ -291,27 +290,5 @@ fn the_atomic_import_assertions_refuse_what_landed_or_never_ran() {
     assert_refuses_with(
         || failed.assert_nothing_restored(),
         "an identity remains in memory",
-    );
-}
-
-// @internal
-#[test]
-fn the_restored_install_assertions_refuse_old_values_and_revealed_fields() {
-    let mut install = RestoredInstall::exchanged(true);
-    install.share_old_values_and_keep_one_hidden();
-    assert_refuses_with(
-        || install.assert_both_received_the_updated_shared_values(),
-        "Bob did not receive Alice's updated value",
-    );
-    install.export_password_full_backup();
-    install.remove_and_restore_alice();
-    install.both_update_their_cards_without_a_new_exchange();
-    install.assert_both_received_the_updated_shared_values();
-    install.assert_hidden_fields_stayed_absent();
-
-    install.reveal_the_hidden_fields();
-    assert_refuses_with(
-        || install.assert_hidden_fields_stayed_absent(),
-        "Bob received Alice's hidden field",
     );
 }

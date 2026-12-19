@@ -43,7 +43,6 @@
 //! - `config` - Configuration types
 //! - `events` - Event system for callbacks
 //! - `contact_manager` - High-level contact operations
-//! - `send_phase` - Per-cycle relay send worker for `Vauchi::sync()`
 //! - `vauchi` - Main Vauchi orchestrator
 
 pub mod app_password;
@@ -104,11 +103,6 @@ pub mod shred;
 mod shred;
 
 #[cfg(feature = "testing")]
-pub mod send_phase;
-#[cfg(not(feature = "testing"))]
-mod send_phase;
-
-#[cfg(feature = "testing")]
 pub mod vauchi;
 #[cfg(not(feature = "testing"))]
 mod vauchi;
@@ -162,14 +156,11 @@ pub use events::{EventCallback, EventDispatcher, EventOrigin, HandlerId, VauchiE
 // Contact Manager
 pub use contact_manager::ContactManager;
 
-// Send phase
-pub use send_phase::{SendPhase, SyncResult};
-
 // Sync Application Services
 pub use sync::{
     CardUpdateError, CardUpdateResult, CeremonyRevokeOutcome, DeviceLinkFinalizeError,
     DeviceSyncOrchestrator, FinalizedDeviceLink, FinalizedDeviceLinkChannel, ReceiveOutcome,
-    ReceivedAlert, RegistryReplyNeeded, SyncError, SyncManager, process_card_updates,
+    ReceivedAlert, RegistryReplyNeeded, SyncError, SyncManager, SyncResult, process_card_updates,
     process_single_card_update, process_single_card_update_for_device,
 };
 

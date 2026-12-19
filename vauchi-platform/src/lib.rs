@@ -428,10 +428,10 @@ pub fn widget_panic_shred(
 
 // === Shred Network Senders ===
 
-/// Sends relay purge and revocation messages via HTTP transport during shred.
+/// Sends relay purge messages via HTTP transport during shred.
 ///
 /// `pub(crate)` + `pub(crate) from_transport` so `PlatformAppEngine`'s
-/// shred dispatch arms (B7 Phase 1b) can build purge/revocation senders.
+/// shred dispatch arms (B7 Phase 1b) can build the purge sender.
 pub(crate) struct MobileRelaySender {
     client: vauchi_core::network::RelayClient<vauchi_core::network::HttpTransportAdapter>,
 }
@@ -462,20 +462,6 @@ impl MobileRelaySender {
         Self {
             client: RelayClient::new(adapter, config, sender_id.to_string()),
         }
-    }
-}
-
-impl vauchi_core::api::RevocationSender for MobileRelaySender {
-    fn send_revocation_delivery(
-        &mut self,
-        token: &str,
-        blob_b64: &str,
-        now: u64,
-    ) -> Result<bool, vauchi_core::api::ShredError> {
-        self.client
-            .connect()
-            .map_err(|e| vauchi_core::api::ShredError::FileError(format!("Connect: {e}")))?;
-        self.client.send_revocation_delivery(token, blob_b64, now)
     }
 }
 
@@ -575,15 +561,6 @@ mod tests {
             "http://localhost:8080".to_string(),
             "abcd1234",
         )
-    }
-
-    // @scenario: privacy_compliance:Identity purge sends relay purge and revocations
-    #[test]
-    fn test_mobile_relay_sender_implements_revocation_trait() {
-        // allow(zero_assertions): compile-time trait-impl check via dyn coercion.
-        fn accepts_sender(_: &mut dyn vauchi_core::api::RevocationSender) {}
-        let mut sender = test_shred_sender();
-        accepts_sender(&mut sender);
     }
 
     // @scenario: privacy_compliance:Identity purge sends relay purge request

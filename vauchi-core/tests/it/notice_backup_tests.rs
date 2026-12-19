@@ -146,48 +146,6 @@ fn seed_old_pair_state(source: &Vauchi, contact: &str, peer: &[u8; 32]) {
 
 // @internal
 #[test]
-fn a_restored_mask_bootstraps_without_the_old_devices_pair_sessions() {
-    let exported = exported();
-    let mut target = restore(&exported.backup);
-    assert_eq!(target.authenticate(PIN).unwrap(), AuthMode::Duress);
-    assert!(
-        target
-            .storage()
-            .ratchets()
-            .load_ratchet_state_for_device(&exported.mask_contact, &PEER)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        target
-            .storage()
-            .registry_activation()
-            .load_activation(&exported.mask_contact)
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        target
-            .storage()
-            .pending()
-            .get_all_pending_updates()
-            .unwrap()
-            .len(),
-        0
-    );
-    assert_eq!(target.queue_registry_pushes().unwrap(), 1);
-    let pending = target
-        .storage()
-        .pending()
-        .get_all_pending_updates()
-        .unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_ne!(pending[0].id, "old-device-queue");
-    assert_eq!(pending[0].update_type, "registry_handshake");
-}
-
-// @internal
-#[test]
 fn a_restored_mask_keeps_its_new_device_after_a_physical_reopen() {
     let exported = exported();
     let dir = tempfile::tempdir().unwrap();

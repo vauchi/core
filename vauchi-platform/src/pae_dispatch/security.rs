@@ -211,7 +211,7 @@ impl PlatformAppEngine {
                             0
                         }
                     };
-                    let (mut purge, mut rev) = self.shred_senders(vauchi, &sender_id);
+                    let mut purge = self.shred_sender(vauchi, &sender_id);
                     let manager = vauchi_core::api::ShredManager::new(
                         vauchi.storage(),
                         &bridge,
@@ -219,7 +219,7 @@ impl PlatformAppEngine {
                         data_dir,
                     );
                     let mut report = manager
-                        .hard_shred(core_token, Some(&mut purge), Some(&mut rev))
+                        .hard_shred(core_token, Some(&mut purge), None)
                         .map_err(|e| MobileError::Other {
                             detail: e.to_string(),
                         })?;

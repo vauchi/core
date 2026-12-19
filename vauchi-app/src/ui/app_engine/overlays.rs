@@ -63,12 +63,9 @@ pub(super) const ACTION_SYNC_NOW: &str = "sync_now";
 /// `apply_sync_chrome_overlay`. Design: see
 /// `_private/docs/designs/2026-05-28-sync-chrome-overlay-design.md`.
 ///
-/// State source is the engine's own bookkeeping (set after each
-/// `Vauchi::sync()` call from the `sync_now` handler), not the
-/// send-phase worker's `connection_state()` — the design doc walks
-/// through why: `Vauchi` does not field a long-lived sync worker
-/// (`SendPhase` is per-cycle), and the user-facing "Synced 15:47" /
-/// "Sync failed" model maps cleanly onto the existing
+/// State source is the engine's own bookkeeping, set after each
+/// `Vauchi::sync()` call from the `sync_now` handler. The user-facing
+/// "Synced 15:47" / "Sync failed" model maps onto the existing
 /// `VauchiSyncOutcome` return value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SyncChromeStatus {

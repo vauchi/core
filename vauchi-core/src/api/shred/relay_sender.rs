@@ -25,25 +25,3 @@ impl<T: Transport> crate::api::PurgeSender for RelayClient<T> {
         }
     }
 }
-
-impl<T: Transport> crate::api::RevocationSender for RelayClient<T> {
-    fn send_revocation_delivery(
-        &mut self,
-        token: &str,
-        blob_b64: &str,
-        now: u64,
-    ) -> Result<bool, crate::api::ShredError> {
-        use base64::Engine;
-        let ciphertext = base64::engine::general_purpose::STANDARD
-            .decode(blob_b64)
-            .map_err(|e| {
-                crate::api::ShredError::FileError(format!("invalid revocation blob: {e}"))
-            })?;
-        match self.send_revocation_blob(token, ciphertext, now) {
-            Ok(_) => Ok(true),
-            Err(e) => Err(crate::api::ShredError::FileError(format!(
-                "Relay revocation failed: {e}"
-            ))),
-        }
-    }
-}

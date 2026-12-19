@@ -86,20 +86,16 @@ impl PlatformAppEngine {
             .to_path_buf()
     }
 
-    /// Build the (purge, revocation) relay senders for hard/panic shred
-    /// from the live engine `Vauchi` + the configured relay URL (B7 1b).
-    /// Both are best-effort — send failures don't abort the shred.
-    pub(crate) fn shred_senders(
+    /// Build the relay purge sender for hard/panic shred from the live
+    /// engine `Vauchi` + the configured relay URL (B7 1b). Sending is
+    /// best-effort — failures don't abort the shred.
+    pub(crate) fn shred_sender(
         &self,
         vauchi: &Vauchi,
         sender_id: &str,
-    ) -> (crate::MobileRelaySender, crate::MobileRelaySender) {
-        let purge_t = vauchi.build_relay_transport(&self.relay_url, 10_000);
-        let rev_t = vauchi.build_relay_transport(&self.relay_url, 10_000);
-        (
-            crate::MobileRelaySender::from_transport(purge_t, self.relay_url.clone(), sender_id),
-            crate::MobileRelaySender::from_transport(rev_t, self.relay_url.clone(), sender_id),
-        )
+    ) -> crate::MobileRelaySender {
+        let transport = vauchi.build_relay_transport(&self.relay_url, 10_000);
+        crate::MobileRelaySender::from_transport(transport, self.relay_url.clone(), sender_id)
     }
 }
 

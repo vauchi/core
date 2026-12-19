@@ -56,9 +56,29 @@ pub use link_finalize::{
 };
 pub use manager::{SyncError, SyncManager};
 
-/// `PendingUpdate.update_type` tag for genesis registry-handshake messages
-/// (push and ack). The send phase keys the *legacy* sender token off this so
-/// a peer that does not yet know the sending device can still resolve the
-/// contact (F4 lost-primary bootstrap — see
-/// `_private/docs/investigations/2026-07-26-f4-lost-primary-sender-token-root-cause.md`).
-pub const REGISTRY_HANDSHAKE_UPDATE_TYPE: &str = "registry_handshake";
+/// Result of a sync cycle.
+#[derive(Debug, Default)]
+pub struct SyncResult {
+    /// Number of updates sent.
+    pub sent: usize,
+    /// Number of updates acknowledged.
+    pub acknowledged: usize,
+    /// Number of updates that failed.
+    pub failed: usize,
+    /// Number of timed out updates.
+    pub timed_out: usize,
+    /// Errors encountered.
+    pub errors: Vec<(String, String)>,
+}
+
+impl SyncResult {
+    /// Total number of operations processed (sent + acknowledged + failed + timed_out).
+    pub fn total(&self) -> usize {
+        self.sent + self.acknowledged + self.failed + self.timed_out
+    }
+
+    /// Whether any changes were synced (sent > 0 or acknowledged > 0).
+    pub fn has_changes(&self) -> bool {
+        self.sent > 0 || self.acknowledged > 0
+    }
+}

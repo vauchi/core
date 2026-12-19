@@ -183,9 +183,9 @@ fn test_prepare_card_update_rejects_blocked_contact() {
     );
 }
 
-// @scenario: multi_device_sync :: One contact update fans out to every active device
+// @scenario: multi_device_sync :: A contact without cohort support defers explicitly
 #[test]
-fn test_prepare_card_update_fans_out_to_contact_devices() {
+fn test_prepare_card_update_without_cohort_defers() {
     let wb = setup_with_card("Alice");
     let alice_identity = wb.identity().unwrap();
     let signing = (1u32..=100_000)
@@ -251,27 +251,16 @@ fn test_prepare_card_update_fans_out_to_contact_devices() {
 
     let empty = ContactCard::new("Alice");
     let current = wb.storage().contacts().load_own_card().unwrap().unwrap();
-    let updates = wb
+    let error = wb
         .prepare_card_updates_for_contact(&contact_id, &empty, &current)
-        .unwrap();
+        .unwrap_err();
 
-    assert_eq!(updates.len(), 2);
-    assert_ne!(updates[0].0, updates[1].0);
-    assert_ne!(updates[0].1, updates[1].1);
-    for (device_id, _) in updates {
-        assert!(
-            wb.storage()
-                .ratchets()
-                .load_ratchet_state_for_device(&contact_id, &device_id)
-                .unwrap()
-                .is_some()
-        );
-    }
+    assert!(matches!(error, vauchi_core::api::VauchiError::SendDeferred));
 }
 
-// @scenario: multi_device_sync :: Fan-out queue failure rolls back send state
+// @scenario: multi_device_sync :: Deferred fan-out changes no send state
 #[test]
-fn test_propagate_card_update_queue_failure_rolls_back_all_device_state() {
+fn test_propagate_card_update_without_cohort_changes_no_device_state() {
     let wb = setup_with_card("Alice");
     let alice_identity = wb.identity().unwrap();
     let signing = (1u32..=100_000)
@@ -333,25 +322,11 @@ fn test_propagate_card_update_queue_failure_rolls_back_all_device_state() {
         .save_contact_device_registry(&contact_id, &broadcast, signing.public_key().as_bytes(), 60)
         .unwrap();
     activate_contact(&wb, &contact_id);
-    wb.storage()
-        .connection()
-        .execute_batch(
-            "CREATE TRIGGER reject_pending_fanout
-             BEFORE INSERT ON pending_updates
-             BEGIN
-                 SELECT RAISE(ABORT, 'forced queue failure');
-             END;",
-        )
-        .unwrap();
-
     let empty = ContactCard::new("Alice");
     let current = wb.storage().contacts().load_own_card().unwrap().unwrap();
-    let error = wb.propagate_card_update(&empty, &current).unwrap_err();
+    let propagated = wb.propagate_card_update(&empty, &current).unwrap();
 
-    assert_eq!(
-        error.to_string(),
-        "storage error: Database error: forced queue failure"
-    );
+    assert_eq!(propagated, 0);
     assert_eq!(
         wb.storage()
             .pending()

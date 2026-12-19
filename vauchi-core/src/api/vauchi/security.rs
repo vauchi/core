@@ -83,8 +83,7 @@ impl ProfileEngine {
     /// Adds an event handler (#87, #94).
     ///
     /// Returns the handler ID which can be used with `remove_event_handler()`.
-    /// No longer requires `&mut self` — registration works even when the
-    /// dispatcher is shared with the send-phase worker (`SendPhase`).
+    /// Registration works while the dispatcher is shared across API users.
     pub fn add_event_handler(&self, handler: EventCallback) -> crate::api::events::HandlerId {
         self.events.add_handler(handler)
     }

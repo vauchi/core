@@ -200,46 +200,6 @@ fn the_emergency_broadcast_cannot_be_opened_from_settings() {
     assert_eq!(*engine.current_app_screen(), AppScreen::DecoyContacts);
 }
 
-// @internal — the screen is kept for the slice that makes alerts travel
-// (vauchi/private#1509); it is opened directly because Settings does not.
-#[test]
-fn saving_then_sending_from_the_screen_queues_one_alert() {
-    let mut engine = engine_ready();
-    let bob = add_exchanged_contact(&engine, "Bob", 0xB0);
-    engine.navigate_to(AppScreen::EmergencyBroadcast);
-
-    let _ = toggle(&mut engine, "trusted_contacts", &bob);
-    let _ = pick(&mut engine, "config_actions", "save_emergency_config");
-    let config = engine
-        .vauchi()
-        .load_emergency_config()
-        .unwrap()
-        .expect("saving configures the broadcast");
-    assert_eq!(config.trusted_contact_ids, vec![bob.clone()]);
-
-    let _ = pick(&mut engine, "send_actions", "send_alert");
-    let (_, confirm_id) = inline_confirm(&engine.current_screen()).expect("sending asks first");
-    let result = press(&mut engine, &confirm_id);
-
-    assert!(
-        matches!(result, ActionResult::UpdateScreen(_)),
-        "{result:?}"
-    );
-    let (_, detail) = status(&engine.current_screen());
-    assert_eq!(
-        detail.as_deref(),
-        Some("Emergency broadcast sent to 1 contacts")
-    );
-    let queued = engine
-        .vauchi()
-        .storage()
-        .pending()
-        .get_pending_updates(&bob)
-        .unwrap();
-    assert_eq!(queued.len(), 1, "one disguised alert is queued for Bob");
-    assert_eq!(queued[0].update_type, "card_delta");
-}
-
 // @scenario: emergency_broadcast :: Emergency broadcast with confirmation
 #[test]
 fn the_send_button_asks_first_and_the_question_closes_after_five_seconds() {

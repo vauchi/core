@@ -12,7 +12,6 @@
 use vauchi_core::Vauchi;
 use vauchi_core::api::{CardUpdateError, VauchiError, process_single_card_update};
 
-use crate::common::device_sync::device_signed_broadcast;
 use crate::common::helpers::create_vauchi_with_identity;
 use crate::common::meeting::{Meeting, deliver, exchange_material};
 use crate::common::per_device::{Party, two_parties};
@@ -352,36 +351,6 @@ fn a_reconnect_whose_ratchet_write_fails_leaves_the_old_key() {
     );
     assert_eq!(shared_key_of(&p.alice, &p.bob_at_alice), old_key);
     assert_eq!(name_at(&p.alice, &p.bob_at_alice), old_name);
-}
-
-fn devices_alice_accepts_for_bob(p: &Party) -> Vec<[u8; 32]> {
-    p.alice
-        .storage()
-        .device()
-        .load_contact_active_devices(&p.bob_at_alice)
-        .unwrap()
-        .iter()
-        .map(|device| device.device_id)
-        .collect()
-}
-
-/// The restored install's registry names only itself, and the contact's
-/// store replaces: the rule a full backup without a registry already
-/// follows (vauchi/private#1247; owner, 2026-11-19, for this path).
-// @internal
-#[test]
-fn after_a_yes_the_contact_accepts_the_restored_install_as_the_only_device() {
-    let p = two_parties();
-    p.push_to_alice(&device_signed_broadcast(&p.bob)).unwrap();
-    assert_eq!(devices_alice_accepts_for_bob(&p), vec![p.bob_device_id()]);
-    let restored = restore_identity_backup(&p);
-    let restored_device = *restored.identity().unwrap().device_id();
-    let (_, alice_at_restored) = alice_reconnects_with_the_restored_install(&p, &restored);
-
-    assert_eq!(restored.queue_registry_pushes().unwrap(), 1);
-    deliver(&restored, &alice_at_restored, &p.alice, &p.bob_at_alice);
-
-    assert_eq!(devices_alice_accepts_for_bob(&p), vec![restored_device]);
 }
 
 // @internal

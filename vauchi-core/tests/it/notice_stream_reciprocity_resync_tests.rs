@@ -10,6 +10,46 @@ use vauchi_core::notice::stream::{EnqueueRequest, SMALL_BUDGET_PER_DIRECTION, St
 
 use crate::common::cohort_pair::{CohortPairFixture, tick_and_deliver};
 
+fn set_reciprocity(
+    profile: &vauchi_core::Vauchi,
+    contact_id: &str,
+    reciprocity: vauchi_core::exchange::reciprocity::Reciprocity,
+) {
+    let mut contact = profile.get_contact(contact_id).unwrap().unwrap();
+    contact.set_reciprocity(reciprocity);
+    profile.storage().contacts().save_contact(&contact).unwrap();
+}
+
+fn fill_small_outbox(profile: &vauchi_core::Vauchi, direction: StreamDirectionId) {
+    let signer = SigningKeyPair::generate();
+    let now = profile.storage().clock().unix_seconds();
+    let mut snapshot = profile.storage().stream().load_outbox_snapshot().unwrap();
+    for i in 0..SMALL_BUDGET_PER_DIRECTION {
+        snapshot
+            .outbox
+            .enqueue_v1(
+                direction,
+                [0x99; 16],
+                &signer,
+                EnqueueRequest {
+                    kind: 0x01,
+                    barrier_key: [0; 16],
+                    subject_key: [0; 16],
+                    payload: vec![i as u8; 16],
+                    coalesce: false,
+                    bypass_admission: true,
+                },
+                now,
+            )
+            .expect("fill the small-message outbox");
+    }
+    profile
+        .storage()
+        .stream()
+        .save_outbox_cas(&snapshot)
+        .unwrap();
+}
+
 // @internal
 #[test]
 fn waiting_reciprocity_converges_over_cohort_stream_without_legacy_pending_rows() {
@@ -205,19 +245,16 @@ fn a_confirmed_contact_answers_a_waiting_peer_over_the_cohort_stream() {
         ..
     } = CohortPairFixture::new();
 
-    let mut alice_of_bob = alice.get_contact(&bob_id).unwrap().unwrap();
-    alice_of_bob.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Confirmed);
-    alice
-        .storage()
-        .contacts()
-        .save_contact(&alice_of_bob)
-        .unwrap();
-    let mut bob_of_alice = bob.get_contact(&alice_id).unwrap().unwrap();
-    bob_of_alice.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
-    bob.storage()
-        .contacts()
-        .save_contact(&bob_of_alice)
-        .unwrap();
+    set_reciprocity(
+        &alice,
+        &bob_id,
+        vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+    );
+    set_reciprocity(
+        &bob,
+        &alice_id,
+        vauchi_core::exchange::reciprocity::Reciprocity::Pending,
+    );
 
     for _ in 0..12 {
         tick_and_deliver(&relays, &mut bob);
@@ -271,29 +308,7 @@ fn resync_request_defers_explicitly_when_the_stream_outbox_is_full() {
         ..
     } = CohortPairFixture::new();
     let direction = StreamDirectionId::Contact(*bob.identity().unwrap().device_id());
-    let signer = SigningKeyPair::generate();
-    let now = alice.storage().clock().unix_seconds();
-    let mut snapshot = alice.storage().stream().load_outbox_snapshot().unwrap();
-    for i in 0..SMALL_BUDGET_PER_DIRECTION {
-        snapshot
-            .outbox
-            .enqueue_v1(
-                direction,
-                [0x99; 16],
-                &signer,
-                EnqueueRequest {
-                    kind: 0x01,
-                    barrier_key: [0; 16],
-                    subject_key: [0; 16],
-                    payload: vec![i as u8; 16],
-                    coalesce: false,
-                    bypass_admission: true,
-                },
-                now,
-            )
-            .expect("fill the small-message outbox");
-    }
-    alice.storage().stream().save_outbox_cas(&snapshot).unwrap();
+    fill_small_outbox(&alice, direction);
 
     assert!(matches!(
         alice.request_card_resync(),
@@ -363,43 +378,18 @@ fn a_full_answer_outbox_defers_then_retries_after_space_frees() {
         ..
     } = CohortPairFixture::new();
     let direction = StreamDirectionId::Contact(*bob.identity().unwrap().device_id());
-    let mut alice_of_bob = alice.get_contact(&bob_id).unwrap().unwrap();
-    alice_of_bob.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Confirmed);
-    alice
-        .storage()
-        .contacts()
-        .save_contact(&alice_of_bob)
-        .unwrap();
-    let mut bob_of_alice = bob.get_contact(&alice_id).unwrap().unwrap();
-    bob_of_alice.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
-    bob.storage()
-        .contacts()
-        .save_contact(&bob_of_alice)
-        .unwrap();
+    set_reciprocity(
+        &alice,
+        &bob_id,
+        vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+    );
+    set_reciprocity(
+        &bob,
+        &alice_id,
+        vauchi_core::exchange::reciprocity::Reciprocity::Pending,
+    );
 
-    let signer = SigningKeyPair::generate();
-    let now = alice.storage().clock().unix_seconds();
-    let mut snapshot = alice.storage().stream().load_outbox_snapshot().unwrap();
-    for i in 0..SMALL_BUDGET_PER_DIRECTION {
-        snapshot
-            .outbox
-            .enqueue_v1(
-                direction,
-                [0x99; 16],
-                &signer,
-                EnqueueRequest {
-                    kind: 0x01,
-                    barrier_key: [0; 16],
-                    subject_key: [0; 16],
-                    payload: vec![i as u8; 16],
-                    coalesce: false,
-                    bypass_admission: true,
-                },
-                now,
-            )
-            .expect("fill the answer outbox");
-    }
-    alice.storage().stream().save_outbox_cas(&snapshot).unwrap();
+    fill_small_outbox(&alice, direction);
 
     let mut deferred = false;
     for _ in 0..12 {

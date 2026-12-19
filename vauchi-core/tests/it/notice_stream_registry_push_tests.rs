@@ -1234,6 +1234,11 @@ fn direct_reciprocity_producer_uses_the_stream_outbox() {
 
     assert_eq!(alice.queue_reciprocity_confirmations().unwrap(), 1);
     assert_eq!(
+        alice.queue_reciprocity_confirmations().unwrap(),
+        0,
+        "an unacknowledged confirmation is not duplicated"
+    );
+    assert_eq!(
         alice
             .storage()
             .pending()

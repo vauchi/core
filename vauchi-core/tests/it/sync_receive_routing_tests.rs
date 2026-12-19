@@ -957,7 +957,7 @@ fn queue_skips_already_confirmed_contacts() {
 // @scenario: receive_phase :: one reciprocity confirmation in flight per contact
 // @internal
 #[test]
-fn queue_does_not_duplicate_confirmation_in_flight() {
+fn pending_reciprocity_without_cohort_direction_does_not_use_the_mailbox() {
     let alice = create_vauchi_with_identity("Alice");
     let bob = create_vauchi_with_identity("Bob");
     let link = link_contacts(&alice, &bob, "Bob");
@@ -976,21 +976,14 @@ fn queue_does_not_duplicate_confirmation_in_flight() {
         .save_contact(&bob_of_alice)
         .unwrap();
 
-    // First cycle queues one; it is NOT delivered (no sync in this test).
-    assert_eq!(bob.queue_reciprocity_confirmations().unwrap(), 1);
-    // Second cycle: one is still queued → skip, no duplicate.
-    assert_eq!(
-        bob.queue_reciprocity_confirmations().unwrap(),
-        0,
-        "no duplicate confirmation while one is in flight"
-    );
+    assert_eq!(bob.queue_reciprocity_confirmations().unwrap(), 0);
     assert_eq!(
         bob.storage()
             .pending()
             .count_pending_updates(&link.host_contact_id)
             .unwrap(),
-        1,
-        "exactly one confirmation queued for the contact"
+        0,
+        "no cohort direction means no mailbox fallback"
     );
 }
 

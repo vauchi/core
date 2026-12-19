@@ -4,7 +4,7 @@
 
 //! The resync request (vauchi/private#691, maintainer 2026-10-26): a client
 //! whose catch-up started behind the relay's retention asks each contact
-//! to repropagate its visible card now. Ratchet-sealed like any update;
+//! to repropagate its visible card now. The ordered stream authenticates it;
 //! the receiver honors it at most once per contact per day and refuses it
 //! from a blocked contact.
 

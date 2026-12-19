@@ -8,8 +8,8 @@
 //! what its contacts sent meanwhile, and a contact's card only converges
 //! on that contact's next edit — so a catch-up that began behind the
 //! retention horizon ends by asking every exchanged contact to
-//! repropagate its visible card now. The request is ratchet-sealed like
-//! any update; the receiver honors it at most once per contact per day,
+//! repropagate its visible card now. The request is signed in the ordered
+//! contact-stream envelope; the receiver honors it at most once per contact per day,
 //! and a blocked contact's request never reaches this layer.
 
 use crate::network::mailbox_token::current_day_epoch;

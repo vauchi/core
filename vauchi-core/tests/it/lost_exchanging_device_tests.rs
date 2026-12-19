@@ -13,6 +13,9 @@
 
 use std::time::Duration;
 
+use vauchi_core::contact::Contact;
+use vauchi_core::contact_card::ContactCard;
+use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
@@ -95,6 +98,11 @@ fn control_with_the_phone_still_syncing_the_linked_device_s_edit_reaches_the_con
 #[test]
 fn a_linked_device_s_edit_reaches_the_contact_after_the_exchanging_device_is_lost() {
     let mut alice = linked_then_met();
+    assert_eq!(
+        bob_s_devices_the_tablet_knows(&alice),
+        None,
+        "the phone is lost before the tablet learns Bob's registry"
+    );
     the_tablet_comes_to_list_bob(&mut alice);
     share_a_phone_number(&alice.tablet, &alice.met.b_at_a);
 
@@ -123,6 +131,7 @@ fn a_linked_device_s_edit_reaches_the_contact_after_the_exchanging_device_is_los
 #[test]
 fn a_contact_s_edit_reaches_the_linked_device_after_the_exchanging_device_is_lost() {
     let mut alice = linked_then_met();
+    assert_eq!(bob_s_devices_the_tablet_knows(&alice), None);
     the_tablet_comes_to_list_bob(&mut alice);
     share_a_phone_number(&alice.bob, &alice.met.a_at_b);
 
@@ -152,6 +161,29 @@ fn a_contact_s_edit_reaches_the_linked_device_after_the_exchanging_device_is_los
 
 // @internal
 #[test]
+fn a_contact_without_a_registry_is_still_saved() {
+    let mut alice = Vauchi::in_memory().unwrap();
+    alice.create_identity("Alice").unwrap();
+    let bob = Contact::from_exchange(
+        [0x42; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+
+    alice.update_contact(&bob).unwrap();
+
+    assert_eq!(
+        alice
+            .get_contact(bob.id())
+            .unwrap()
+            .map(|contact| contact.card().display_name().to_owned()),
+        Some("Bob".to_owned())
+    );
+}
+
+// @internal
+#[test]
 fn a_new_exchange_journals_contact_and_registry_atomically() {
     let alice = linked_then_met();
     let journal = take_sequenced_journal(&alice.phone, &alice.tablet);
@@ -174,4 +206,29 @@ fn a_new_exchange_journals_contact_and_registry_atomically() {
     let accepted = accept_sequenced(&alice.phone, &alice.tablet, journal);
     alice.tablet.apply_sync_items(accepted).unwrap();
     assert_eq!(bob_s_devices_the_tablet_knows(&alice), Some(1));
+}
+
+// @internal
+#[test]
+fn an_invalid_combined_registry_rolls_back_the_contact() {
+    let alice = linked_then_met();
+    let mut journal = take_sequenced_journal(&alice.phone, &alice.tablet);
+    for (item, _) in &mut journal {
+        if let SyncItem::ContactAddedWithRegistry { registry, .. } = item {
+            registry.broadcast_json = "not a registry broadcast".to_string();
+        }
+    }
+
+    let accepted = accept_sequenced(&alice.phone, &alice.tablet, journal);
+    let error = alice.tablet.apply_sync_items(accepted).unwrap_err();
+
+    assert!(matches!(error, vauchi_core::VauchiError::InvalidState(_)));
+    assert!(
+        alice
+            .tablet
+            .get_contact(&alice.met.b_at_a)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(bob_s_devices_the_tablet_knows(&alice), None);
 }

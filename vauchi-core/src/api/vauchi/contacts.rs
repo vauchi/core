@@ -276,7 +276,12 @@ impl ProfileEngine {
                     timestamp: self.now_timestamp(),
                 })
             }
-            (Some(_), None) => self.stage_contact_added(contact),
+            (Some(contact_data), None) => {
+                self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
+                    contact_data,
+                    timestamp: self.now_timestamp(),
+                })
+            }
             (None, _) => Ok(None),
         }
     }
@@ -285,13 +290,24 @@ impl ProfileEngine {
         &self,
         contact: &Contact,
     ) -> VauchiResult<Option<(String, crate::sync::SyncItem)>> {
-        match crate::sync::ContactSyncData::from_contact(contact) {
-            Some(sync_data) => self.stage_sync_item(crate::sync::SyncItem::ContactAdded {
-                contact_data: sync_data,
-                timestamp: self.now_timestamp(),
-            }),
-            None => Ok(None),
-        }
+        let registry = self
+            .storage
+            .device()
+            .load_contact_device_registry(contact.id())?
+            .map(|broadcast| {
+                let pins = self
+                    .storage
+                    .device()
+                    .load_contact_device_pins(contact.id())?
+                    .unwrap_or_default();
+                Ok::<_, VauchiError>(crate::sync::ContactDeviceRegistrySyncData {
+                    contact_id: contact.id().to_owned(),
+                    broadcast_json: broadcast.to_json(),
+                    pins,
+                })
+            })
+            .transpose()?;
+        self.stage_contact_added_with_registry(contact, registry)
     }
 
     pub(super) fn persist_new_contact_without_journal(

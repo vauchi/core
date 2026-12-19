@@ -80,8 +80,8 @@ fn a_failed_mask_exchange_owes_no_journal_cover_and_a_retry_owes_one() {
         );
         assert_eq!(
             covers(&alice, &own_registry, &tablet),
-            before + 2,
-            "a successful retry owes one cover per staged sync item (ContactAdded + ContactRegistryReceived)"
+            before + 1,
+            "a successful retry owes one cover for the combined contact-and-registry item"
         );
     }
 }

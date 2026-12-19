@@ -62,7 +62,8 @@ impl ProfileEngine {
     /// Each item runs inside a SQLite transaction. Contact-scoped items whose
     /// contact has not arrived yet are parked in `device_sync_parked` and
     /// drained atomically when the contact arrives (`ContactAdded`,
-    /// `ImportedContactAdded`, or `ContactRekeyed`); a removal drops any parked
+    /// `ContactAddedWithRegistry`, `ImportedContactAdded`, or
+    /// `ContactRekeyed`); a removal drops any parked
     /// items for that contact. Storage and cap errors propagate instead of
     /// counting a failed item as settled (vauchi/private#1486, slice 5a).
     pub fn apply_sync_items(&self, items: Vec<SyncItem>) -> VauchiResult<usize> {

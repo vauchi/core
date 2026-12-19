@@ -136,6 +136,14 @@ impl ProfileEngine {
         contact_data: &crate::sync::ContactSyncData,
         depth: u8,
     ) -> VauchiResult<Vec<crate::api::events::VauchiEvent>> {
+        let contact_id = self.apply_contact_added_without_drain(contact_data)?;
+        self.drain_parked_for_contact(&contact_id, depth + 1)
+    }
+
+    fn apply_contact_added_without_drain(
+        &self,
+        contact_data: &crate::sync::ContactSyncData,
+    ) -> VauchiResult<String> {
         let contact = contact_data
             .to_contact()
             .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
@@ -152,7 +160,7 @@ impl ProfileEngine {
                 .owed_pictures()
                 .remove_owed(&crate::sync::PictureTarget::Contact(contact_id.clone()))?;
         }
-        self.drain_parked_for_contact(&contact_id, depth + 1)
+        Ok(contact_id)
     }
 
     /// Applies a new contact and its registry atomically, then drains items
@@ -163,9 +171,7 @@ impl ProfileEngine {
         registry: &crate::sync::ContactDeviceRegistrySyncData,
         depth: u8,
     ) -> VauchiResult<Vec<crate::api::events::VauchiEvent>> {
-        let contact = contact_data.to_contact()?;
-        let contact_id = contact.id().to_string();
-        self.storage.contacts().save_contact(&contact)?;
+        let contact_id = self.apply_contact_added_without_drain(contact_data)?;
         self.apply_contact_registry_received(
             &contact_id,
             &registry.broadcast_json,

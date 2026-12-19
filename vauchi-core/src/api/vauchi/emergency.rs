@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::card::ContactCard;
-use crate::rng::SecureRngExt;
 
 use crate::storage::{SecureStorage, Storage, StorageError};
 
@@ -85,12 +84,8 @@ impl ProfileEngine {
 
     /// Sends an emergency broadcast to all trusted contacts.
     ///
-    /// For each trusted contact that has an established ratchet:
-    /// 1. Creates an `EmergencyAlert` payload
-    /// 2. Serializes and encrypts it as a card update (indistinguishable)
-    /// 3. Queues for delivery via relay
-    ///
-    /// Returns a `BroadcastResult` with sent/total counts.
+    /// Returns `SendDeferred` while emergency alerts have no cohort carrier.
+    /// A deferred broadcast creates no queue rows, success event or cooldown.
     pub fn send_emergency_broadcast(&mut self) -> VauchiResult<BroadcastResult> {
         let now = self.clock.unix_seconds();
         if let Some(last) = self.last_emergency_broadcast_unix_seconds {
@@ -142,99 +137,16 @@ impl ProfileEngine {
         BROADCAST_COOLDOWN_SECS.saturating_sub(elapsed)
     }
 
-    /// Queue disguised emergency alerts to a set of recipient contacts.
-    ///
-    /// For each recipient, builds a signed [`SafetyAlertPayload`], encrypts it
-    /// with the ratchet, or seals it in the genesis envelope when this device
-    /// cannot send on the ratchet yet (ADR-068, private#633), and queues it as
-    /// a `card_delta` `PendingUpdate`, indistinguishable from a normal card
-    /// update on the wire (ADR-032). Returns the number queued. Recipients
-    /// without a local contact, or blocked, are skipped. A duress unlock sends
-    /// no alert (ADR-032 amendment 2026-10-11), so the emergency broadcast is
-    /// the only caller.
-    ///
-    /// [`SafetyAlertPayload`]: crate::sync::safety_alert::SafetyAlertPayload
+    /// Emergency alerts have no cohort carrier in the alpha. Return an
+    /// explicit deferral instead of stranding mailbox `PendingUpdate` rows.
     pub(crate) fn queue_safety_alerts(
         &mut self,
-        kind: crate::sync::safety_alert::AlertKind,
-        recipient_ids: &[String],
-        message: &str,
-        location: Option<crate::network::GeoLocation>,
+        _kind: crate::sync::safety_alert::AlertKind,
+        _recipient_ids: &[String],
+        _message: &str,
+        _location: Option<crate::network::GeoLocation>,
     ) -> VauchiResult<usize> {
-        use crate::storage::{PendingUpdate, UpdateStatus};
-        use crate::sync::delta::VersionedPayload;
-        use crate::sync::safety_alert::SafetyAlertPayload;
-
-        let identity = self
-            .identity
-            .as_ref()
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        let now = self.clock.unix_seconds();
-        let mut sent = 0;
-
-        for contact_id in recipient_ids {
-            let contact = match self.storage.contacts().load_contact(contact_id)? {
-                Some(c) => c,
-                None => continue,
-            };
-            if contact.is_blocked() {
-                continue;
-            }
-            let recipient_pk = match contact.public_key() {
-                Some(pk) => *pk,
-                None => continue,
-            };
-            // Random nonce → the receiver's replay check dedupes re-sends.
-            let nonce: [u8; 32] = crate::crypto::random_bytes();
-            let alert = SafetyAlertPayload::new(
-                kind,
-                message.to_string(),
-                now,
-                location.clone(),
-                nonce,
-                identity,
-                &recipient_pk,
-            )
-            .map_err(|e| VauchiError::Serialization(format!("{e:?}")))?;
-            let payload = VersionedPayload::encode_alert(&alert);
-            let prepared =
-                match self.encrypt_payload_for_contact_devices(identity, &contact, &payload) {
-                    Ok(prepared) => prepared,
-                    Err(VauchiError::NotFound(_))
-                    | Err(VauchiError::InvalidState(_))
-                    | Err(VauchiError::SendDeferred) => continue,
-                    Err(error) => return Err(error),
-                };
-            self.storage.with_savepoint(|| -> VauchiResult<()> {
-                for payload in prepared {
-                    if payload.persist_session {
-                        self.storage.ratchets().save_ratchet_state_for_device(
-                            contact_id,
-                            &payload.peer_device_id,
-                            &payload.session,
-                            payload.is_initiator,
-                        )?;
-                    }
-                    let target_device_id = payload.target_device_id();
-                    let update = PendingUpdate {
-                        id: self.rng.uuid_v4(),
-                        contact_id: contact_id.to_string(),
-                        update_type: "card_delta".to_string(), // Indistinguishable (ADR-032)
-                        payload: payload.encrypted,
-                        created_at: now,
-                        retry_count: 0,
-                        status: UpdateStatus::Pending,
-                        target_relay_url: None,
-                        target_device_id,
-                    };
-                    self.storage.pending().queue_update(&update)?;
-                }
-                Ok(())
-            })?;
-            sent += 1;
-        }
-
-        Ok(sent)
+        Err(VauchiError::SendDeferred)
     }
 
     /// Deletes the emergency broadcast configuration.

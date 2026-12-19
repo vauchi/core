@@ -348,3 +348,103 @@ fn direct_registry_push_producer_uses_the_stream_outbox() {
         vauchi_core::sync::registry_activation::ActivationState::Pushed
     );
 }
+
+// @internal
+#[test]
+fn a_full_answer_outbox_defers_then_retries_after_space_frees() {
+    let CohortPairFixture {
+        relays,
+        _alice_install,
+        bob_install: _bob_install,
+        mut alice,
+        mut bob,
+        alice_id,
+        bob_id,
+        ..
+    } = CohortPairFixture::new();
+    let direction = StreamDirectionId::Contact(*bob.identity().unwrap().device_id());
+    let mut alice_of_bob = alice.get_contact(&bob_id).unwrap().unwrap();
+    alice_of_bob.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Confirmed);
+    alice
+        .storage()
+        .contacts()
+        .save_contact(&alice_of_bob)
+        .unwrap();
+    let mut bob_of_alice = bob.get_contact(&alice_id).unwrap().unwrap();
+    bob_of_alice.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
+    bob.storage()
+        .contacts()
+        .save_contact(&bob_of_alice)
+        .unwrap();
+
+    let signer = SigningKeyPair::generate();
+    let now = alice.storage().clock().unix_seconds();
+    let mut snapshot = alice.storage().stream().load_outbox_snapshot().unwrap();
+    for i in 0..SMALL_BUDGET_PER_DIRECTION {
+        snapshot
+            .outbox
+            .enqueue_v1(
+                direction,
+                [0x99; 16],
+                &signer,
+                EnqueueRequest {
+                    kind: 0x01,
+                    barrier_key: [0; 16],
+                    subject_key: [0; 16],
+                    payload: vec![i as u8; 16],
+                    coalesce: false,
+                    bypass_admission: true,
+                },
+                now,
+            )
+            .expect("fill the answer outbox");
+    }
+    alice.storage().stream().save_outbox_cas(&snapshot).unwrap();
+
+    let mut deferred = false;
+    for _ in 0..12 {
+        tick_and_deliver(&relays, &mut bob);
+        alice.set_next_sync_allowed(std::time::Instant::now());
+        match alice.sync() {
+            Err(vauchi_core::VauchiError::SendDeferred) => {
+                deferred = true;
+                break;
+            }
+            Ok(outcome) => {
+                if matches!(&outcome, vauchi_core::api::VauchiSyncOutcome::Ok { errors, .. } if !errors.is_empty())
+                {
+                    deferred = true;
+                    break;
+                }
+            }
+            Err(error) => panic!("unexpected sync error: {error}"),
+        }
+    }
+    assert!(deferred, "the full answer outbox must surface a deferral");
+
+    let mut snapshot = alice.storage().stream().load_outbox_snapshot().unwrap();
+    snapshot.outbox.remove_direction(&direction);
+    alice.storage().stream().save_outbox_cas(&snapshot).unwrap();
+    for _ in 0..12 {
+        tick_and_deliver(&relays, &mut bob);
+        tick_and_deliver(&relays, &mut alice);
+        if bob
+            .get_contact(&alice_id)
+            .unwrap()
+            .unwrap()
+            .reciprocity(relays.clock.unix_seconds())
+            == vauchi_core::exchange::reciprocity::Reciprocity::Confirmed
+        {
+            break;
+        }
+    }
+
+    assert_eq!(
+        bob.get_contact(&alice_id)
+            .unwrap()
+            .unwrap()
+            .reciprocity(relays.clock.unix_seconds()),
+        vauchi_core::exchange::reciprocity::Reciprocity::Confirmed,
+        "the ordered stream must retry the answer after space frees"
+    );
+}

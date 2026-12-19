@@ -9,9 +9,6 @@
 //! (vauchi/private#1509); the screen and these tests stay for the slice
 //! that makes alerts travel.
 
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
 use vauchi_app::i18n::Locale;
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, Component, EmergencyBroadcastEngine, ToggleItem,
@@ -19,35 +16,11 @@ use vauchi_app::ui::{
 };
 use vauchi_core::SymmetricKey;
 use vauchi_core::api::Vauchi;
-use vauchi_core::clock::Clock;
 use vauchi_core::contact::Contact;
 use vauchi_core::contact_card::ContactCard;
 use vauchi_core::emergency::DEFAULT_EMERGENCY_MESSAGE;
 
 const APP_PASSWORD: &str = "app-password-123";
-
-/// A clock the test moves by hand: Core's `FakeClock` is behind the
-/// `testing` feature, which the lint build of this crate does not enable.
-struct TestClock(Mutex<SystemTime>);
-
-impl TestClock {
-    fn at(unix_secs: u64) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(
-            UNIX_EPOCH + Duration::from_secs(unix_secs),
-        )))
-    }
-
-    fn advance(&self, d: Duration) {
-        let mut now = self.0.lock().unwrap();
-        *now += d;
-    }
-}
-
-impl Clock for TestClock {
-    fn now(&self) -> SystemTime {
-        *self.0.lock().unwrap()
-    }
-}
 
 fn engine_ready() -> AppEngine {
     let mut vauchi: Vauchi = Vauchi::in_memory().unwrap();
@@ -240,40 +213,6 @@ fn the_send_button_asks_first_and_the_question_closes_after_five_seconds() {
     assert!(
         inline_confirm(&engine.current_screen()).is_none(),
         "the question closes by itself after five seconds"
-    );
-}
-
-// @scenario: emergency_broadcast :: Rate limiting emergency broadcasts
-#[test]
-fn a_repeat_within_a_minute_is_refused_with_the_seconds_left() {
-    let clock = TestClock::at(1_700_000_000);
-    let mut vauchi = Vauchi::in_memory_with_clock(clock.clone()).unwrap();
-    vauchi.create_identity("Alice").unwrap();
-    let mut engine = AppEngine::new(vauchi);
-    let bob = add_exchanged_contact(&engine, "Bob", 0xB0);
-    engine
-        .vauchi_mut()
-        .configure_emergency_broadcast(vec![bob], DEFAULT_EMERGENCY_MESSAGE.into(), false)
-        .unwrap();
-    engine.navigate_to(AppScreen::EmergencyBroadcast);
-
-    let _ = pick(&mut engine, "send_actions", "send_alert");
-    let _ = press(&mut engine, "confirm_send_alert");
-    let refused = pick(&mut engine, "send_actions", "send_alert");
-    match refused {
-        ActionResult::ShowAlert { message, .. } => assert!(
-            message.contains("60 seconds"),
-            "the refusal says how long to wait: {message}"
-        ),
-        other => panic!("a repeat within a minute is refused with the seconds left, got {other:?}"),
-    }
-    assert!(inline_confirm(&engine.current_screen()).is_none());
-
-    clock.advance(Duration::from_secs(60));
-    let _ = pick(&mut engine, "send_actions", "send_alert");
-    assert!(
-        inline_confirm(&engine.current_screen()).is_some(),
-        "after the minute the question is asked again"
     );
 }
 

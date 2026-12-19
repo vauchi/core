@@ -144,53 +144,6 @@ fn replayed_alert_is_rejected() {
     );
 }
 
-// The end-to-end proof: what the send path queues is decodable + surfaced by
-// the receive path (previously it was dropped). Bob configures an emergency
-// broadcast with Alice as trusted contact and sends; Alice processes the queued
-// disguised blob and gets an EmergencyAlertReceived-shaped outcome.
-// @scenario: emergency_broadcast :: Alert delivery reaches the recipient
-#[test]
-fn emergency_broadcast_is_received_as_alert() {
-    let (alice_wb, mut bob_wb, bob_contact_id, alice_contact_id) = setup_two_party();
-
-    bob_wb
-        .configure_emergency_broadcast(vec![alice_contact_id.clone()], "check on me".into(), false)
-        .expect("configure emergency broadcast");
-    let result = bob_wb
-        .send_emergency_broadcast()
-        .expect("send emergency broadcast");
-    assert_eq!(
-        result.sent, 1,
-        "the broadcast must queue one alert to Alice"
-    );
-
-    let pending = bob_wb
-        .storage()
-        .pending()
-        .get_all_pending_updates()
-        .unwrap();
-    let blob = &pending
-        .iter()
-        .find(|u| u.contact_id == alice_contact_id)
-        .expect("a queued alert for Alice")
-        .payload;
-
-    let outcome = process_single_card_update(
-        alice_wb.identity().unwrap(),
-        alice_wb.storage(),
-        &bob_contact_id,
-        blob,
-    )
-    .expect("the queued emergency alert must be received, not dropped");
-    match outcome {
-        ReceiveOutcome::Alert(a) => {
-            assert_eq!(a.kind, AlertKind::Emergency);
-            assert_eq!(a.message, "check on me");
-        }
-        other => panic!("expected an Emergency alert outcome, got {other:?}"),
-    }
-}
-
 // ── Durable alert facts (delivery-axis findings, ─────────────────────
 //    2026-07-21-per-device-ratchet-registry-dormant): accepting an alert
 //    burns its replay nonce, so the alert must be durable from the same

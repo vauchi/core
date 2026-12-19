@@ -179,9 +179,9 @@ fn test_send_emergency_broadcast_without_config_fails() {
     );
 }
 
-// @scenario: emergency_broadcast :: Alert delivery to multiple contacts
+// @scenario: emergency_broadcast :: Alert delivery defers without a cohort carrier
 #[test]
-fn test_send_emergency_broadcast_queues_alerts() {
+fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -199,17 +199,26 @@ fn test_send_emergency_broadcast_queues_alerts() {
         )
         .expect("configure should succeed");
 
-    let result = alice_wb
-        .send_emergency_broadcast()
-        .expect("broadcast should succeed");
+    let result = alice_wb.send_emergency_broadcast();
 
-    assert_eq!(result.sent, 1, "should send to 1 contact (Bob)");
-    assert_eq!(result.total, 1, "total should be 1");
+    assert!(matches!(
+        result,
+        Err(vauchi_core::api::VauchiError::SendDeferred)
+    ));
+    assert_eq!(
+        alice_wb
+            .storage()
+            .pending()
+            .count_all_pending_updates()
+            .unwrap(),
+        0
+    );
+    assert_eq!(alice_wb.emergency_broadcast_cooldown_remaining_secs(), 0);
 }
 
-// @scenario: emergency_broadcast :: Alert delivery to multiple contacts
+// @scenario: emergency_broadcast :: Alert delivery defers without a cohort carrier
 #[test]
-fn test_send_emergency_broadcast_returns_result() {
+fn test_send_emergency_broadcast_deferral_is_explicit_for_every_recipient() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -227,18 +236,17 @@ fn test_send_emergency_broadcast_returns_result() {
         )
         .expect("configure should succeed");
 
-    let result = alice_wb
-        .send_emergency_broadcast()
-        .expect("broadcast should succeed");
+    let result = alice_wb.send_emergency_broadcast();
 
-    // Bob is a real contact, nonexistent-contact is not — sent count reflects only Bob
-    assert_eq!(result.total, 2, "total should match config");
-    assert_eq!(result.sent, 1, "sent should only count reachable contacts");
+    assert!(matches!(
+        result,
+        Err(vauchi_core::api::VauchiError::SendDeferred)
+    ));
 }
 
 // @internal
 #[test]
-fn test_broadcast_dispatches_event() {
+fn test_deferred_broadcast_dispatches_no_success_event() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -257,9 +265,10 @@ fn test_broadcast_dispatches_event() {
         .configure_emergency_broadcast(vec![bob_id], "Emergency!".to_string(), false)
         .expect("configure should succeed");
 
-    alice_wb
-        .send_emergency_broadcast()
-        .expect("broadcast should succeed");
+    assert!(matches!(
+        alice_wb.send_emergency_broadcast(),
+        Err(vauchi_core::api::VauchiError::SendDeferred)
+    ));
 
     let captured = events.lock().unwrap();
     let broadcast_events: Vec<&VauchiEvent> = captured
@@ -268,16 +277,9 @@ fn test_broadcast_dispatches_event() {
         .collect();
 
     assert!(
-        !broadcast_events.is_empty(),
-        "should have dispatched EmergencyBroadcastSent event"
+        broadcast_events.is_empty(),
+        "a deferred broadcast must not report a send"
     );
-
-    if let VauchiEvent::EmergencyBroadcastSent { sent_count, total } = broadcast_events[0] {
-        assert_eq!(*sent_count, 1);
-        assert_eq!(*total, 1);
-    } else {
-        panic!("unexpected event variant");
-    }
 }
 
 // =============================================================================

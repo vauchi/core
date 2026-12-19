@@ -180,26 +180,6 @@ fn a_group_named_like_an_entry_it_shows_is_not_a_leak() {
     bob.assert_received_no_label_name(&alice.vauchi);
 }
 
-// @internal
-#[test]
-fn an_alert_alone_is_not_a_card_update() {
-    let mut alice = Alice::background();
-    let mut bob = Peer::bring_online(&alice.vauchi, "Bob", Some(&alice.contact("Bob")));
-    alice
-        .vauchi
-        .configure_emergency_broadcast(vec![bob.id_at_owner().to_string()], "Help".into(), false)
-        .unwrap();
-    alice.vauchi.send_emergency_broadcast().unwrap();
-
-    bob.receive(&alice.vauchi);
-
-    assert_eq!(bob.alerts(), 1, "the alert did not arrive");
-    assert_refuses_with(
-        || bob.assert_received_an_update(),
-        "Bob received no card update",
-    );
-}
-
 /// Alice's own card as Bob received it, her groups as (name, id).
 fn alices_card_and_groups(names: &[&str]) -> (ContactCard, Vec<(String, String)>) {
     let mut alice = Alice::background();

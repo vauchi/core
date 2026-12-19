@@ -267,7 +267,6 @@ mod duress_sends_nothing_tests;
 mod duress_sync_result_tests;
 mod edge_cases_tests;
 mod emergency_broadcast_tests;
-mod emergency_broadcast_wire_tests;
 mod emergency_shred_scenario_tests;
 mod encryption_coverage_tests;
 mod error_handling_tests;

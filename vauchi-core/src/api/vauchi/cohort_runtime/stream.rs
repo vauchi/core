@@ -21,9 +21,9 @@ use crate::identity::RegistryBroadcast;
 use crate::notice::direction::{MessageKeyRead, StreamAckRead};
 use crate::notice::stream::{
     EnqueueRequest, KIND_IDENTITY_REVOKED, KIND_RECIPROCITY_ANSWER, KIND_RECIPROCITY_CONFIRM,
-    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, RegistryPartAssembler, RegistryPushPart, StreamDelivery,
-    StreamDirectionId, StreamEnvelopeV1, StreamOutbox, StreamRegistryAck, direction_label_digest,
-    enqueue_registry_ack_v1, enqueue_registry_push_v1,
+    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, KIND_RESYNC_REQUEST, RegistryPartAssembler,
+    RegistryPushPart, StreamDelivery, StreamDirectionId, StreamEnvelopeV1, StreamOutbox,
+    StreamRegistryAck, direction_label_digest, enqueue_registry_ack_v1, enqueue_registry_push_v1,
 };
 use crate::storage::StorageError;
 use crate::sync::registry_activation::{ActivationState, ActivationTracker};
@@ -267,6 +267,7 @@ fn handle_contact_stream_message(
         KIND_RECIPROCITY_CONFIRM | KIND_RECIPROCITY_ANSWER => {
             super::controls::handle_reciprocity(engine, context, contact, env, now, result)
         }
+        KIND_RESYNC_REQUEST => super::controls::handle_resync(engine, contact, &env.payload),
         KIND_IDENTITY_REVOKED => handle_identity_revoked(contact.id(), &env.payload, result),
         _ => Ok(()),
     }

@@ -1262,7 +1262,7 @@ fn resync_request_uses_the_stream_and_is_honored_by_the_contact() {
         relays,
         _alice_install,
         bob_install: _bob_install,
-        alice,
+        mut alice,
         mut bob,
         alice_id,
         ..
@@ -1292,6 +1292,9 @@ fn resync_request_uses_the_stream_and_is_honored_by_the_contact() {
         "the request must wait in the durable stream outbox"
     );
 
+    for _ in 0..3 {
+        tick_and_deliver(&relays, &mut alice);
+    }
     for _ in 0..6 {
         tick_and_deliver(&relays, &mut bob);
     }

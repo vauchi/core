@@ -13,36 +13,16 @@
 //! and a blocked contact's request never reaches this layer.
 
 use crate::network::mailbox_token::current_day_epoch;
-use crate::sync::delta::encode_resync_request;
 
-use super::super::error::{VauchiError, VauchiResult};
+use super::super::error::VauchiResult;
 use super::ProfileEngine;
 
 impl ProfileEngine {
     /// Asks every exchanged contact this device can reach to repropagate
-    /// its visible card. Returns how many contacts were asked; a contact
-    /// with no session yet, like a blocked one, is skipped.
+    /// its visible card. Returns how many contacts were newly asked; blocked
+    /// contacts and directions already holding a request are skipped.
     pub fn request_card_resync(&self) -> VauchiResult<usize> {
-        let identity = self
-            .identity
-            .as_ref()
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        let mut asked = 0;
-        for contact in self.storage.contacts().list_contacts()? {
-            if !contact.is_exchanged() || contact.is_blocked() {
-                continue;
-            }
-            match self.queue_sealed_payload(identity, &contact, &encode_resync_request()) {
-                Ok(()) => asked += 1,
-                // No session to send on yet: the contact's first message
-                // re-arms the owed repropagation anyway.
-                Err(VauchiError::SendDeferred)
-                | Err(VauchiError::NotFound(_))
-                | Err(VauchiError::InvalidState(_)) => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(asked)
+        super::cohort_runtime::request_resync(self, self.clock.unix_seconds())
     }
 
     /// Honors `contact_id`'s resync request: queues our visible card for

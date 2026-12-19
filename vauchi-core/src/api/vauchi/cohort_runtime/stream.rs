@@ -723,3 +723,100 @@ pub(super) fn enqueue_identity_revocations(
     }
     Ok(dirs)
 }
+
+pub(in crate::api) fn queue_registry_pushes(engine: &ProfileEngine) -> VauchiResult<usize> {
+    let Some(context) = Context::read(engine)? else {
+        return Ok(0);
+    };
+    let own_version = engine
+        .own_registry_broadcast(engine.identity.as_ref().ok_or_else(unavailable)?)?
+        .version();
+    let previous: std::collections::BTreeMap<String, Option<u64>> = context
+        .views
+        .iter()
+        .map(|view| {
+            let tracker = engine
+                .storage
+                .registry_activation()
+                .load_activation(view.contact.id())
+                .ok()
+                .flatten();
+            (
+                view.contact.id().to_owned(),
+                tracker.and_then(|tracker| tracker.outstanding_push().map(|(_, version)| version)),
+            )
+        })
+        .collect();
+    let now = engine.clock.unix_seconds();
+    let mut snapshot = engine.storage.stream().load_outbox_snapshot()?;
+    maintain_contact_outbox(engine, &context, &mut snapshot.outbox, now)?;
+    engine.storage.stream().save_outbox_cas(&snapshot)?;
+
+    let mut queued = 0;
+    for view in &context.views {
+        let tracker = engine
+            .storage
+            .registry_activation()
+            .load_activation(view.contact.id())?
+            .unwrap_or_default();
+        if previous.get(view.contact.id()).copied().flatten() != Some(own_version)
+            && tracker.outstanding_push().map(|(_, version)| version) == Some(own_version)
+        {
+            queued += 1;
+        }
+    }
+    Ok(queued)
+}
+
+pub(in crate::api) fn queue_registry_ack(
+    engine: &ProfileEngine,
+    reply: &crate::api::sync::RegistryReplyNeeded,
+) -> VauchiResult<()> {
+    let Some(context) = Context::read(engine)? else {
+        return Ok(());
+    };
+    let own_exchange_pk = *engine
+        .identity
+        .as_ref()
+        .ok_or_else(unavailable)?
+        .device_info()
+        .exchange_keypair()
+        .public_key();
+    let now = engine.clock.unix_seconds();
+    let mut snapshot = engine.storage.stream().load_outbox_snapshot()?;
+    let Some((direction, digest)) = context.views.iter().find_map(|view| {
+        view.peers
+            .iter()
+            .find(|peer| peer.id.peer() == reply.sender_device_id)
+            .map(|peer| {
+                (
+                    StreamDirectionId::Contact(peer.id.peer()),
+                    direction_label_digest(&own_exchange_pk, &peer.public),
+                )
+            })
+    }) else {
+        return Ok(());
+    };
+    enqueue_registry_ack_v1(
+        &mut snapshot.outbox,
+        direction,
+        digest,
+        &context.own_signing,
+        StreamRegistryAck {
+            push_nonce: reply.push_nonce,
+            acked_version: reply.acked_version,
+        },
+        now,
+    )
+    .map_err(|_| VauchiError::SendDeferred)?;
+    if engine
+        .storage
+        .registry_activation()
+        .load_activation(&reply.sender_id)?
+        .is_some_and(|tracker| tracker.outstanding_push().is_none())
+    {
+        maintain_contact_outbox(engine, &context, &mut snapshot.outbox, now)?;
+    }
+    engine.storage.stream().save_outbox_cas(&snapshot)?;
+    Ok(())
+}

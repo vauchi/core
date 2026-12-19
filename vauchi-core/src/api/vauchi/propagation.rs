@@ -354,15 +354,11 @@ impl ProfileEngine {
     /// Encrypts one payload independently for every active peer device.
     pub(crate) fn encrypt_payload_for_contact_devices(
         &self,
-        identity: &crate::identity::Identity,
+        _identity: &crate::identity::Identity,
         contact: &crate::contact::Contact,
         payload: &[u8],
     ) -> VauchiResult<Vec<PreparedDevicePayload>> {
         let contact_id = contact.id();
-        let ex = contact
-            .kind()
-            .exchanged_data()
-            .ok_or_else(|| VauchiError::InvalidState("contact not exchanged".into()))?;
         let peer_devices = self
             .storage
             .device()
@@ -370,17 +366,7 @@ impl ProfileEngine {
         // Registry presence alone never opens the per-device path: resolving
         // our device-scoped tokens requires the peer to hold OUR registry,
         // which only a completed bilateral handshake confirms (ADR-064
-        // Amendment 2026-07-25 — the refuted B-lite hazard; this applies to
-        // handshake payloads too, since a crossing handshake means the
-        // counterparty may hold nothing of ours yet). Anything short of
-        // Active rides the shared [0;32] session — or, for handshake
-        // payloads with no session at all, the stateless genesis envelope
-        // (the (None, None) arm below).
-        let handshake_payload = matches!(
-            payload.first(),
-            Some(&crate::sync::delta::PAYLOAD_VERSION_REGISTRY_PUSH)
-                | Some(&crate::sync::delta::PAYLOAD_VERSION_REGISTRY_ACK)
-        );
+        // Amendment 2026-07-25). Anything short of Active defers.
         let activation_confirmed = self
             .storage
             .registry_activation()
@@ -389,7 +375,6 @@ impl ProfileEngine {
                 tracker.state() == crate::sync::registry_activation::ActivationState::Active
             })
             .unwrap_or(false);
-        let awaiting_activation = !peer_devices.is_empty() && !activation_confirmed;
         let targets: Vec<Option<crate::identity::BroadcastDevice>> =
             if peer_devices.is_empty() || !activation_confirmed {
                 vec![None]
@@ -408,83 +393,10 @@ impl ProfileEngine {
                 .load_ratchet_state_for_device(contact_id, &peer_device_id)?;
             let (mut ratchet, is_initiator) = match (existing, target.as_ref()) {
                 (Some(session), _) => session,
-                (None, Some(device)) => {
-                    crate::exchange::ratchet_bootstrap::bootstrap_device_pair_ratchet(
-                        &ex.shared_key,
-                        identity.signing_public_key(),
-                        identity.device_id(),
-                        identity.device_info().exchange_keypair(),
-                        &ex.public_key,
-                        &device.device_id,
-                        &device.exchange_public_key,
-                    )
-                    .map_err(|error| {
-                        VauchiError::Crypto(format!("device-pair ratchet: {error:?}"))
-                    })?
-                }
-                (None, None) => {
-                    // No established legacy session — the secondary-device /
-                    // first-contact case. A safety alert
-                    // bootstraps a genesis session rooted in shared_key
-                    // (ADR-068), and F4 handshake payloads ride the same
-                    // stateless envelope (slice 4b — the orphaned sibling's
-                    // card-continuity entry point, ADR-064 Amendment
-                    // 2026-07-25). A card update for a verified device-aware
-                    // peer stays owed until activation; other payloads have
-                    // no genesis path and keep failing closed.
-                    if handshake_payload
-                        || matches!(
-                            crate::sync::delta::VersionedPayload::decode(payload),
-                            Ok(crate::sync::delta::VersionedPayload::Alert(_))
-                        )
-                    {
-                        prepared.push(self.genesis_seal_for_cold_start(identity, ex, payload)?);
-                        continue;
-                    }
-                    if awaiting_activation
-                        && payload.first() == Some(&crate::sync::delta::PAYLOAD_VERSION_CEK)
-                    {
-                        return Err(VauchiError::SendDeferred);
-                    }
-                    return Err(VauchiError::NotFound("ratchet state".into()));
-                }
+                (None, Some(_)) | (None, None) => return Err(VauchiError::SendDeferred),
             };
             let ratchet_msg = match ratchet.encrypt(payload) {
                 Ok(msg) => msg,
-                // Responder-side of a device-pair ratchet with no sending chain,
-                // on the Active device-scoped fan-out (`target.is_some()`). Roles
-                // are fixed by identity ordering in
-                // `bootstrap_device_pair_ratchet`, so a lost-primary sibling can
-                // be the responder for the whole fleet — and the deterministic
-                // initiator (the peer) may never send first, having no card
-                // change to push. A card delta or urgent safety alert here falls
-                // back to the stateless genesis envelope (the same escape the
-                // handshake ack uses in `queue_registry_ack`), device-scoped so
-                // each peer device gets its own copy. The receiver opens both
-                // payload forms through the genesis arm in `card_update.rs`.
-                //
-                // A card delta on the pre-Active `[0;32]` exchange bootstrap
-                // (`target` is `None` there) still defers: the initiator's first
-                // message is imminent and re-arms the owed repropagation, so
-                // genesis-sealing would be wasteful. A safety alert is sealed
-                // there too, because nothing re-queues a deferred alert and the
-                // contact may never send first (private#633). Other payloads
-                // keep the defer because their own genesis paths cover what
-                // needs one.
-                Err(crate::crypto::ratchet::RatchetError::NoSendingChain)
-                    if payload.first() == Some(&crate::sync::delta::PAYLOAD_VERSION_ALERT)
-                        || (target.is_some()
-                            && matches!(
-                                payload.first(),
-                                Some(&crate::sync::delta::PAYLOAD_VERSION_CEK)
-                                    | Some(&crate::sync::delta::PAYLOAD_VERSION_COVER)
-                            )) =>
-                {
-                    let mut sealed = self.genesis_seal_for_cold_start(identity, ex, payload)?;
-                    sealed.peer_device_id = peer_device_id;
-                    prepared.push(sealed);
-                    continue;
-                }
                 Err(crate::crypto::ratchet::RatchetError::NoSendingChain) => {
                     return Err(VauchiError::SendDeferred);
                 }

@@ -7,6 +7,7 @@ mod context;
 pub(super) use context::wipe_name;
 mod controls;
 pub(in crate::api) use controls::{queue_reciprocity, request_resync};
+pub(in crate::api) use stream::{queue_registry_ack, queue_registry_pushes};
 mod failing_items;
 mod fetch;
 mod guard;

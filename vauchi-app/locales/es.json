@@ -1069,6 +1069,8 @@
   "exchange.ble.glance_subtitle": "Muestra su código o escanee el suyo",
   "exchange.ble.glance_unavailable": "Vistazo no está disponible en esta versión de la app. Usa Sobrevuelo o Enlace.",
   "exchange.ble.peer_unverified": "No se pudieron verificar los datos del otro teléfono.",
+  "exchange.ble.person_check.after": "Pregunta a la persona si el nombre que aparece en esta pantalla es realmente el suyo.",
+  "exchange.ble.person_check.before": "Cuando veas el nombre de la otra persona, pregúntale si realmente es el suyo.",
   "exchange.ble.ready_bump_subtitle": "Choque los teléfonos para intercambiar",
   "exchange.ble.ready_bump_title": "Listo para chocar",
   "exchange.ble.ready_shake_subtitle": "Agita ambos teléfonos juntos para intercambiar",

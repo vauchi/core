@@ -1069,6 +1069,8 @@
   "exchange.ble.glance_subtitle": "Mostra il tuo codice o scansiona il loro",
   "exchange.ble.glance_unavailable": "Occhiata non è disponibile in questa versione dell'app. Usa invece Sorvolo o Link.",
   "exchange.ble.peer_unverified": "Non è stato possibile verificare i dati dell'altro telefono.",
+  "exchange.ble.person_check.after": "Chiedi alla persona se il nome mostrato su questo schermo è davvero il suo.",
+  "exchange.ble.person_check.before": "Quando vedi il nome dell'altra persona, chiedile se è davvero il suo.",
   "exchange.ble.ready_bump_subtitle": "Fai toccare i telefoni per scambiare",
   "exchange.ble.ready_bump_title": "Pronto per il tocco",
   "exchange.ble.ready_shake_subtitle": "Scuoti insieme entrambi i telefoni per scambiare",

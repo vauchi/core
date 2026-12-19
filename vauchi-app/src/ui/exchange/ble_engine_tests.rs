@@ -10,6 +10,31 @@
 // the public WorkflowEngine surface + the screen/action ids.
 use super::*;
 
+fn test_engine(mode: ExchangeMode) -> BleExchangeEngine {
+    BleExchangeEngine::new(
+        mode,
+        true,
+        vec![],
+        SystemClock::shared(),
+        Some("QR-PAYLOAD".to_string()),
+        Locale::ENGLISH,
+    )
+}
+
+fn text_at<'a>(screen: &'a ScreenModel, id: &str) -> Option<&'a str> {
+    screen
+        .components
+        .iter()
+        .find_map(|component| match component {
+            Component::Text {
+                id: component_id,
+                content,
+                ..
+            } if component_id == id => Some(content.as_str()),
+            _ => None,
+        })
+}
+
 fn discover(engine: &mut BleExchangeEngine) -> Option<ActionResult> {
     // Peer advertises a non-empty token; this engine's default
     // (empty) token sorts smaller, so it wins the tiebreak and
@@ -38,6 +63,38 @@ fn new_engine_renders_discovering_and_not_cancelled() {
         "exchange_ble_discovering"
     );
     assert!(!engine.was_cancelled());
+}
+
+// @internal
+#[test]
+fn radio_discovery_tells_the_user_to_check_the_person() {
+    for mode in [ExchangeMode::Magic, ExchangeMode::Glance] {
+        let screen = test_engine(mode).current_screen();
+        assert_eq!(
+            text_at(&screen, "radio_person_check"),
+            Some("When you see the other person's name, check with them that it is theirs."),
+            "missing warning for {mode:?}"
+        );
+    }
+}
+
+// @internal
+#[test]
+fn radio_success_reminds_the_user_to_check_the_person() {
+    for summary in [
+        None,
+        Some(Box::new(
+            crate::ui::exchange::success::ExchangeSuccessSummary::default(),
+        )),
+    ] {
+        let mut engine = test_engine(ExchangeMode::Glance);
+        engine.force_success(summary);
+        let screen = engine.current_screen();
+        assert_eq!(
+            text_at(&screen, "radio_person_reminder"),
+            Some("Check with the person that the name on this screen is theirs.")
+        );
+    }
 }
 
 // @internal

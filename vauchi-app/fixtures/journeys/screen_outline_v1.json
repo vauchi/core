@@ -1352,6 +1352,17 @@
                 "id": "ble_status",
                 "style": "body"
               }
+            },
+            {
+              "Text": {
+                "accessibility": {
+                  "description": null,
+                  "label": "len:72"
+                },
+                "content": "len:72",
+                "id": "radio_person_check",
+                "style": "body"
+              }
             }
           ],
           "revision": 1,
@@ -1995,6 +2006,17 @@
                 },
                 "content": "len:30",
                 "id": "ble_status",
+                "style": "body"
+              }
+            },
+            {
+              "Text": {
+                "accessibility": {
+                  "description": null,
+                  "label": "len:72"
+                },
+                "content": "len:72",
+                "id": "radio_person_check",
                 "style": "body"
               }
             }
@@ -2653,6 +2675,17 @@
                 },
                 "content": "len:30",
                 "id": "ble_status",
+                "style": "body"
+              }
+            },
+            {
+              "Text": {
+                "accessibility": {
+                  "description": null,
+                  "label": "len:72"
+                },
+                "content": "len:72",
+                "id": "radio_person_check",
                 "style": "body"
               }
             }

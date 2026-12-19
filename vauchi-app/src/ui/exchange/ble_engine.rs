@@ -29,7 +29,7 @@ use vauchi_core::{Command, Event};
 
 use super::ble::{
     BleActionOutcome, BleExchangeFlow, BleHardwareOutcome, BleStep, build_discovering_screen,
-    build_exchanging_screen, build_verifying_screen, handle_ble_action,
+    build_exchanging_screen, build_verifying_screen, handle_ble_action, person_check,
 };
 
 /// Action id for the Cancel button (any screen).
@@ -248,7 +248,11 @@ impl BleExchangeEngine {
     /// scan reports via `TextChanged` on [`GLANCE_SCAN_COMPONENT_ID`], so this
     /// screen adds no new action handler beyond `cancel`.
     fn build_glance_active_screen(&self) -> ScreenModel {
-        let mut components: Vec<Component> = Vec::new();
+        let mut components = vec![person_check(
+            self.locale,
+            "radio_person_check",
+            "exchange.ble.person_check.before",
+        )];
         if let Some(data) = &self.glance_qr {
             components.push(Component::QrCode {
                 id: GLANCE_OWN_QR_COMPONENT_ID.into(),
@@ -443,15 +447,24 @@ impl BleExchangeEngine {
         // transport's ending. The minimal chrome below is the degraded
         // fallback (persist failed / no summary handed over).
         if let Some(summary) = &self.success_summary {
-            return crate::ui::exchange::success::build_exchange_success_screen(
+            let mut screen = crate::ui::exchange::success::build_exchange_success_screen(
                 "exchange_success",
                 self.t("exchange.terminal.success"),
                 ACTION_DONE,
                 summary,
                 self.locale,
             );
+            screen.components.insert(
+                1,
+                person_check(
+                    self.locale,
+                    "radio_person_reminder",
+                    "exchange.ble.person_check.after",
+                ),
+            );
+            return screen;
         }
-        ScreenModel {
+        let mut screen = ScreenModel {
             screen_id: "exchange_success".into(),
             title: self.t("exchange.terminal.success"),
             subtitle: None,
@@ -476,7 +489,16 @@ impl BleExchangeEngine {
                 a11y: None,
             }],
             ..Default::default()
-        }
+        };
+        screen.components.insert(
+            1,
+            person_check(
+                self.locale,
+                "radio_person_reminder",
+                "exchange.ble.person_check.after",
+            ),
+        );
+        screen
     }
 
     /// RG-9: a fallback re-enters the exchange over another transport

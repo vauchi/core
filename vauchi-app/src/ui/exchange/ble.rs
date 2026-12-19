@@ -70,6 +70,15 @@ pub(super) enum BleHardwareOutcome {
 
 // ── Screen builders ────────────────────────────────────────────────────────
 
+pub(super) fn person_check(locale: Locale, id: &str, key: &str) -> Component {
+    Component::Text {
+        a11y: None,
+        id: id.into(),
+        content: get_string(locale, key),
+        style: TextStyle::Body,
+    }
+}
+
 pub(super) fn build_discovering_screen(mode: ExchangeMode, locale: Locale) -> ScreenModel {
     let t = |key: &str| get_string(locale, key);
     let (title_key, subtitle_key) = match mode {
@@ -95,12 +104,19 @@ pub(super) fn build_discovering_screen(mode: ExchangeMode, locale: Locale) -> Sc
         screen_id: "exchange_ble_discovering".into(),
         title: t(title_key),
         subtitle: Some(t(subtitle_key)),
-        components: vec![Component::Text {
-            a11y: None,
-            id: "ble_status".into(),
-            content: t("exchange.ble.scanning"),
-            style: TextStyle::Body,
-        }],
+        components: vec![
+            Component::Text {
+                a11y: None,
+                id: "ble_status".into(),
+                content: t("exchange.ble.scanning"),
+                style: TextStyle::Body,
+            },
+            person_check(
+                locale,
+                "radio_person_check",
+                "exchange.ble.person_check.before",
+            ),
+        ],
         contextual_actions: vec![ScreenAction {
             id: "cancel".into(),
             label: t("action.cancel"),

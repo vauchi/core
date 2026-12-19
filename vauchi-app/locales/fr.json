@@ -1069,6 +1069,8 @@
   "exchange.ble.glance_subtitle": "Montrez votre code ou scannez le leur",
   "exchange.ble.glance_unavailable": "Coup d'œil n'est pas disponible dans cette version de l'application. Utilisez plutôt Survol ou Lien.",
   "exchange.ble.peer_unverified": "Les informations de l'autre téléphone n'ont pas pu être vérifiées.",
+  "exchange.ble.person_check.after": "Demandez à la personne si le nom affiché sur cet écran est bien le sien.",
+  "exchange.ble.person_check.before": "Lorsque vous voyez le nom de l'autre personne, demandez-lui si c'est bien le sien.",
   "exchange.ble.ready_bump_subtitle": "Cognez vos téléphones pour échanger",
   "exchange.ble.ready_bump_title": "Prêt à cogner",
   "exchange.ble.ready_shake_subtitle": "Secouez les deux téléphones ensemble pour échanger",

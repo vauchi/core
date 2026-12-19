@@ -1069,6 +1069,8 @@
   "exchange.ble.glance_subtitle": "Show your code or scan theirs",
   "exchange.ble.glance_unavailable": "Glance is not available in this version of the app. Use Hover or Link instead.",
   "exchange.ble.peer_unverified": "The other phone's details could not be verified.",
+  "exchange.ble.person_check.after": "Check with the person that the name on this screen is theirs.",
+  "exchange.ble.person_check.before": "When you see the other person's name, check with them that it is theirs.",
   "exchange.ble.ready_bump_subtitle": "Bump your phones together to exchange",
   "exchange.ble.ready_bump_title": "Ready to bump",
   "exchange.ble.ready_shake_subtitle": "Shake both phones together to exchange",

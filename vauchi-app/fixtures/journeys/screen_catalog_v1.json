@@ -20593,6 +20593,17 @@
                       "description": null
                     }
                   }
+                },
+                {
+                  "Text": {
+                    "id": "radio_person_check",
+                    "content": "When you see the other person's name, check with them that it is theirs.",
+                    "style": "body",
+                    "accessibility": {
+                      "label": "When you see the other person's name, check with them that it is theirs.",
+                      "description": null
+                    }
+                  }
                 }
               ]
             }
@@ -21001,6 +21012,17 @@
                       "description": null
                     }
                   }
+                },
+                {
+                  "Text": {
+                    "id": "radio_person_check",
+                    "content": "When you see the other person's name, check with them that it is theirs.",
+                    "style": "body",
+                    "accessibility": {
+                      "label": "When you see the other person's name, check with them that it is theirs.",
+                      "description": null
+                    }
+                  }
                 }
               ]
             }
@@ -21393,6 +21415,17 @@
                     "style": "body",
                     "accessibility": {
                       "label": "Scanning for nearby devices...",
+                      "description": null
+                    }
+                  }
+                },
+                {
+                  "Text": {
+                    "id": "radio_person_check",
+                    "content": "When you see the other person's name, check with them that it is theirs.",
+                    "style": "body",
+                    "accessibility": {
+                      "label": "When you see the other person's name, check with them that it is theirs.",
                       "description": null
                     }
                   }

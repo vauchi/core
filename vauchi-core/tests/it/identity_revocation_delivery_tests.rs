@@ -198,7 +198,7 @@ fn same_minute_publish_reports_zero_flushed_when_tick_deferred() {
         .unwrap();
     assert_eq!(
         flushed, 0,
-        "must not report 0x07 flushed when sync_cohort deferred as TooSoon"
+        "must not report 0x14 flushed when sync_cohort deferred as TooSoon"
     );
 }
 
@@ -218,7 +218,7 @@ fn published_unacked_revocation_does_not_starve_other_contacts_card_updates() {
     let met_carol = cohort_meet(&alice, &carol, now);
     sync_rounds(&relays, &mut [&mut alice, &mut bob, &mut carol], 6);
 
-    // Publish 0x07 only to Bob while Bob stays offline (never sends kind-4 ACK).
+    // Publish 0x14 only to Bob while Bob stays offline (never sends kind-4 ACK).
     relays.clock.advance(Duration::from_secs(MINUTE));
     let rev_bob = vauchi_core::network::IdentityRevoked::create(
         alice.identity().unwrap(),
@@ -228,7 +228,7 @@ fn published_unacked_revocation_does_not_starve_other_contacts_card_updates() {
     let flushed = alice
         .publish_identity_revocations_to_cohorts(&[rev_bob])
         .unwrap();
-    assert_eq!(flushed, 1, "Bob's 0x07 should publish to the relay");
+    assert_eq!(flushed, 1, "Bob's 0x14 should publish to the relay");
 
     // Now Alice updates a field visible to Carol; Bob's un-ACKed 0x07 must not
     // starve Carol's card update.

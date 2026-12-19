@@ -13,9 +13,12 @@
 
 use std::time::Duration;
 
+use vauchi_core::sync::SyncItem;
 use vauchi_core::{ContactField, FieldType, Vauchi};
 
-use crate::common::own_devices::{Linked, linked_then_met, publish};
+use crate::common::own_devices::{
+    Linked, accept_sequenced, linked_then_met, publish, take_sequenced_journal,
+};
 
 const ROUNDS: usize = 16;
 
@@ -45,14 +48,14 @@ fn bob_s_devices_the_tablet_knows(alice: &Linked) -> Option<usize> {
         .map(|registry| registry.active_devices().len())
 }
 
-fn the_tablet_shares_a_phone_number_with_bob(tablet: &Vauchi, bob_at_alice: &str) {
-    let mut card = tablet.own_card().expect("card").expect("own card");
+fn share_a_phone_number(profile: &Vauchi, contact_id: &str) {
+    let mut card = profile.own_card().expect("card").expect("own card");
     let field = ContactField::new(FieldType::Phone, "Mobile", "+12025550811", 0);
     let field_id = field.id().to_string();
     card.add_field(field).expect("field");
-    tablet.update_own_card(&card).expect("card update");
-    tablet
-        .set_contact_visibility_override(bob_at_alice, &field_id, true)
+    profile.update_own_card(&card).expect("card update");
+    profile
+        .set_contact_visibility_override(contact_id, &field_id, true)
         .expect("visibility");
 }
 
@@ -74,7 +77,7 @@ fn alice_s_entries_at_bob(alice: &Linked) -> Vec<String> {
 fn control_with_the_phone_still_syncing_the_linked_device_s_edit_reaches_the_contact() {
     let mut alice = linked_then_met();
     the_tablet_comes_to_list_bob(&mut alice);
-    the_tablet_shares_a_phone_number_with_bob(&alice.tablet, &alice.met.b_at_a);
+    share_a_phone_number(&alice.tablet, &alice.met.b_at_a);
 
     for _ in 0..ROUNDS {
         publish(&alice.relays, &mut alice.tablet);
@@ -90,16 +93,10 @@ fn control_with_the_phone_still_syncing_the_linked_device_s_edit_reaches_the_con
 
 // @internal
 #[test]
-#[ignore = "red on c294e0668, vauchi/private#1644"]
 fn a_linked_device_s_edit_reaches_the_contact_after_the_exchanging_device_is_lost() {
     let mut alice = linked_then_met();
     the_tablet_comes_to_list_bob(&mut alice);
-    assert_eq!(
-        bob_s_devices_the_tablet_knows(&alice),
-        None,
-        "the phone is lost before it passed Bob's device registry on"
-    );
-    the_tablet_shares_a_phone_number_with_bob(&alice.tablet, &alice.met.b_at_a);
+    share_a_phone_number(&alice.tablet, &alice.met.b_at_a);
 
     // The control's rounds with the phone's sync left out: the minute it
     // would have taken still passes.
@@ -110,9 +107,71 @@ fn a_linked_device_s_edit_reaches_the_contact_after_the_exchanging_device_is_los
     }
 
     assert_eq!(
+        bob_s_devices_the_tablet_knows(&alice),
+        Some(1),
+        "Bob's registry must reach the tablet"
+    );
+    assert_eq!(
         alice_s_entries_at_bob(&alice),
         vec!["+12025550811".to_string()],
         "{ROUNDS} rounds after the phone's last sync the tablet knows {:?} of Bob's devices",
         bob_s_devices_the_tablet_knows(&alice)
     );
+}
+
+// @internal
+#[test]
+fn a_contact_s_edit_reaches_the_linked_device_after_the_exchanging_device_is_lost() {
+    let mut alice = linked_then_met();
+    the_tablet_comes_to_list_bob(&mut alice);
+    share_a_phone_number(&alice.bob, &alice.met.a_at_b);
+
+    for _ in 0..ROUNDS {
+        publish(&alice.relays, &mut alice.bob);
+        alice.relays.clock.advance(Duration::from_secs(60));
+        publish(&alice.relays, &mut alice.tablet);
+    }
+
+    assert_eq!(
+        bob_s_devices_the_tablet_knows(&alice),
+        Some(1),
+        "Bob's registry must reach the tablet"
+    );
+    let fields: Vec<String> = alice
+        .tablet
+        .get_contact(&alice.met.b_at_a)
+        .expect("lookup")
+        .expect("the tablet holds Bob")
+        .card()
+        .fields()
+        .iter()
+        .map(|field| field.value().to_string())
+        .collect();
+    assert_eq!(fields, vec!["+12025550811".to_string()]);
+}
+
+// @internal
+#[test]
+fn a_new_exchange_journals_contact_and_registry_atomically() {
+    let alice = linked_then_met();
+    let journal = take_sequenced_journal(&alice.phone, &alice.tablet);
+    assert!(
+        journal.iter().any(|(item, _)| matches!(
+            item,
+            SyncItem::ContactAddedWithRegistry { contact_data, registry, .. }
+                if contact_data.id == alice.met.b_at_a && registry.contact_id == alice.met.b_at_a
+        )),
+        "one item must carry both contact and registry: {journal:?}"
+    );
+    assert!(
+        !journal.iter().any(|(item, _)| matches!(
+            item,
+            SyncItem::ContactRegistryReceived { contact_id, .. } if contact_id == &alice.met.b_at_a
+        )),
+        "the new exchange does not need a second registry item"
+    );
+
+    let accepted = accept_sequenced(&alice.phone, &alice.tablet, journal);
+    alice.tablet.apply_sync_items(accepted).unwrap();
+    assert_eq!(bob_s_devices_the_tablet_knows(&alice), Some(1));
 }

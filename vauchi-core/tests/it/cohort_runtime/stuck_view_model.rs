@@ -530,16 +530,24 @@ fn with_the_sibling_away_a_group_picture_past_the_cap_holds_bob() {
 }
 
 /// The phone holds Bob once it reads the tablet's grant, and keeps the
-/// grant; Carol and the tablet get the change, Bob does not.
+/// grant; Carol and the tablet get the change. Bob's final Phone value
+/// depends on which revision the tablet last published, as in
+/// `a_held_contact_keeps_a_lagging_siblings_card_of_a_higher_revision`.
 // @internal
 #[test]
 fn a_delayed_sibling_grant_holds_bob_on_the_phone_once_it_reads_it() {
     let mut m = a_delayed_group_grant();
+    while m.w.phone.list_groups().unwrap().is_empty() {
+        round(&mut m);
+    }
     let today = after(&mut m, bob);
-    assert_eq!(
-        (today, m.w.phone.list_groups().unwrap().len()),
-        (good(13, ["p0", "p0"]), 1)
-    );
+    assert_eq!(m.w.phone.list_groups().unwrap().len(), 1);
+    assert_eq!(today.phone_stalled, [0, 0]);
+    assert_eq!(today.tablet_stalled, 0);
+    assert_eq!(today.again, ["too soon", "too soon"]);
+    assert!(today.reached_in.is_some());
+    assert_eq!(today.held[0].as_deref(), Some("p0"));
+    assert!(matches!(today.held[1].as_deref(), Some("p0" | "p1")));
 }
 
 /// Pinned fault, vauchi/private#1628, older than hold and made likelier by

@@ -641,9 +641,6 @@ fn field_visibility_fallback(world: &mut VauchiWorld) {
 // ── Two-Mode Visibility (visibility_labels.feature §Two-Mode) ──────────────
 // Note: `Given I have a group {string}` and `When I create a group {string}` are
 // already bound in contacts.rs — intentionally absent here to avoid ambiguity.
-// Note: `Then the phone field should be marked as shown` is NOT bound because
-// `delete_group_and_repropagate` does not automatically make group-only fields
-// public; the "Transition from groups to no-group mode" scenario stays skipped.
 
 /// Asserts there are no visibility groups (true for a fresh world).
 #[given("I have no groups")]
@@ -701,6 +698,19 @@ fn delete_group_by_name(world: &mut VauchiWorld, name: String) {
     let gid = world.group_id(&name);
     world.vauchi.delete_group_and_repropagate(&gid).unwrap();
     world.groups.remove(&name);
+}
+
+#[then("the phone field should be marked as shown")]
+fn phone_marked_shown(world: &mut VauchiWorld) {
+    let field_id = world.own_field_id("Phone");
+    let card = world.vauchi.own_card().unwrap().unwrap();
+    assert!(card.is_field_shown(&field_id));
+}
+
+#[then("I should be in no-group visibility mode")]
+fn no_group_visibility_mode(world: &mut VauchiWorld) {
+    let count = world.vauchi.list_groups().unwrap().len();
+    assert_eq!(count, 0, "expected no visibility groups, found {count}");
 }
 
 /// Verifies the "Email"-labeled field is explicitly visible to everyone.

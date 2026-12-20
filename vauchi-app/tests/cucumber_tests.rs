@@ -450,7 +450,10 @@ fn run_the_features() {
 /// Wired scenarios this branch's Core does not pass yet, each with the gate
 /// that tracks it. They run apart from the rest and must fail, so the entry
 /// goes as soon as one passes; the steps stay bound and compiled.
-const NOT_YET_PASSING: &[(&str, &str)] = &[];
+const NOT_YET_PASSING: &[(&str, &str)] = &[(
+    "Restored contacts continue exchanging updates",
+    "vauchi/private#1375 restored-device bootstrap",
+)];
 
 fn not_yet_passing(scenario: &cucumber::gherkin::Scenario) -> bool {
     NOT_YET_PASSING

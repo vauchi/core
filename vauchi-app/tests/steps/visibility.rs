@@ -700,11 +700,11 @@ fn delete_group_by_name(world: &mut VauchiWorld, name: String) {
     world.groups.remove(&name);
 }
 
-#[then("the phone field should be marked as shown")]
-fn phone_marked_shown(world: &mut VauchiWorld) {
+#[then("the phone field should be marked as hidden")]
+fn phone_marked_hidden(world: &mut VauchiWorld) {
     let field_id = world.own_field_id("Phone");
     let card = world.vauchi.own_card().unwrap().unwrap();
-    assert!(card.is_field_shown(&field_id));
+    assert!(!card.is_field_shown(&field_id));
 }
 
 #[then("I should be in no-group visibility mode")]

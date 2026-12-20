@@ -21,6 +21,12 @@ path = "junit.xml"
 filter = "binary(it) & test(=duress_at_rest_tests::the_seal_has_a_bucket_s_length_and_reopens_to_the_same_tags)"
 threads-required = "num-test-threads"
 
+# Four disk-backed view-fit cases exceeded 180 seconds amid full-suite I/O;
+# reserve the pool without reducing cases or extending the timeout (#1618).
+[[profile.default.overrides]]
+filter = "binary(it) & test(=cohort_runtime_tests::view_fit_property::after_every_write_every_tick_runs_or_the_write_changed_nothing)"
+threads-required = "num-test-threads"
+
 # File-based SQLite concurrency tests spawn internal threads that compete for
 # write locks. Under heavy parallel test execution (coverage:workspace with
 # ~3700 tests on 16 cores), the external I/O pressure pushes SQLite lock

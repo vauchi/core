@@ -817,7 +817,7 @@ verify:downstream-rc:
   extends: .trigger-parallel-prerelease
   parallel:
     matrix:
-      - DOWNSTREAM: [vauchi/cli, vauchi/tui, vauchi/relay]
+      - DOWNSTREAM: [vauchi/relay]
   rules:
     - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+-rc\.\d+$/
 

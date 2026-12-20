@@ -27,6 +27,12 @@ threads-required = "num-test-threads"
 filter = "binary(it) & test(=cohort_runtime_tests::view_fit_property::after_every_write_every_tick_runs_or_the_write_changed_nothing)"
 threads-required = "num-test-threads"
 
+# The crash sweep makes the same disk-heavy requests and hit the same limit
+# on the merge train; isolate it without changing its places or timeout.
+[[profile.default.overrides]]
+filter = "binary(it) & test(=cohort_runtime_tests::crash_sweep::a_cohort_tick_ended_at_any_place_loses_nothing_and_reuses_no_slot)"
+threads-required = "num-test-threads"
+
 # File-based SQLite concurrency tests spawn internal threads that compete for
 # write locks. Under heavy parallel test execution (coverage:workspace with
 # ~3700 tests on 16 cores), the external I/O pressure pushes SQLite lock

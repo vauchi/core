@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "sync-build-modes"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "tempfile",
  "vauchi-core",
@@ -4549,7 +4549,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vauchi-app"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "base64",
  "cucumber",
@@ -4575,7 +4575,7 @@ dependencies = [
 
 [[package]]
 name = "vauchi-cabi"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "cbindgen",
  "serde_json",
@@ -4602,7 +4602,7 @@ dependencies = [
 
 [[package]]
 name = "vauchi-core"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "argon2",
  "base64",
@@ -4662,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "vauchi-core-testkit"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "argon2",
  "base64",
@@ -4682,7 +4682,7 @@ dependencies = [
 
 [[package]]
 name = "vauchi-platform"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "base64",
  "crc32fast",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "vauchi-protocol"
-version = "0.112.0"
+version = "0.113.0"
 dependencies = [
  "proptest",
  "schemars 0.8.22",

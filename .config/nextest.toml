@@ -80,7 +80,7 @@ max-threads = 8
 [[profile.default.overrides]]
 filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_14/)"
 test-group = "block-wipe-window"
-threads-required = 2
+threads-required = "num-test-threads"
 
 [[profile.default.overrides]]
 filter = "binary(it) & test(/^block_wipe_window_tests::a_contact_back_on_day_(20|27|28)/)"

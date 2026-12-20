@@ -464,32 +464,11 @@ impl BleExchangeEngine {
             );
             return screen;
         }
-        let mut screen = ScreenModel {
-            screen_id: "exchange_success".into(),
-            title: self.t("exchange.terminal.success"),
-            subtitle: None,
-            components: vec![Component::StatusIndicator {
-                id: "success_status".into(),
-                icon: None,
-                title: self.t("exchange.terminal.complete"),
-                detail: None,
-                status: Status::Success,
-                status_label: self.t(Status::Success.label_key()),
-                a11y: Some(A11y {
-                    label: Some(self.t("exchange.terminal.complete")),
-                    hint: Some(self.t("exchange.terminal.complete_hint")),
-                    role: None,
-                }),
-            }],
-            contextual_actions: vec![ScreenAction {
-                id: ACTION_DONE.into(),
-                label: self.t("action.done"),
-                style: ActionStyle::Primary,
-                enabled: true,
-                a11y: None,
-            }],
-            ..Default::default()
-        };
+        let mut screen = crate::ui::exchange::success::build_minimal_exchange_success_screen(
+            self.t("exchange.terminal.success"),
+            ACTION_DONE,
+            self.locale,
+        );
         screen.components.insert(
             1,
             person_check(

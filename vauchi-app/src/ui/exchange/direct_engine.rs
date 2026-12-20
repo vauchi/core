@@ -217,32 +217,11 @@ impl DirectTransportEngine {
                 self.locale,
             );
         }
-        ScreenModel {
-            screen_id: "exchange_success".into(),
-            title: self.t("exchange.terminal.success"),
-            subtitle: None,
-            components: vec![Component::StatusIndicator {
-                id: "success_status".into(),
-                icon: None,
-                title: self.t("exchange.terminal.complete"),
-                detail: None,
-                status: Status::Success,
-                status_label: self.t(Status::Success.label_key()),
-                a11y: Some(A11y {
-                    label: Some(self.t("exchange.terminal.complete")),
-                    hint: Some(self.t("exchange.terminal.complete_hint")),
-                    role: None,
-                }),
-            }],
-            contextual_actions: vec![ScreenAction {
-                id: ACTION_DONE.into(),
-                label: self.t("action.done"),
-                style: ActionStyle::Primary,
-                enabled: true,
-                a11y: None,
-            }],
-            ..Default::default()
-        }
+        super::success::build_minimal_exchange_success_screen(
+            self.t("exchange.terminal.success"),
+            ACTION_DONE,
+            self.locale,
+        )
     }
 
     fn build_failed_screen(&self, detail: Option<String>) -> ScreenModel {

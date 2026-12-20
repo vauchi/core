@@ -59,6 +59,42 @@ pub(crate) fn completion_title_key(summary: &ExchangeSuccessSummary) -> &'static
     }
 }
 
+/// Build the minimal success `ScreenModel` used when an engine has no rich
+/// exchange summary.
+pub fn build_minimal_exchange_success_screen(
+    title: impl Into<String>,
+    done_action_id: &str,
+    locale: Locale,
+) -> ScreenModel {
+    let t = |key: &str| crate::i18n::get_string(locale, key);
+    ScreenModel {
+        screen_id: "exchange_success".into(),
+        title: title.into(),
+        subtitle: None,
+        components: vec![Component::StatusIndicator {
+            id: "success_status".into(),
+            icon: None,
+            title: t("exchange.terminal.complete"),
+            detail: None,
+            status: Status::Success,
+            status_label: t(Status::Success.label_key()),
+            a11y: Some(A11y {
+                label: Some(t("exchange.terminal.complete")),
+                hint: Some(t("exchange.terminal.complete_hint")),
+                role: None,
+            }),
+        }],
+        contextual_actions: vec![ScreenAction {
+            id: done_action_id.into(),
+            label: t("action.done"),
+            style: ActionStyle::Primary,
+            enabled: true,
+            a11y: None,
+        }],
+        ..Default::default()
+    }
+}
+
 /// Build the shared success `ScreenModel`.
 ///
 /// `screen_id` is the calling engine's screen id (so per-engine frontend

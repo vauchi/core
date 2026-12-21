@@ -138,7 +138,6 @@ fn a_full_backup_restored_on_a_new_install_is_a_new_device_with_new_seed_epochs(
 
 // @internal
 #[test]
-#[ignore = "vauchi/private#1492: a restored install is not enrolled in the cohort, so it never writes and the reuse scan cannot run: Alice must sync and write after the path, or the scan proves nothing: 0 records; syncs [Err(\"invalid state: cohort session state unavailable\") x6]"]
 fn a_restored_install_syncs_and_seals_at_no_address_twice() {
     let (mut world, from, _) = restored_from_a_full_backup();
     let mark = world.written[ALICE].len();

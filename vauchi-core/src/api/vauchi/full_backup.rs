@@ -271,6 +271,12 @@ impl ProfileEngine {
             .device_info()
             .to_registered(identity.master_seed())
             .with_signing_key(*device_key.public_key().as_bytes());
+        #[cfg(feature = "notice-core")]
+        let entry = crate::identity::RegisteredDevice {
+            notice_cohort: Some(1),
+            notice_capability_version: 1,
+            ..entry
+        };
         let registry = match backed_up {
             Some(mut registry) => {
                 registry

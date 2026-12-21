@@ -172,7 +172,7 @@ fn backup_treated_as_version_four(world: &mut VauchiWorld) {
 }
 
 /// Keeps valid hex encoding while replacing the format byte with an unknown version.
-#[when("the first byte is not a known version (0x04 identity, 0x08 password snapshot)")]
+#[when("the first byte is not a known version (0x04 identity, 0x08 or 0x09 password snapshot)")]
 fn first_byte_unknown_version(world: &mut VauchiWorld) {
     let encoded = world.backup_data.as_ref().expect("no backup data");
     let mut data = hex::decode(encoded).expect("backup is valid hex");

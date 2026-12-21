@@ -48,13 +48,13 @@ impl WeakPassword {
             .as_ref()
             .expect("a strong password does not export");
         assert!(
-            backup.starts_with("08"),
-            "the strong password's export is not a version 8 file"
+            backup.starts_with("09"),
+            "the strong password's export is not a version 9 file"
         );
     }
 }
 
-/// A version 8 full backup, under `PASSWORD`, of an install named Alice
+/// A version 9 full backup, under `PASSWORD`, of an install named Alice
 /// with one exchanged contact, Bob, in a group named Work.
 pub fn full_backup() -> Vec<u8> {
     let mut source = Vauchi::in_memory().unwrap();

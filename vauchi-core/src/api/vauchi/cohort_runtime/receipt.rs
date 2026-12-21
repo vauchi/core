@@ -19,6 +19,7 @@ pub(super) struct Prepared<'a> {
     _writer: NoticeWriter<'a>,
     state: Checkpoint,
     pairs: Vec<ObservedPair>,
+    genesis: Vec<super::genesis::Channel>,
     observed: NoticeRuntimeSnapshot,
     lease: Option<Lease>,
     pub(super) device: [u8; 32],
@@ -29,7 +30,7 @@ impl<'a> Prepared<'a> {
     pub(super) fn capture(
         storage: &'a Storage,
         writer: NoticeWriter<'a>,
-        value: Value,
+        mut value: Value,
         allow_locked: bool,
         now: u64,
     ) -> VauchiResult<Self> {
@@ -81,11 +82,23 @@ impl<'a> Prepared<'a> {
             };
             pairs.push(ObservedPair { pair, snapshots });
         }
+        for channel in &mut value.genesis {
+            let snapshot = notices.snapshot(
+                &channel.contact_id,
+                NoticeStateKind::GenesisOutbox,
+                &[0; 32],
+            )?;
+            if snapshot.state() != Some(channel.expected()?.as_slice()) {
+                return Err(StorageError::NoticeMoved.into());
+            }
+            channel.snapshot = snapshot;
+        }
         Ok(Self {
             storage,
             _writer: writer,
             state: value.state,
             pairs,
+            genesis: value.genesis,
             observed,
             lease,
             device: value.device,
@@ -155,7 +168,17 @@ impl<'a> Prepared<'a> {
         } else {
             Vec::new()
         };
-        let mut writes = Vec::new();
+        let mut writes = if complete {
+            self.genesis
+                .iter_mut()
+                .map(|channel| {
+                    channel.acknowledge(now);
+                    channel.save()
+                })
+                .collect::<VauchiResult<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
         let mut own_writes = Vec::new();
         for (pair, (sender_bytes, receiver_bytes, pending_bytes)) in
             self.pairs.into_iter().zip(states)

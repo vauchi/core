@@ -35,6 +35,7 @@ pub(super) struct Value {
     pub(super) cohort: u32,
     pub(super) created_at: u64,
     pub(super) read: ReadResult,
+    pub(super) genesis: Vec<super::genesis::Channel>,
     /// Contacts this tick sends a card that differs from the one this
     /// device last published to them (vauchi/private#848).
     pub(super) edited_cards_sent: usize,
@@ -178,6 +179,10 @@ pub(super) fn draft(
     )?;
     super::stream::queue_pending_transport_acks(engine, &mut pairs)?;
     super::own_sync::queue_pending_own_transport_acks(engine, &mut pairs)?;
+    let restored_contacts = super::genesis::contacts(engine, &context)?;
+    super::genesis::queue_restored_registry_announcements(engine, &restored_contacts, now)?;
+    let (genesis_contents, genesis_channels) = super::genesis::write(engine, &context, now)?;
+    read.genesis.extend(genesis_channels);
     let stream_dirs: Vec<StreamDirectionId> = pairs
         .iter()
         .map(|pair| {
@@ -227,6 +232,7 @@ pub(super) fn draft(
                 outbox: &mut outbox_snap.outbox,
                 directions: &stream_dirs,
                 batch_pub_order: tick,
+                genesis_notices: genesis_contents,
                 urgent_subject_key: urgent_self_removal
                     .then(super::own_sync::device_registry_subject_key),
             }),
@@ -848,11 +854,18 @@ fn finish_draft(
     pairs: Vec<ObservedPair>,
     context: &Context,
     write_directions: bool,
-    read: ReadResult,
+    mut read: ReadResult,
     mut writes: Vec<(NoticeSnapshot, Zeroizing<Vec<u8>>)>,
     edited_cards_sent: usize,
 ) -> VauchiResult<NoticeRuntimeDraft<Preparation>> {
+    let genesis = std::mem::take(&mut read.genesis);
     let mut own_writes = Vec::new();
+    writes.extend(
+        genesis
+            .iter()
+            .map(super::genesis::Channel::save)
+            .collect::<VauchiResult<Vec<_>>>()?,
+    );
     let mut ready = Vec::new();
     for pair in pairs {
         let pair = if write_directions {
@@ -874,6 +887,7 @@ fn finish_draft(
             cohort: context.cohort,
             created_at: context.created_at,
             read,
+            genesis,
             edited_cards_sent,
         })),
     })

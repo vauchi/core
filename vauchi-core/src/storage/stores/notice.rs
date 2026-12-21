@@ -49,6 +49,8 @@ pub enum NoticeStateKind {
     Receiver,
     Publisher,
     Pending,
+    GenesisOutbox,
+    GenesisPending,
 }
 
 impl NoticeStateKind {
@@ -58,6 +60,8 @@ impl NoticeStateKind {
             Self::Receiver => 2,
             Self::Publisher => 3,
             Self::Pending => 4,
+            Self::GenesisOutbox => 5,
+            Self::GenesisPending => 6,
         }
     }
 }
@@ -328,7 +332,12 @@ impl NoticeStore<'_> {
         resolve_sealing_key(
             self.key,
             self.receive_key,
-            matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher),
+            matches!(
+                kind,
+                NoticeStateKind::Sender
+                    | NoticeStateKind::Publisher
+                    | NoticeStateKind::GenesisOutbox
+            ),
             |k| notice_key_under_storage_key(k, contact_id),
             |k| notice_key_under_receive_key(k, contact_id),
         )
@@ -343,7 +352,12 @@ impl NoticeStore<'_> {
         resolve_opening_key(
             self.key,
             self.receive_key,
-            matches!(kind, NoticeStateKind::Sender | NoticeStateKind::Publisher),
+            matches!(
+                kind,
+                NoticeStateKind::Sender
+                    | NoticeStateKind::Publisher
+                    | NoticeStateKind::GenesisOutbox
+            ),
             sealed_with_receive_key,
             "outgoing notice state requires storage protection",
             |k| notice_key_under_storage_key(k, contact_id),

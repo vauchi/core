@@ -287,7 +287,7 @@ fn a_full_backup_snapshot_carries_the_number_field_in_its_identity_section() {
 
     let backup = hex::decode(vauchi.export_full_backup(PASSWORD).unwrap()).unwrap();
 
-    assert_eq!(backup[0], 8);
+    assert_eq!(backup[0], 9);
     let field = format!("{}{}", hex::encode(number.to_le_bytes()), "0".repeat(24));
     let section = format!(
         r#""identity":{{"display_name":"Alice","master_seed_b64":"{SEED_B64}","device_number":"{field}","device_name":"Phone"}}"#

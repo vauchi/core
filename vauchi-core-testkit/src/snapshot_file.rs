@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A version 8 full-backup file opened with its password, and sealed again
+//! A version 8 or 9 full-backup file opened with its password, and sealed again
 //! after a test changed what it holds (vauchi/private#1500): `header ||
 //! payload_0 || payload_1`, each payload a length-framed, zero-padded zlib
 //! snapshot sealed under its own Argon2id key with the header as associated

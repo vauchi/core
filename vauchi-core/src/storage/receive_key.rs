@@ -141,7 +141,7 @@ impl Storage {
             .conn
             .prepare(
                 "SELECT contact_id, kind, peer_device_id, state_encrypted
-                 FROM notice_states WHERE sealed_with_receive_key = 0 AND kind IN (2, 4)",
+                 FROM notice_states WHERE sealed_with_receive_key = 0 AND kind IN (2, 4, 6)",
             )?
             .query_map([], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))

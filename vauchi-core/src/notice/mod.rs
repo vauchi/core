@@ -16,6 +16,7 @@ pub mod card;
 pub mod chain;
 pub mod content;
 pub mod direction;
+pub mod genesis_content;
 pub mod groups;
 pub mod keys;
 pub mod own_pairing;

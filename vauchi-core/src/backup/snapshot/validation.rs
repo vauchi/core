@@ -75,6 +75,14 @@ impl BackupSnapshot {
         };
         let contacts = self.restore_contacts()?;
         let ids = unique(contacts.iter().map(|contact| contact.id()))?;
+        let routing_ids = unique(
+            self.contact_routing
+                .iter()
+                .map(|routing| routing.contact_id.as_str()),
+        )?;
+        if !routing_ids.is_subset(&ids) {
+            return Err(invalid());
+        }
         for (state, contact) in self.contacts.iter().zip(&contacts) {
             state.validate(contact)?;
             validate_card(contact.card())?;

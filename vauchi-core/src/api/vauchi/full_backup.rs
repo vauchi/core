@@ -187,6 +187,28 @@ impl ProfileEngine {
                 for contact in &contacts {
                     storage.contacts().save_contact(contact)?;
                 }
+                for routing in &snapshot.contact_routing {
+                    let contact = contacts
+                        .iter()
+                        .find(|contact| contact.id() == routing.contact_id)
+                        .ok_or_else(|| {
+                            VauchiError::InvalidState(
+                                "backup routing names an unknown contact".into(),
+                            )
+                        })?;
+                    let owner = contact.public_key().ok_or_else(|| {
+                        VauchiError::InvalidState("backup routing names no identity".into())
+                    })?;
+                    storage.device().save_contact_device_registry(
+                        &routing.contact_id,
+                        &routing.registry,
+                        owner,
+                        u64::MAX,
+                    )?;
+                    storage
+                        .device()
+                        .save_contact_device_pins(&routing.contact_id, &routing.pins)?;
+                }
                 for group in &groups {
                     storage.labels().save_group(group)?;
                 }

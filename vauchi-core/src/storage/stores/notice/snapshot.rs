@@ -12,7 +12,7 @@ mod runtime_tests;
 
 /// One observation, including absence, bound to its contact, kind and device.
 /// The private ciphertext and version identify this exact stored generation.
-#[cfg_attr(test, derive(Clone))]
+#[derive(Clone)]
 pub struct NoticeSnapshot {
     contact_id: String,
     kind: NoticeStateKind,

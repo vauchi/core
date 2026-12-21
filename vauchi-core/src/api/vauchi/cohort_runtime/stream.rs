@@ -537,6 +537,12 @@ pub(super) fn maintain_contact_outbox(
             .registry_activation()
             .load_activation_with_updated_at(contact_id)?
             .unwrap_or_else(|| (ActivationTracker::new(), 0));
+        if tracker
+            .outstanding_push()
+            .is_some_and(|(_, version)| version > own_version)
+        {
+            continue;
+        }
         let confirmed = tracker.state() == ActivationState::Active
             && tracker.our_version_acked() == Some(own_version);
         if !confirmed && !tracker.may_push(own_version) {

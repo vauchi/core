@@ -486,6 +486,8 @@ mod notice_device_tests;
 mod notice_direction_tests;
 mod notice_early_refresh_tests;
 mod notice_fairness_tests;
+#[cfg(feature = "notice-core")]
+mod notice_genesis_content_tests;
 mod notice_groups_tests;
 mod notice_key_schedule_tests;
 #[cfg(feature = "notice-core")]

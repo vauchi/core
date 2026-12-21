@@ -265,7 +265,7 @@ fn the_weak_password_assertions_refuse_what_was_accepted_or_differs() {
     };
     assert_refuses_with(
         || old_format.assert_a_strong_password_still_exports(),
-        "the strong password's export is not a version 8 file",
+        "the strong password's export is not a version 9 file",
     );
 }
 

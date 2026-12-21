@@ -48,6 +48,7 @@ pub(super) struct ReadResult {
     /// Verified inbound `KIND_IDENTITY_REVOKED` (`0x14`) records deferred until
     /// `Prepared::finish` saves `notice_direction_state` (`vauchi/private#1375`).
     pub(super) revocations: Vec<crate::network::IdentityRevoked>,
+    pub(super) genesis: Vec<super::genesis::Channel>,
 }
 
 impl ReadResult {
@@ -65,6 +66,7 @@ impl ReadResult {
             deferred_covers,
             looked_back,
             revocations,
+            genesis,
         } = other;
         self.received += received;
         self.fetched += fetched;
@@ -77,6 +79,7 @@ impl ReadResult {
         self.deferred_covers.extend(deferred_covers);
         self.looked_back |= looked_back;
         self.revocations.extend(revocations);
+        self.genesis.extend(genesis);
     }
 }
 
@@ -358,6 +361,7 @@ pub(super) fn apply_to<'a>(
             )?;
         }
     }
+    super::genesis::receive(engine, context, &window.notices, now, &mut result)?;
     Ok(result)
 }
 

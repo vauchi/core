@@ -238,6 +238,7 @@ pub struct StreamSchedule<'a> {
     pub outbox: &'a mut StreamOutbox,
     pub directions: &'a [StreamDirectionId],
     pub batch_pub_order: u64,
+    pub genesis_notices: Vec<Notice>,
     /// When set (urgent self-removal, vauchi/private#1486 slice 6), skips
     /// card content writes so 100% of `FAST`'s content slots go to the stream
     /// and schedules own-device entries matching this subject key first.
@@ -394,6 +395,9 @@ impl Session {
         // Urgent self-removal skips card content writes so 100% of FAST's
         // content slots carry the signed revocation (slice 6, Codex F2).
         let urgent_subject_key = stream.as_ref().and_then(|s| s.urgent_subject_key);
+        let genesis_reserved = stream
+            .as_ref()
+            .map_or(0, |schedule| schedule.genesis_notices.len());
         if let (Some(sched), Some(subj)) = (stream.as_mut(), urgent_subject_key) {
             sched.outbox.prioritize_own_subject(subj);
         }
@@ -403,11 +407,12 @@ impl Session {
                     .has_unwritten_kind(d, super::stream::KIND_IDENTITY_REVOKED)
             })
         });
-        let mut contents = if urgent_subject_key.is_some() || skip_card_for_revocation {
-            Vec::new()
-        } else {
-            write_card_contents(publishers, slots.contents, now)
-        };
+        let mut contents =
+            if genesis_reserved > 0 || urgent_subject_key.is_some() || skip_card_for_revocation {
+                Vec::new()
+            } else {
+                write_card_contents(publishers, slots.contents, now)
+            };
         // Keyed on the update key, not the group: an old edit's publisher
         // still held must not let the new key go first (gate review 12).
         let eligible = |group: GroupId, update_key: &[u8; 32]| {
@@ -468,7 +473,12 @@ impl Session {
                 .iter()
                 .map(|(_, auth)| if auth.is_some() { 2 } else { 1 }),
         );
-        let grants = self.plan_turns_with_units(slots.notices, &wants, &control_units, now);
+        let grants = self.plan_turns_with_units(
+            slots.notices.saturating_sub(genesis_reserved),
+            &wants,
+            &control_units,
+            now,
+        );
 
         let mut stream_receipt = StreamSessionReceipt::default();
         let use_stream_reserve = stream.is_some();
@@ -578,7 +588,16 @@ impl Session {
         // Tag paired own-device `(record, sig)` notices so shuffling keeps
         // uniform slot placement while ensuring `record` always precedes `sig`
         // across any minute boundary (review F3 / redteam F2).
-        let mut tagged: Vec<(Notice, Option<(usize, bool)>)> = Vec::with_capacity(slots.notices);
+        let mut tagged: Vec<(Notice, Option<(usize, bool)>)> = stream
+            .as_ref()
+            .map(|schedule| {
+                schedule
+                    .genesis_notices
+                    .iter()
+                    .map(|notice| (*notice, None))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut next_pair_id = 0usize;
         let mut wrote = vec![Grant::default(); directions];
         let mut emitted_stream_notices: Vec<(StreamDirectionId, [u8; 31])> = Vec::new();

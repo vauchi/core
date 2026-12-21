@@ -141,8 +141,13 @@ fn a_full_backup_restored_on_a_new_install_is_a_new_device_with_new_seed_epochs(
 fn a_restored_install_syncs_and_seals_at_no_address_twice() {
     let (mut world, from, _) = restored_from_a_full_backup();
     let mark = world.written[ALICE].len();
-    let (_, alice) = rounds_with_edits(&mut world);
+    let (last, alice) = rounds_with_edits(&mut world);
     assert_alice_synced_and_wrote(&world, mark, &alice);
+    assert_eq!(
+        (world.sees(ALICE), world.sees(BOB)),
+        (vec![last[BOB].clone()], vec![last[ALICE].clone()]),
+        "both card updates must arrive after the restore"
+    );
     assert_eq!(reused_addresses(&world, ALICE, from), Vec::<String>::new());
 }
 

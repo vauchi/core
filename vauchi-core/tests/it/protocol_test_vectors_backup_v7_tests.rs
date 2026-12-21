@@ -7,7 +7,7 @@
 //! salts, then two payloads of one size, each sealed with the header as
 //! associated data. A vector records the real payload's slot, salt and keys;
 //! the other payload is sealed under a random key and opens under nothing.
-//! Version 8 is what the exporter writes; the recorded version 7 file is
+//! Version 9 is what the exporter writes; the recorded version 7 file is
 //! refused before the password hash (vauchi/private#1500).
 
 use serde::{Deserialize, Serialize};

@@ -16,7 +16,7 @@ use zeroize::Zeroize;
 
 use crate::card::ContactCard;
 use crate::contact::{Contact, Group};
-use crate::identity::{DeviceRegistry, Identity};
+use crate::identity::{DeviceRegistry, Identity, PinnedDeviceKeys, RegistryBroadcast};
 use crate::sync::GroupSyncData;
 
 use super::{BackupError, IdentitySection};
@@ -45,6 +45,16 @@ pub(crate) struct BackupSnapshot {
     /// decoy payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_registry: Option<DeviceRegistry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact_routing: Vec<ContactRoutingBackup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ContactRoutingBackup {
+    pub contact_id: String,
+    pub registry: RegistryBroadcast,
+    pub pins: PinnedDeviceKeys,
 }
 
 impl Drop for BackupSnapshot {
@@ -88,6 +98,7 @@ impl BackupSnapshot {
             overrides,
             duress: None,
             device_registry: None,
+            contact_routing: Vec::new(),
         };
         snapshot.normalize_references()?;
         Ok(snapshot)

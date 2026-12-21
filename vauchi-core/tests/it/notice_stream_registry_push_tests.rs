@@ -654,6 +654,7 @@ fn rev_f3_blocked_contact_omitted_from_roster_emits_no_stream_follow_up_records(
                 outbox: &mut outbox,
                 directions: &dirs_both,
                 batch_pub_order: 1,
+                genesis_notices: Vec::new(),
                 urgent_subject_key: None,
             }),
         )
@@ -683,6 +684,7 @@ fn rev_f3_blocked_contact_omitted_from_roster_emits_no_stream_follow_up_records(
                 outbox: &mut outbox,
                 directions: &dirs_only_a,
                 batch_pub_order: 2,
+                genesis_notices: Vec::new(),
                 urgent_subject_key: None,
             }),
         )
@@ -826,6 +828,7 @@ fn rev_f6_ninety_five_position_boundary_never_acks_unemitted_stream_notice() {
                 outbox: &mut outbox,
                 directions: &dirs,
                 batch_pub_order: 96,
+                genesis_notices: Vec::new(),
                 urgent_subject_key: None,
             }),
         )

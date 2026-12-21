@@ -101,8 +101,7 @@ pub(crate) fn receive_genesis_registry_push(
     header_broadcast_json: &[u8],
     push: &RegistryPushPayload,
 ) -> Result<ReceiveOutcome, CardUpdateError> {
-    storage.begin_transaction()?;
-    let txn = (|| -> Result<u64, CardUpdateError> {
+    let held = storage.with_savepoint(|| -> Result<u64, CardUpdateError> {
         let header_version =
             persist_carried_broadcast(storage, sender_id, contact, header_broadcast_json)?;
         let inner_version =
@@ -114,26 +113,14 @@ pub(crate) fn receive_genesis_registry_push(
             .registry_activation()
             .save_activation(sender_id, &tracker)?;
         Ok(held)
-    })();
-    match txn {
-        Ok(held) => {
-            if let Err(error) = storage.commit() {
-                storage.rollback();
-                return Err(error.into());
-            }
-            journal_handshake_state_for_siblings(identity, storage, sender_id);
-            Ok(ReceiveOutcome::RegistryPushReceived(RegistryReplyNeeded {
-                sender_id: sender_id.to_string(),
-                acked_version: held,
-                push_nonce: *push.push_nonce(),
-                sender_device_id,
-            }))
-        }
-        Err(e) => {
-            storage.rollback();
-            Err(e)
-        }
-    }
+    })?;
+    journal_handshake_state_for_siblings(identity, storage, sender_id);
+    Ok(ReceiveOutcome::RegistryPushReceived(RegistryReplyNeeded {
+        sender_id: sender_id.to_string(),
+        acked_version: held,
+        push_nonce: *push.push_nonce(),
+        sender_device_id,
+    }))
 }
 
 /// Handle a genesis-sealed RegistryAck (F4 slice 4b).
@@ -154,56 +141,44 @@ pub(crate) fn receive_genesis_registry_ack(
 ) -> Result<ReceiveOutcome, CardUpdateError> {
     use crate::sync::registry_activation::ActivationState;
 
-    storage.begin_transaction()?;
-    let txn = (|| -> Result<Option<RegistryReplyNeeded>, CardUpdateError> {
-        let mut tracker = load_tracker(storage, sender_id)?;
-        let was_active = tracker.state() == ActivationState::Active;
-        let header_version =
-            persist_carried_broadcast(storage, sender_id, contact, header_broadcast_json)?;
-        let mut held = header_version;
-        if let Some(echo) = ack.broadcast_json() {
-            held = held.max(persist_carried_broadcast(
-                storage, sender_id, contact, echo,
-            )?);
-        }
-        tracker.record_peer_registry(held);
-        if tracker
-            .record_ack(ack.push_nonce(), ack.acked_version())
-            .is_err()
-        {
-            // In-flight crossing — tolerated without state change (DC-02).
-        }
-        let activated_now = !was_active && tracker.state() == ActivationState::Active;
-        if activated_now {
-            rearm_owed_card_repropagation(storage)?;
-        }
-        storage
-            .registry_activation()
-            .save_activation(sender_id, &tracker)?;
-        Ok(activated_now.then(|| RegistryReplyNeeded {
-            sender_id: sender_id.to_string(),
-            acked_version: held,
-            push_nonce: *ack.push_nonce(),
-            sender_device_id,
-        }))
-    })();
-    match txn {
-        Ok(reply) => {
-            if let Err(error) = storage.commit() {
-                storage.rollback();
-                return Err(error.into());
+    let reply =
+        storage.with_savepoint(|| -> Result<Option<RegistryReplyNeeded>, CardUpdateError> {
+            let mut tracker = load_tracker(storage, sender_id)?;
+            let was_active = tracker.state() == ActivationState::Active;
+            let header_version =
+                persist_carried_broadcast(storage, sender_id, contact, header_broadcast_json)?;
+            let mut held = header_version;
+            if let Some(echo) = ack.broadcast_json() {
+                held = held.max(persist_carried_broadcast(
+                    storage, sender_id, contact, echo,
+                )?);
             }
-            journal_handshake_state_for_siblings(identity, storage, sender_id);
-            Ok(ReceiveOutcome::RegistryAckReceived {
+            tracker.record_peer_registry(held);
+            if tracker
+                .record_ack(ack.push_nonce(), ack.acked_version())
+                .is_err()
+            {
+                // In-flight crossing — tolerated without state change (DC-02).
+            }
+            let activated_now = !was_active && tracker.state() == ActivationState::Active;
+            if activated_now {
+                rearm_owed_card_repropagation(storage)?;
+            }
+            storage
+                .registry_activation()
+                .save_activation(sender_id, &tracker)?;
+            Ok(activated_now.then(|| RegistryReplyNeeded {
                 sender_id: sender_id.to_string(),
-                reply,
-            })
-        }
-        Err(e) => {
-            storage.rollback();
-            Err(e)
-        }
-    }
+                acked_version: held,
+                push_nonce: *ack.push_nonce(),
+                sender_device_id,
+            }))
+        })?;
+    journal_handshake_state_for_siblings(identity, storage, sender_id);
+    Ok(ReceiveOutcome::RegistryAckReceived {
+        sender_id: sender_id.to_string(),
+        reply,
+    })
 }
 
 /// Re-arm the owed own-card repropagation with a fresh retry budget.

@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Version 8 is two payloads of one size, each under its own password and
-//! salt, both bound to a clear header with a random file id (ADR-080 point
-//! 7, spec D4); its identity section carries the device number in its
-//! 16-byte field (vauchi/private#1500). Every other version, 7, 6 and the
-//! legacy 3 among them, is refused before the password hash runs.
+//! Versions 9 and 8 are two payloads of one size, each under its own password
+//! and salt, both bound to a clear header with a random file id (ADR-080 point
+//! 7, spec D4); their identity sections carry the device number in its
+//! 16-byte field (vauchi/private#1500). Version 9 adds contact routing state
+//! (vauchi/private#1375). Every other version, 7, 6 and the legacy 3 among
+//! them, is refused before the password hash runs.
 
 #![cfg_attr(
     not(test),
@@ -31,7 +32,7 @@ use super::super::full_backup::{
 use super::super::{BackupError, MAX_FULL_BACKUP_BYTES};
 use super::BackupSnapshot;
 
-pub(crate) const SNAPSHOT_VERSION: u8 = 8;
+pub(crate) const SNAPSHOT_VERSION: u8 = 9;
 /// The payload key's label, unchanged from version 7: the header, version
 /// byte included, is each payload's associated data.
 const HKDF_INFO: &[u8] = b"vauchi-backup-v7-payload";
@@ -191,7 +192,7 @@ pub(crate) fn decode(data: &[u8], password: &str) -> Result<BackupSnapshot, Back
         return Err(BackupError::TooLarge);
     }
     match data.first() {
-        Some(&SNAPSHOT_VERSION) => decode_payloads(data, password),
+        Some(&SNAPSHOT_VERSION) | Some(8) => decode_payloads(data, password),
         Some(&version) => Err(BackupError::UnsupportedVersion(version)),
         None => Err(BackupError::TooShort),
     }
@@ -236,7 +237,7 @@ fn decode_payloads(data: &[u8], password: &str) -> Result<BackupSnapshot, Backup
 fn parse_snapshot(plaintext: &[u8]) -> Result<BackupSnapshot, BackupError> {
     let snapshot: BackupSnapshot = serde_json::from_slice(plaintext)
         .map_err(|_| BackupError::Deserialization("Invalid backup state".into()))?;
-    if snapshot.version != u32::from(SNAPSHOT_VERSION) {
+    if snapshot.version != u32::from(SNAPSHOT_VERSION) && snapshot.version != 8 {
         return Err(BackupError::Deserialization(
             "Invalid backup state version".into(),
         ));

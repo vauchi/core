@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! A full backup is snapshot version 8 and a guardian backup version 9:
+//! A full backup is snapshot version 9 and a guardian backup version 9:
 //! both carry the device number in its 16-byte field, written in their JSON
 //! as 32 lower-case hex digits (vauchi/private#1500).
 
@@ -17,13 +17,13 @@ const PASSWORD: &str = "correct horse battery staple";
 
 // @internal
 #[test]
-fn a_full_backup_leads_with_version_8_and_writes_the_number_in_hex() {
+fn a_full_backup_leads_with_version_9_and_writes_the_number_in_hex() {
     let mut vauchi = Vauchi::in_memory().unwrap();
     vauchi.create_identity("Alice").unwrap();
 
     let backup = hex::decode(vauchi.export_full_backup(PASSWORD).unwrap()).unwrap();
 
-    assert_eq!(backup[0], 8);
+    assert_eq!(backup[0], 9);
     let json = opened_snapshot_json(&backup);
     assert!(
         json.contains(r#""device_number":"00000000000000000000000000000000""#),

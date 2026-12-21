@@ -10,6 +10,7 @@ pub(in crate::api) use controls::{queue_reciprocity, request_resync};
 pub(in crate::api) use stream::{queue_registry_ack, queue_registry_pushes};
 mod failing_items;
 mod fetch;
+mod genesis;
 mod guard;
 mod heal;
 mod inbox;

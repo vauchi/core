@@ -41,7 +41,10 @@ mod visibility_override_snapshot;
 
 pub(crate) use note_snapshot::personal_note_text;
 pub use registry_handshake::RegistryReplyNeeded;
-pub(crate) use registry_handshake::journal_handshake_state_for_siblings;
+pub(crate) use registry_handshake::{
+    journal_handshake_state_for_siblings, receive_genesis_registry_ack,
+    receive_genesis_registry_push,
+};
 pub(crate) use rekey_journal::contact_rekeyed_item;
 
 pub use card_update::{

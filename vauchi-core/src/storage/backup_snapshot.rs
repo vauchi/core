@@ -44,7 +44,7 @@ impl BackupSnapshot {
             identity,
             now,
             storage.contacts().load_own_card().map_err(map_error)?,
-            contacts,
+            contacts.clone(),
             groups,
             overrides,
         )?;
@@ -54,6 +54,24 @@ impl BackupSnapshot {
                 .own_device_registry(identity)
                 .map_err(map_error)?,
         );
+        snapshot.contact_routing = contacts
+            .iter()
+            .filter_map(|contact| {
+                let registry = storage
+                    .device()
+                    .load_contact_device_registry(contact.id())
+                    .ok()??;
+                let pins = storage
+                    .device()
+                    .load_contact_device_pins(contact.id())
+                    .ok()??;
+                Some(super::super::backup::snapshot::ContactRoutingBackup {
+                    contact_id: contact.id().to_owned(),
+                    registry,
+                    pins,
+                })
+            })
+            .collect();
         Ok(snapshot)
     }
 }

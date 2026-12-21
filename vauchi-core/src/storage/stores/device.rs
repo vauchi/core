@@ -736,6 +736,10 @@ impl DeviceStore<'_> {
                     "DELETE FROM contact_ratchets WHERE contact_id = ?1 AND peer_device_id = ?2",
                     params![contact_id, removed.device_id.as_slice()],
                 )?;
+                self.conn.execute(
+                    "DELETE FROM contact_card_revisions WHERE contact_id = ?1 AND source_device = ?2",
+                    params![contact_id, removed.device_id.as_slice()],
+                )?;
             }
             Ok(())
         })();

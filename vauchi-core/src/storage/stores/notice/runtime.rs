@@ -102,7 +102,7 @@ impl NoticeStore<'_> {
     pub(crate) fn holds_direction_state(&self) -> Result<bool, StorageError> {
         self.ensure_seal_usable()?;
         Ok(self.conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM notice_states)
+            "SELECT EXISTS(SELECT 1 FROM notice_states WHERE kind IN (1, 2, 3, 4))
                  OR EXISTS(SELECT 1 FROM own_device_notice_states)",
             [],
             |row| row.get(0),

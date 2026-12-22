@@ -140,6 +140,7 @@ impl ProfileEngine {
 
     /// Builds and sends signed alerts to each unblocked recipient, using a
     /// genesis envelope when this device has no established sending session.
+    #[cfg(feature = "notice-core")]
     pub(crate) fn queue_safety_alerts(
         &mut self,
         kind: crate::sync::safety_alert::AlertKind,
@@ -216,6 +217,18 @@ impl ProfileEngine {
         }
 
         Ok(sent)
+    }
+
+    /// Emergency alerts have no cohort carrier without `notice-core`.
+    #[cfg(not(feature = "notice-core"))]
+    pub(crate) fn queue_safety_alerts(
+        &mut self,
+        _kind: crate::sync::safety_alert::AlertKind,
+        _recipient_ids: &[String],
+        _message: &str,
+        _location: Option<crate::network::GeoLocation>,
+    ) -> VauchiResult<usize> {
+        Err(VauchiError::SendDeferred)
     }
 
     /// Deletes the emergency broadcast configuration.

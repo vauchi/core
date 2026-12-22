@@ -51,7 +51,9 @@ impl ProfileEngine {
         if !matches!(
             outcome,
             VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }
-        ) {
+        ) || (matches!(outcome, VauchiSyncOutcome::TooSoon { .. })
+            && !self.has_pending_delayed_fetches())
+        {
             return Ok(outcome);
         }
         let poll = poll.max(MIN_POLL);

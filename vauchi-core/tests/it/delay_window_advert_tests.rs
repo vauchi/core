@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use vauchi_core::api::{FetchPath, Vauchi, VauchiConfig};
+use vauchi_core::api::{FetchPath, Vauchi, VauchiConfig, VauchiSyncOutcome};
 use vauchi_core::clock::FakeClock;
 use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::network::OhttpClient;
@@ -248,4 +248,24 @@ fn a_renewed_advertisement_clears_the_withdrawal() {
             window: Duration::from_secs(600)
         }
     );
+}
+
+// @internal
+#[test]
+fn a_too_soon_sync_without_delayed_requests_does_not_reenter_the_relay() {
+    let world = World::new();
+    world.outer.advertise_delay_window(Some("900"));
+    let mut client = world.client();
+    sync(&mut client);
+    let before = world.outer.ohttp_actions().len();
+    client
+        .vauchi
+        .set_next_sync_allowed(std::time::Instant::now() + Duration::from_secs(60));
+
+    let outcome = client
+        .vauchi
+        .sync_collecting_delayed(Duration::from_secs(30), Duration::from_secs(900));
+
+    assert!(matches!(outcome, Ok(VauchiSyncOutcome::TooSoon { .. })));
+    assert_eq!(world.outer.ohttp_actions().len(), before);
 }

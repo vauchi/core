@@ -422,6 +422,7 @@ impl ProfileEngine {
                             })?;
                         let mut encrypted = serde_json::to_vec(&message)
                             .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+                        #[cfg(feature = "notice-core")]
                         if encrypted.len() > crate::notice::stream::MAX_V1_PAYLOAD_BYTES {
                             let registry = identity.initial_device_registry();
                             let device_key = self
@@ -451,6 +452,7 @@ impl ProfileEngine {
                             encrypted = serde_json::to_vec(&message)
                                 .map_err(|error| VauchiError::Serialization(error.to_string()))?;
                         }
+                        #[cfg(feature = "notice-core")]
                         if encrypted.len() > crate::notice::stream::MAX_V1_PAYLOAD_BYTES {
                             let (message, no_registry_session) =
                                 crate::exchange::genesis::GenesisEnvelope::seal_without_registry(

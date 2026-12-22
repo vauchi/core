@@ -142,6 +142,43 @@ impl GenesisEnvelope {
         epoch: u64,
         inner_payload: &[u8],
     ) -> Result<(RatchetMessage, DoubleRatchetState), GenesisError> {
+        Self::seal_with_optional_registry(
+            shared_key,
+            sender,
+            recipient_identity,
+            Some(sender_broadcast),
+            epoch,
+            inner_payload,
+        )
+    }
+
+    /// Seals an alert without adding topology the receiver already holds.
+    /// The empty additive broadcast is ignored by the receiver.
+    pub fn seal_without_registry(
+        shared_key: &SymmetricKey,
+        sender: &Identity,
+        recipient_identity: &[u8; 32],
+        epoch: u64,
+        inner_payload: &[u8],
+    ) -> Result<(RatchetMessage, DoubleRatchetState), GenesisError> {
+        Self::seal_with_optional_registry(
+            shared_key,
+            sender,
+            recipient_identity,
+            None,
+            epoch,
+            inner_payload,
+        )
+    }
+
+    fn seal_with_optional_registry(
+        shared_key: &SymmetricKey,
+        sender: &Identity,
+        recipient_identity: &[u8; 32],
+        sender_broadcast: Option<&RegistryBroadcast>,
+        epoch: u64,
+        inner_payload: &[u8],
+    ) -> Result<(RatchetMessage, DoubleRatchetState), GenesisError> {
         let sender_identity = sender.signing_public_key();
         let root = genesis_root(shared_key, sender_identity, recipient_identity);
         let responder_public =
@@ -153,8 +190,11 @@ impl GenesisEnvelope {
 
         let sender_device_id = *sender.device_id();
         let sender_exchange_public_key = *sender.device_info().exchange_public_key();
-        let broadcast_json = serde_json::to_vec(sender_broadcast)
-            .map_err(|e| GenesisError::Crypto(format!("broadcast encode: {e}")))?;
+        let broadcast_json = match sender_broadcast {
+            Some(broadcast) => serde_json::to_vec(broadcast)
+                .map_err(|e| GenesisError::Crypto(format!("broadcast encode: {e}")))?,
+            None => Vec::new(),
+        };
         if broadcast_json.len() > crate::identity::device::MAX_REGISTRY_BROADCAST_JSON_BYTES
             || inner_payload.len() > control_codec::MAX_CONTROL_PAYLOAD
         {

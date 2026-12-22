@@ -341,7 +341,10 @@ fn a_tick_whose_sync_fails_partway_returns_its_error_and_publishes_the_stored_wr
             world.published
         ),
         (
-            Err("network error: Relay rejected message: cohort write was not accepted".to_owned()),
+            Err(
+                "network error: Relay rejected message: cohort write was not accepted: slot_used"
+                    .to_owned()
+            ),
             WRITES_BEFORE_THE_REFUSAL + 1,
             [WRITES_BEFORE_THE_REFUSAL, 0]
         )

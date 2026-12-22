@@ -62,7 +62,7 @@ fn a_sync_with_rekey_offers_due_sends_nothing_outside_cohort_slots() {
         matches!(
             &outcome,
             Err(VauchiError::Network(NetworkError::RelayRejected(reason)))
-                if reason == "cohort write was not accepted"
+                if reason == "cohort write was not accepted: unsupported by the mock gateway"
         ),
         "{outcome:?}"
     );

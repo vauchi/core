@@ -29,7 +29,7 @@ fn partial_receipts_survive_reopen_and_retry_only_the_exact_remaining_slots() {
         serde_json::json!({"status":"ok","written":"unknown"}),
     );
     assert!(
-        matches!(meeting.alice.sync(), Err(VauchiError::Network(NetworkError::RelayRejected(message))) if message == "cohort write was not accepted")
+        matches!(meeting.alice.sync(), Err(VauchiError::Network(NetworkError::RelayRejected(message))) if message == "cohort write was not accepted: unspecified relay refusal")
     );
     let first = writes(&meeting.gateway);
     assert_eq!(first.len(), 8);

@@ -9,7 +9,7 @@ use vauchi_protocol::cohort::{
 
 use super::state::unavailable;
 use crate::api::VauchiResult;
-use crate::network::HttpTransport;
+use crate::network::{Collected, DelayedRequests, HttpTransport};
 use crate::notice::session::records_in_chunk;
 
 const FAST_PERIOD: u64 = 60;
@@ -98,6 +98,7 @@ pub(super) struct BatchWindow {
 /// What the relay answered for one class of one period.
 enum Batch {
     Ready { records: usize, chunks: usize },
+    Pending,
     NotYet,
     Expired,
 }
@@ -181,7 +182,9 @@ impl BatchWindow {
         read_from: u64,
         now: u64,
         wait_for_newest: bool,
+        delayed: Option<&mut DelayedRequests>,
     ) -> VauchiResult<Self> {
+        let mut delayed = delayed;
         let mut window = Self::empty(cursors.clone());
         window.read_from = Some(read_from);
         let mut budget = STEP_CHUNKS;
@@ -219,9 +222,13 @@ impl BatchWindow {
                     tier,
                     CohortClass::Notice,
                     period,
-                    seconds,
                     may_wait,
+                    delayed.as_deref_mut(),
                 )? {
+                    Batch::Pending => {
+                        window.not_yet = Some(not_yet_retry(elapsed));
+                        break;
+                    }
                     Batch::NotYet => {
                         window.not_yet = Some(not_yet_retry(elapsed));
                         break;
@@ -237,9 +244,13 @@ impl BatchWindow {
                     tier,
                     CohortClass::Content,
                     period,
-                    seconds,
                     false,
+                    delayed.as_deref_mut(),
                 )? {
+                    Batch::Pending => {
+                        window.not_yet = Some(not_yet_retry(elapsed));
+                        break;
+                    }
                     Batch::NotYet => return Err(unavailable()),
                     Batch::Expired => {
                         period = past_expired(period, seconds, now, &mut budget)?;
@@ -253,8 +264,18 @@ impl BatchWindow {
                     break;
                 }
                 budget = budget.saturating_sub(cost);
-                let read =
-                    window.chunks::<96>(transport, tier, CohortClass::Notice, period, notices)?;
+                let Some(read) = window.chunks::<96>(
+                    transport,
+                    tier,
+                    CohortClass::Notice,
+                    period,
+                    notices,
+                    delayed.as_deref_mut(),
+                )?
+                else {
+                    window.not_yet = Some(1);
+                    return Ok(window);
+                };
                 let start = window.notices.len();
                 window.notices.extend(read);
                 if matches!(tier, CohortTier::Fast) && window.notices.len() > start {
@@ -262,13 +283,18 @@ impl BatchWindow {
                         .fast_periods
                         .push((period, start..window.notices.len()));
                 }
-                let read = window.chunks::<576>(
+                let Some(read) = window.chunks::<576>(
                     transport,
                     tier,
                     CohortClass::Content,
                     period,
                     contents,
-                )?;
+                    delayed.as_deref_mut(),
+                )?
+                else {
+                    window.not_yet = Some(1);
+                    return Ok(window);
+                };
                 window.contents.extend(read);
                 window.read = true;
                 period += 1;
@@ -290,19 +316,48 @@ impl BatchWindow {
         tier: CohortTier,
         class: CohortClass,
         period: u64,
-        seconds: u64,
         may_wait: bool,
+        delayed: Option<&mut DelayedRequests>,
     ) -> VauchiResult<Batch> {
         if N != class.record_bytes() {
             return Err(unavailable());
         }
+        let seconds = match tier {
+            CohortTier::Fast => FAST_PERIOD,
+            CohortTier::Background => BACKGROUND_PERIOD,
+        };
         let at = period.checked_mul(seconds).ok_or_else(unavailable)?;
-        let metadata = transport.cohort_batch(&CohortBatchRequest {
+        let request = CohortBatchRequest {
             cohort: 1,
             tier,
             class,
             at,
-        })?;
+        };
+        let metadata = if let Some(delayed) = delayed {
+            let key = format!("batch:{tier:?}:{class:?}:{period}");
+            if let Some(response) = delayed.cohort_answers.get(&key) {
+                response.clone()
+            } else {
+                let pending = match delayed.cohort.remove(&key) {
+                    Some(pending) => pending,
+                    None => transport.post_delayed_cohort_batch(&request)?,
+                };
+                match transport.collect_delayed_cohort(pending)? {
+                    Collected::Ready(response) => {
+                        delayed.note_answered();
+                        delayed.cohort_answers.insert(key, response.clone());
+                        response
+                    }
+                    Collected::Pending(pending) => {
+                        delayed.cohort.insert(key, pending);
+                        return Ok(Batch::Pending);
+                    }
+                    Collected::Lost => return Ok(Batch::Pending),
+                }
+            }
+        } else {
+            transport.cohort_batch(&request)?
+        };
         if metadata.status == "error" {
             match metadata.error.as_deref() {
                 Some("not_published") if may_wait => return Ok(Batch::NotYet),
@@ -340,7 +395,9 @@ impl BatchWindow {
         class: CohortClass,
         period: u64,
         (records, chunks): (usize, usize),
-    ) -> VauchiResult<Vec<[u8; N]>> {
+        delayed: Option<&mut DelayedRequests>,
+    ) -> VauchiResult<Option<Vec<[u8; N]>>> {
+        let mut delayed = delayed;
         let mut result = Vec::new();
         for index in 0..chunks {
             self.downloaded = self
@@ -350,13 +407,38 @@ impl BatchWindow {
             if self.downloaded > MAX_WINDOW_BYTES {
                 return Err(unavailable());
             }
-            let response = transport.cohort_chunk(&CohortChunkRequest {
+            let request = CohortChunkRequest {
                 cohort: 1,
                 tier,
                 class,
                 period,
                 index,
-            })?;
+            };
+            let response = if let Some(delayed) = delayed.as_deref_mut() {
+                let key = format!("chunk:{tier:?}:{class:?}:{period}:{index}");
+                if let Some(response) = delayed.cohort_answers.get(&key) {
+                    response.clone()
+                } else {
+                    let pending = match delayed.cohort.remove(&key) {
+                        Some(pending) => pending,
+                        None => transport.post_delayed_cohort_chunk(&request)?,
+                    };
+                    match transport.collect_delayed_cohort(pending)? {
+                        Collected::Ready(response) => {
+                            delayed.note_answered();
+                            delayed.cohort_answers.insert(key, response.clone());
+                            response
+                        }
+                        Collected::Pending(pending) => {
+                            delayed.cohort.insert(key, pending);
+                            return Ok(None);
+                        }
+                        Collected::Lost => return Ok(None),
+                    }
+                }
+            } else {
+                transport.cohort_chunk(&request)?
+            };
             let encoded = response.chunk.ok_or_else(unavailable)?;
             if response.status != "ok"
                 || response.error.is_some()
@@ -368,7 +450,7 @@ impl BatchWindow {
             result
                 .extend(records_in_chunk::<N>(records, index, &bytes).map_err(|_| unavailable())?);
         }
-        Ok(result)
+        Ok(Some(result))
     }
 }
 

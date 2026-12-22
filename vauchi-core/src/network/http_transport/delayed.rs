@@ -15,10 +15,12 @@
 //! to store it. Losing it costs a re-post, never mail, because a fetch only
 //! peeks and an acknowledgement converges like any duplicate.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
+use vauchi_protocol::cohort::{CohortBatchRequest, CohortChunkRequest, CohortResponse};
 use vauchi_protocol::v2::{FetchedBlob, V2AckRequest, V2FetchRequest, V2Response};
 
 use super::{HttpTransport, response_error};
@@ -110,6 +112,9 @@ pub(crate) struct PendingFetch {
 pub struct DelayedRequests {
     pub(crate) fetches: Vec<PendingFetch>,
     pub(crate) acks: Vec<PendingOhttp>,
+    pub(crate) cohort: HashMap<String, PendingOhttp>,
+    /// Answers already collected for the cohort window being assembled.
+    pub(crate) cohort_answers: HashMap<String, CohortResponse>,
     pub(crate) answered_fetches: u64,
 }
 
@@ -121,6 +126,18 @@ impl DelayedRequests {
     /// Fetch answers collected so far.
     pub fn answered_fetches(&self) -> u64 {
         self.answered_fetches
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.fetches.is_empty() || !self.acks.is_empty() || !self.cohort.is_empty()
+    }
+
+    pub(crate) fn has_pending_cohort(&self) -> bool {
+        !self.cohort.is_empty()
+    }
+
+    pub(crate) fn note_answered(&mut self) {
+        self.answered_fetches += 1;
     }
 }
 
@@ -170,7 +187,7 @@ impl HttpTransport {
         &self,
         pending: PendingOhttp,
     ) -> Result<Collected<(Vec<FetchedBlob>, bool)>, NetworkError> {
-        Ok(match self.collect_delayed(pending)? {
+        Ok(match self.collect_delayed::<V2Response>(pending)? {
             Collected::Ready(resp) if resp.status == "ok" => {
                 Collected::Ready((resp.blobs.unwrap_or_default(), resp.truncated))
             }
@@ -200,7 +217,7 @@ impl HttpTransport {
         &self,
         pending: PendingOhttp,
     ) -> Result<Collected<bool>, NetworkError> {
-        Ok(match self.collect_delayed(pending)? {
+        Ok(match self.collect_delayed::<V2Response>(pending)? {
             Collected::Ready(resp) if resp.status == "ok" => {
                 Collected::Ready(resp.acknowledged.unwrap_or(false))
             }
@@ -210,6 +227,27 @@ impl HttpTransport {
             Collected::Pending(pending) => Collected::Pending(pending),
             Collected::Lost => Collected::Lost,
         })
+    }
+
+    pub fn post_delayed_cohort_batch(
+        &self,
+        request: &CohortBatchRequest,
+    ) -> Result<PendingOhttp, NetworkError> {
+        self.post_delayed("cohort_batch", request)
+    }
+
+    pub fn post_delayed_cohort_chunk(
+        &self,
+        request: &CohortChunkRequest,
+    ) -> Result<PendingOhttp, NetworkError> {
+        self.post_delayed("cohort_chunk", request)
+    }
+
+    pub fn collect_delayed_cohort(
+        &self,
+        pending: PendingOhttp,
+    ) -> Result<Collected<CohortResponse>, NetworkError> {
+        self.collect_delayed(pending)
     }
 
     fn post_delayed<Req: Serialize>(
@@ -247,10 +285,10 @@ impl HttpTransport {
         })
     }
 
-    fn collect_delayed(
+    fn collect_delayed<T: DeserializeOwned>(
         &self,
         pending: PendingOhttp,
-    ) -> Result<Collected<V2Response>, NetworkError> {
+    ) -> Result<Collected<T>, NetworkError> {
         let url = format!(
             "{}/v2/ohttp-async/{}",
             self.config.relay_url, pending.ticket

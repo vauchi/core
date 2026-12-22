@@ -124,7 +124,7 @@ impl<'a> Prepared<'a> {
                 .as_mut()
                 .ok_or_else(unavailable)?
                 .acknowledge(index, &response)
-                .map_err(|_| refused())?;
+                .map_err(|_| refused(response.error.as_deref()))?;
         }
         Ok(())
     }
@@ -261,12 +261,13 @@ pub(super) fn registration_accepted(response: &CohortResponse) -> VauchiResult<(
     if response.status == "ok" && response.error.is_none() {
         Ok(())
     } else {
-        Err(refused())
+        Err(refused(response.error.as_deref()))
     }
 }
 
-fn refused() -> VauchiError {
-    VauchiError::Network(NetworkError::RelayRejected(
-        "cohort write was not accepted".into(),
-    ))
+fn refused(detail: Option<&str>) -> VauchiError {
+    VauchiError::Network(NetworkError::RelayRejected(format!(
+        "cohort write was not accepted: {}",
+        detail.unwrap_or("unspecified relay refusal")
+    )))
 }

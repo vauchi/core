@@ -643,8 +643,7 @@ fn try_receive_genesis_alert(
     // Checked inside the transaction so the decision and the persist are
     // atomic. A skipped re-seat is counted (PII-free) to size F4 urgency.
     let ratchet = opened.advanced_ratchet;
-    storage.begin_transaction()?;
-    let genesis_txn = (|| -> Result<(), CardUpdateError> {
+    let genesis_txn = storage.with_savepoint(|| -> Result<(), CardUpdateError> {
         let cold_start = storage
             .ratchets()
             .load_ratchet_state_for_device(sender_id, &[0; 32])?
@@ -678,24 +677,9 @@ fn try_receive_genesis_alert(
             Err(StorageError::InvalidData(_)) => Err(CardUpdateError::FactConflict),
             Err(e) => Err(CardUpdateError::Storage(e)),
         }
-    })();
-    match genesis_txn {
-        // Roll back on commit failure too — a failed COMMIT can leave the
-        // SQLite transaction open, wedging every later `BEGIN IMMEDIATE`.
-        Ok(()) => {
-            if let Err(e) = storage.commit() {
-                storage.rollback();
-                return Err(CardUpdateError::Storage(e));
-            }
-            super::registry_handshake::journal_handshake_state_for_siblings(
-                identity, storage, sender_id,
-            );
-        }
-        Err(e) => {
-            storage.rollback();
-            return Err(e);
-        }
-    }
+    });
+    genesis_txn?;
+    super::registry_handshake::journal_handshake_state_for_siblings(identity, storage, sender_id);
 
     Ok(ReceiveOutcome::Alert(ReceivedAlert {
         kind: alert.kind(),

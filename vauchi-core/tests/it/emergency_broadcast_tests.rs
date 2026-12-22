@@ -181,7 +181,7 @@ fn test_send_emergency_broadcast_without_config_fails() {
 
 // @internal
 #[test]
-fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
+fn test_unreachable_broadcast_creates_no_legacy_rows() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -199,12 +199,9 @@ fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
         )
         .expect("configure should succeed");
 
-    let result = alice_wb.send_emergency_broadcast();
+    let result = alice_wb.send_emergency_broadcast().unwrap();
 
-    assert!(matches!(
-        result,
-        Err(vauchi_core::api::VauchiError::SendDeferred)
-    ));
+    assert_eq!((result.sent, result.total), (0, 1));
     assert_eq!(
         alice_wb
             .storage()
@@ -218,7 +215,7 @@ fn test_send_emergency_broadcast_defers_without_creating_legacy_rows() {
 
 // @internal
 #[test]
-fn test_send_emergency_broadcast_deferral_is_explicit_for_every_recipient() {
+fn test_unreachable_recipients_report_zero_sent() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -236,17 +233,14 @@ fn test_send_emergency_broadcast_deferral_is_explicit_for_every_recipient() {
         )
         .expect("configure should succeed");
 
-    let result = alice_wb.send_emergency_broadcast();
+    let result = alice_wb.send_emergency_broadcast().unwrap();
 
-    assert!(matches!(
-        result,
-        Err(vauchi_core::api::VauchiError::SendDeferred)
-    ));
+    assert_eq!((result.sent, result.total), (0, 2));
 }
 
 // @internal
 #[test]
-fn test_deferred_broadcast_dispatches_no_success_event() {
+fn test_failed_delivery_dispatches_no_success_event() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 
     // Set up ratchet state so Alice can encrypt messages to Bob
@@ -265,10 +259,8 @@ fn test_deferred_broadcast_dispatches_no_success_event() {
         .configure_emergency_broadcast(vec![bob_id], "Emergency!".to_string(), false)
         .expect("configure should succeed");
 
-    assert!(matches!(
-        alice_wb.send_emergency_broadcast(),
-        Err(vauchi_core::api::VauchiError::SendDeferred)
-    ));
+    let result = alice_wb.send_emergency_broadcast().unwrap();
+    assert_eq!((result.sent, result.total), (0, 1));
 
     let captured = events.lock().unwrap();
     let broadcast_events: Vec<&VauchiEvent> = captured

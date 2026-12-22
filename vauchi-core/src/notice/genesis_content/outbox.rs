@@ -121,6 +121,10 @@ impl GenesisOutbox {
         self.operations.is_empty()
     }
 
+    pub fn has_pending_operation(&self, id: [u8; 7]) -> bool {
+        self.operations.iter().any(|operation| operation.id == id)
+    }
+
     pub fn save(&self) -> Result<Zeroizing<Vec<u8>>, saved::SavedError> {
         saved::save(Kind::GenesisOutbox, self)
     }

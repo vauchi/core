@@ -190,6 +190,26 @@ fn apply_completed(
                 queue_announcement(engine, contact, now)?;
             }
         }
+        VersionedPayload::Alert(_) => {
+            let encoded = serde_json::to_vec(&message)
+                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+            let outcome = crate::api::sync::process_single_card_update(
+                identity,
+                &engine.storage,
+                contact.id(),
+                &encoded,
+            );
+            let Ok(ReceiveOutcome::Alert(alert)) = outcome else {
+                return Ok(());
+            };
+            result.sync_events.push(crate::api::sync::alert_event(
+                contact.id().to_string(),
+                &alert,
+            ));
+            if !sender_known {
+                queue_announcement(engine, contact, now)?;
+            }
+        }
         _ => return Ok(()),
     }
     result.handshake_contacts.push(contact.id().to_owned());
@@ -325,6 +345,54 @@ fn queue_ack(
         now,
         None,
     )
+}
+
+pub(in crate::api) fn queue_safety_alert(
+    engine: &ProfileEngine,
+    contact_id: &str,
+    encrypted: &[u8],
+    now: u64,
+) -> VauchiResult<[u8; 7]> {
+    let message: crate::crypto::RatchetMessage = serde_json::from_slice(encrypted)
+        .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+    let body = postcard::to_allocvec(&message)
+        .map_err(|error| VauchiError::Serialization(error.to_string()))?;
+    let snapshot = engine.storage.notices().snapshot(
+        contact_id,
+        NoticeStateKind::GenesisOutbox,
+        &GENESIS_PEER,
+    )?;
+    let mut outbox = match snapshot.state() {
+        Some(saved) => GenesisOutbox::load(saved, now).map_err(|_| unavailable())?,
+        None => GenesisOutbox::default(),
+    };
+    let operation = outbox
+        .enqueue_at(body, now)
+        .map_err(|error| VauchiError::InvalidState(format!("genesis enqueue: {error:?}")))?;
+    let saved = outbox.save().map_err(|_| unavailable())?;
+    engine
+        .storage
+        .notices()
+        .save_many(&[NoticeWrite::new(&snapshot, &saved)])?;
+    Ok(operation)
+}
+
+pub(in crate::api) fn safety_alert_pending(
+    engine: &ProfileEngine,
+    contact_id: &str,
+    operation: [u8; 7],
+    now: u64,
+) -> VauchiResult<bool> {
+    let snapshot = engine.storage.notices().snapshot(
+        contact_id,
+        NoticeStateKind::GenesisOutbox,
+        &GENESIS_PEER,
+    )?;
+    let Some(saved) = snapshot.state() else {
+        return Ok(true);
+    };
+    let outbox = GenesisOutbox::load(saved, now).map_err(|_| unavailable())?;
+    Ok(outbox.has_pending_operation(operation))
 }
 
 fn seal_and_enqueue(

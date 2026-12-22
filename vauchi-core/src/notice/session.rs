@@ -407,12 +407,21 @@ impl Session {
                     .has_unwritten_kind(d, super::stream::KIND_IDENTITY_REVOKED)
             })
         });
-        let mut contents =
-            if genesis_reserved > 0 || urgent_subject_key.is_some() || skip_card_for_revocation {
-                Vec::new()
-            } else {
-                write_card_contents(publishers, slots.contents, now)
-            };
+        let skip_card_for_safety = stream.as_ref().is_some_and(|s| {
+            s.directions.iter().any(|d| {
+                s.outbox
+                    .has_unwritten_kind(d, super::stream::KIND_SAFETY_ALERT)
+            })
+        });
+        let mut contents = if genesis_reserved > 0
+            || urgent_subject_key.is_some()
+            || skip_card_for_revocation
+            || skip_card_for_safety
+        {
+            Vec::new()
+        } else {
+            write_card_contents(publishers, slots.contents, now)
+        };
         // Keyed on the update key, not the group: an old edit's publisher
         // still held must not let the new key go first (gate review 12).
         let eligible = |group: GroupId, update_key: &[u8; 32]| {
@@ -483,10 +492,11 @@ impl Session {
         let mut stream_receipt = StreamSessionReceipt::default();
         let use_stream_reserve = stream.is_some();
         if let Some(sched) = stream.as_mut() {
-            // Three-phase stream content scheduling (vauchi/private#1486 slices 5b & 9e, R11):
-            // 1. Non-picture own-device items (text/card/control sync).
-            // 2. Contact stream items (registry pushes/acks).
-            // 3. Picture own-device items (`KIND_PICTURE_ITEM` / `KIND_PICTURE_ITEM_PART`),
+            // Stream content scheduling (vauchi/private#1486 slices 5b & 9e, R11):
+            // 1. Safety alerts, ahead of all routine traffic.
+            // 2. Non-picture own-device items (text/card/control sync).
+            // 3. Other contact stream items (registry pushes/acks).
+            // 4. Picture own-device items (`KIND_PICTURE_ITEM` / `KIND_PICTURE_ITEM_PART`),
             //    capped at `max(1, slots.contents / 2)` whenever any card or
             //    non-picture stream traffic is present so pictures never starve
             //    contact or text traffic, while using free slots when idle.
@@ -499,9 +509,16 @@ impl Session {
             };
             let mut picture_written = 0usize;
 
-            for (want_own, want_picture) in [(true, false), (false, false), (true, true)] {
-                let kind_ok =
-                    |kind: u8| super::stream::is_picture_stream_kind(kind) == want_picture;
+            for (want_own, want_picture, safety_only) in [
+                (false, false, true),
+                (true, false, false),
+                (false, false, false),
+                (true, true, false),
+            ] {
+                let kind_ok = |kind: u8| {
+                    (kind == super::stream::KIND_SAFETY_ALERT) == safety_only
+                        && super::stream::is_picture_stream_kind(kind) == want_picture
+                };
                 for (i, (sender, auth)) in senders.iter_mut().enumerate() {
                     let Some(dir_id) = sched.directions.get(i) else {
                         continue;

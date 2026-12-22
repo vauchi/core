@@ -84,8 +84,7 @@ impl ProfileEngine {
 
     /// Sends an emergency broadcast to all trusted contacts.
     ///
-    /// Returns `SendDeferred` while emergency alerts have no cohort carrier.
-    /// A deferred broadcast creates no queue rows, success event or cooldown.
+    /// A broadcast with no delivery creates no success event or cooldown.
     pub fn send_emergency_broadcast(&mut self) -> VauchiResult<BroadcastResult> {
         let now = self.clock.unix_seconds();
         if let Some(last) = self.last_emergency_broadcast_unix_seconds {
@@ -116,11 +115,13 @@ impl ProfileEngine {
             None,
         )?;
 
-        self.last_emergency_broadcast_unix_seconds = Some(now);
-        self.events.dispatch(VauchiEvent::EmergencyBroadcastSent {
-            sent_count: sent,
-            total,
-        });
+        if sent > 0 {
+            self.last_emergency_broadcast_unix_seconds = Some(now);
+            self.events.dispatch(VauchiEvent::EmergencyBroadcastSent {
+                sent_count: sent,
+                total,
+            });
+        }
 
         Ok(BroadcastResult { sent, total })
     }
@@ -137,16 +138,84 @@ impl ProfileEngine {
         BROADCAST_COOLDOWN_SECS.saturating_sub(elapsed)
     }
 
-    /// Emergency alerts have no cohort carrier in the alpha. Return an
-    /// explicit deferral instead of stranding mailbox `PendingUpdate` rows.
+    /// Builds and sends signed alerts to each unblocked recipient, using a
+    /// genesis envelope when this device has no established sending session.
     pub(crate) fn queue_safety_alerts(
         &mut self,
-        _kind: crate::sync::safety_alert::AlertKind,
-        _recipient_ids: &[String],
-        _message: &str,
-        _location: Option<crate::network::GeoLocation>,
+        kind: crate::sync::safety_alert::AlertKind,
+        recipient_ids: &[String],
+        message: &str,
+        location: Option<crate::network::GeoLocation>,
     ) -> VauchiResult<usize> {
-        Err(VauchiError::SendDeferred)
+        use crate::sync::delta::VersionedPayload;
+        use crate::sync::safety_alert::SafetyAlertPayload;
+
+        let identity = self
+            .identity
+            .as_ref()
+            .ok_or(VauchiError::IdentityNotInitialized)?;
+        let now = self.clock.unix_seconds();
+        let mut sent = 0;
+
+        for contact_id in recipient_ids {
+            let contact = match self.storage.contacts().load_contact(contact_id)? {
+                Some(contact) => contact,
+                None => continue,
+            };
+            if contact.is_blocked() {
+                continue;
+            }
+            let recipient_pk = match contact.public_key() {
+                Some(public_key) => public_key,
+                None => continue,
+            };
+            let alert = SafetyAlertPayload::new(
+                kind,
+                message.to_string(),
+                now,
+                location.clone(),
+                crate::crypto::random_bytes(),
+                identity,
+                recipient_pk,
+            )
+            .map_err(|error| VauchiError::Serialization(format!("{error:?}")))?;
+            let payload = VersionedPayload::encode_alert(&alert);
+            let prepared =
+                match self.encrypt_payload_for_contact_devices(identity, &contact, &payload) {
+                    Ok(prepared) => prepared,
+                    Err(VauchiError::NotFound(_))
+                    | Err(VauchiError::InvalidState(_))
+                    | Err(VauchiError::SendDeferred) => continue,
+                    Err(error) => return Err(error),
+                };
+            self.storage.with_savepoint(|| -> VauchiResult<()> {
+                for copy in &prepared {
+                    if copy.persist_session {
+                        self.storage.ratchets().save_ratchet_state_for_device(
+                            contact_id,
+                            &copy.peer_device_id,
+                            &copy.session,
+                            copy.is_initiator,
+                        )?;
+                    }
+                }
+                Ok(())
+            })?;
+            let copies: Vec<_> = prepared
+                .into_iter()
+                .map(|copy| (copy.target_device_id(), copy.encrypted))
+                .collect();
+            if self.publish_safety_alerts_to_cohorts(
+                contact_id,
+                &copies,
+                crate::crypto::random_bytes(),
+            )? > 0
+            {
+                sent += 1;
+            }
+        }
+
+        Ok(sent)
     }
 
     /// Deletes the emergency broadcast configuration.

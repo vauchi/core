@@ -21,9 +21,10 @@ use crate::identity::RegistryBroadcast;
 use crate::notice::direction::{MessageKeyRead, StreamAckRead};
 use crate::notice::stream::{
     EnqueueRequest, KIND_IDENTITY_REVOKED, KIND_RECIPROCITY_ANSWER, KIND_RECIPROCITY_CONFIRM,
-    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, KIND_RESYNC_REQUEST, RegistryPartAssembler,
-    RegistryPushPart, StreamDelivery, StreamDirectionId, StreamEnvelopeV1, StreamOutbox,
-    StreamRegistryAck, direction_label_digest, enqueue_registry_ack_v1, enqueue_registry_push_v1,
+    KIND_REGISTRY_ACK, KIND_REGISTRY_PUSH, KIND_RESYNC_REQUEST, KIND_SAFETY_ALERT,
+    RegistryPartAssembler, RegistryPushPart, StreamDelivery, StreamDirectionId, StreamEnvelopeV1,
+    StreamOutbox, StreamRegistryAck, direction_label_digest, enqueue_registry_ack_v1,
+    enqueue_registry_push_v1,
 };
 use crate::storage::StorageError;
 use crate::sync::registry_activation::{ActivationState, ActivationTracker};
@@ -82,7 +83,6 @@ pub(super) fn apply_contact_stream_receive(
 
     // 2. Feed kind-3 message keys into StreamPending and load the receive window.
     let mut loaded = load_stream_work(&stream_store, &stream_dir, message_keys, window, now)?;
-
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
     let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
     let in_digest = direction_label_digest(&peer.public, &own_exchange_pk);
@@ -269,6 +269,7 @@ fn handle_contact_stream_message(
         }
         KIND_RESYNC_REQUEST => super::controls::handle_resync(engine, contact, &env.payload),
         KIND_IDENTITY_REVOKED => handle_identity_revoked(contact.id(), &env.payload, result),
+        KIND_SAFETY_ALERT => handle_safety_alert(engine, contact, &env.payload, result),
         _ => Ok(()),
     }
 }
@@ -725,6 +726,92 @@ pub(super) fn enqueue_identity_revocations(
                     })?;
                 dirs.push(dir);
             }
+        }
+    }
+    Ok(dirs)
+}
+
+const MAX_SAFETY_ALERT_BYTES: usize = 16 * 1024;
+
+fn handle_safety_alert(
+    engine: &ProfileEngine,
+    contact: &Contact,
+    payload: &[u8],
+    result: &mut ReadResult,
+) -> VauchiResult<()> {
+    if payload.len() > MAX_SAFETY_ALERT_BYTES {
+        return Ok(());
+    }
+    let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
+    let outcome = crate::api::sync::card_update::process_single_card_update(
+        identity,
+        &engine.storage,
+        contact.id(),
+        payload,
+    );
+    let Ok(crate::api::sync::card_update::ReceiveOutcome::Alert(alert)) = outcome else {
+        return Ok(());
+    };
+    result
+        .sync_events
+        .push(crate::api::sync::card_update::alert_event(
+            contact.id().to_string(),
+            &alert,
+        ));
+    Ok(())
+}
+
+pub(super) fn enqueue_safety_alerts(
+    context: &Context,
+    own_exchange_pk: &[u8; 32],
+    outbox: &mut StreamOutbox,
+    contact_id: &str,
+    copies: &[(Option<[u8; 32]>, Vec<u8>)],
+    subject_key: [u8; 16],
+    now: u64,
+) -> VauchiResult<Vec<StreamDirectionId>> {
+    if copies
+        .iter()
+        .any(|(_, payload)| payload.len() > MAX_SAFETY_ALERT_BYTES)
+    {
+        return Err(VauchiError::InvalidState(
+            "safety alert exceeds stream payload bound".into(),
+        ));
+    }
+    let mut dirs = Vec::new();
+    for view in &context.views {
+        if contact_id != view.contact.id() {
+            continue;
+        }
+        for peer in &view.peers {
+            let peer_id = peer.id.peer();
+            let Some((_, payload)) = copies
+                .iter()
+                .find(|(target, _)| target.as_ref().is_some_and(|target| *target == peer_id))
+            else {
+                continue;
+            };
+            let dir = StreamDirectionId::Contact(peer_id);
+            let digest = direction_label_digest(own_exchange_pk, &peer.public);
+            outbox
+                .enqueue_v1(
+                    dir,
+                    digest,
+                    &context.own_signing,
+                    EnqueueRequest {
+                        kind: KIND_SAFETY_ALERT,
+                        barrier_key: [0u8; 16],
+                        subject_key,
+                        payload: payload.clone(),
+                        coalesce: false,
+                        bypass_admission: true,
+                    },
+                    now,
+                )
+                .map_err(|e| {
+                    VauchiError::InvalidState(format!("safety alert outbox full: {e:?}"))
+                })?;
+            dirs.push(dir);
         }
     }
     Ok(dirs)

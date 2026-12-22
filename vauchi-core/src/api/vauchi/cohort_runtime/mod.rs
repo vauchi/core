@@ -153,19 +153,74 @@ impl ProfileEngine {
             return Ok(0);
         }
         self.storage.stream().save_outbox_cas(&outbox_snap)?;
-        let (outcome, _) = self.sync_cohort()?;
-        if !matches!(outcome, VauchiSyncOutcome::Ok { ref errors, .. } if errors.is_empty()) {
+        Ok(self
+            .flush_stream_items(&dirs, crate::notice::stream::KIND_IDENTITY_REVOKED)?
+            .unwrap_or(0))
+    }
+
+    pub(in crate::api) fn publish_safety_alerts_to_cohorts(
+        &self,
+        contact_id: &str,
+        copies: &[(Option<[u8; 32]>, Vec<u8>)],
+        subject_key: [u8; 16],
+    ) -> VauchiResult<usize> {
+        let Some(identity) = self.identity.as_ref() else {
+            return Ok(0);
+        };
+        if copies.is_empty() || self.config.offline || self.is_mask() {
             return Ok(0);
         }
-        let after = self.storage.stream().load_outbox_snapshot()?;
-        Ok(dirs
+        let Some(context) = context::Context::read(self)? else {
+            return Ok(0);
+        };
+        let own_exchange_pk = *identity.device_info().exchange_keypair().public_key();
+        let now = self.clock.unix_seconds();
+        let mut outbox_snap = self.storage.stream().load_outbox_snapshot()?;
+        let dirs = stream::enqueue_safety_alerts(
+            &context,
+            &own_exchange_pk,
+            &mut outbox_snap.outbox,
+            contact_id,
+            copies,
+            subject_key,
+            now,
+        )?;
+        let operation = copies
             .iter()
-            .filter(|d| {
-                !after
-                    .outbox
-                    .has_unwritten_kind(d, crate::notice::stream::KIND_IDENTITY_REVOKED)
-            })
-            .count())
+            .find(|(target, _)| target.is_none())
+            .map(|(_, payload)| genesis::queue_safety_alert(self, contact_id, payload, now))
+            .transpose()?;
+        if dirs.is_empty() && operation.is_none() {
+            return Ok(0);
+        }
+        self.storage.stream().save_outbox_cas(&outbox_snap)?;
+        let Some(direct) =
+            self.flush_stream_items(&dirs, crate::notice::stream::KIND_SAFETY_ALERT)?
+        else {
+            return Ok(0);
+        };
+        let genesis_sent = match operation {
+            Some(operation) => !genesis::safety_alert_pending(self, contact_id, operation, now)?,
+            None => false,
+        };
+        Ok(direct + usize::from(genesis_sent))
+    }
+
+    fn flush_stream_items(
+        &self,
+        dirs: &[crate::notice::stream::StreamDirectionId],
+        kind: u8,
+    ) -> VauchiResult<Option<usize>> {
+        let (outcome, _) = self.sync_cohort()?;
+        if !matches!(outcome, VauchiSyncOutcome::Ok { ref errors, .. } if errors.is_empty()) {
+            return Ok(None);
+        }
+        let after = self.storage.stream().load_outbox_snapshot()?;
+        Ok(Some(
+            dirs.iter()
+                .filter(|direction| !after.outbox.has_unwritten_kind(direction, kind))
+                .count(),
+        ))
     }
 
     fn sync_cohort_with_options(
@@ -205,6 +260,16 @@ impl ProfileEngine {
             failing_items::forget_noted_failure(self);
             outcome = self.sync_cohort_once(&mut attempts, now, urgent_self_removal);
         }
+        let delayed_ohttp = self.delayed_ohttp();
+        let mut delayed = delayed_ohttp
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !matches!(outcome, Ok(VauchiSyncOutcome::TooSoon { .. }))
+            || !delayed.has_pending_cohort()
+        {
+            delayed.cohort_answers.clear();
+        }
+        drop(delayed);
         outcome.map(|outcome| (outcome, attempts.changed))
     }
 
@@ -253,6 +318,11 @@ impl ProfileEngine {
             )
         });
         let same_minute = saved.tick.is_some_and(|tick| tick >= now / 60);
+        let delayed_enabled = self.delayed_window().is_some();
+        let delayed_requests = self.delayed_ohttp();
+        let mut delayed = delayed_requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut more = false;
         let result = (|| {
             let read_from = || -> VauchiResult<u64> {
@@ -289,6 +359,7 @@ impl ProfileEngine {
                             read_from()?,
                             now,
                             true,
+                            delayed_enabled.then_some(&mut *delayed),
                         )?
                     }
                 }

@@ -30,7 +30,7 @@ pub enum FetchPath {
 
 impl ProfileEngine {
     /// Syncs, then, when fetches go through the delayed path, keeps syncing
-    /// every `poll` until the outer relay's delay window has passed and a fetch answer has been collected, or `max_wait` of pauses
+    /// every `poll` until the outer relay's delay window has passed and a fetch answer has been collected, outstanding cohort requests have drained, or `max_wait` of pauses
     /// has passed. A lost answer is posted again and waited for. Counts are
     /// summed over the cycles. Without delayed mode this is [`Self::sync`].
     ///
@@ -48,12 +48,18 @@ impl ProfileEngine {
         let Some(window) = self.delayed_window() else {
             return Ok(outcome);
         };
-        if !matches!(outcome, VauchiSyncOutcome::Ok { .. }) {
+        if !matches!(
+            outcome,
+            VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }
+        ) {
             return Ok(outcome);
         }
         let poll = poll.max(MIN_POLL);
         let mut waited = Duration::ZERO;
-        while (waited < window || self.answered_delayed_fetches() == answered_before)
+        while (waited < window
+            || self.answered_delayed_fetches() == answered_before
+            || (matches!(outcome, VauchiSyncOutcome::TooSoon { .. })
+                && self.has_pending_delayed_fetches()))
             && waited < max_wait
         {
             self.sleeper.sleep(poll);
@@ -130,6 +136,13 @@ impl ProfileEngine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .answered_fetches()
     }
+
+    fn has_pending_delayed_fetches(&self) -> bool {
+        self.delayed_ohttp()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .has_pending()
+    }
 }
 
 fn summed(first: VauchiSyncOutcome, next: VauchiSyncOutcome) -> VauchiSyncOutcome {
@@ -179,6 +192,53 @@ fn summed(first: VauchiSyncOutcome, next: VauchiSyncOutcome) -> VauchiSyncOutcom
                 aha_moments,
             }
         }
+        (first @ VauchiSyncOutcome::Ok { .. }, VauchiSyncOutcome::TooSoon { .. }) => first,
         (_, next) => next,
+    }
+}
+
+// INLINE_TEST_REQUIRED: the delayed-sync outcome merge is private to this module.
+#[cfg(test)]
+mod tests {
+    use super::{VauchiSyncOutcome, summed};
+
+    fn completed_sync() -> VauchiSyncOutcome {
+        VauchiSyncOutcome::Ok {
+            received: 3,
+            fetched: 4,
+            rejected: 0,
+            unresolved: 0,
+            reject_reasons: String::new(),
+            sent: 2,
+            acknowledged: 1,
+            errors: vec!["prior".to_string()],
+            version_policy: None,
+            aha_moments: Vec::new(),
+        }
+    }
+
+    // @internal
+    #[test]
+    fn a_later_no_op_collect_preserves_the_successful_sync() {
+        let outcome = summed(
+            completed_sync(),
+            VauchiSyncOutcome::TooSoon {
+                retry_after_secs: 2,
+            },
+        );
+        let VauchiSyncOutcome::Ok {
+            received,
+            sent,
+            acknowledged,
+            errors,
+            ..
+        } = outcome
+        else {
+            panic!("a no-op collect replaced the successful sync: {outcome:?}");
+        };
+        assert_eq!(
+            (received, sent, acknowledged, errors),
+            (3, 2, 1, vec!["prior".to_string()])
+        );
     }
 }

@@ -743,21 +743,19 @@ fn handle_safety_alert(
         return Ok(());
     }
     let identity = engine.identity.as_ref().ok_or_else(unavailable)?;
-    let outcome = crate::api::sync::card_update::process_single_card_update(
+    let outcome = crate::api::sync::process_single_card_update(
         identity,
         &engine.storage,
         contact.id(),
         payload,
     );
-    let Ok(crate::api::sync::card_update::ReceiveOutcome::Alert(alert)) = outcome else {
+    let Ok(crate::api::sync::ReceiveOutcome::Alert(alert)) = outcome else {
         return Ok(());
     };
-    result
-        .sync_events
-        .push(crate::api::sync::card_update::alert_event(
-            contact.id().to_string(),
-            &alert,
-        ));
+    result.sync_events.push(crate::api::sync::alert_event(
+        contact.id().to_string(),
+        &alert,
+    ));
     Ok(())
 }
 

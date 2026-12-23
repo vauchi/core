@@ -116,6 +116,7 @@ fn a_device_offline_100_days_catches_up_in_bounded_steps() {
 #[test]
 fn a_revocation_sent_while_offline_lands_after_the_share_and_survives_a_restart() {
     let mut cohort = shared_then_away();
+    cohort.relay().omit_cohort_cursor_hints();
     cohort.advance_to(NOW + 3 * HOUR);
     cohort.hide(EDIT);
     assert!(cohort.sync(false).ok());

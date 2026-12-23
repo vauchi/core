@@ -333,6 +333,12 @@ impl CohortStore {
                 }
             }
         }
+        if self.cursor_hints && next_non_empty.is_none() {
+            let current = self.relay_now() / length;
+            if self.records(cohort, tier, class, current).is_empty() {
+                next_non_empty = Some(current);
+            }
+        }
         let mut response = serde_json::json!({
             "status": "ok", "period": period, "records": records,
             "chunks": (records * size).div_ceil(CHUNK_BYTES),

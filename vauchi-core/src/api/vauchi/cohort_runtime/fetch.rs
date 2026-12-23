@@ -311,8 +311,7 @@ impl BatchWindow {
                 window.read = true;
                 let next_non_empty = match (notices.2, contents.2) {
                     (Some(notice), Some(content)) => Some(notice.min(content)),
-                    (Some(next), None) | (None, Some(next)) => Some(next),
-                    (None, None) => None,
+                    _ => None,
                 };
                 period = if notices.0 == 0 && contents.0 == 0 {
                     next_non_empty.unwrap_or_else(|| period.saturating_add(1))
@@ -406,7 +405,10 @@ impl BatchWindow {
         {
             return Err(unavailable());
         }
-        if metadata.next_non_empty.is_some_and(|next| next <= period) {
+        if metadata
+            .next_non_empty
+            .is_some_and(|next| next <= period || next > u64::MAX / seconds)
+        {
             return Err(unavailable());
         }
         Ok(Batch::Ready {

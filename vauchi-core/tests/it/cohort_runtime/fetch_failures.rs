@@ -5,8 +5,12 @@ use super::*;
 use vauchi_core::api::{VauchiError, VauchiSyncOutcome};
 use vauchi_protocol::cohort::CHUNK_BYTES;
 
+fn batch_request(class: &str, period: u64) -> serde_json::Value {
+    serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":class, "at":period * 60})
+}
+
 fn notice_request() -> serde_json::Value {
-    serde_json::json!({"version":2, "compat_version":vauchi_core::version::APP_COMPAT_VERSION, "action":"cohort_batch", "cohort":1, "tier":"fast", "class":"notice", "at":NOW})
+    batch_request("notice", NOW / 60)
 }
 
 fn chunk_request(class: &str) -> serde_json::Value {
@@ -26,7 +30,7 @@ fn writes(gateway: &MockRelay) -> Vec<Vec<u8>> {
 // @internal
 #[test]
 fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
-    for invalid in 0..13 {
+    for invalid in 0..14 {
         let mut meeting = meeting();
         meeting.alice.sync().unwrap();
         let before = writes(&meeting.gateway);
@@ -55,6 +59,7 @@ fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
             10 => chunk["chunk"] = STANDARD.encode(vec![0; CHUNK_BYTES + 3]).into(),
             11 => chunk["error"] = "refused".into(),
             12 => metadata["next_non_empty"] = (NOW / 60).into(),
+            13 => metadata["next_non_empty"] = u64::MAX.into(),
             _ => unreachable!(),
         }
         if invalid >= 8 {
@@ -76,6 +81,54 @@ fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
         assert_eq!(writes(&meeting.gateway), before, "fixture {invalid}");
         assert_eq!(meeting.application.received().len(), 0);
     }
+}
+
+// @internal
+#[test]
+fn a_partial_cursor_hint_does_not_skip_the_other_class() {
+    let mut meeting = meeting();
+    meeting.alice.sync().unwrap();
+    let period = NOW / 60;
+    meeting.gateway.answer_ohttp_request(
+        batch_request("notice", period),
+        serde_json::json!({
+            "status":"ok", "period":period, "records":0, "chunks":0,
+            "next_non_empty":period + 2
+        }),
+    );
+    meeting.gateway.answer_ohttp_request(
+        batch_request("content", period),
+        serde_json::json!({"status":"ok", "period":period, "records":0, "chunks":0}),
+    );
+    super::install::serve_publication(&meeting.gateway, period + 1);
+    meeting.clock.advance(Duration::from_secs(120));
+    meeting.monotonic.advance(Duration::from_secs(120));
+    assert!(matches!(
+        meeting.bob.sync().unwrap(),
+        VauchiSyncOutcome::Ok { .. }
+    ));
+    let batches: Vec<(String, u64)> = meeting
+        .gateway
+        .ohttp_inner_requests()
+        .iter()
+        .filter_map(|bytes| {
+            let request = serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+            (request["action"] == "cohort_batch").then(|| {
+                (
+                    request["class"].as_str().unwrap().to_owned(),
+                    request["at"].as_u64().unwrap(),
+                )
+            })
+        })
+        .map(|(class, at)| (class, at))
+        .collect();
+    let content_requested = batches
+        .iter()
+        .any(|(class, at)| class == "content" && *at == (period + 1) * 60);
+    assert!(
+        content_requested,
+        "content for the next period was skipped: {batches:?}"
+    );
 }
 
 // @internal

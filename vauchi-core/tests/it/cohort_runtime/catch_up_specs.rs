@@ -85,6 +85,21 @@ fn a_day_of_empty_periods_is_skipped_without_replaying_every_batch() {
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+fn trailing_empty_periods_are_skipped_without_replaying_every_batch() {
+    let mut cohort = shared_then_away();
+    let done = cohort.catch_up(NOW + DAY, 10_000);
+
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_holds_the_edit());
+    assert!(
+        done.syncs <= 3,
+        "trailing empty periods should be skipped; took {} syncs",
+        done.syncs
+    );
+}
+
+// @scenario: message_delivery :: Receive pending updates when coming online
+#[test]
 fn a_relay_without_empty_period_cursors_still_catches_up() {
     let mut cohort = shared_then_away();
     cohort.relay().omit_cohort_cursor_hints();

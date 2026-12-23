@@ -6,9 +6,10 @@
 //! `offline_catch_up_sync_tests.rs`, which the cohort retirement map says
 //! the cohort design must meet or drop, ported to cohort reads under the
 //! maintainer's decision of 2026-12-03: a returning device reads
-//! everything since its cursor in bounded steps, oldest first, and skips
-//! only what the relay has expired. The kit's store serves reads as the
-//! relay does, `expired` past 120 days included.
+//! every non-empty batch since its cursor in bounded steps, oldest first,
+//! skipping expired periods and periods the relay proves empty for both
+//! classes. The kit's store serves reads as the relay does, `expired` past
+//! 120 days included.
 
 use std::time::Duration;
 
@@ -65,6 +66,33 @@ fn a_device_offline_catches_up_in_bounded_steps() {
         );
         assert_eq!(read_twice(&done.chunks), Vec::<Served>::new(), "{label}");
     }
+}
+
+// @scenario: message_delivery :: Receive pending updates when coming online
+#[test]
+fn a_day_of_empty_periods_is_skipped_without_replaying_every_batch() {
+    let mut cohort = shared_then_away();
+    let done = cohort.catch_up(NOW + DAY, 10_000);
+
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_holds_the_edit());
+    assert!(
+        done.syncs <= 3,
+        "relay cursors should skip empty periods; took {} syncs",
+        done.syncs
+    );
+}
+
+// @scenario: message_delivery :: Receive pending updates when coming online
+#[test]
+fn a_relay_without_empty_period_cursors_still_catches_up() {
+    let mut cohort = shared_then_away();
+    cohort.relay().omit_cohort_cursor_hints();
+    let done = cohort.catch_up(NOW + DAY, 10_000);
+
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(cohort.reader_holds_the_edit());
+    assert_eq!(done.syncs, 23);
 }
 
 // @scenario: message_delivery :: Receive pending updates when coming online

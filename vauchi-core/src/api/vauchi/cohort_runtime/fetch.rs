@@ -97,7 +97,11 @@ pub(super) struct BatchWindow {
 
 /// What the relay answered for one class of one period.
 enum Batch {
-    Ready { records: usize, chunks: usize },
+    Ready {
+        records: usize,
+        chunks: usize,
+        next_non_empty: Option<u64>,
+    },
     Pending,
     NotYet,
     Expired,
@@ -237,7 +241,11 @@ impl BatchWindow {
                         period = past_expired(period, seconds, now, &mut budget)?;
                         continue;
                     }
-                    Batch::Ready { records, chunks } => (records, chunks),
+                    Batch::Ready {
+                        records,
+                        chunks,
+                        next_non_empty,
+                    } => (records, chunks, next_non_empty),
                 };
                 let contents = match window.batch::<576>(
                     transport,
@@ -256,7 +264,11 @@ impl BatchWindow {
                         period = past_expired(period, seconds, now, &mut budget)?;
                         continue;
                     }
-                    Batch::Ready { records, chunks } => (records, chunks),
+                    Batch::Ready {
+                        records,
+                        chunks,
+                        next_non_empty,
+                    } => (records, chunks, next_non_empty),
                 };
                 let cost = (notices.1 + contents.1).max(1);
                 if cost > budget && window.read {
@@ -269,7 +281,7 @@ impl BatchWindow {
                     tier,
                     CohortClass::Notice,
                     period,
-                    notices,
+                    (notices.0, notices.1),
                     delayed.as_deref_mut(),
                 )?
                 else {
@@ -288,7 +300,7 @@ impl BatchWindow {
                     tier,
                     CohortClass::Content,
                     period,
-                    contents,
+                    (contents.0, contents.1),
                     delayed.as_deref_mut(),
                 )?
                 else {
@@ -297,7 +309,16 @@ impl BatchWindow {
                 };
                 window.contents.extend(read);
                 window.read = true;
-                period += 1;
+                let next_non_empty = match (notices.2, contents.2) {
+                    (Some(notice), Some(content)) => Some(notice.min(content)),
+                    (Some(next), None) | (None, Some(next)) => Some(next),
+                    (None, None) => None,
+                };
+                period = if notices.0 == 0 && contents.0 == 0 {
+                    next_non_empty.unwrap_or_else(|| period.saturating_add(1))
+                } else {
+                    period.saturating_add(1)
+                };
             }
             match tier {
                 CohortTier::Fast => window.cursors.fast = Some(period),
@@ -385,7 +406,14 @@ impl BatchWindow {
         {
             return Err(unavailable());
         }
-        Ok(Batch::Ready { records, chunks })
+        if metadata.next_non_empty.is_some_and(|next| next <= period) {
+            return Err(unavailable());
+        }
+        Ok(Batch::Ready {
+            records,
+            chunks,
+            next_non_empty: metadata.next_non_empty,
+        })
     }
 
     fn chunks<const N: usize>(

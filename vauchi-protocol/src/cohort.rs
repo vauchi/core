@@ -89,6 +89,8 @@ pub struct CohortResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunks: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_non_empty: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk: Option<String>,
 }
 

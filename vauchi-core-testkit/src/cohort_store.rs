@@ -124,6 +124,7 @@ pub struct Filed(BTreeMap<PeriodKey, Slots>);
 pub struct CohortStore {
     clock: Arc<dyn Clock>,
     behind_secs: i64,
+    cursor_hints: bool,
     written: BTreeMap<PeriodKey, Slots>,
     filler: Option<Filler>,
     /// The filler's records of the period served last.
@@ -166,6 +167,7 @@ impl CohortStore {
         Self {
             clock,
             behind_secs,
+            cursor_hints: true,
             written: BTreeMap::new(),
             filler: None,
             filled: None,
@@ -177,6 +179,10 @@ impl CohortStore {
 
     pub fn fill_with(&mut self, filler: Filler) {
         self.filler = Some(filler);
+    }
+
+    pub fn omit_cursor_hints(&mut self) {
+        self.cursor_hints = false;
     }
 
     /// Every record filed so far.
@@ -318,10 +324,23 @@ impl CohortStore {
             return error(refused);
         }
         let records = self.records(cohort, tier, class, period).len();
-        serde_json::json!({
+        let mut next_non_empty = None;
+        if records == 0 && self.cursor_hints {
+            for candidate in period.saturating_add(1)..=self.relay_now() / length {
+                if !self.records(cohort, tier, class, candidate).is_empty() {
+                    next_non_empty = Some(candidate);
+                    break;
+                }
+            }
+        }
+        let mut response = serde_json::json!({
             "status": "ok", "period": period, "records": records,
             "chunks": (records * size).div_ceil(CHUNK_BYTES),
-        })
+        });
+        if self.cursor_hints {
+            response["next_non_empty"] = next_non_empty.into();
+        }
+        response
     }
 
     fn chunk(&mut self, request: &serde_json::Value) -> serde_json::Value {

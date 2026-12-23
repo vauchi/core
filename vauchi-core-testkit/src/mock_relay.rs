@@ -316,6 +316,16 @@ impl MockRelay {
         });
     }
 
+    pub fn omit_cohort_cursor_hints(&self) {
+        self.with_gateway(|gateway| {
+            gateway
+                .cohort_store
+                .as_mut()
+                .expect("serve_cohort_reads_as_the_relay first")
+                .omit_cursor_hints();
+        });
+    }
+
     /// What the other devices of the cohort wrote: records the store adds
     /// to every period it serves, by tier, class and period.
     pub fn fill_cohort_periods(&self, filler: super::cohort_store::Filler) {

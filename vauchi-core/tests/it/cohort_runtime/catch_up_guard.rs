@@ -22,6 +22,7 @@ const PASSWORD: &str = "correct-horse-battery-staple-app";
 /// R and W, both guarded, read at `NOW`; W edits a minute later.
 fn guarded_then_away() -> Cohort {
     let mut cohort = Cohort::guarded(2, 1);
+    cohort.relay().omit_cohort_cursor_hints();
     cohort.advance_to(NOW);
     assert!(cohort.sync(false).ok());
     assert!(cohort.sync(true).ok());

@@ -120,6 +120,7 @@ fn a_contact_readable_again_holds_the_card_after_the_writers_next_session() {
 /// R's refresh, its second, and what R holds after each W session.
 fn back_after(days: u64) -> (u32, Vec<String>, Vec<String>) {
     let mut cohort = read_then_changed();
+    cohort.relay().omit_cohort_cursor_hints();
     let pins = leave_out(&cohort, Filter::NoPeers);
     for day in 1..days {
         cohort.advance_to(NOW + day * DAY);

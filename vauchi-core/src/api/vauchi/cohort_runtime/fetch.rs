@@ -226,6 +226,7 @@ impl BatchWindow {
                     tier,
                     CohortClass::Notice,
                     period,
+                    end,
                     may_wait,
                     delayed.as_deref_mut(),
                 )? {
@@ -252,6 +253,7 @@ impl BatchWindow {
                     tier,
                     CohortClass::Content,
                     period,
+                    end,
                     false,
                     delayed.as_deref_mut(),
                 )? {
@@ -313,6 +315,9 @@ impl BatchWindow {
                     (Some(notice), Some(content)) => Some(notice.min(content)),
                     _ => None,
                 };
+                if next_non_empty.is_some_and(|next| next > end) {
+                    return Err(unavailable());
+                }
                 period = if notices.0 == 0 && contents.0 == 0 {
                     next_non_empty.unwrap_or_else(|| period.saturating_add(1))
                 } else {
@@ -336,6 +341,7 @@ impl BatchWindow {
         tier: CohortTier,
         class: CohortClass,
         period: u64,
+        end: u64,
         may_wait: bool,
         delayed: Option<&mut DelayedRequests>,
     ) -> VauchiResult<Batch> {
@@ -407,7 +413,7 @@ impl BatchWindow {
         }
         if metadata
             .next_non_empty
-            .is_some_and(|next| next <= period || next > u64::MAX / seconds)
+            .is_some_and(|next| next <= period || next > end || next > u64::MAX / seconds)
         {
             return Err(unavailable());
         }

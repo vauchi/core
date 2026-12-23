@@ -30,7 +30,7 @@ fn writes(gateway: &MockRelay) -> Vec<Vec<u8>> {
 // @internal
 #[test]
 fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
-    for invalid in 0..14 {
+    for invalid in 0..15 {
         let mut meeting = meeting();
         meeting.alice.sync().unwrap();
         let before = writes(&meeting.gateway);
@@ -60,6 +60,7 @@ fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
             11 => chunk["error"] = "refused".into(),
             12 => metadata["next_non_empty"] = (NOW / 60).into(),
             13 => metadata["next_non_empty"] = u64::MAX.into(),
+            14 => metadata["next_non_empty"] = (NOW / 60 + 10).into(),
             _ => unreachable!(),
         }
         if invalid >= 8 {

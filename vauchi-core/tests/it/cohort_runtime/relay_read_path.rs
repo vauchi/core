@@ -109,7 +109,9 @@ fn the_kit_store_answers_as_the_relay_does() {
     );
     assert_eq!(
         store.reply("cohort_batch", &batch(minute - 1)),
-        Some(serde_json::json!({"status":"ok", "period":minute - 1, "records":0, "chunks":0}))
+        Some(
+            serde_json::json!({"status":"ok", "period":minute - 1, "records":0, "chunks":0, "next_non_empty":null})
+        )
     );
     assert_eq!(
         store.reply("cohort_chunk", &chunk(minute - 1, 0)),

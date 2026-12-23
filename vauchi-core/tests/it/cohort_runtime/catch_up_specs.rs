@@ -85,15 +85,16 @@ fn a_day_of_empty_periods_is_skipped_without_replaying_every_batch() {
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
-fn trailing_empty_periods_are_skipped_without_replaying_every_batch() {
+fn an_interior_empty_gap_is_skipped_before_a_later_publication() {
     let mut cohort = shared_then_away();
+    writer_shows(&mut cohort, NOW + 12 * HOUR, NEXT);
     let done = cohort.catch_up(NOW + DAY, 10_000);
 
     assert_eq!(done.wrong, Vec::<String>::new());
-    assert!(cohort.reader_holds_the_edit());
+    assert!(cohort.reader_values().contains(&NEXT.to_owned()));
     assert!(
         done.syncs <= 3,
-        "trailing empty periods should be skipped; took {} syncs",
+        "interior empty periods should be skipped; took {} syncs",
         done.syncs
     );
 }

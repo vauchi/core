@@ -211,7 +211,13 @@ impl ProfileEngine {
         dirs: &[crate::notice::stream::StreamDirectionId],
         kind: u8,
     ) -> VauchiResult<Option<usize>> {
-        let (outcome, _) = self.sync_cohort()?;
+        let (outcome, _) = match self.sync_cohort() {
+            Ok(outcome) => outcome,
+            Err(VauchiError::Network(crate::network::NetworkError::ConnectionFailed(_))) => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
         if !matches!(outcome, VauchiSyncOutcome::Ok { ref errors, .. } if errors.is_empty()) {
             return Ok(None);
         }

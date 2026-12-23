@@ -17,7 +17,9 @@ use crate::common;
 use std::sync::{Arc, Mutex};
 
 use vauchi_core::emergency::EmergencyBroadcastConfig;
-use vauchi_core::{EmergencyAlert, GeoLocation, Storage, SymmetricKey, VauchiEvent};
+use vauchi_core::{
+    Contact, ContactCard, EmergencyAlert, GeoLocation, Storage, SymmetricKey, Vauchi, VauchiEvent,
+};
 
 use common::helpers::{create_vauchi_with_identity, setup_alice_bob_exchange, setup_ratchets};
 
@@ -211,6 +213,27 @@ fn test_unreachable_broadcast_creates_no_legacy_rows() {
         0
     );
     assert_eq!(alice_wb.emergency_broadcast_cooldown_remaining_secs(), 0);
+}
+
+// @internal
+#[test]
+fn test_unreachable_genesis_broadcast_reports_zero_sent() {
+    let mut wb = Vauchi::in_memory().unwrap();
+    wb.create_identity("Alice").unwrap();
+    let bob = Contact::from_exchange(
+        [1; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let bob_id = bob.id().to_string();
+    wb.add_contact(bob).unwrap();
+    wb.configure_emergency_broadcast(vec![bob_id], "Emergency".into(), false)
+        .unwrap();
+
+    let result = wb.send_emergency_broadcast().unwrap();
+
+    assert_eq!((result.sent, result.total), (0, 1));
 }
 
 // @internal

@@ -288,6 +288,7 @@ fn a_step_applied_twice_after_a_crash_ends_where_once_does() {
 #[test]
 fn a_catch_up_writes_at_most_one_tick_a_minute() {
     let mut cohort = shared_then_away();
+    cohort.relay().omit_cohort_cursor_hints();
     let from = NOW + DAY;
     let done = cohort.catch_up(from, 10_000);
     assert_eq!(done.wrong, Vec::<String>::new());

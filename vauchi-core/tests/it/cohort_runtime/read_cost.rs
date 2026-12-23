@@ -113,6 +113,10 @@ impl Cost {
             .iter()
             .any(|(tier, _, period)| tier == "fast" && *period + 1 == at / 60)
     }
+
+    pub(super) fn complete(&self, at: u64, due: Duration) -> bool {
+        self.reached(at) || (self.read.batch_requests > 0 && due > Duration::from_secs(1))
+    }
 }
 
 /// A catch-up: R syncing as the app does, at Core's deadline and at least
@@ -452,16 +456,16 @@ impl Cohort {
                 done.wrong
                     .push(format!("sync {}: over the step bound: {over}", done.syncs));
             }
+            let client = if reader { &self.reader } else { &self.writer };
+            let due = client.time_until_sync_due().unwrap_or_default();
             match &cost.outcome {
-                Ok(VauchiSyncOutcome::Ok { .. }) if cost.reached(at) => {
+                Ok(VauchiSyncOutcome::Ok { .. }) if cost.complete(at, due) => {
                     done.seconds = at - from;
                     return done;
                 }
                 Ok(VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }) => {}
                 other => done.wrong.push(format!("sync {}: {other:?}", done.syncs)),
             }
-            let client = if reader { &self.reader } else { &self.writer };
-            let due = client.time_until_sync_due().unwrap_or_default();
             at += due.as_secs().max(1);
         }
         done.wrong

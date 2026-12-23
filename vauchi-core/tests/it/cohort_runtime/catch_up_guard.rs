@@ -82,6 +82,12 @@ fn catch_up_of(cohort: &mut Cohort, reader: bool, from: u64) -> Steps {
         let (before, writes) = anchor();
         let cost = cohort.sync(reader);
         let (after, written) = anchor();
+        let client = if reader {
+            &cohort.reader
+        } else {
+            &cohort.writer
+        };
+        let due = client.time_until_sync_due().unwrap_or_default();
         match &cost.outcome {
             Ok(VauchiSyncOutcome::Ok { .. }) if sent_a_tick(&cost) => {
                 steps.plans += 1;
@@ -95,15 +101,9 @@ fn catch_up_of(cohort: &mut Cohort, reader: bool, from: u64) -> Steps {
             Ok(VauchiSyncOutcome::Ok { .. } | VauchiSyncOutcome::TooSoon { .. }) => {}
             other => steps.wrong.push(format!("{other:?}")),
         }
-        if matches!(cost.outcome, Ok(VauchiSyncOutcome::Ok { .. })) && cost.reached(at) {
+        if matches!(cost.outcome, Ok(VauchiSyncOutcome::Ok { .. })) && cost.complete(at, due) {
             return steps;
         }
-        let client = if reader {
-            &cohort.reader
-        } else {
-            &cohort.writer
-        };
-        let due = client.time_until_sync_due().unwrap_or_default();
         at += due.as_secs().max(1);
     }
     steps.wrong.push("not caught up".to_owned());

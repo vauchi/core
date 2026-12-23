@@ -110,7 +110,7 @@ fn the_kit_store_answers_as_the_relay_does() {
     assert_eq!(
         store.reply("cohort_batch", &batch(minute - 1)),
         Some(
-            serde_json::json!({"status":"ok", "period":minute - 1, "records":0, "chunks":0, "next_non_empty":null})
+            serde_json::json!({"status":"ok", "period":minute - 1, "records":0, "chunks":0, "next_non_empty":minute})
         )
     );
     assert_eq!(
@@ -121,7 +121,9 @@ fn the_kit_store_answers_as_the_relay_does() {
     clock.advance(Duration::from_secs(60));
     assert_eq!(
         store.reply("cohort_batch", &batch(minute)),
-        Some(serde_json::json!({"status":"ok", "period":minute, "records":1, "chunks":1}))
+        Some(
+            serde_json::json!({"status":"ok", "period":minute, "records":1, "chunks":1, "next_non_empty":null})
+        )
     );
     let served = store.reply("cohort_chunk", &chunk(minute, 0)).unwrap();
     let bytes = STANDARD.decode(served["chunk"].as_str().unwrap()).unwrap();

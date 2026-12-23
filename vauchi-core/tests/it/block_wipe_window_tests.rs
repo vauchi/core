@@ -71,7 +71,10 @@ fn catch_up(relays: &Relays, device: &mut Vauchi, syncs: usize) {
         let reached = relays.outer.cohort_batches_asked()[asked..]
             .iter()
             .any(|(tier, _, period)| tier == "fast" && period + 1 == newest);
-        if reached {
+        let settled = device
+            .time_until_sync_due()
+            .is_none_or(|due| due > Duration::from_secs(1));
+        if reached || settled {
             return;
         }
         relays.clock.advance(Duration::from_secs(1));

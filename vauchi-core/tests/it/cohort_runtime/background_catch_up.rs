@@ -59,6 +59,7 @@ struct Return {
 /// [`SHOWN`] at its time, syncing each time, while R is away.
 fn away_for_three_steps() -> Cohort {
     let mut cohort = Cohort::read_then_edited();
+    cohort.relay().omit_cohort_cursor_hints();
     for (after, value) in SHOWN {
         cohort.advance_to(NOW + after);
         cohort.show(value);

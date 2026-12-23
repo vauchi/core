@@ -95,6 +95,12 @@ pub(super) struct BatchWindow {
     fast_periods: Vec<(u64, std::ops::Range<usize>)>,
 }
 
+struct BatchRequest {
+    tier: CohortTier,
+    class: CohortClass,
+    period: u64,
+}
+
 /// What the relay answered for one class of one period.
 enum Batch {
     Ready {
@@ -223,10 +229,11 @@ impl BatchWindow {
                     wait_for_newest && period.saturating_add(1) == end && elapsed < NOT_YET_SECONDS;
                 let notices = match window.batch::<96>(
                     transport,
-                    tier,
-                    CohortClass::Notice,
-                    period,
-                    end,
+                    BatchRequest {
+                        tier,
+                        class: CohortClass::Notice,
+                        period,
+                    },
                     may_wait,
                     delayed.as_deref_mut(),
                 )? {
@@ -250,10 +257,11 @@ impl BatchWindow {
                 };
                 let contents = match window.batch::<576>(
                     transport,
-                    tier,
-                    CohortClass::Content,
-                    period,
-                    end,
+                    BatchRequest {
+                        tier,
+                        class: CohortClass::Content,
+                        period,
+                    },
                     false,
                     delayed.as_deref_mut(),
                 )? {
@@ -315,9 +323,7 @@ impl BatchWindow {
                     (Some(notice), Some(content)) => Some(notice.min(content)),
                     _ => None,
                 };
-                if next_non_empty.is_some_and(|next| next > end) {
-                    return Err(unavailable());
-                }
+                let next_non_empty = next_non_empty.filter(|next| *next <= end);
                 period = if notices.0 == 0 && contents.0 == 0 {
                     next_non_empty.unwrap_or_else(|| period.saturating_add(1))
                 } else {
@@ -338,13 +344,15 @@ impl BatchWindow {
     fn batch<const N: usize>(
         &self,
         transport: &HttpTransport,
-        tier: CohortTier,
-        class: CohortClass,
-        period: u64,
-        end: u64,
+        request: BatchRequest,
         may_wait: bool,
         delayed: Option<&mut DelayedRequests>,
     ) -> VauchiResult<Batch> {
+        let BatchRequest {
+            tier,
+            class,
+            period,
+        } = request;
         if N != class.record_bytes() {
             return Err(unavailable());
         }
@@ -413,7 +421,7 @@ impl BatchWindow {
         }
         if metadata
             .next_non_empty
-            .is_some_and(|next| next <= period || next > end || next > u64::MAX / seconds)
+            .is_some_and(|next| next <= period || next > u64::MAX / seconds)
         {
             return Err(unavailable());
         }

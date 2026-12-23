@@ -30,7 +30,7 @@ fn writes(gateway: &MockRelay) -> Vec<Vec<u8>> {
 // @internal
 #[test]
 fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
-    for invalid in 0..15 {
+    for invalid in 0..14 {
         let mut meeting = meeting();
         meeting.alice.sync().unwrap();
         let before = writes(&meeting.gateway);
@@ -60,7 +60,6 @@ fn malformed_batch_metadata_and_chunks_release_no_new_outgoing_plan() {
             11 => chunk["error"] = "refused".into(),
             12 => metadata["next_non_empty"] = (NOW / 60).into(),
             13 => metadata["next_non_empty"] = u64::MAX.into(),
-            14 => metadata["next_non_empty"] = (NOW / 60 + 10).into(),
             _ => unreachable!(),
         }
         if invalid >= 8 {
@@ -121,7 +120,6 @@ fn a_partial_cursor_hint_does_not_skip_the_other_class() {
                 )
             })
         })
-        .map(|(class, at)| (class, at))
         .collect();
     let content_requested = batches
         .iter()
@@ -130,6 +128,37 @@ fn a_partial_cursor_hint_does_not_skip_the_other_class() {
         content_requested,
         "content for the next period was skipped: {batches:?}"
     );
+}
+
+// @internal
+#[test]
+fn a_future_cursor_hint_stops_at_the_read_window() {
+    let mut meeting = meeting();
+    meeting.alice.sync().unwrap();
+    let period = NOW / 60;
+    for class in ["notice", "content"] {
+        meeting.gateway.answer_ohttp_request(
+            batch_request(class, period),
+            serde_json::json!({
+                "status":"ok", "period":period, "records":0, "chunks":0,
+                "next_non_empty":period + 1_000_000
+            }),
+        );
+    }
+    super::install::serve_publication(&meeting.gateway, period + 1);
+    meeting.clock.advance(Duration::from_secs(120));
+    meeting.monotonic.advance(Duration::from_secs(120));
+    assert!(matches!(
+        meeting.bob.sync().unwrap(),
+        VauchiSyncOutcome::Ok { .. }
+    ));
+    let content_requested = meeting.gateway.ohttp_inner_requests().iter().any(|bytes| {
+        let request = serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+        request["action"] == "cohort_batch"
+            && request["class"] == "content"
+            && request["at"] == serde_json::json!((period + 1) * 60)
+    });
+    assert!(content_requested, "the cursor moved past the read window");
 }
 
 // @internal

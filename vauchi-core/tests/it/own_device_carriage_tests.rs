@@ -9,6 +9,8 @@
 
 #![cfg(all(feature = "network-http", feature = "testing"))]
 
+use std::time::Duration;
+
 use vauchi_core::Identity;
 use vauchi_core::Vauchi;
 use vauchi_core::contact::Contact;
@@ -21,7 +23,8 @@ use vauchi_core_testkit::scenarios::duress_mode::worker::{
 use crate::common::device_sync::tablet_joined_by_full_sync;
 use crate::common::helpers::create_vauchi_with_identity;
 use crate::common::own_devices::{
-    linked_then_met, met_then_linked, publish, rounds_to_carry, sync_both_until,
+    linked_then_met, met_then_linked, met_then_linked_with_cohort_store, publish, rounds_to_carry,
+    sync_both_until,
 };
 use crate::common::relay_installs::sync;
 
@@ -101,6 +104,46 @@ fn blocking_on_the_phone_blocks_on_the_tablet() {
     publish(&alice.relays, &mut alice.phone);
     sync(&mut alice.tablet);
 
+    assert_eq!(
+        [&alice.phone, &alice.tablet].map(|device| {
+            let contact = device.get_contact(&bob).expect("lookup");
+            contact.map(|contact| contact.is_blocked())
+        }),
+        [Some(true); 2]
+    );
+}
+
+// @scenario: release_privacy_multidevice_certification :: Only blocking ends long-lived contact continuity
+#[test]
+fn blocking_after_long_absences_with_a_healing_sync_reaches_the_linked_tablet() {
+    let mut alice = met_then_linked_with_cohort_store(link_tablet_with_the_phone_s_state);
+    let bob = alice.met.b_at_a.clone();
+    alice.relays.clock.advance(Duration::from_secs(28 * 86_400));
+    let healed = sync_both_until(
+        &alice.relays,
+        &mut alice.phone,
+        &mut alice.tablet,
+        6,
+        |_, _| true,
+    );
+    assert!(matches!(healed, Some(1..=3)), "healing rounds: {healed:?}");
+    alice.relays.clock.advance(Duration::from_secs(12 * 86_400));
+    alice.phone.block_contact(&bob).expect("block");
+
+    let rounds = sync_both_until(
+        &alice.relays,
+        &mut alice.phone,
+        &mut alice.tablet,
+        6,
+        |_, tablet| {
+            tablet
+                .get_contact(&bob)
+                .expect("lookup")
+                .is_some_and(|contact| contact.is_blocked())
+        },
+    );
+
+    assert!(matches!(rounds, Some(1..=3)), "rounds: {rounds:?}");
     assert_eq!(
         [&alice.phone, &alice.tablet].map(|device| {
             let contact = device.get_contact(&bob).expect("lookup");

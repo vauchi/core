@@ -86,7 +86,7 @@ fn the_kit_store_answers_as_the_relay_does() {
     );
     assert_eq!(
         store.reply("cohort_write", &write(0, 2)).unwrap()["written"],
-        "replaced"
+        "stored"
     );
     assert_eq!(
         store.reply("cohort_write", &write(0, 3)),
@@ -128,15 +128,27 @@ fn the_kit_store_answers_as_the_relay_does() {
     let served = store.reply("cohort_chunk", &chunk(minute, 0)).unwrap();
     let bytes = STANDARD.decode(served["chunk"].as_str().unwrap()).unwrap();
     assert_eq!(bytes.len(), cohort_store::CHUNK_BYTES);
-    assert_eq!(&bytes[..96], &[2; 96]);
+    assert_eq!(&bytes[..96], &[1; 96]);
     assert!(bytes[96..].iter().all(|byte| *byte == 0));
     assert_eq!(
         store.reply("cohort_chunk", &chunk(minute, 1)),
         Some(refusal("no_such_chunk"))
     );
+    assert_eq!(
+        store.reply("cohort_write", &write(0, 1)).unwrap()["written"],
+        "again"
+    );
+    clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        store.reply("cohort_batch", &batch(minute + 1)).unwrap()["records"],
+        1
+    );
+    let served = store.reply("cohort_chunk", &chunk(minute + 1, 0)).unwrap();
+    let bytes = STANDARD.decode(served["chunk"].as_str().unwrap()).unwrap();
+    assert_eq!(&bytes[..96], &[2; 96]);
 
     // A period is kept while it ended less than 120 days ago.
-    clock.advance(Duration::from_secs(cohort_store::RETENTION_SECONDS - 1));
+    clock.advance(Duration::from_secs(cohort_store::RETENTION_SECONDS - 61));
     assert_eq!(
         store.reply("cohort_batch", &batch(minute)).unwrap()["status"],
         "ok"

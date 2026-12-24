@@ -289,21 +289,37 @@ impl CohortStore {
         if slot >= u64::from(slots) {
             return error(NO_SUCH_SLOT);
         }
-        let period = self.relay_now() / length;
-        let filed = self
-            .written
-            .entry((cohort, tier.to_owned(), class.to_owned(), period))
-            .or_default();
-        let written = match filed.get(&(device.to_owned(), slot)) {
-            None => "stored",
-            Some((held, _)) if *held == record => "again",
-            Some((_, false)) => "replaced",
-            Some((_, true)) => return error(SLOT_USED),
-        };
-        if written != "again" {
-            filed.insert((device.to_owned(), slot), (record, written == "replaced"));
+        let already_written = self.written.values().any(|slots| {
+            slots
+                .get(&(device.to_owned(), slot))
+                .is_some_and(|(held, _)| *held == record)
+        });
+        if already_written {
+            return serde_json::json!({ "status": "ok", "written": "again" });
         }
-        serde_json::json!({ "status": "ok", "written": written })
+        let first_period = self.relay_now() / length;
+        for offset in 0..=1 {
+            let Some(period) = first_period.checked_add(offset) else {
+                return error(SLOT_USED);
+            };
+            let filed = self
+                .written
+                .entry((cohort, tier.to_owned(), class.to_owned(), period))
+                .or_default();
+            match filed.get(&(device.to_owned(), slot)) {
+                None => {
+                    filed.insert((device.to_owned(), slot), (record, false));
+                    return serde_json::json!({ "status": "ok", "written": "stored" });
+                }
+                Some((held, _)) if *held == record => {
+                    return serde_json::json!({ "status": "ok", "written": "again" });
+                }
+                Some((_, true)) => return error(SLOT_USED),
+                Some((_, false)) if offset == 1 => return error(SLOT_USED),
+                Some((_, false)) => {}
+            }
+        }
+        error(SLOT_USED)
     }
 
     fn batch(&mut self, request: &serde_json::Value) -> serde_json::Value {

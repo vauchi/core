@@ -194,13 +194,18 @@ impl Linked {
 /// The phone meets Bob, then links the tablet with `link`: Bob does not
 /// know the tablet.
 pub fn met_then_linked(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
-    linked_with_warmup(true, link, true)
+    linked_with_options(true, link, true, false)
+}
+
+/// As [`met_then_linked`], with the cohort store retaining every warmup write.
+pub fn met_then_linked_with_cohort_store(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
+    linked_with_options(true, link, true, true)
 }
 
 /// Like [`met_then_linked`] without warming the own-device channel, so the
 /// newly linked tablet has not completed its first sync yet (T5).
 pub fn met_then_linked_unwarmed(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
-    linked_with_warmup(true, link, false)
+    linked_with_options(true, link, false, false)
 }
 
 /// As [`met_then_linked`], with the phone↔tablet own-device channel already
@@ -264,11 +269,21 @@ pub fn met_then_linked_bob_unaware(link: fn(&Vauchi, &mut Vauchi)) -> Linked {
 
 /// The phone links the tablet, then meets Bob: Bob learns both devices.
 pub fn linked_then_met() -> Linked {
-    linked_with_warmup(false, link_tablet, true)
+    linked_with_options(false, link_tablet, true, false)
 }
 
-fn linked_with_warmup(meet_first: bool, link: fn(&Vauchi, &mut Vauchi), warm: bool) -> Linked {
+fn linked_with_options(
+    meet_first: bool,
+    link: fn(&Vauchi, &mut Vauchi),
+    warm: bool,
+    serve_store: bool,
+) -> Linked {
     let relays = Relays::start();
+    if serve_store {
+        relays
+            .outer
+            .serve_cohort_reads_as_the_relay(relays.clock.clone(), 0);
+    }
     let installs = [Install::new(), Install::new(), Install::new()];
     let [mut phone, mut tablet, mut bob] = installs.each_ref().map(|i| i.open(&relays));
     phone.create_identity("Alice").expect("identity");

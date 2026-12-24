@@ -326,7 +326,7 @@ impl CohortStore {
         let records = self.records(cohort, tier, class, period).len();
         let mut next_non_empty = None;
         if records == 0 && self.cursor_hints {
-            for candidate in period.saturating_add(1)..=self.relay_now() / length {
+            for candidate in period.saturating_add(1)..self.relay_now() / length {
                 if !self.records(cohort, tier, class, candidate).is_empty() {
                     next_non_empty = Some(candidate);
                     break;
@@ -334,10 +334,7 @@ impl CohortStore {
             }
         }
         if records == 0 && self.cursor_hints && next_non_empty.is_none() {
-            let current = self.relay_now() / length;
-            if self.records(cohort, tier, class, current).is_empty() {
-                next_non_empty = Some(current);
-            }
+            next_non_empty = Some(self.relay_now() / length);
         }
         let mut response = serde_json::json!({
             "status": "ok", "period": period, "records": records,

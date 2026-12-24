@@ -85,6 +85,28 @@ fn a_day_of_empty_periods_is_skipped_without_replaying_every_batch() {
 
 // @scenario: message_delivery :: Receive pending updates when coming online
 #[test]
+fn a_current_period_publication_does_not_stall_a_returning_reader() {
+    let mut cohort = Cohort::new(2, 1);
+    cohort.advance_to(NOW);
+    assert!(cohort.sync(false).ok());
+    assert!(cohort.sync(true).ok());
+    writer_shows(&mut cohort, NOW + DAY, NEXT);
+
+    let done = cohort.catch_up(NOW + DAY, 10);
+
+    assert_eq!(done.wrong, Vec::<String>::new());
+    assert!(
+        done.syncs <= 3,
+        "the current-period suffix cursor should end the catch-up; took {} syncs",
+        done.syncs
+    );
+    cohort.advance_to(NOW + DAY + 60);
+    assert!(cohort.sync(true).ok());
+    assert!(cohort.reader_values().contains(&NEXT.to_owned()));
+}
+
+// @scenario: message_delivery :: Receive pending updates when coming online
+#[test]
 fn an_interior_empty_gap_is_skipped_before_a_later_publication() {
     let mut cohort = shared_then_away();
     writer_shows(&mut cohort, NOW + 12 * HOUR, NEXT);

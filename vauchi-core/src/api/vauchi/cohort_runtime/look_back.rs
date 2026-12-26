@@ -33,14 +33,17 @@ const KEPT_BYTES: u64 = 8 * 1024 * 1024;
 /// Whether the draft reads the kept notices for `pair`: an own-device pair
 /// this checkpoint does not know; or, in the first draft since the engine
 /// started (`after_start`), one whose sender kept no refresh past the seed
-/// epoch. A refresh waiting for its signature, which the relay may file in
-/// a later minute, is held in memory only (`Sender::pending_own_refreshes`),
-/// so a restart loses it; the kept notices hold it again.
+/// epoch or whose receiver is still at the seed epoch. Both a refresh
+/// waiting for its signature (`Sender::pending_own_refreshes`) and an
+/// opening waiting for its signature (`Receiver::pending_own_openings`),
+/// which the relay may file in a later minute, are held in memory only, so a
+/// restart loses them; the kept notices hold them again.
 pub(super) fn reads_back(state: &Checkpoint, pair: &ObservedPair, after_start: bool) -> bool {
     is_new(state, &pair.pair.id)
         || (matches!(pair.pair.id.target, PairTarget::OwnDevice { .. })
             && after_start
-            && pair.pair.sender.kept_numbers().iter().all(|n| *n == 0))
+            && (pair.pair.sender.kept_numbers().iter().all(|n| *n == 0)
+                || pair.pair.receiver.current_number() == 0))
 }
 
 /// Whether `id` is an own-device pair this checkpoint does not know.

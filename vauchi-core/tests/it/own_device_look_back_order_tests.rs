@@ -16,9 +16,11 @@ use std::time::Duration;
 use vauchi_core::api::BiometricUnlockOutcome;
 use vauchi_core::api::locked_receive::LockedRunOutcome;
 use vauchi_core::clock::Clock as _;
+use vauchi_core::notice::direction::Receiver;
+use vauchi_core::storage::OwnDeviceNoticeKind;
 
 use crate::common::cohort_relay::serve_writes;
-use crate::common::own_devices::publish;
+use crate::common::own_devices::{device_id, publish};
 use crate::common::relay_installs::{Install, sync};
 use crate::own_device_late_join_tests::{Three, link_laptop, phone_and_tablet_on_a};
 use crate::own_device_look_back_tests::{
@@ -131,5 +133,102 @@ fn a_refresh_a_locked_receive_read_opens_the_pair_at_the_change() {
         (true, true, true, true),
         "(locked receive stored nothing, it read the laptop's minute, the unlocked tick \
          read it again, opened); locked {locked:?}, read locked {read_locked:?}, read {read:?}"
+    );
+}
+
+fn receiver_opened_from(
+    receiver: &vauchi_core::Vauchi,
+    sender: &vauchi_core::Vauchi,
+    now: u64,
+) -> bool {
+    receiver
+        .storage()
+        .own_device_notices()
+        .load(&device_id(sender), OwnDeviceNoticeKind::Receiver)
+        .expect("receiver direction row")
+        .is_some_and(|saved| {
+            Receiver::load(&saved, now)
+                .expect("receiver")
+                .current_number()
+                > 0
+        })
+}
+
+/// Regression for #1640 / e2e six-device CLI convergence stalls: once a
+/// sibling's sender has already left epoch 0 (`kept_numbers` has > 0), its
+/// receiver can still be at epoch 0 awaiting the peer's signed Opening. If
+/// that Opening and its companion signature land in consecutive relay minutes
+/// across a process/app restart, `pending_own_openings` is lost in memory;
+/// the post-restart look-back must still read the kept notices so every split
+/// opens the receiver.
+// @internal
+#[test]
+fn an_opening_and_its_signature_split_across_a_restart_open_the_receiver() {
+    let mut w = phone_and_tablet_on_a();
+    link_laptop(&mut w);
+
+    // Phone publishes the registry change listing laptop; laptop publishes its
+    // first refresh. Tablet reads both, so tablet's sender toward laptop leaves
+    // epoch 0 (`opened_toward == true`) while tablet's receiver from laptop is
+    // still at epoch 0 (`receiver_opened_from == false`). Tablet also writes
+    // its own refresh toward laptop.
+    publish(&w.relays, &mut w.phone);
+    publish(&w.relays, &mut w.laptop);
+    publish(&w.relays, &mut w.tablet);
+    let after_refresh = w.relays.clock.unix_seconds();
+    assert!(
+        opened_toward(&w.tablet, &w.laptop, after_refresh),
+        "precondition: tablet sender must already be past epoch 0"
+    );
+    assert!(
+        !receiver_opened_from(&w.tablet, &w.laptop, after_refresh),
+        "precondition: tablet receiver must still be at epoch 0 before laptop opens"
+    );
+
+    // Freeze tablet before laptop writes its signed Opening; capture laptop's
+    // Opening tick as stored by the relay.
+    let tablet_copy = w.close_tablet_into_a_copy();
+    let opening_minute = w.relays.clock.unix_seconds() / 60;
+    let start = w.relays.mark();
+    sync(&mut w.laptop);
+    let laptop_writes = w.relays.stored_between(start, w.relays.mark());
+    let (notices, contents): (Vec<_>, Vec<_>) = laptop_writes
+        .into_iter()
+        .partition(|write| write["class"] == "notice");
+    assert_eq!(notices.len(), NOTICES_A_TICK, "one tick's notices");
+
+    // Advance past opening_minute so it is served, split across opening_minute
+    // and opening_minute + 1 with a full restart in between.
+    w.relays.clock.advance(Duration::from_secs(60));
+    let serve = |minute: u64, writes: &[serde_json::Value]| {
+        serve_writes(&w.relays.outer, minute, writes);
+    };
+    let splits = 1..NOTICES_A_TICK;
+    let copies: Vec<Install> = splits
+        .clone()
+        .map(|_| tablet_copy.copy_with_keychain())
+        .collect();
+    for (copy, split) in copies.iter().zip(splits.clone()) {
+        let mut first_half = notices[..split].to_vec();
+        first_half.extend(contents.iter().cloned());
+        serve(opening_minute, &first_half);
+        read_up_to_now(&mut copy.open(&w.relays));
+    }
+    w.relays.clock.advance(Duration::from_secs(60));
+    let at = w.relays.clock.unix_seconds();
+    let closed: Vec<usize> = copies
+        .iter()
+        .zip(splits)
+        .filter_map(|(copy, split)| {
+            serve(opening_minute + 1, &notices[split..]);
+            let mut reopened = copy.open(&w.relays);
+            read_up_to_now(&mut reopened);
+            (!receiver_opened_from(&reopened, &w.laptop, at)).then_some(split)
+        })
+        .collect();
+    assert_eq!(
+        closed,
+        Vec::<usize>::new(),
+        "splits that left tablet's receiver stuck at epoch 0 across a restart"
     );
 }

@@ -309,18 +309,6 @@ impl HttpTransport {
         self.last_version_policy.lock().ok()?.clone()
     }
 
-    /// Fetch the version policy from the CDN manifest.
-    ///
-    /// Returns `None` on any failure (network, parse, etc.) — callers
-    /// should fall back to the relay's inline headers.
-    pub fn fetch_cdn_version_policy(&self) -> Option<VersionPolicy> {
-        const CDN_URL: &str = "https://version.vauchi.app/v1/policy.json";
-        let agent = self.agent.as_ref().ok()?;
-        let resp = self.sent(agent.get(CDN_URL).call()).ok()?;
-        let body: String = resp.into_body().read_to_string().ok()?;
-        VersionPolicy::from_cdn_json(&body).ok()
-    }
-
     /// Fetch the gateway's signed key record (#288). Like the key, it is a
     /// bootstrap fetch outside OHTTP; the record is decoded here and
     /// verified by the caller against the relay's anchor.

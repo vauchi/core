@@ -16,11 +16,6 @@ pub(crate) struct PreparedDevicePayload {
     pub(crate) encrypted: Vec<u8>,
     pub(crate) session: crate::crypto::DoubleRatchetState,
     pub(crate) is_initiator: bool,
-    /// False only for genesis-born sessions: persisting one would make the
-    /// sender's next alert ride a private chain a guarded receiver never
-    /// re-seats to, silently dropping every alert after the first
-    /// (ADR-064 Amendment 2026-07-24, guarded invariant 2).
-    pub(crate) persist_session: bool,
 }
 
 impl PreparedDevicePayload {
@@ -285,7 +280,7 @@ impl ProfileEngine {
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             contact.set_cek(sealed.cek);
             self.storage.contacts().save_contact(contact)?;
-            for payload in prepared.iter().filter(|p| p.persist_session) {
+            for payload in &prepared {
                 self.storage.ratchets().save_ratchet_state_for_device(
                     &contact_id,
                     &payload.peer_device_id,
@@ -354,7 +349,7 @@ impl ProfileEngine {
     /// Encrypts one payload independently for every active peer device.
     pub(crate) fn encrypt_payload_for_contact_devices(
         &self,
-        identity: &crate::identity::Identity,
+        _identity: &crate::identity::Identity,
         contact: &crate::contact::Contact,
         payload: &[u8],
     ) -> VauchiResult<Vec<PreparedDevicePayload>> {
@@ -393,93 +388,7 @@ impl ProfileEngine {
                 .load_ratchet_state_for_device(contact_id, &peer_device_id)?;
             let (mut ratchet, is_initiator) = match (existing, target.as_ref()) {
                 (Some(session), _) => session,
-                (None, Some(_)) => return Err(VauchiError::SendDeferred),
-                (None, None) => {
-                    if let Ok(crate::sync::delta::VersionedPayload::Alert(_)) =
-                        crate::sync::delta::VersionedPayload::decode(payload)
-                    {
-                        let broadcast = self.own_registry_broadcast(identity)?;
-                        let epoch = crate::network::mailbox_token::current_day_epoch(
-                            self.clock.unix_seconds(),
-                        );
-                        let shared_key = contact.shared_key().ok_or_else(|| {
-                            VauchiError::InvalidState("Contact has no shared key".into())
-                        })?;
-                        let recipient_pk = contact.public_key().ok_or_else(|| {
-                            VauchiError::InvalidState("Contact has no public key".into())
-                        })?;
-                        let (message, mut session) =
-                            crate::exchange::genesis::GenesisEnvelope::seal(
-                                shared_key,
-                                identity,
-                                recipient_pk,
-                                &broadcast,
-                                epoch,
-                                payload,
-                            )
-                            .map_err(|error| {
-                                VauchiError::Crypto(format!("genesis seal: {error}"))
-                            })?;
-                        let mut encrypted = serde_json::to_vec(&message)
-                            .map_err(|error| VauchiError::Serialization(error.to_string()))?;
-                        #[cfg(feature = "notice-core")]
-                        if encrypted.len() > crate::notice::stream::MAX_V1_PAYLOAD_BYTES {
-                            let registry = identity.initial_device_registry();
-                            let device_key = self
-                                .storage
-                                .device()
-                                .load_or_create_device_signing_key(identity)?;
-                            let broadcast = crate::identity::RegistryBroadcast::signed_by_device(
-                                &registry,
-                                identity.signing_keypair(),
-                                *identity.device_id(),
-                                &device_key,
-                                self.clock.unix_seconds(),
-                            );
-                            let (message, fallback_session) =
-                                crate::exchange::genesis::GenesisEnvelope::seal(
-                                    shared_key,
-                                    identity,
-                                    recipient_pk,
-                                    &broadcast,
-                                    epoch,
-                                    payload,
-                                )
-                                .map_err(|error| {
-                                    VauchiError::Crypto(format!("genesis seal: {error}"))
-                                })?;
-                            session = fallback_session;
-                            encrypted = serde_json::to_vec(&message)
-                                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
-                        }
-                        #[cfg(feature = "notice-core")]
-                        if encrypted.len() > crate::notice::stream::MAX_V1_PAYLOAD_BYTES {
-                            let (message, no_registry_session) =
-                                crate::exchange::genesis::GenesisEnvelope::seal_without_registry(
-                                    shared_key,
-                                    identity,
-                                    recipient_pk,
-                                    epoch,
-                                    payload,
-                                )
-                                .map_err(|error| {
-                                    VauchiError::Crypto(format!("genesis seal: {error}"))
-                                })?;
-                            encrypted = serde_json::to_vec(&message)
-                                .map_err(|error| VauchiError::Serialization(error.to_string()))?;
-                            session = no_registry_session;
-                        }
-                        prepared.push(PreparedDevicePayload {
-                            peer_device_id,
-                            encrypted,
-                            session,
-                            is_initiator: true,
-                            persist_session: false,
-                        });
-                        continue;
-                    }
-                    return Err(VauchiError::SendDeferred);
-                }
+                (None, Some(_)) | (None, None) => return Err(VauchiError::SendDeferred),
             };
             let ratchet_msg = match ratchet.encrypt(payload) {
                 Ok(msg) => msg,
@@ -495,7 +404,6 @@ impl ProfileEngine {
                 encrypted,
                 session: ratchet,
                 is_initiator,
-                persist_session: true,
             });
         }
         Ok(prepared)

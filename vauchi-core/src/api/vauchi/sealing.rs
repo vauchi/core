@@ -37,14 +37,12 @@ impl ProfileEngine {
         let now = self.clock.unix_seconds();
         self.storage.with_savepoint(|| -> VauchiResult<()> {
             for copy in &prepared {
-                if copy.persist_session {
-                    self.storage.ratchets().save_ratchet_state_for_device(
-                        contact_id,
-                        &copy.peer_device_id,
-                        &copy.session,
-                        copy.is_initiator,
-                    )?;
-                }
+                self.storage.ratchets().save_ratchet_state_for_device(
+                    contact_id,
+                    &copy.peer_device_id,
+                    &copy.session,
+                    copy.is_initiator,
+                )?;
                 self.storage.pending().queue_update(&PendingUpdate {
                     id: self.rng.uuid_v4(),
                     contact_id: contact_id.to_string(),

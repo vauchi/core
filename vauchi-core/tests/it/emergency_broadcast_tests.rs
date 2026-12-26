@@ -238,6 +238,40 @@ fn test_unreachable_genesis_broadcast_reports_zero_sent() {
 
 // @internal
 #[test]
+fn test_sessionless_emergency_broadcast_queues_no_genesis_alert() {
+    let mut wb = Vauchi::in_memory().unwrap();
+    wb.create_identity("Alice").unwrap();
+    let bob = Contact::from_exchange(
+        [1; 32],
+        ContactCard::new("Bob"),
+        SymmetricKey::generate(),
+        0,
+    );
+    let bob_id = bob.id().to_string();
+    wb.add_contact(bob).unwrap();
+    wb.configure_emergency_broadcast(vec![bob_id.clone()], "Emergency".into(), false)
+        .unwrap();
+
+    let result = wb.send_emergency_broadcast().unwrap();
+
+    assert_eq!((result.sent, result.total), (0, 1));
+    let genesis_snapshot = wb
+        .storage()
+        .notices()
+        .snapshot(
+            &bob_id,
+            vauchi_core::storage::NoticeStateKind::GenesisOutbox,
+            &[0u8; 32],
+        )
+        .unwrap();
+    assert!(
+        genesis_snapshot.state().is_none(),
+        "session-less emergency broadcast must defer without queuing a genesis envelope"
+    );
+}
+
+// @internal
+#[test]
 fn test_unreachable_recipients_report_zero_sent() {
     let (mut alice_wb, _bob_wb, secret, bob_id, _alice_id) = setup_alice_bob_exchange();
 

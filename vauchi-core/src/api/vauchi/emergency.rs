@@ -138,8 +138,8 @@ impl ProfileEngine {
         BROADCAST_COOLDOWN_SECS.saturating_sub(elapsed)
     }
 
-    /// Builds and sends signed alerts to each unblocked recipient, using a
-    /// genesis envelope when this device has no established sending session.
+    /// Builds and sends signed alerts to each unblocked recipient, deferring
+    /// recipients without an established sending session.
     #[cfg(feature = "notice-core")]
     pub(crate) fn queue_safety_alerts(
         &mut self,
@@ -191,14 +191,12 @@ impl ProfileEngine {
                 };
             self.storage.with_savepoint(|| -> VauchiResult<()> {
                 for copy in &prepared {
-                    if copy.persist_session {
-                        self.storage.ratchets().save_ratchet_state_for_device(
-                            contact_id,
-                            &copy.peer_device_id,
-                            &copy.session,
-                            copy.is_initiator,
-                        )?;
-                    }
+                    self.storage.ratchets().save_ratchet_state_for_device(
+                        contact_id,
+                        &copy.peer_device_id,
+                        &copy.session,
+                        copy.is_initiator,
+                    )?;
                 }
                 Ok(())
             })?;

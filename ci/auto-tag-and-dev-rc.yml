@@ -65,7 +65,20 @@ auto-tag:version:
       # because pushes via CI_JOB_TOKEN do not trigger new pipelines, and the
       # tag push must trigger the release pipeline (build/package/publish stages).
       # PROJECT_ACCESS_TOKEN is set at group level in Settings > CI/CD > Variables.
-      git remote set-url origin "https://vauchi-gitlab-runner:${PROJECT_ACCESS_TOKEN}@gitlab.com/${CI_PROJECT_PATH}.git"
+      # Pass credentials via ephemeral GIT_ASKPASS rather than persisting the
+      # token in .git/config on a reused shell-runner checkout (private#807).
+      ASKPASS=$(mktemp)
+      trap 'rm -f "$ASKPASS"' EXIT
+      chmod 700 "$ASKPASS"
+      printf '%s\n' '#!/bin/sh' \
+        'case "$1" in' \
+        '  *[Uu]sername*) printf "%s\n" "vauchi-gitlab-runner" ;;' \
+        '  *) printf "%s\n" "$PROJECT_ACCESS_TOKEN" ;;' \
+        'esac' > "$ASKPASS"
+      export GIT_ASKPASS="$ASKPASS"
+      export GIT_TERMINAL_PROMPT=0
+      git config --local credential.helper ""
+      git remote set-url origin "https://vauchi-gitlab-runner@gitlab.com/${CI_PROJECT_PATH}.git"
 
       # Check if tag already exists
       if git ls-remote --tags origin "refs/tags/${TAG}" | grep -q "${TAG}"; then

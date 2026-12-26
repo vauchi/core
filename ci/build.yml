@@ -56,6 +56,10 @@ build:apple:
   extends: [.macos-runner, .release-or-rc, .timeout-extended]
   stage: build
   needs: [release:verify]
+  before_script:
+    - !reference [.self-hosted, before_script]
+    - !reference [.clone-locales, before_script]
+    - !reference [.clone-themes, before_script]
   script:
     - ./scripts/fetch-or-build-bindings.sh --apple
   artifacts:
@@ -71,6 +75,8 @@ build:android:
   needs: [release:verify]
   before_script:
     - !reference [.self-hosted, before_script]
+    - !reference [.clone-locales, before_script]
+    - !reference [.clone-themes, before_script]
     # Find Android NDK - check common locations
     - |
       for ndk_path in /opt/android-sdk/ndk/* /opt/android-ndk $HOME/Android/Sdk/ndk/*; do

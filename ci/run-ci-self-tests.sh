@@ -21,7 +21,7 @@ swift-bindings-timeout packaging-matrix-isolation security-provenance
 fuzz-security mutation-nightly-budget mutation-nightly-exit-codes
 coverage-features e2e-smoke e2e-tui-journey build-tests-needs
 shared-target-kept build-lock migration-fail-fast train-lane-once
-notice-core-hosts test-core-timeout release-prebuild-trust no-token-in-git-config"
+notice-core-hosts test-core-timeout release-prebuild-trust no-token-in-git-config release-build-clones"
 
 dir=${CI_SELF_TESTS_DIR:-ci/tests}
 tests=${*:-$ALL}

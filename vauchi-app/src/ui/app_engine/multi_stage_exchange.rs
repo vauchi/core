@@ -745,6 +745,7 @@ impl AppEngine {
             group_names,
             is_reconnection: false,
             already_held_unchanged: false,
+            already_held_use_hover: false,
         };
         self.apply_multi_stage_success_summary(summary);
     }
@@ -844,6 +845,7 @@ impl AppEngine {
             group_names,
             is_reconnection: self.exchange_was_reconnection,
             already_held_unchanged: false,
+            already_held_use_hover: false,
         }
     }
 

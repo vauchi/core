@@ -65,6 +65,7 @@ fn success_screen_renders_rich_summary_when_attached() {
         group_names: Vec::new(),
         is_reconnection: false,
         already_held_unchanged: false,
+        already_held_use_hover: false,
     });
     let screen = engine.build_screen();
     assert!(

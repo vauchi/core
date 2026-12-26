@@ -36,11 +36,14 @@ pub struct ExchangeSuccessSummary {
     /// supported flow (it re-syncs and can raise trust), and the terminal
     /// screen must not claim a contact was added when none was.
     pub is_reconnection: bool,
-    /// Link only: the contact was already held and this exchange changed
-    /// nothing about it, not its card and not its key. The screen then
-    /// claims no update and says that reconnecting needs a meeting in
-    /// person (vauchi/private#1285).
+    /// The contact was already held and this exchange changed nothing about
+    /// it, not its card and not its key. The screen then claims no update
+    /// and explains how to reconnect (vauchi/private#1285).
     pub already_held_unchanged: bool,
+    /// When `already_held_unchanged` is set by Glance (in-person BLE),
+    /// direct the holder to Hover rather than saying "meet in person"
+    /// (maintainer decision 2026-12-11, vauchi/private#1285).
+    pub already_held_use_hover: bool,
 }
 
 /// Locale key for an exchange's terminal title.
@@ -143,15 +146,29 @@ pub fn build_exchange_success_screen(
     // would assert more than the protocol establishes.
     components.push(if summary.already_held_unchanged {
         // Not the promise below: nothing here says the copy still updates.
-        Component::Text {
-            a11y: None,
-            id: "link_needs_meeting".into(),
-            content: crate::i18n::get_string_with_args(
-                locale,
-                "exchange.reconnect.link_needs_meeting",
-                &[("name", they.as_str())],
-            ),
-            style: TextStyle::Body,
+        if summary.already_held_use_hover {
+            let hover_mode = t("exchange.mode_name.hover");
+            Component::Text {
+                a11y: None,
+                id: "glance_needs_hover".into(),
+                content: crate::i18n::get_string_with_args(
+                    locale,
+                    "exchange.reconnect.glance_needs_hover",
+                    &[("name", they.as_str()), ("mode", hover_mode.as_str())],
+                ),
+                style: TextStyle::Body,
+            }
+        } else {
+            Component::Text {
+                a11y: None,
+                id: "link_needs_meeting".into(),
+                content: crate::i18n::get_string_with_args(
+                    locale,
+                    "exchange.reconnect.link_needs_meeting",
+                    &[("name", they.as_str())],
+                ),
+                style: TextStyle::Body,
+            }
         }
     } else {
         Component::Text {
@@ -298,6 +315,7 @@ mod tests {
             group_names: vec!["Friends".into()],
             is_reconnection: false,
             already_held_unchanged: false,
+            already_held_use_hover: false,
         };
         let screen = build_exchange_success_screen(
             "exchange_success",

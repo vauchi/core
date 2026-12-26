@@ -447,9 +447,14 @@ impl BleExchangeEngine {
         // transport's ending. The minimal chrome below is the degraded
         // fallback (persist failed / no summary handed over).
         if let Some(summary) = &self.success_summary {
+            let title = if summary.already_held_unchanged {
+                self.t(crate::ui::exchange::success::completion_title_key(summary))
+            } else {
+                self.t("exchange.terminal.success")
+            };
             let mut screen = crate::ui::exchange::success::build_exchange_success_screen(
                 "exchange_success",
-                self.t("exchange.terminal.success"),
+                title,
                 ACTION_DONE,
                 summary,
                 self.locale,

@@ -290,6 +290,7 @@ fn grace_screen_defers_rich_summary_until_session_ends() {
         group_names: Vec::new(),
         is_reconnection: false,
         already_held_unchanged: false,
+        already_held_use_hover: false,
     });
 
     let grace = engine.current_screen();
@@ -524,6 +525,7 @@ fn the_rich_final_screen_carries_the_confirmation_under_its_status() {
         group_names: Vec::new(),
         is_reconnection: false,
         already_held_unchanged: false,
+        already_held_use_hover: false,
     });
     engine.set_peer_confirmed(true);
     engine.set_session_ended();

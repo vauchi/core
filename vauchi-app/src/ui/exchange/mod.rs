@@ -1319,6 +1319,7 @@ fn build_legacy_success_summary(
         group_names: Vec::new(),
         is_reconnection: false,
         already_held_unchanged: false,
+        already_held_use_hover: false,
     }
 }
 
@@ -1441,6 +1442,7 @@ mod tests {
             group_names: Vec::new(),
             is_reconnection: false,
             already_held_unchanged: false,
+            already_held_use_hover: false,
         });
         engine.step = ExchangeStep::Success;
         let screen = engine.build_screen();

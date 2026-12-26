@@ -559,6 +559,7 @@ mod success_summary_tests {
             group_names: Vec::new(),
             is_reconnection: false,
             already_held_unchanged: false,
+            already_held_use_hover: false,
         });
         engine.transition_to_success();
         let screen = engine.build_screen();

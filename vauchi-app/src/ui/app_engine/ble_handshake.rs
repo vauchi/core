@@ -505,11 +505,21 @@ impl AppEngine {
                 // A contact not saved is a failed exchange, never a success
                 // screen over nothing (vauchi/private#1572).
                 let update = match persisted.as_ref() {
-                    Some((contact_id, group_names)) => crate::ui::EngineUpdate::BleForceSuccess {
-                        summary: Some(Box::new(
-                            self.build_exchange_summary(contact_id, group_names.clone()),
-                        )),
-                    },
+                    Some((contact_id, group_names, already_held)) => {
+                        let summary = if *already_held {
+                            crate::ui::exchange::success::ExchangeSuccessSummary {
+                                is_reconnection: false,
+                                already_held_unchanged: true,
+                                already_held_use_hover: true,
+                                ..self.build_exchange_summary(contact_id, Vec::new())
+                            }
+                        } else {
+                            self.build_exchange_summary(contact_id, group_names.clone())
+                        };
+                        crate::ui::EngineUpdate::BleForceSuccess {
+                            summary: Some(Box::new(summary)),
+                        }
+                    }
                     None => crate::ui::EngineUpdate::BleForceFailure {
                         reason: Some(
                             ExchangeError::DeviceRegistryMissing
@@ -559,7 +569,7 @@ impl AppEngine {
     fn persist_ble_exchanged_contact(
         &mut self,
         result: &BleExchangeResult,
-    ) -> Option<(String, Vec<String>)> {
+    ) -> Option<(String, Vec<String>, bool)> {
         // Clone the owned session key off the held machine under a short
         // borrow so the `self.vauchi` persistence calls below don't fight
         // the borrow.
@@ -617,11 +627,19 @@ impl AppEngine {
         // it surfaces via the banner (2026-06-04-exchange-terminal-screens).
         contact.set_reciprocity(vauchi_core::exchange::reciprocity::Reciprocity::Pending);
         let contact_id = contact.id().to_string();
-        // Upsert + rekey via the unified core routine so a REPEAT BLE exchange
-        // updates the peer's card and rekeys, instead of silently dropping it:
-        // the old `add_contact` rejected the duplicate id and returned before
-        // the ratchet was saved. Repeat-exchange decision 2026-06-27.
-        self.exchange_was_reconnection = self.contact_already_held(contact.id());
+        // Decision (maintainer, 2026-12-11, vauchi/private#1285): in the
+        // alpha Glance does not reconnect. When the holder already has this
+        // contact, leave its key, groups, and sent baseline untouched and
+        // tell the holder to use Hover to reconnect.
+        let already_held = self.contact_already_held(&contact_id);
+        if already_held {
+            let _ = std::mem::take(&mut self.pending_exchange_groups);
+            let _ = self.pending_exchange_display_name.take();
+            self.exchange_was_reconnection = false;
+            tracing::info!("[Exchange] contact already held (ble) — left unchanged");
+            return Some((contact_id, Vec::new(), true));
+        }
+        self.exchange_was_reconnection = false;
         if let Err(e) = self.save_ble_contact(&contact, &ratchet, is_initiator, result) {
             tracing::warn!("BLE: failed to persist exchanged contact/ratchet: {e}");
             return None;
@@ -654,7 +672,7 @@ impl AppEngine {
         // handle_hardware_event.
         self.request_exchange_location(contact_id.clone());
         tracing::info!("[Exchange] contact persisted (ble)");
-        Some((contact_id, group_names))
+        Some((contact_id, group_names, false))
     }
 }
 
@@ -665,3 +683,7 @@ impl AppEngine {
 #[cfg(test)]
 #[path = "ble_handshake_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "ble_glance_reconnect_tests.rs"]
+mod glance_reconnect_tests;

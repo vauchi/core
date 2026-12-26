@@ -174,7 +174,7 @@ fn group_display_name_selection_reaches_ble_payload() {
 /// the same characteristic (a GATT write on uuid X surfaces at the peer
 /// as data on uuid X), applying any resulting machine event (which
 /// persists the contact on `Completed`). Returns the writes routed.
-fn pump(from: &mut AppEngine, to: &mut AppEngine) -> usize {
+pub(super) fn pump(from: &mut AppEngine, to: &mut AppEngine) -> usize {
     let mut routed = 0;
     for cmd in from.drain_pending_commands() {
         if let vauchi_core::Command::BleWriteCharacteristic {

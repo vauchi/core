@@ -44,6 +44,10 @@ auto-tag:version:
   # the final stage without a `needs` DAG shortcut so every blocking main job
   # must pass before a tag can exist.
   stage: tag
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   resource_group: auto-tag
   script:
     - |

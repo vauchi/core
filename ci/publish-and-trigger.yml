@@ -404,6 +404,10 @@ update:swift-bindings:
   # timed out twice while fetching v0.59.2 on the shell runner.
   extends: [.linux-runner, .timeout-standard]
   stage: trigger
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   interruptible: false
   needs: [package:xcframework, publish:packages]
   rules:
@@ -570,6 +574,10 @@ release:verify-published:
 trigger:windows:
   extends: [.linux-runner, .timeout-quick]
   stage: trigger
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   # Notifying a consumer must never abort a release that is still
   # publishing. On v0.59.1 this job pushed its branch, got 403 creating
   # the MR, and cancelled package:xcframework, package:android,
@@ -712,6 +720,10 @@ trigger:windows:
 bump:consumer-pins:
   extends: [.linux-runner, .timeout-standard]
   stage: trigger
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   allow_failure: true
   interruptible: false
   needs: []
@@ -741,6 +753,10 @@ bump:consumer-pins:
 notify:spec:
   extends: [.linux-runner, .timeout-standard]
   stage: trigger
+  # vci07-ok: #807 S1 environment declaration before release-tier runner rollout
+  environment:
+    name: bot-push
+    action: prepare
   allow_failure: true
   interruptible: false
   needs: []

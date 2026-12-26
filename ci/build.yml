@@ -11,8 +11,8 @@
 #
 # Contents (only runs on stable/rc/dev tag pipelines):
 #   - release:verify              — tag-is-on-main gate
-#   - build:apple                 — Apple targets (uses prebuild cache)
-#   - build:android               — Android targets (uses prebuild cache)
+#   - build:apple                 — Apple targets (from source on stable/RC; prebuild cache on dev tags only)
+#   - build:android               — Android targets (from source on stable/RC; prebuild cache on dev tags only)
 #   - build:cabi-windows          — CABI DLL for Windows (C ABI export)
 #   - build:cabi-linux            — CABI .so for Linux (C ABI export)
 #   - build:validate-bindings     — post-build binding validation
@@ -20,7 +20,8 @@
 # ============================================================
 # Build Stage — All version tags (stable, RC, dev)
 # Builds platform bindings for iOS and Android on every version tag.
-# Checks for prebuild cache first — falls back to full build on miss.
+# Stable and RC tags always build from source (private#807); dev tags
+# may reuse the unsigned prebuild cache and fall back on miss.
 # ============================================================
 
 # Verify tag is on main branch before proceeding with release
@@ -56,30 +57,7 @@ build:apple:
   stage: build
   needs: [release:verify]
   script:
-    - |
-      # Try to download prebuild artifacts cached on main merge
-      echo "Checking for prebuild Apple bindings at SHA ${CI_COMMIT_SHA}..."
-      HTTP_CODE=$(curl -s -o bindings-apple.tar.gz -w "%{http_code}" \
-        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/vauchi-prebuild/${CI_COMMIT_SHA}/bindings-apple.tar.gz")
-      if [ "$HTTP_CODE" = "200" ]; then
-        echo "✓ Found prebuild Apple bindings — extracting"
-        mkdir -p target/bindings
-        tar xzf bindings-apple.tar.gz -C target/bindings
-        rm bindings-apple.tar.gz
-        # Prebuild uses --release-only (device ARM64 only, for speed).
-        # Tag pipelines need sim lib too for xcframework packaging.
-        # Self-healing: rebuild all targets if prebuild is incomplete.
-        if [ ! -f "target/bindings/ios/libs/libvauchi_platform_sim.a" ]; then
-          echo "⚠ Prebuild lacks simulator library — rebuilding full Apple targets..."
-          ./scripts/build-bindings.sh --apple
-        else
-          echo "  ✓ Prebuild complete (device + simulator)"
-        fi
-      else
-        echo "⚠ No prebuild found (HTTP $HTTP_CODE) — building from scratch"
-        ./scripts/build-bindings.sh --apple
-      fi
+    - ./scripts/fetch-or-build-bindings.sh --apple
   artifacts:
     paths:
       - target/bindings/ios/
@@ -108,21 +86,7 @@ build:android:
       fi
     - rustup target add aarch64-linux-android x86_64-linux-android
   script:
-    - |
-      # Try to download prebuild artifacts cached on main merge
-      echo "Checking for prebuild Android bindings at SHA ${CI_COMMIT_SHA}..."
-      HTTP_CODE=$(curl -s -o bindings-android.tar.gz -w "%{http_code}" \
-        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/vauchi-prebuild/${CI_COMMIT_SHA}/bindings-android.tar.gz")
-      if [ "$HTTP_CODE" = "200" ]; then
-        echo "✓ Found prebuild Android bindings — extracting (skipping ~35 min build)"
-        mkdir -p target/bindings
-        tar xzf bindings-android.tar.gz -C target/bindings
-        rm bindings-android.tar.gz
-      else
-        echo "⚠ No prebuild found (HTTP $HTTP_CODE) — building from scratch"
-        ./scripts/build-bindings.sh --android
-      fi
+    - ./scripts/fetch-or-build-bindings.sh --android
   artifacts:
     paths:
       - target/bindings/android/

@@ -634,14 +634,14 @@ fn test_device_cert_kem_key_challenge_and_state_response_verification() {
         },
     )
     .unwrap();
-    let verified_resp = verify_registry_state_response(&resp, &state).unwrap();
+    let verified_resp = verify_registry_state_response(&resp, &state, 1_700_000_050).unwrap();
     assert_eq!(verified_resp.observed_registry_seq(), 1);
     assert_eq!(verified_resp.responder_device_id(), &phone.device_id);
 
     let mut tampered_resp = resp.clone();
     tampered_resp.observed_registry_seq = 99;
     assert_eq!(
-        verify_registry_state_response(&tampered_resp, &state).unwrap_err(),
+        verify_registry_state_response(&tampered_resp, &state, 1_700_000_050).unwrap_err(),
         RootDelegatedCertError::InvalidSignature
     );
 
@@ -659,7 +659,7 @@ fn test_device_cert_kem_key_challenge_and_state_response_verification() {
     )
     .unwrap();
     assert_eq!(
-        verify_registry_state_response(&stranger_resp, &state).unwrap_err(),
+        verify_registry_state_response(&stranger_resp, &state, 1_700_000_050).unwrap_err(),
         RootDelegatedCertError::UnknownResponderDevice
     );
 }

@@ -116,10 +116,11 @@ pub fn verify_recovery_challenge(
     })
 }
 
-/// Verifies an optional [`RegistryStateResponse`] against an active pinned device in `state`.
+/// Verifies an optional [`RegistryStateResponse`] against an active pinned device in `state` at `now`.
 pub fn verify_registry_state_response(
     resp: &RegistryStateResponse,
     state: &PinnedIdentityState,
+    now: u64,
 ) -> Result<VerifiedRegistryStateResponse, RootDelegatedCertError> {
     let wire = resp.to_bytes()?;
     if !bool::from(resp.identity_id.ct_eq(state.identity_id())) {
@@ -130,6 +131,11 @@ pub fn verify_registry_state_response(
         .get(&resp.responder_cert_hash)
         .filter(|cert| bool::from(cert.device_id().ct_eq(&resp.responder_device_id)))
         .ok_or(RootDelegatedCertError::UnknownResponderDevice)?;
+    if let Some(expires_at) = responder.expires_at()
+        && now >= expires_at
+    {
+        return Err(RootDelegatedCertError::CertificateExpired);
+    }
     let preimage = build_key_bound_preimage(
         LABEL_REGISTRY_STATE_SIGN,
         responder.device_signing_pk().as_bytes(),
@@ -221,6 +227,7 @@ impl PinnedIdentityState {
             registry_hash,
             active_devices,
             retired_device_ids: retired,
+            latest_cert_retired_device_ids: initial_registry.retired_device_ids.clone(),
             last_rotation_wire_digest: None,
             recovery_state_uncertain: false,
         })
@@ -301,6 +308,7 @@ impl PinnedIdentityState {
                 registry_hash: incoming_hash,
                 active_devices: next_active,
                 retired_device_ids: next_retired,
+                latest_cert_retired_device_ids: cert.retired_device_ids.clone(),
                 last_rotation_wire_digest: None,
                 recovery_state_uncertain: false,
             },
@@ -378,6 +386,10 @@ impl PinnedIdentityState {
             return Err(RootDelegatedCertError::InvalidSignature);
         }
 
+        if new_root_pk == self.root_pk || new_emergency_pk == self.emergency_pk {
+            return Err(RootDelegatedCertError::RecoveryKeyNotRotated);
+        }
+
         match validate_rotation_advance(
             self.root_generation,
             cert.next_root_generation,
@@ -418,6 +430,7 @@ impl PinnedIdentityState {
                 registry_hash: incoming_hash,
                 active_devices: next_active,
                 retired_device_ids: next_retired,
+                latest_cert_retired_device_ids: cert.retired_device_ids.clone(),
                 last_rotation_wire_digest: Some(cert_wire_digest),
                 recovery_state_uncertain: false,
             },

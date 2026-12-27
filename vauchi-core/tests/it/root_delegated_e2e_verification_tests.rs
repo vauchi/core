@@ -190,11 +190,13 @@ fn test_max_size_certificates_fit_notice_core_budget_and_daily_mldsa44_perf() {
     let sample_payload = b"display_name=Alice;phone=+41791234567";
     let start = Instant::now();
     for seq in 1..=10u64 {
-        let update = device_keys[0].sign_daily_update(&id, &next_certs[0], seq, sample_payload);
+        let update = device_keys[0]
+            .sign_daily_update(&id, &next_certs[0], seq, sample_payload)
+            .unwrap();
         assert_eq!(update.device_signature.len(), ML_DSA_44_SIG_LEN);
         // Leaves >1,400 B headroom for card payload framing inside Notice Core's 3,984 B body.
         assert!(MAX_BODY_BYTES - update.device_signature.len() > 1_400);
-        verify_daily_update(&update, &rotated_pin).unwrap();
+        verify_daily_update(&update, &rotated_pin, now).unwrap();
     }
     let elapsed = start.elapsed();
     assert!(
@@ -485,7 +487,7 @@ fn test_full_end_to_end_root_delegated_lifecycle_across_all_adversarial_scenario
     let daily = clean_phone3
         .sign_daily_update_with_device_key(1, b"post-rotation-card")
         .unwrap();
-    verify_daily_update(&daily, &bob_pin).unwrap();
+    verify_daily_update(&daily, &bob_pin, bob.clock().unix_seconds()).unwrap();
 
     // 4. 1 lost guardian allows maintenance; 2 lost guardians disable guardian recovery.
     alice.mark_guardian_unavailable(&g1_id, true).unwrap();

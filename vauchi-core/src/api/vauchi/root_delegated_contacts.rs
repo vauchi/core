@@ -9,6 +9,8 @@
 //! visibility rules, field grants, group memberships, blocked/ignored status,
 //! or one-sided stopped-update state.
 
+use subtle::ConstantTimeEq;
+
 use crate::crypto::pq_signing::MlDsa44PublicKey;
 use crate::recovery::root_delegated_certificates::{
     CertificateApplyOutcome, PinnedIdentityState, RootDelegatedCertError, RootDelegatedPinRecord,
@@ -44,6 +46,11 @@ impl ProfileEngine {
         initial_registry: &RegistryCertificate,
         device_certs: &[DeviceCertificate],
     ) -> VauchiResult<PinnedIdentityState> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot modify root-delegated contact pins".into(),
+            ));
+        }
         let now = self.clock.unix_seconds();
         let pin = self.storage.with_transaction(|| -> VauchiResult<_> {
             self.require_contact_exists(contact_id)?;
@@ -70,6 +77,9 @@ impl ProfileEngine {
         &self,
         contact_id: &str,
     ) -> VauchiResult<Option<PinnedIdentityState>> {
+        if self.in_duress_mode() {
+            return Ok(None);
+        }
         Ok(self.storage.root_delegated_pins().load_pin(contact_id)?)
     }
 
@@ -114,6 +124,11 @@ impl ProfileEngine {
             RootDelegatedCertError,
         >,
     ) -> VauchiResult<CertificateApplyOutcome> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot accept root-delegated recovery certificates".into(),
+            ));
+        }
         let now = self.clock.unix_seconds();
         let (outcome, updated_pin) = self.storage.with_transaction(|| -> VauchiResult<_> {
             self.require_contact_exists(contact_id)?;
@@ -150,6 +165,11 @@ impl ProfileEngine {
         contact_id: &str,
         resp: &RegistryStateResponse,
     ) -> VauchiResult<VerifiedRegistryStateResponse> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot verify root-delegated registry state".into(),
+            ));
+        }
         self.require_contact_exists(contact_id)?;
         let current = self
             .storage
@@ -158,7 +178,7 @@ impl ProfileEngine {
             .ok_or_else(|| {
                 VauchiError::InvalidState("contact has no pinned root-delegated identity".into())
             })?;
-        verify_registry_state_response(resp, &current)
+        verify_registry_state_response(resp, &current, self.clock.unix_seconds())
             .map_err(|e| VauchiError::InvalidState(e.to_string()))
     }
 
@@ -168,6 +188,11 @@ impl ProfileEngine {
         &self,
         contact_id: &str,
     ) -> VauchiResult<()> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot reconcile root-delegated pins".into(),
+            ));
+        }
         let now = self.clock.unix_seconds();
         let reconciled = self.storage.with_transaction(|| -> VauchiResult<_> {
             self.require_contact_exists(contact_id)?;
@@ -201,25 +226,61 @@ impl ProfileEngine {
         record: &RootDelegatedPinRecord,
         timestamp: u64,
     ) -> VauchiResult<bool> {
-        let incoming = PinnedIdentityState::from_record(record)
+        if self.in_duress_mode() {
+            return Ok(false);
+        }
+        let mut incoming = PinnedIdentityState::from_record(record)
             .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
         let existing = self.storage.root_delegated_pins().load_pin(contact_id)?;
         let should_save = match existing {
             None => true,
             Some(current) => {
-                if current.identity_id() != incoming.identity_id() {
+                if !bool::from(current.identity_id().ct_eq(incoming.identity_id())) {
                     return Err(VauchiError::InvalidState(
                         "synced root-delegated pin identity mismatch".into(),
+                    ));
+                }
+                if incoming
+                    .active_devices()
+                    .values()
+                    .any(|cert| current.retired_device_ids().contains(cert.device_id()))
+                {
+                    return Err(VauchiError::InvalidState(
+                        "synced root-delegated pin attempts to reactivate a retired device".into(),
+                    ));
+                }
+                if incoming.root_generation() == current.root_generation()
+                    && (incoming.root_pk() != current.root_pk()
+                        || incoming.emergency_pk() != current.emergency_pk())
+                {
+                    return Err(VauchiError::InvalidState(
+                        "synced root-delegated pin changed recovery keys within the same generation"
+                            .into(),
                     ));
                 }
                 let cur_pos = (current.root_generation(), current.registry_seq());
                 let inc_pos = (incoming.root_generation(), incoming.registry_seq());
                 if inc_pos > cur_pos {
                     // Never replace a certain pin with an uncertain one from an older backup.
-                    !incoming.is_recovery_state_uncertain() || current.is_recovery_state_uncertain()
+                    let accept = !incoming.is_recovery_state_uncertain()
+                        || current.is_recovery_state_uncertain();
+                    if accept {
+                        incoming.merge_retired_device_ids(current.retired_device_ids());
+                    }
+                    accept
                 } else if inc_pos == cur_pos {
-                    // Reconcile restored-backup uncertainty from a current sibling.
-                    current.is_recovery_state_uncertain() && !incoming.is_recovery_state_uncertain()
+                    // Reconciling at the same position requires exact registry_hash match.
+                    if !bool::from(incoming.registry_hash().ct_eq(current.registry_hash())) {
+                        return Err(VauchiError::InvalidState(
+                            "synced root-delegated pin conflicts with stored registry hash".into(),
+                        ));
+                    }
+                    let accept = current.is_recovery_state_uncertain()
+                        && !incoming.is_recovery_state_uncertain();
+                    if accept {
+                        incoming.merge_retired_device_ids(current.retired_device_ids());
+                    }
+                    accept
                 } else {
                     false
                 }
@@ -246,6 +307,9 @@ impl ProfileEngine {
         pin: &PinnedIdentityState,
         now: u64,
     ) -> VauchiResult<()> {
+        if self.in_duress_mode() {
+            return Ok(());
+        }
         let record = pin
             .to_record()
             .map_err(|e| VauchiError::Serialization(e.to_string()))?;

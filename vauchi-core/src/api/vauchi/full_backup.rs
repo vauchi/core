@@ -138,7 +138,7 @@ impl ProfileEngine {
         backup_data: &str,
         password: &str,
     ) -> VauchiResult<()> {
-        if self.identity.is_some() {
+        if self.identity.is_some() || self.storage.root_delegated_own().load_record()?.is_some() {
             return Err(VauchiError::AlreadyInitialized);
         }
         if is_identity_only_backup(backup_data) {
@@ -152,7 +152,7 @@ impl ProfileEngine {
     ///
     /// Accepts v6 and legacy v3; missing legacy privacy state cannot be recovered.
     pub fn import_full_backup(&mut self, backup_data: &str, password: &str) -> VauchiResult<()> {
-        if self.identity.is_some() {
+        if self.identity.is_some() || self.storage.root_delegated_own().load_record()?.is_some() {
             return Err(VauchiError::AlreadyInitialized);
         }
         let bytes = crate::backup::decode_full_backup_hex(backup_data).map_err(backup_error)?;

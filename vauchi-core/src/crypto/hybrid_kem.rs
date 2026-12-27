@@ -328,15 +328,7 @@ fn combine_hybrid_secrets(
     info.extend_from_slice(&ctx_len.to_be_bytes());
     info.extend_from_slice(context);
 
-    let derived =
-        HKDF::derive(Some(&salt), &*ikm, &info, 32).map_err(|_| HybridKemError::KdfFailed)?;
-    let mut out = Zeroizing::new([0u8; 32]);
-    let slice: &[u8; 32] = derived
-        .as_slice()
-        .try_into()
-        .map_err(|_| HybridKemError::KdfFailed)?;
-    out.copy_from_slice(slice);
-    Ok(out)
+    Ok(HKDF::derive_array::<32>(Some(&salt), &*ikm, &info))
 }
 
 /// Seals `plaintext` to `recipient` using mandatory hybrid X25519 + ML-KEM-768

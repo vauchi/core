@@ -228,7 +228,7 @@ pub fn build_emergency_rotation_bundle(
                 crate::recovery::root_delegated_wire::RootDelegatedWireError::NonAdvancingSequence,
             ))?;
 
-    let mut retired_set: BTreeSet<[u8; 32]> = retired_device_ids.into_iter().collect();
+    let retired_set: BTreeSet<[u8; 32]> = retired_device_ids.into_iter().collect();
     if retired_set.contains(&primary_device.device_id) {
         return Err(RootDelegatedCertError::RetiredDeviceCannotReturn);
     }
@@ -243,10 +243,14 @@ pub fn build_emergency_rotation_bundle(
         }
     }
 
+    let old_emerg_pk = reconstructed.emergency_public_key();
     let new_bundle = RootSeedBundle::generate()
         .map_err(|_| RootDelegatedCertError::IdenticalRootAndEmergencyKeys)?;
     let new_root_pk = new_bundle.root_public_key();
     let new_emergency_pk = new_bundle.emergency_public_key();
+    if new_emergency_pk == old_emerg_pk {
+        return Err(RootDelegatedCertError::RecoveryKeyNotRotated);
+    }
     let gen_hint = u16::try_from(next_root_generation).unwrap_or(u16::MAX);
     let paper_root = PaperRootBackup::from_root_seed(
         *new_bundle.root_seed_payload(gen_hint).seed(),
@@ -268,7 +272,7 @@ pub fn build_emergency_rotation_bundle(
         retained_device_certs.push(cert);
     }
     active_hashes.sort_unstable();
-    let sorted_retired: Vec<[u8; 32]> = retired_set.drain_filter_compat();
+    let sorted_retired: Vec<[u8; 32]> = retired_set.into_iter().collect();
 
     let ceremony_id = random_bytes::<16>();
     let rotation_cert = issue_emergency_rotation_certificate(
@@ -327,14 +331,4 @@ fn issue_ordinary_bundle(
     )?;
     let kem_key = build_device_kem_key(bundle.device_id, &bundle.device_kem_pk)?;
     Ok((cert, kem_key, cert_hash))
-}
-
-trait BTreeSetDrainExt<T> {
-    fn drain_filter_compat(&mut self) -> Vec<T>;
-}
-
-impl<T: Ord> BTreeSetDrainExt<T> for BTreeSet<T> {
-    fn drain_filter_compat(&mut self) -> Vec<T> {
-        std::mem::take(self).into_iter().collect()
-    }
 }

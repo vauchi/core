@@ -9,6 +9,8 @@
 //! Old `E` and fresh `(R', E')` are zeroized immediately after signing and never
 //! persisted to ordinary device storage.
 
+use std::collections::BTreeSet;
+
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -24,7 +26,9 @@ use crate::recovery::root_delegated_recovery::{
 use crate::recovery::root_delegated_setup::{
     NewOrdinaryDeviceKeys, OrdinaryDevicePublicBundle, OwnRootDelegatedRecord,
 };
-use crate::recovery::root_delegated_wire::{GuardianShareRelease, RootRecoveryChallenge};
+use crate::recovery::root_delegated_wire::{
+    DeviceCertificate, GuardianShareRelease, RootRecoveryChallenge,
+};
 
 use super::super::super::error::{VauchiError, VauchiResult};
 use super::super::ProfileEngine;
@@ -98,6 +102,44 @@ impl ProfileEngine {
         releases: &[GuardianShareRelease],
         display_name: &str,
     ) -> VauchiResult<GuardianRecoveryRotationResult> {
+        let (result, record) = self.prepare_guardian_emergency_rotation(
+            session,
+            identity_id,
+            expected_emergency_pk_fp,
+            highest_known_root_generation,
+            retained_devices,
+            retired_device_ids,
+            releases,
+        )?;
+        let now = self.clock.unix_seconds();
+        let own_card = ContactCard::new(display_name);
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            self.storage
+                .root_delegated_own()
+                .save_record(&record, now)?;
+            self.storage.contacts().save_own_card(&own_card)?;
+            self.storage.root_delegated_guardians().clear_all_slots()?;
+            self.storage
+                .root_delegated_guardians()
+                .clear_pending_recovery()?;
+            self.storage.identity().delete_identity()?;
+            Ok(())
+        })?;
+
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_guardian_emergency_rotation(
+        &self,
+        session: GuardianRecoverySession,
+        identity_id: [u8; 32],
+        expected_emergency_pk_fp: Option<[u8; 32]>,
+        highest_known_root_generation: u64,
+        retained_devices: &[OrdinaryDevicePublicBundle],
+        mut retired_device_ids: Vec<[u8; 32]>,
+        releases: &[GuardianShareRelease],
+    ) -> VauchiResult<(GuardianRecoveryRotationResult, OwnRootDelegatedRecord)> {
         if self.in_duress_mode() {
             session.cancel();
             return Err(VauchiError::InvalidState(
@@ -105,6 +147,25 @@ impl ProfileEngine {
             ));
         }
         let now = self.clock.unix_seconds();
+        if let Some(existing) = self.storage.root_delegated_own().load_record()? {
+            if highest_known_root_generation < existing.root_generation {
+                session.cancel();
+                return Err(VauchiError::InvalidState(
+                    "emergency rotation generation cannot regress below stored generation".into(),
+                ));
+            }
+            let retained_ids: BTreeSet<[u8; 32]> =
+                retained_devices.iter().map(|d| d.device_id).collect();
+            let mut retired_set: BTreeSet<[u8; 32]> = retired_device_ids.iter().copied().collect();
+            for wire in &existing.active_device_certs {
+                let cert = DeviceCertificate::from_bytes(wire)
+                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                if !retained_ids.contains(&cert.device_id) && retired_set.insert(cert.device_id) {
+                    retired_device_ids.push(cert.device_id);
+                }
+            }
+        }
+
         let reconstructed = reconstruct_emergency_seed_from_releases(
             session.device_keys().kem_keypair(),
             session.challenge(),
@@ -170,16 +231,7 @@ impl ProfileEngine {
         // Drop and zeroize session's temporary device keys before DB commit.
         drop(session);
 
-        let own_card = ContactCard::new(display_name);
-        self.storage.with_transaction(|| -> VauchiResult<()> {
-            self.storage
-                .root_delegated_own()
-                .save_record(&record, now)?;
-            self.storage.contacts().save_own_card(&own_card)?;
-            Ok(())
-        })?;
-
-        Ok(result)
+        Ok((result, record))
     }
 
     /// Opens a hybrid X25519 + ML-KEM-768 ciphertext sealed to this ordinary
@@ -192,6 +244,11 @@ impl ProfileEngine {
         aad: &[u8],
         context: &[u8],
     ) -> VauchiResult<Zeroizing<Vec<u8>>> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot decapsulate with real device KEM key".into(),
+            ));
+        }
         let record = self
             .storage
             .root_delegated_own()

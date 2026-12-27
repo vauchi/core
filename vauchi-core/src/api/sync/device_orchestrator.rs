@@ -810,12 +810,39 @@ impl<'a> DeviceSyncOrchestrator<'a> {
             }
 
             let now = self.storage.clock().unix_seconds();
+            let snapshot_contact_ids: std::collections::HashSet<&str> =
+                payload.contacts.iter().map(|c| c.id.as_str()).collect();
+            let mut seen_pin_contacts =
+                std::collections::HashSet::with_capacity(payload.contact_root_delegated_pins.len());
+            if payload.contact_root_delegated_pins.len() > payload.contacts.len() {
+                return Err(DeviceSyncError::Deserialization(
+                    "root-delegated pin count exceeds snapshot contact count".into(),
+                ));
+            }
             for pin_data in &payload.contact_root_delegated_pins {
+                if !snapshot_contact_ids.contains(pin_data.contact_id.as_str())
+                    || !seen_pin_contacts.insert(pin_data.contact_id.as_str())
+                {
+                    return Err(DeviceSyncError::Deserialization(
+                        "root-delegated pin references unknown or duplicate snapshot contact"
+                            .into(),
+                    ));
+                }
                 let pin =
                     crate::recovery::root_delegated_certificates::PinnedIdentityState::from_record(
                         &pin_data.pin,
                     )
                     .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+                if let Some(existing) = self
+                    .storage
+                    .root_delegated_pins()
+                    .load_pin(&pin_data.contact_id)
+                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?
+                    && (existing.root_generation(), existing.registry_seq())
+                        > (pin.root_generation(), pin.registry_seq())
+                {
+                    continue;
+                }
                 self.storage
                     .root_delegated_pins()
                     .save_pin(&pin_data.contact_id, &pin, now)

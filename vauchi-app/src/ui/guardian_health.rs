@@ -111,15 +111,15 @@ pub fn build_guardian_health_screen(
     }
 
     let primary_action = match summary.overall_readiness {
-        GuardianRecoveryReadiness::NotConfigured | GuardianRecoveryReadiness::PendingDelivery => {
-            ScreenAction {
-                id: GUARDIAN_SETUP_ACTION_ID.into(),
-                label: "Deliver shares locally".into(),
-                style: ActionStyle::Primary,
-                enabled: true,
-                a11y: None,
-            }
-        }
+        GuardianRecoveryReadiness::NotConfigured
+        | GuardianRecoveryReadiness::PendingDelivery
+        | GuardianRecoveryReadiness::Unavailable => ScreenAction {
+            id: GUARDIAN_SETUP_ACTION_ID.into(),
+            label: "Deliver shares locally".into(),
+            style: ActionStyle::Primary,
+            enabled: true,
+            a11y: None,
+        },
         _ => ScreenAction {
             id: GUARDIAN_VERIFY_ACTION_ID.into(),
             label: "Verify guardian in person".into(),

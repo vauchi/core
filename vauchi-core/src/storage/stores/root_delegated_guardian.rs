@@ -66,25 +66,27 @@ impl RootDelegatedGuardianStore<'_> {
         };
         let plain = decrypt(self.key, &encrypted)
             .map_err(|e| StorageError::Encryption(format!("decrypt guardian slot: {e}")))?;
-        let slot = serde_json::from_slice(&plain)
+        let mut slot: GuardianSlotRecord = serde_json::from_slice(&plain)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
+        slot.contact_id = contact_id.to_string();
         Ok(Some(slot))
     }
 
     /// Lists all owner-side guardian slot records ordered by `share_index`.
     pub fn list_slots(&self) -> Result<Vec<GuardianSlotRecord>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT slot_encrypted FROM root_delegated_guardian_slots ORDER BY contact_id",
+            "SELECT contact_id, slot_encrypted FROM root_delegated_guardian_slots ORDER BY contact_id",
         )?;
-        let rows: Vec<Vec<u8>> = stmt
-            .query_map([], |r| r.get(0))?
+        let rows: Vec<(String, Vec<u8>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
         let mut out = Vec::with_capacity(rows.len());
-        for encrypted in rows {
+        for (cid, encrypted) in rows {
             let plain = decrypt(self.key, &encrypted)
                 .map_err(|e| StorageError::Encryption(format!("decrypt guardian slot: {e}")))?;
-            let slot: GuardianSlotRecord = serde_json::from_slice(&plain)
+            let mut slot: GuardianSlotRecord = serde_json::from_slice(&plain)
                 .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            slot.contact_id = cid;
             out.push(slot);
         }
         out.sort_by_key(|s| s.share_index);
@@ -162,6 +164,13 @@ impl RootDelegatedGuardianStore<'_> {
         Ok(())
     }
 
+    /// Clears all guardian-held shares (used on full pre-alpha reset).
+    pub fn clear_all_kept_shares(&self) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM root_delegated_kept_shares", [])?;
+        Ok(())
+    }
+
     /// Saves or updates an encrypted per-contact pending-recovery tracking record.
     pub fn save_pending_recovery(
         &self,
@@ -201,28 +210,42 @@ impl RootDelegatedGuardianStore<'_> {
         };
         let plain = decrypt(self.key, &encrypted)
             .map_err(|e| StorageError::Encryption(format!("decrypt pending recovery: {e}")))?;
-        let rec = serde_json::from_slice(&plain)
+        let mut rec: PendingRecoveryContactRecord = serde_json::from_slice(&plain)
             .map_err(|e| StorageError::Serialization(e.to_string()))?;
+        rec.contact_id = contact_id.to_string();
         Ok(Some(rec))
     }
 
     /// Lists all encrypted per-contact pending-recovery tracking records.
     pub fn list_pending_recovery(&self) -> Result<Vec<PendingRecoveryContactRecord>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT state_encrypted FROM root_delegated_pending_recovery ORDER BY contact_id",
+            "SELECT contact_id, state_encrypted FROM root_delegated_pending_recovery ORDER BY contact_id",
         )?;
-        let rows: Vec<Vec<u8>> = stmt
-            .query_map([], |r| r.get(0))?
+        let rows: Vec<(String, Vec<u8>)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
         let mut out = Vec::with_capacity(rows.len());
-        for encrypted in rows {
+        for (cid, encrypted) in rows {
             let plain = decrypt(self.key, &encrypted)
                 .map_err(|e| StorageError::Encryption(format!("decrypt pending recovery: {e}")))?;
-            let rec: PendingRecoveryContactRecord = serde_json::from_slice(&plain)
+            let mut rec: PendingRecoveryContactRecord = serde_json::from_slice(&plain)
                 .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            rec.contact_id = cid;
             out.push(rec);
         }
         Ok(out)
+    }
+
+    /// Re-encrypts `contact_id` inside moved `root_delegated_guardian_slots`
+    /// and `root_delegated_pending_recovery` blobs so internal IDs match PKs.
+    pub(crate) fn rewrite_moved_contact_id(&self, new_id: &str) -> Result<(), StorageError> {
+        if let Some(slot) = self.load_slot(new_id)? {
+            self.save_slot(&slot, slot.designated_at)?;
+        }
+        if let Some(rec) = self.load_pending_recovery(new_id)? {
+            self.save_pending_recovery(&rec, rec.updated_at)?;
+        }
+        Ok(())
     }
 
     /// Deletes a single contact's pending-recovery tracking record.

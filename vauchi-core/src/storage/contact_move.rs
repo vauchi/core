@@ -302,6 +302,12 @@ impl Storage {
                 ContactReference::NotAnId => {}
             }
         }
+        if has_table(&self.conn, "root_delegated_guardian_slots")?
+            && has_table(&self.conn, "root_delegated_pending_recovery")?
+        {
+            self.root_delegated_guardians()
+                .rewrite_moved_contact_id(new_id)?;
+        }
         let old_tag = super::stores::designator_tag(&self.encryption_key, old_id);
         let new_tag = super::stores::designator_tag(&self.encryption_key, new_id);
         for table in ["guardian_backups", "guardian_backup_pieces"] {

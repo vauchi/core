@@ -10,7 +10,10 @@
 
 use std::collections::HashSet;
 
+use subtle::ConstantTimeEq;
+
 use crate::crypto::hybrid_kem::{HybridKemKeyPair, HybridKemPublicKey};
+use crate::crypto::pq_signing::MlDsa44KeyPair;
 use crate::recovery::root_delegated_guardians::{
     GuardianHealthSummary, GuardianShareEnvelope, GuardianSlotRecord, KeptGuardianShare,
     LocalGuardianSharePackage, LocalShareTransport, evaluate_guardian_health,
@@ -67,11 +70,32 @@ impl ProfileEngine {
 
     /// Splits `emergency_seed` locally into 2-of-3 hybrid-sealed packages for
     /// strictly local QR/BLE delivery (zero relay traffic).
+    ///
+    /// Verifies that `emergency_seed` derives this device's current
+    /// `emergency_pk` and that all three recipients and KEM keys are distinct.
     pub fn prepare_local_guardian_distribution(
         &self,
         emergency_seed: &[u8; SEED_LEN],
         ceremony_id: [u8; 16],
         recipients: [(&str, &HybridKemPublicKey); 3],
+    ) -> VauchiResult<[LocalGuardianSharePackage; 3]> {
+        self.prepare_local_guardian_distribution_with_transports(
+            emergency_seed,
+            ceremony_id,
+            [
+                (recipients[0].0, recipients[0].1, LocalShareTransport::Qr),
+                (recipients[1].0, recipients[1].1, LocalShareTransport::Qr),
+                (recipients[2].0, recipients[2].1, LocalShareTransport::Qr),
+            ],
+        )
+    }
+
+    /// Splits `emergency_seed` locally with explicit per-recipient QR/BLE transports.
+    pub fn prepare_local_guardian_distribution_with_transports(
+        &self,
+        emergency_seed: &[u8; SEED_LEN],
+        ceremony_id: [u8; 16],
+        recipients: [(&str, &HybridKemPublicKey, LocalShareTransport); 3],
     ) -> VauchiResult<[LocalGuardianSharePackage; 3]> {
         self.refuse_duress_guardian_op()?;
         let own = self
@@ -79,20 +103,16 @@ impl ProfileEngine {
             .root_delegated_own()
             .load_record()?
             .ok_or(VauchiError::IdentityNotInitialized)?;
+        let derived_pk = MlDsa44KeyPair::from_seed(*emergency_seed).public_key();
+        if !bool::from(derived_pk.as_bytes().ct_eq(&own.emergency_pk)) {
+            return Err(VauchiError::InvalidState(
+                "emergency seed does not match current emergency public key".into(),
+            ));
+        }
         let emergency_pk_fp = emergency_pk_fingerprint(&own.emergency_pk)
             .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        let typed_recipients = [
-            (recipients[0].0, recipients[0].1, LocalShareTransport::Qr),
-            (recipients[1].0, recipients[1].1, LocalShareTransport::Ble),
-            (recipients[2].0, recipients[2].1, LocalShareTransport::Qr),
-        ];
-        prepare_local_guardian_shares(
-            emergency_seed,
-            emergency_pk_fp,
-            ceremony_id,
-            typed_recipients,
-        )
-        .map_err(|e| VauchiError::InvalidState(e.to_string()))
+        prepare_local_guardian_shares(emergency_seed, emergency_pk_fp, ceremony_id, recipients)
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))
     }
 
     /// Records completion of a local QR/BLE share delivery to `contact_id`.

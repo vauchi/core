@@ -187,32 +187,40 @@ fn test_phone_replacement_preserves_tablet_retires_lost_phone_and_keeps_roots_un
     let lost_update = alice_phone
         .sign_daily_update_with_device_key(1, b"stale card from lost phone")
         .unwrap();
+    let now = bob.clock().unix_seconds();
     assert_eq!(
-        verify_daily_update(&lost_update, &bob_pin).unwrap_err(),
+        verify_daily_update(&lost_update, &bob_pin, now).unwrap_err(),
         RootDelegatedCertError::UnknownResponderDevice
     );
 
-    let tablet_update = tablet_keys.sign_daily_update(
-        &identity_id,
-        add_result.added_device_cert().unwrap(),
-        1,
-        b"card update from retained tablet",
-    );
-    assert_eq!(verify_daily_update(&tablet_update, &bob_pin), Ok(()));
+    let tablet_update = tablet_keys
+        .sign_daily_update(
+            &identity_id,
+            add_result.added_device_cert().unwrap(),
+            1,
+            b"card update from retained tablet",
+        )
+        .unwrap();
+    assert_eq!(verify_daily_update(&tablet_update, &bob_pin, now), Ok(()));
 
-    let new_phone_update = new_phone_keys.sign_daily_update(
-        &identity_id,
-        replace_result.added_device_cert().unwrap(),
-        1,
-        b"card update from replacement phone",
+    let new_phone_update = new_phone_keys
+        .sign_daily_update(
+            &identity_id,
+            replace_result.added_device_cert().unwrap(),
+            1,
+            b"card update from replacement phone",
+        )
+        .unwrap();
+    assert_eq!(
+        verify_daily_update(&new_phone_update, &bob_pin, now),
+        Ok(())
     );
-    assert_eq!(verify_daily_update(&new_phone_update, &bob_pin), Ok(()));
 
     // Tampered daily update payload fails verification.
     let mut tampered = new_phone_update;
     tampered.payload[0] ^= 0xFF;
     assert_eq!(
-        verify_daily_update(&tampered, &bob_pin).unwrap_err(),
+        verify_daily_update(&tampered, &bob_pin, now).unwrap_err(),
         RootDelegatedCertError::InvalidSignature
     );
 

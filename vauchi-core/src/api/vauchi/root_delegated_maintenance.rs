@@ -5,12 +5,17 @@
 //! Public ADR-089 Slice 8 guardian maintenance, pending-recovery visibility,
 //! and restored-backup sibling reconciliation APIs (vauchi/private#1664).
 
+use std::collections::HashSet;
+
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+use crate::card::ContactCard;
 use crate::crypto::hybrid_kem::HybridKemPublicKey;
 use crate::recovery::root_delegated_certificates::RootDelegatedPinRecord;
-use crate::recovery::root_delegated_guardians::GuardianHealthSummary;
+use crate::recovery::root_delegated_guardians::{
+    GuardianHealthSummary, GuardianSlotRecord, LocalShareTransport, prepare_local_guardian_shares,
+};
 use crate::recovery::root_delegated_maintenance::{
     GuardianMaintenanceCapability, GuardianReshareResult, PendingRecoveryContactRecord,
     PendingRecoveryDeliveryState, PendingRecoverySummary, TrustedGuardianRevocationResult,
@@ -90,6 +95,24 @@ impl ProfileEngine {
                 "duress profile holds no guardian recovery authority".into(),
             ));
         }
+        if new_ceremony_id == [0u8; 16] {
+            session.cancel();
+            return Err(VauchiError::InvalidState(
+                "new ceremony id cannot be all zeros".into(),
+            ));
+        }
+        let contact_ids = [recipients[0].0, recipients[1].0, recipients[2].0];
+        self.validate_three_guardian_contacts(contact_ids)?;
+        let existing_slots = self.storage.root_delegated_guardians().list_slots()?;
+        if existing_slots
+            .iter()
+            .any(|s| bool::from(s.ceremony_id.ct_eq(&new_ceremony_id)))
+        {
+            session.cancel();
+            return Err(VauchiError::InvalidState(
+                "reshare ceremony id must differ from current ceremony id".into(),
+            ));
+        }
         let own = self
             .storage
             .root_delegated_own()
@@ -117,13 +140,20 @@ impl ProfileEngine {
         let seed = Zeroizing::new(*reconstructed.emergency_seed_payload(0).seed());
         drop(reconstructed);
 
-        self.designate_root_delegated_guardians(
-            new_ceremony_id,
-            [recipients[0].0, recipients[1].0, recipients[2].0],
-        )?;
-        let packages =
-            self.prepare_local_guardian_distribution(&seed, new_ceremony_id, recipients)?;
+        // Seal all 3 local packages BEFORE mutating SQLite so a KEM/duplicate
+        // error never wipes existing guardian slots.
+        let typed = [
+            (recipients[0].0, recipients[0].1, LocalShareTransport::Qr),
+            (recipients[1].0, recipients[1].1, LocalShareTransport::Qr),
+            (recipients[2].0, recipients[2].1, LocalShareTransport::Qr),
+        ];
+        let packages = prepare_local_guardian_shares(&seed, expected_fp, new_ceremony_id, typed)
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
         drop(seed);
+
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            self.write_guardian_slots_in_tx(new_ceremony_id, contact_ids, now)
+        })?;
 
         Ok(GuardianReshareResult {
             ceremony_id: new_ceremony_id,
@@ -137,6 +167,10 @@ impl ProfileEngine {
     /// under the rotation's fresh `ceremony_id`, and locally produces fresh
     /// 2-of-3 shares of `E'`. Former guardians' retained shares of old `E` are
     /// invalidated for the new generation.
+    ///
+    /// Validates all contacts and seals all cryptographic artifacts BEFORE a
+    /// single SQLite transaction commits both the new identity record and new
+    /// guardian slots atomically (preventing half-committed lockout).
     #[allow(clippy::too_many_arguments)]
     pub fn revoke_untrusted_guardian_via_emergency_rotation(
         &self,
@@ -153,6 +187,9 @@ impl ProfileEngine {
                 "duress profile holds no guardian recovery authority".into(),
             ));
         }
+        let contact_ids = [new_guardians[0].0, new_guardians[1].0, new_guardians[2].0];
+        self.validate_three_guardian_contacts(contact_ids)?;
+
         let own = self
             .storage
             .root_delegated_own()
@@ -161,7 +198,7 @@ impl ProfileEngine {
         let expected_fp = emergency_pk_fingerprint(&own.emergency_pk)
             .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
 
-        let rotation = self.complete_guardian_emergency_rotation(
+        let (rotation, record) = self.prepare_guardian_emergency_rotation(
             session,
             own.identity_id,
             Some(expected_fp),
@@ -169,18 +206,48 @@ impl ProfileEngine {
             retained_devices,
             retired_device_ids,
             releases,
-            display_name,
         )?;
         let new_ceremony = rotation.ceremony_id();
-        self.designate_root_delegated_guardians(
-            new_ceremony,
-            [new_guardians[0].0, new_guardians[1].0, new_guardians[2].0],
-        )?;
-        let packages = self.prepare_local_guardian_distribution(
+        let new_emerg_fp = emergency_pk_fingerprint(rotation.new_emergency_pk().as_bytes())
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+        let typed = [
+            (
+                new_guardians[0].0,
+                new_guardians[0].1,
+                LocalShareTransport::Qr,
+            ),
+            (
+                new_guardians[1].0,
+                new_guardians[1].1,
+                LocalShareTransport::Qr,
+            ),
+            (
+                new_guardians[2].0,
+                new_guardians[2].1,
+                LocalShareTransport::Qr,
+            ),
+        ];
+        let packages = prepare_local_guardian_shares(
             rotation.new_emergency_seed_payload().seed(),
+            new_emerg_fp,
             new_ceremony,
-            new_guardians,
-        )?;
+            typed,
+        )
+        .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+
+        let now = self.clock.unix_seconds();
+        let own_card = ContactCard::new(display_name);
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            self.storage
+                .root_delegated_own()
+                .save_record(&record, now)?;
+            self.storage.contacts().save_own_card(&own_card)?;
+            self.storage
+                .root_delegated_guardians()
+                .clear_pending_recovery()?;
+            self.storage.identity().delete_identity()?;
+            self.write_guardian_slots_in_tx(new_ceremony, contact_ids, now)
+        })?;
 
         Ok(TrustedGuardianRevocationResult::new(rotation, packages))
     }
@@ -193,6 +260,11 @@ impl ProfileEngine {
         target_root_generation: u64,
         target_registry_seq: u64,
     ) -> VauchiResult<PendingRecoverySummary> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot track pending recovery".into(),
+            ));
+        }
         let now = self.clock.unix_seconds();
         self.storage.with_transaction(|| -> VauchiResult<()> {
             self.storage
@@ -251,6 +323,11 @@ impl ProfileEngine {
         contact_id: &str,
         sibling_record: &RootDelegatedPinRecord,
     ) -> VauchiResult<bool> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot reconcile root-delegated pins".into(),
+            ));
+        }
         self.require_contact_exists(contact_id)?;
         let now = self.clock.unix_seconds();
         self.apply_contact_root_delegated_pin_sync(contact_id, sibling_record, now)
@@ -261,6 +338,11 @@ impl ProfileEngine {
         contact_id: &str,
         next_state: PendingRecoveryDeliveryState,
     ) -> VauchiResult<PendingRecoverySummary> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot modify pending recovery state".into(),
+            ));
+        }
         let now = self.clock.unix_seconds();
         let mut rec = self
             .storage
@@ -275,5 +357,42 @@ impl ProfileEngine {
             .root_delegated_guardians()
             .save_pending_recovery(&rec, now)?;
         self.pending_recovery_summary()
+    }
+
+    fn validate_three_guardian_contacts(&self, contact_ids: [&str; 3]) -> VauchiResult<()> {
+        let unique: HashSet<&str> = contact_ids.into_iter().collect();
+        if unique.len() != 3 {
+            return Err(VauchiError::InvalidState(
+                "three distinct contacts are required for 2-of-3 guardians".into(),
+            ));
+        }
+        for cid in contact_ids {
+            self.require_contact_exists(cid)?;
+        }
+        Ok(())
+    }
+
+    fn write_guardian_slots_in_tx(
+        &self,
+        ceremony_id: [u8; 16],
+        contact_ids: [&str; 3],
+        now: u64,
+    ) -> VauchiResult<()> {
+        self.storage.root_delegated_guardians().clear_all_slots()?;
+        for (idx, cid) in contact_ids.into_iter().enumerate() {
+            let slot = GuardianSlotRecord {
+                contact_id: cid.to_string(),
+                share_index: (idx + 1) as u8,
+                ceremony_id,
+                designated_at: now,
+                delivered_at: None,
+                last_verified_at: None,
+                marked_unavailable: false,
+            };
+            self.storage
+                .root_delegated_guardians()
+                .save_slot(&slot, now)?;
+        }
+        Ok(())
     }
 }

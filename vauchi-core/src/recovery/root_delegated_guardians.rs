@@ -218,12 +218,21 @@ fn build_local_envelope_aad(
 
 /// Splits `emergency_seed` locally into 2-of-3 shares and seals each share to
 /// its own guardian's hybrid X25519 + ML-KEM-768 public key for QR/BLE handoff.
+///
+/// Refuses duplicate contact IDs or duplicate hybrid KEM public keys so one
+/// guardian can never receive two shares.
 pub fn prepare_local_guardian_shares(
     emergency_seed: &[u8; SEED_LEN],
     emergency_pk_fp: [u8; 32],
     ceremony_id: [u8; 16],
     recipients: [(&str, &HybridKemPublicKey, LocalShareTransport); 3],
 ) -> Result<[LocalGuardianSharePackage; 3], RootDelegatedPrimitivesError> {
+    let [r0, r1, r2] = recipients;
+    if r0.0 == r1.0 || r0.0 == r2.0 || r1.0 == r2.0 || r0.1 == r1.1 || r0.1 == r2.1 || r1.1 == r2.1
+    {
+        return Err(RootDelegatedPrimitivesError::DuplicateGuardianRecipient);
+    }
+    let recipients = [r0, r1, r2];
     let shares = split_emergency_seed(emergency_seed)?;
     let mut packages = Vec::with_capacity(3);
     for (idx, ((contact_id, kem_pk, transport), share)) in
@@ -420,7 +429,7 @@ pub fn evaluate_guardian_health(slots: &[GuardianSlotRecord], now: u64) -> Guard
     }
 
     let available_total = current_count.saturating_add(stale_or_unknown_count);
-    let overall_readiness = if undelivered_count > 0 && available_total < 2 {
+    let overall_readiness = if undelivered_count > 0 {
         GuardianRecoveryReadiness::PendingDelivery
     } else if available_total < usize::from(GUARDIAN_THRESHOLD) {
         GuardianRecoveryReadiness::Unavailable

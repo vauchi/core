@@ -87,6 +87,8 @@ pub enum RootDelegatedCertError {
     UnknownResponderDevice,
     #[error("root and emergency public keys must be distinct")]
     IdenticalRootAndEmergencyKeys,
+    #[error("emergency rotation must replace both root and emergency keys")]
+    RecoveryKeyNotRotated,
     #[error("persisted or synced root-delegated pin record failed integrity validation")]
     CorruptedPinRecord,
 }
@@ -269,6 +271,7 @@ pub struct PinnedIdentityState {
     pub(super) registry_hash: [u8; 32],
     pub(super) active_devices: BTreeMap<[u8; 32], VerifiedDeviceCert>,
     pub(super) retired_device_ids: BTreeSet<[u8; 32]>,
+    pub(super) latest_cert_retired_device_ids: Vec<[u8; 32]>,
     pub(super) last_rotation_wire_digest: Option<[u8; 32]>,
     pub(super) recovery_state_uncertain: bool,
 }
@@ -304,6 +307,13 @@ impl PinnedIdentityState {
 
     pub fn retired_device_ids(&self) -> &BTreeSet<[u8; 32]> {
         &self.retired_device_ids
+    }
+
+    /// Merges historical permanently retired device IDs (e.g., during own-device
+    /// sync merge) without altering the latest certificate's `registry_hash`.
+    #[cfg(feature = "storage")]
+    pub(crate) fn merge_retired_device_ids(&mut self, prior: &BTreeSet<[u8; 32]>) {
+        self.retired_device_ids.extend(prior.iter().copied());
     }
 
     pub fn is_recovery_state_uncertain(&self) -> bool {

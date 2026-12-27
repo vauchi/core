@@ -677,6 +677,7 @@ mod root_delegated_guardian_recovery_tests;
 mod root_delegated_guardians_tests;
 mod root_delegated_maintenance_tests;
 mod root_delegated_pq_primitives_tests;
+mod root_delegated_red_team_tests;
 mod root_delegated_setup_tests;
 mod root_delegated_storage_acceptance_tests;
 mod root_delegated_wire_tests;

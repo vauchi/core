@@ -25,6 +25,11 @@ use super::{
     PinnedIdentityState, RootDelegatedCertError, VerifiedDeviceCert, build_device_cert_preimage,
 };
 
+/// Maximum cumulative permanently retired device IDs tracked on a contact pin
+/// across all generations (distinct from `MAX_RETIRED_DEVICES = 32` per single
+/// wire certificate).
+const MAX_CUMULATIVE_RETIRED_DEVICES: usize = 256;
+
 /// Durable / wire-serializable snapshot of a contact's [`PinnedIdentityState`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +42,8 @@ pub struct RootDelegatedPinRecord {
     pub registry_hash: [u8; 32],
     pub active_device_certs: Vec<Vec<u8>>,
     pub retired_device_ids: Vec<[u8; 32]>,
+    #[serde(default)]
+    pub latest_cert_retired_device_ids: Option<Vec<[u8; 32]>>,
     #[serde(default)]
     pub last_rotation_wire_digest: Option<[u8; 32]>,
     #[serde(default)]
@@ -60,6 +67,7 @@ impl PinnedIdentityState {
             registry_hash: self.registry_hash,
             active_device_certs,
             retired_device_ids,
+            latest_cert_retired_device_ids: Some(self.latest_cert_retired_device_ids.clone()),
             last_rotation_wire_digest: self.last_rotation_wire_digest,
             recovery_state_uncertain: self.recovery_state_uncertain,
         })
@@ -72,9 +80,23 @@ impl PinnedIdentityState {
     /// existing pin remains loadable for replacement by the next registry.
     pub fn from_record(record: &RootDelegatedPinRecord) -> Result<Self, RootDelegatedCertError> {
         if record.active_device_certs.len() > MAX_ACTIVE_DEVICES
-            || record.retired_device_ids.len() > MAX_RETIRED_DEVICES
+            || record.retired_device_ids.len() > MAX_CUMULATIVE_RETIRED_DEVICES
         {
             return Err(RootDelegatedWireError::OversizedCollection.into());
+        }
+        let latest_cert_retired: Vec<[u8; 32]> = match &record.latest_cert_retired_device_ids {
+            Some(ids) => ids.clone(),
+            None => record.retired_device_ids.clone(),
+        };
+        if latest_cert_retired.len() > MAX_RETIRED_DEVICES {
+            return Err(RootDelegatedWireError::OversizedCollection.into());
+        }
+        for pair in latest_cert_retired.windows(2) {
+            if let (Some(a), Some(b)) = (pair.first(), pair.get(1))
+                && a >= b
+            {
+                return Err(RootDelegatedWireError::UnsortedOrDuplicateSet.into());
+            }
         }
         let root_pk = MlDsa44PublicKey::from_bytes(&record.root_pk)?;
         let emergency_pk = MlDsa44PublicKey::from_bytes(&record.emergency_pk)?;
@@ -92,6 +114,11 @@ impl PinnedIdentityState {
         for id in &record.retired_device_ids {
             if !retired_device_ids.insert(*id) {
                 return Err(RootDelegatedWireError::UnsortedOrDuplicateSet.into());
+            }
+        }
+        for id in &latest_cert_retired {
+            if !retired_device_ids.contains(id) {
+                return Err(RootDelegatedCertError::CorruptedPinRecord);
             }
         }
 
@@ -135,7 +162,6 @@ impl PinnedIdentityState {
         let root_fp = root_pk_fingerprint(root_pk.as_bytes())?;
         let emerg_fp = emergency_pk_fingerprint(emergency_pk.as_bytes())?;
         let active_hashes: Vec<[u8; 32]> = active_devices.keys().copied().collect();
-        let retired_sorted: Vec<[u8; 32]> = retired_device_ids.iter().copied().collect();
         let expected_hash = compute_registry_hash(
             &record.identity_id,
             &root_fp,
@@ -143,7 +169,7 @@ impl PinnedIdentityState {
             record.root_generation,
             record.registry_seq,
             &active_hashes,
-            &retired_sorted,
+            &latest_cert_retired,
         )?;
         if !bool::from(expected_hash.ct_eq(&record.registry_hash)) {
             return Err(RootDelegatedCertError::CorruptedPinRecord);
@@ -158,6 +184,7 @@ impl PinnedIdentityState {
             registry_hash: record.registry_hash,
             active_devices,
             retired_device_ids,
+            latest_cert_retired_device_ids: latest_cert_retired,
             last_rotation_wire_digest: record.last_rotation_wire_digest,
             recovery_state_uncertain: record.recovery_state_uncertain,
         })

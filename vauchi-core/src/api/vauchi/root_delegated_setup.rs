@@ -8,6 +8,8 @@
 
 use std::collections::BTreeSet;
 
+use subtle::ConstantTimeEq;
+
 use crate::card::ContactCard;
 use crate::crypto::pq_signing::MlDsa44PublicKey;
 use crate::crypto::random_bytes;
@@ -23,7 +25,8 @@ use crate::recovery::root_delegated_setup::{
 };
 use crate::recovery::root_delegated_wire::{
     CAPABILITY_MASK, DeviceCertificate, DeviceRole, EmergencyRotationCertificate,
-    RegistryCertificate, device_cert_hash, device_mlkem_ek_hash,
+    MAX_ACTIVE_DEVICES, MAX_RETIRED_DEVICES, RegistryCertificate, device_cert_hash,
+    device_mlkem_ek_hash,
 };
 
 use super::super::super::error::{VauchiError, VauchiResult};
@@ -79,6 +82,9 @@ impl ProfileEngine {
 
     /// Loads the public read-only view of this device's root-delegated identity.
     pub fn own_root_delegated_state(&self) -> VauchiResult<Option<OwnRootDelegatedState>> {
+        if self.in_duress_mode() {
+            return Ok(None);
+        }
         let Some(record) = self.storage.root_delegated_own().load_record()? else {
             return Ok(None);
         };
@@ -141,6 +147,11 @@ impl ProfileEngine {
         update_seq: u64,
         payload: &[u8],
     ) -> VauchiResult<SignedDailyUpdate> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot sign updates with real device key".into(),
+            ));
+        }
         let record = self
             .storage
             .root_delegated_own()
@@ -154,7 +165,9 @@ impl ProfileEngine {
         );
         let cert = DeviceCertificate::from_bytes(&record.this_device_cert_wire)
             .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        Ok(device_keys.sign_daily_update(&record.identity_id, &cert, update_seq, payload))
+        device_keys
+            .sign_daily_update(&record.identity_id, &cert, update_seq, payload)
+            .map_err(|e| VauchiError::InvalidState(e.to_string()))
     }
 
     /// Removes this ordinary device's local profile and delegated keys.
@@ -163,16 +176,27 @@ impl ProfileEngine {
     /// ordinary device holds no root authority and cannot create a root-signed
     /// replacement registry.
     pub fn self_remove_ordinary_device(&mut self) -> VauchiResult<OrdinarySelfRemovalNotice> {
-        let record = self
-            .storage
-            .root_delegated_own()
-            .load_record()?
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        let notice = OrdinarySelfRemovalNotice {
-            identity_id: record.identity_id,
-            removed_device_id: record.this_device_id,
-        };
-        self.storage.root_delegated_own().delete_record()?;
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot self-remove the real ordinary device".into(),
+            ));
+        }
+        let notice = self.storage.with_transaction(|| -> VauchiResult<_> {
+            let record = self
+                .storage
+                .root_delegated_own()
+                .load_record()?
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            self.storage.root_delegated_own().delete_record()?;
+            self.storage.root_delegated_guardians().clear_all_slots()?;
+            self.storage
+                .root_delegated_guardians()
+                .clear_pending_recovery()?;
+            Ok(OrdinarySelfRemovalNotice {
+                identity_id: record.identity_id,
+                removed_device_id: record.this_device_id,
+            })
+        })?;
         self.identity = None;
         Ok(notice)
     }
@@ -286,127 +310,189 @@ impl ProfileEngine {
             ));
         }
         let now = self.clock.unix_seconds();
-        let mut record = self
-            .storage
-            .root_delegated_own()
-            .load_record()?
-            .ok_or(VauchiError::IdentityNotInitialized)?;
-        let current_max = record.registry_seq.max(observed_max_seq.unwrap_or(0));
-        let next_seq = current_max
-            .checked_add(1)
-            .ok_or_else(|| VauchiError::InvalidState("registry sequence overflow".into()))?;
+        self.storage.with_transaction(|| -> VauchiResult<_> {
+            let mut record = self
+                .storage
+                .root_delegated_own()
+                .load_record()?
+                .ok_or(VauchiError::IdentityNotInitialized)?;
+            if !bool::from(session.public_key().as_bytes().ct_eq(&record.root_pk)) {
+                session.cancel();
+                return Err(VauchiError::InvalidState(
+                    "root authorization session does not match current root public key".into(),
+                ));
+            }
+            let current_max = record.registry_seq.max(observed_max_seq.unwrap_or(0));
+            let next_seq = current_max
+                .checked_add(1)
+                .ok_or_else(|| VauchiError::InvalidState("registry sequence overflow".into()))?;
 
-        let mut active_wires = record.active_device_certs.clone();
-        let mut retired_set: BTreeSet<[u8; 32]> =
-            record.retired_device_ids.iter().copied().collect();
+            let mut active_wires = record.active_device_certs.clone();
+            let mut active_ids = collect_active_device_ids(&active_wires)?;
+            let mut retired_set: BTreeSet<[u8; 32]> =
+                record.retired_device_ids.iter().copied().collect();
 
-        let (added_device_cert, added_device_kem_key) = match change {
-            RegistryChange::Add(new_device) => {
-                if retired_set.contains(&new_device.device_id) {
-                    return Err(VauchiError::InvalidState(
-                        "retired device cannot be re-authorized".into(),
-                    ));
+            let (added_device_cert, added_device_kem_key) = match change {
+                RegistryChange::Add(new_device) => {
+                    if retired_set.contains(&new_device.device_id) {
+                        return Err(VauchiError::InvalidState(
+                            "retired device cannot be re-authorized".into(),
+                        ));
+                    }
+                    if active_ids.contains(&new_device.device_id) {
+                        return Err(VauchiError::InvalidState(
+                            "device id is already active in registry".into(),
+                        ));
+                    }
+                    if active_wires.len() >= MAX_ACTIVE_DEVICES {
+                        return Err(VauchiError::InvalidState(
+                            "active device registry is at capacity".into(),
+                        ));
+                    }
+                    let (cert, kem, _) = session
+                        .issue_ordinary_device_cert(record.identity_id, &new_device, now)
+                        .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                    active_wires.push(
+                        cert.to_bytes()
+                            .map_err(|e| VauchiError::Serialization(e.to_string()))?,
+                    );
+                    active_ids.insert(new_device.device_id);
+                    (Some(cert), Some(kem))
                 }
-                let (cert, kem, _) = session
-                    .issue_ordinary_device_cert(record.identity_id, &new_device, now)
-                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-                active_wires.push(
-                    cert.to_bytes()
-                        .map_err(|e| VauchiError::Serialization(e.to_string()))?,
-                );
-                (Some(cert), Some(kem))
-            }
-            RegistryChange::Replace {
-                retired_device_id,
-                new_device,
-            } => {
-                if retired_set.contains(&new_device.device_id)
-                    || new_device.device_id == retired_device_id
-                {
-                    return Err(VauchiError::InvalidState(
-                        "retired device cannot be re-authorized".into(),
-                    ));
+                RegistryChange::Replace {
+                    retired_device_id,
+                    new_device,
+                } => {
+                    if retired_set.contains(&new_device.device_id)
+                        || new_device.device_id == retired_device_id
+                    {
+                        return Err(VauchiError::InvalidState(
+                            "retired device cannot be re-authorized".into(),
+                        ));
+                    }
+                    if active_ids.contains(&new_device.device_id) {
+                        return Err(VauchiError::InvalidState(
+                            "replacement device id is already active in registry".into(),
+                        ));
+                    }
+                    remove_device_cert_by_id(&mut active_wires, &retired_device_id)?;
+                    retired_set.insert(retired_device_id);
+                    if retired_set.len() > MAX_RETIRED_DEVICES {
+                        return Err(VauchiError::InvalidState(
+                            "retired device list exceeds wire certificate capacity".into(),
+                        ));
+                    }
+                    let (cert, kem, _) = session
+                        .issue_ordinary_device_cert(record.identity_id, &new_device, now)
+                        .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+                    active_wires.push(
+                        cert.to_bytes()
+                            .map_err(|e| VauchiError::Serialization(e.to_string()))?,
+                    );
+                    (Some(cert), Some(kem))
                 }
-                remove_device_cert_by_id(&mut active_wires, &retired_device_id)?;
-                retired_set.insert(retired_device_id);
-                let (cert, kem, _) = session
-                    .issue_ordinary_device_cert(record.identity_id, &new_device, now)
-                    .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-                active_wires.push(
-                    cert.to_bytes()
-                        .map_err(|e| VauchiError::Serialization(e.to_string()))?,
-                );
-                (Some(cert), Some(kem))
-            }
-            RegistryChange::Revoke { retired_device_id } => {
-                remove_device_cert_by_id(&mut active_wires, &retired_device_id)?;
-                retired_set.insert(retired_device_id);
-                (None, None)
-            }
-        };
+                RegistryChange::Revoke { retired_device_id } => {
+                    remove_device_cert_by_id(&mut active_wires, &retired_device_id)?;
+                    retired_set.insert(retired_device_id);
+                    if retired_set.len() > MAX_RETIRED_DEVICES {
+                        return Err(VauchiError::InvalidState(
+                            "retired device list exceeds wire certificate capacity".into(),
+                        ));
+                    }
+                    (None, None)
+                }
+            };
 
-        let mut active_hashes: Vec<[u8; 32]> = active_wires
-            .iter()
-            .map(|wire| device_cert_hash(wire))
-            .collect();
-        active_hashes.sort_unstable();
-        let retired_ids: Vec<[u8; 32]> = retired_set.into_iter().collect();
+            let mut active_hashes: Vec<[u8; 32]> = active_wires
+                .iter()
+                .map(|wire| device_cert_hash(wire))
+                .collect();
+            active_hashes.sort_unstable();
+            let retired_ids: Vec<[u8; 32]> = retired_set.into_iter().collect();
 
-        let registry_cert = session
-            .sign_registry(RegistryCertParams {
-                identity_id: record.identity_id,
-                root_generation: record.root_generation,
-                registry_seq: next_seq,
-                auth_id: random_bytes::<16>(),
-                active_cert_hashes: active_hashes,
-                retired_device_ids: retired_ids.clone(),
+            let registry_cert = session
+                .sign_registry(RegistryCertParams {
+                    identity_id: record.identity_id,
+                    root_generation: record.root_generation,
+                    registry_seq: next_seq,
+                    auth_id: random_bytes::<16>(),
+                    active_cert_hashes: active_hashes,
+                    retired_device_ids: retired_ids.clone(),
+                })
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            // Consume and zeroize root session immediately upon signing.
+            drop(session);
+
+            record.registry_seq = next_seq;
+            record.current_registry_wire = registry_cert
+                .to_bytes()
+                .map_err(|e| VauchiError::Serialization(e.to_string()))?;
+            record.active_device_certs = active_wires;
+            record.retired_device_ids = retired_ids;
+            self.storage
+                .root_delegated_own()
+                .save_record(&record, now)?;
+
+            Ok(DeviceAuthorizationResult {
+                registry_cert,
+                added_device_cert,
+                added_device_kem_key,
             })
-            .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-        // Consume and zeroize root session immediately upon signing.
-        drop(session);
-
-        record.registry_seq = next_seq;
-        record.current_registry_wire = registry_cert
-            .to_bytes()
-            .map_err(|e| VauchiError::Serialization(e.to_string()))?;
-        record.active_device_certs = active_wires;
-        record.retired_device_ids = retired_ids;
-        self.storage
-            .root_delegated_own()
-            .save_record(&record, now)?;
-
-        Ok(DeviceAuthorizationResult {
-            registry_cert,
-            added_device_cert,
-            added_device_kem_key,
         })
     }
 
     fn clear_local_profile_for_pre_alpha_reset(&mut self) -> VauchiResult<()> {
-        let contacts = self.storage.contacts().list_contacts()?;
-        for contact in contacts {
-            self.storage.delete_contact(contact.id())?;
-        }
-        for contact in self.storage.contacts().list_archived_contacts()? {
-            self.storage.delete_contact(contact.id())?;
-        }
-        self.storage.root_delegated_own().delete_record()?;
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            let contacts = self.storage.contacts().list_contacts()?;
+            for contact in contacts {
+                self.storage.delete_contact(contact.id())?;
+            }
+            for contact in self.storage.contacts().list_archived_contacts()? {
+                self.storage.delete_contact(contact.id())?;
+            }
+            self.storage.root_delegated_guardians().clear_all_slots()?;
+            self.storage
+                .root_delegated_guardians()
+                .clear_all_kept_shares()?;
+            self.storage
+                .root_delegated_guardians()
+                .clear_pending_recovery()?;
+            self.storage.root_delegated_own().delete_record()?;
+            self.storage.identity().delete_identity()?;
+            Ok(())
+        })?;
         self.identity = None;
         Ok(())
     }
+}
+
+fn collect_active_device_ids(active_wires: &[Vec<u8>]) -> VauchiResult<BTreeSet<[u8; 32]>> {
+    let mut ids = BTreeSet::new();
+    for wire in active_wires {
+        let cert = DeviceCertificate::from_bytes(wire)
+            .map_err(|e| VauchiError::InvalidState(format!("corrupt active device cert: {e}")))?;
+        ids.insert(cert.device_id);
+    }
+    Ok(ids)
 }
 
 fn remove_device_cert_by_id(
     active_wires: &mut Vec<Vec<u8>>,
     target_device_id: &[u8; 32],
 ) -> VauchiResult<()> {
-    let before = active_wires.len();
-    active_wires.retain(|wire| {
-        DeviceCertificate::from_bytes(wire)
-            .map(|cert| &cert.device_id != target_device_id)
-            .unwrap_or(true)
-    });
-    if active_wires.len() == before {
+    let mut kept = Vec::with_capacity(active_wires.len());
+    let mut removed = false;
+    for wire in active_wires.drain(..) {
+        let cert = DeviceCertificate::from_bytes(&wire)
+            .map_err(|e| VauchiError::InvalidState(format!("corrupt active device cert: {e}")))?;
+        if &cert.device_id == target_device_id {
+            removed = true;
+        } else {
+            kept.push(wire);
+        }
+    }
+    *active_wires = kept;
+    if !removed {
         return Err(VauchiError::InvalidState(
             "device id to retire is not in active registry".into(),
         ));

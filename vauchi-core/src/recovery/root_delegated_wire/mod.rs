@@ -18,7 +18,7 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::byte_reader::ByteReader;
 use crate::identity::MAX_DEVICES;
@@ -307,9 +307,6 @@ pub fn validate_registry_advance(
     if inc_seq < stored_seq {
         return Err(RootDelegatedWireError::NonAdvancingSequence);
     }
-    if stored_seq == u64::MAX {
-        return Err(RootDelegatedWireError::SequenceOverflow);
-    }
     Ok(SequenceDecision::Accept)
 }
 
@@ -329,9 +326,6 @@ pub fn validate_rotation_advance(
     }
     if incoming_generation < stored_generation {
         return Err(RootDelegatedWireError::NonAdvancingSequence);
-    }
-    if stored_generation == u64::MAX {
-        return Err(RootDelegatedWireError::SequenceOverflow);
     }
     Ok(SequenceDecision::Accept)
 }
@@ -503,8 +497,8 @@ impl SeedPayload {
         &self.seed
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(SEED_WIRE_LEN);
+    pub fn to_bytes(&self) -> Zeroizing<Vec<u8>> {
+        let mut out = Zeroizing::new(Vec::with_capacity(SEED_WIRE_LEN));
         out.extend_from_slice(&MAGIC_SEED);
         out.push(self.format_version);
         out.push(self.suite_version);
@@ -513,7 +507,7 @@ impl SeedPayload {
         out.extend_from_slice(&self.seed);
         let digest: [u8; 32] = Sha256::new()
             .chain_update(LABEL_SEED_CHECKSUM)
-            .chain_update(&out)
+            .chain_update(&*out)
             .finalize()
             .into();
         if let Some(check) = digest.get(..4) {

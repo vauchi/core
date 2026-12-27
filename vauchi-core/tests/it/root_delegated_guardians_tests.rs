@@ -232,7 +232,7 @@ fn test_guardian_designation_refuses_duplicates_and_two_unavailable_disables_rec
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
     let mut alice = Vauchi::in_memory_with_clock(clock).unwrap();
-    alice
+    let setup = alice
         .create_root_delegated_identity("Alice", "Phone")
         .unwrap();
     let g1 = add_contact_with_transport(
@@ -298,17 +298,19 @@ fn test_guardian_designation_refuses_duplicates_and_two_unavailable_disables_rec
         .load_slot(&g1)
         .unwrap()
         .unwrap();
-    let kem_rekey = HybridKemKeyPair::generate();
-    let rekey_pk = kem_rekey.public_key();
+    let kem1 = HybridKemKeyPair::generate();
+    let kem2 = HybridKemKeyPair::generate();
+    let kem3 = HybridKemKeyPair::generate();
+    let (pk1, pk2, pk3) = (kem1.public_key(), kem2.public_key(), kem3.public_key());
     let setup_for_rekey = alice
         .prepare_local_guardian_distribution(
-            &[0x44; 32],
+            setup.emergency_seed_payload().seed(),
             [0x99; 16],
-            [(&g1, &rekey_pk), (&g2, &rekey_pk), (&g3, &rekey_pk)],
+            [(&g1, &pk1), (&g2, &pk2), (&g3, &pk3)],
         )
         .unwrap();
     let kept = vauchi_core::recovery::root_delegated_guardians::open_local_guardian_share(
-        &kem_rekey,
+        &kem1,
         &setup_for_rekey[0].envelope,
     )
     .unwrap();

@@ -37,7 +37,7 @@ use crate::recovery::root_delegated_wire::{
     FORMAT_VERSION_V1, GUARDIAN_THRESHOLD, GUARDIAN_TOTAL_SHARES, GuardianShareRelease,
     ML_KEM_768_CT_LEN, RootDelegatedWireError, RootRecoveryChallenge, SEALED_SHARE_LEN, SEED_LEN,
     SUITE_PQ_V1, SeedKind, SeedPayload, derive_identity_id, emergency_pk_fingerprint,
-    root_pk_fingerprint,
+    root_pk_fingerprint, validate_guardian_share_params, validate_versions,
 };
 
 const GUARDIAN_SHARE_CONTEXT: &[u8] = b"vauchi-adr089-guardian-share-v1";
@@ -64,6 +64,8 @@ pub enum RootDelegatedPrimitivesError {
     MixedCeremony,
     #[error("guardian share releases disagree on emergency public-key fingerprint")]
     MismatchedEmergencyFingerprint,
+    #[error("guardian recipients and public keys must be distinct")]
+    DuplicateGuardianRecipient,
     #[error("reconstructed emergency seed does not match agreed fingerprint")]
     FingerprintMismatch,
     #[error("wire validation error: {0}")]
@@ -357,11 +359,10 @@ pub fn open_guardian_share_release(
     if now >= expected_challenge.expires_at {
         return Err(RootDelegatedPrimitivesError::ChallengeExpired);
     }
+    validate_versions(release.format_version, release.suite_version)?;
+    validate_guardian_share_params(release.share_index, release.threshold, release.total_shares)?;
     if !bool::from(release.challenge_id.ct_eq(&expected_challenge.challenge_id)) {
         return Err(RootDelegatedPrimitivesError::ChallengeMismatch);
-    }
-    if release.share_index == 0 || release.share_index > GUARDIAN_TOTAL_SHARES {
-        return Err(RootDelegatedPrimitivesError::InvalidShareIndex);
     }
     let mlkem_ct: [u8; ML_KEM_768_CT_LEN] = release
         .mlkem_ciphertext
@@ -403,8 +404,9 @@ pub fn open_guardian_share_release(
 }
 
 /// Reconstructs and verifies emergency seed `E` from 2 or 3 `GuardianShareRelease`s
-/// using ADR-089's `C(k, 2)` pair search (tolerating one actively corrupted share
-/// among 3 releases without restarting the ceremony).
+/// using ADR-089's `C(k, 2)` pair search (tolerating one actively Byzantine or
+/// corrupted release among 3 — including poisoned headers, duplicate index, or
+/// tampered ciphertext — without restarting the ceremony).
 pub fn reconstruct_emergency_seed_from_releases(
     recipient_kem: &HybridKemKeyPair,
     expected_challenge: &RootRecoveryChallenge,
@@ -421,52 +423,28 @@ pub fn reconstruct_emergency_seed_from_releases(
         return Err(RootDelegatedPrimitivesError::TooManyReleases);
     }
 
-    let first = releases
-        .first()
-        .ok_or(RootDelegatedPrimitivesError::InsufficientReleases)?;
-    let expected_ceremony = first.ceremony_id;
-    let expected_fp = first.emergency_pk_fp;
-
-    let mut seen_indices = [false; 4];
-    for rel in releases {
-        if !bool::from(rel.challenge_id.ct_eq(&expected_challenge.challenge_id)) {
-            return Err(RootDelegatedPrimitivesError::ChallengeMismatch);
-        }
-        if !bool::from(rel.ceremony_id.ct_eq(&expected_ceremony)) {
-            return Err(RootDelegatedPrimitivesError::MixedCeremony);
-        }
-        if !bool::from(rel.emergency_pk_fp.ct_eq(&expected_fp)) {
-            return Err(RootDelegatedPrimitivesError::MismatchedEmergencyFingerprint);
-        }
-        let slot = seen_indices
-            .get_mut(usize::from(rel.share_index))
-            .ok_or(RootDelegatedPrimitivesError::InvalidShareIndex)?;
-        if rel.share_index == 0 || *slot {
-            return Err(if rel.share_index == 0 {
-                RootDelegatedPrimitivesError::InvalidShareIndex
-            } else {
-                RootDelegatedPrimitivesError::DuplicateShareIndex
-            });
-        }
-        *slot = true;
-    }
-
-    // Open all decryptable releases; a single tampered/unopenable release among 3
-    // still leaves 2 honest releases to reconstruct E.
+    // Open every valid release independently so one Byzantine 3rd guardian
+    // poisoning header fields or ciphertext cannot DoS two honest guardians.
     let mut opened = Vec::with_capacity(releases.len());
-    let mut last_open_err: Option<RootDelegatedPrimitivesError> = None;
+    let mut first_open_err: Option<RootDelegatedPrimitivesError> = None;
     for rel in releases {
         match open_guardian_share_release(recipient_kem, expected_challenge, rel, now) {
             Ok(share) => opened.push(share),
-            Err(err) => last_open_err = Some(err),
+            Err(err) => {
+                if first_open_err.is_none() {
+                    first_open_err = Some(err);
+                }
+            }
         }
     }
     if opened.len() < usize::from(GUARDIAN_THRESHOLD) {
-        return Err(last_open_err.unwrap_or(RootDelegatedPrimitivesError::InsufficientReleases));
+        return Err(first_open_err.unwrap_or(RootDelegatedPrimitivesError::InsufficientReleases));
     }
 
-    // Try every C(k, 2) pair (at most 3 pairs) and accept the first whose derived
-    // ML-DSA-44 public key matches the agreed emergency fingerprint.
+    // Try every C(k, 2) pair (at most 3 pairs) and accept the first pair that
+    // agrees on (ceremony_id, emergency_pk_fp), uses distinct share indices,
+    // and reconstructs an E matching the agreed emergency public-key fingerprint.
+    let mut pair_err: Option<RootDelegatedPrimitivesError> = None;
     for i in 0..opened.len() {
         let Some(next_start) = i.checked_add(1) else {
             continue;
@@ -475,21 +453,35 @@ pub fn reconstruct_emergency_seed_from_releases(
             let (Some(a), Some(b)) = (opened.get(i), opened.get(j)) else {
                 continue;
             };
+            if !bool::from(a.ceremony_id.ct_eq(&b.ceremony_id)) {
+                pair_err.get_or_insert(RootDelegatedPrimitivesError::MixedCeremony);
+                continue;
+            }
+            if !bool::from(a.emergency_pk_fp.ct_eq(&b.emergency_pk_fp)) {
+                pair_err
+                    .get_or_insert(RootDelegatedPrimitivesError::MismatchedEmergencyFingerprint);
+                continue;
+            }
+            if a.share_index == b.share_index {
+                pair_err.get_or_insert(RootDelegatedPrimitivesError::DuplicateShareIndex);
+                continue;
+            }
             let sa = Share::new(a.share_index, *a.share_value)?;
             let sb = Share::new(b.share_index, *b.share_value)?;
             let candidate = Zeroizing::new(shamir::reconstruct(&[sa, sb], GUARDIAN_THRESHOLD)?);
             let kp = MlDsa44KeyPair::from_seed(*candidate);
             let pk = kp.public_key();
             let derived_fp = emergency_pk_fingerprint(pk.as_bytes())?;
-            if bool::from(derived_fp.ct_eq(&expected_fp)) {
+            if bool::from(derived_fp.ct_eq(&a.emergency_pk_fp)) {
                 return Ok(ReconstructedEmergencySeed {
                     emergency_seed: candidate,
                     emergency_kp: kp,
                     emergency_pk_fp: derived_fp,
                 });
             }
+            pair_err = Some(RootDelegatedPrimitivesError::FingerprintMismatch);
         }
     }
 
-    Err(RootDelegatedPrimitivesError::FingerprintMismatch)
+    Err(pair_err.unwrap_or(RootDelegatedPrimitivesError::FingerprintMismatch))
 }

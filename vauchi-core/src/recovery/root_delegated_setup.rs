@@ -46,8 +46,9 @@ const BIP39_WORD_COUNT: usize = 24;
 const BIP39_WORDLIST_LEN: u16 = 2048;
 
 /// Encodes a 32-byte seed into 24 standard BIP-39 11-bit word indices
-/// (`256-bit entropy || 8-bit SHA-256 checksum = 264 bits = 24 × 11 bits`).
-pub fn seed_to_bip39_indices(seed: &[u8; SEED_LEN]) -> [u16; BIP39_WORD_COUNT] {
+/// (`256-bit entropy || 8-bit SHA-256 checksum = 264 bits = 24 × 11 bits`),
+/// wrapped in [`Zeroizing`].
+pub fn seed_to_bip39_indices(seed: &[u8; SEED_LEN]) -> Zeroizing<[u16; BIP39_WORD_COUNT]> {
     let checksum: u8 = Sha256::digest(seed).first().copied().unwrap_or(0);
     let mut buf = Zeroizing::new([0u8; 33]);
     if let Some(head) = buf.get_mut(..32) {
@@ -57,7 +58,7 @@ pub fn seed_to_bip39_indices(seed: &[u8; SEED_LEN]) -> [u16; BIP39_WORD_COUNT] {
         *tail = checksum;
     }
 
-    let mut out = [0u16; BIP39_WORD_COUNT];
+    let mut out = Zeroizing::new([0u16; BIP39_WORD_COUNT]);
     for (word_idx, slot) in out.iter_mut().enumerate() {
         let mut val: u16 = 0;
         for bit_offset in 0usize..11 {
@@ -130,7 +131,7 @@ impl PaperRootBackup {
         generation_hint: u16,
         identity_id: &[u8; 32],
     ) -> Self {
-        let word_indices = seed_to_bip39_indices(&root_seed);
+        let word_indices = *seed_to_bip39_indices(&root_seed);
         let seed_payload = SeedPayload::new(SeedKind::Root, generation_hint, root_seed);
         let prefix = identity_id.get(..8).unwrap_or(&[]);
         let identity_fingerprint = hex::encode(prefix);
@@ -273,15 +274,15 @@ impl NewOrdinaryDeviceKeys {
     }
 
     /// Signs a daily card update using ONLY this ordinary device's ML-DSA-44
-    /// key (zero root access).
+    /// key (zero root access). Refuses malformed device certificates.
     pub fn sign_daily_update(
         &self,
         identity_id: &[u8; 32],
         device_cert: &DeviceCertificate,
         update_seq: u64,
         payload: &[u8],
-    ) -> SignedDailyUpdate {
-        let cert_wire = device_cert.to_bytes().unwrap_or_default();
+    ) -> Result<SignedDailyUpdate, RootDelegatedCertError> {
+        let cert_wire = device_cert.to_bytes()?;
         let cert_hash = device_cert_hash(&cert_wire);
         let preimage = build_daily_update_preimage(
             identity_id,
@@ -291,14 +292,14 @@ impl NewOrdinaryDeviceKeys {
             payload,
         );
         let sig = self.signing_kp.sign(&preimage);
-        SignedDailyUpdate {
+        Ok(SignedDailyUpdate {
             identity_id: *identity_id,
             device_id: self.device_id,
             device_cert_hash: cert_hash,
             update_seq,
             payload: payload.to_vec(),
             device_signature: sig.as_bytes().to_vec(),
-        }
+        })
     }
 }
 
@@ -336,14 +337,18 @@ fn build_daily_update_preimage(
     out
 }
 
-/// Verifies a [`SignedDailyUpdate`] against a contact's [`PinnedIdentityState`].
+/// Verifies a [`SignedDailyUpdate`] against a contact's [`PinnedIdentityState`] at `now`.
 ///
-/// Only currently active pinned devices are accepted; retired or unknown
-/// devices are refused immediately.
+/// Only currently active, unexpired pinned devices on a reconciled pin are
+/// accepted; retired, unknown, expired, or uncertain-pin updates are refused.
 pub fn verify_daily_update(
     update: &SignedDailyUpdate,
     pin: &PinnedIdentityState,
+    now: u64,
 ) -> Result<(), RootDelegatedCertError> {
+    if pin.is_recovery_state_uncertain() {
+        return Err(RootDelegatedCertError::RecoveryStateUncertain);
+    }
     if !bool::from(update.identity_id.ct_eq(pin.identity_id())) {
         return Err(RootDelegatedCertError::IdentityIdMismatch);
     }
@@ -352,6 +357,11 @@ pub fn verify_daily_update(
         .get(&update.device_cert_hash)
         .filter(|cert| bool::from(cert.device_id().ct_eq(&update.device_id)))
         .ok_or(RootDelegatedCertError::UnknownResponderDevice)?;
+    if let Some(expires_at) = active.expires_at()
+        && now >= expires_at
+    {
+        return Err(RootDelegatedCertError::CertificateExpired);
+    }
     let preimage = build_daily_update_preimage(
         &update.identity_id,
         &update.device_id,
@@ -421,6 +431,11 @@ impl RootAuthorizationSession {
     /// Aborts and immediately zeroizes `R` when switching profiles.
     pub fn on_profile_change(self) {
         drop(self);
+    }
+
+    #[cfg(feature = "storage")]
+    pub(crate) fn public_key(&self) -> MlDsa44PublicKey {
+        self.root_kp.public_key()
     }
 
     #[cfg(feature = "storage")]

@@ -171,7 +171,12 @@ fn test_two_of_three_guardian_recovery_rotates_both_roots_atomically_for_online_
         .get_contact_root_delegated_pin(&alice_on_bob)
         .unwrap()
         .unwrap();
-    verify_daily_update(&old_alice_update, &bob_pin_before).unwrap();
+    verify_daily_update(
+        &old_alice_update,
+        &bob_pin_before,
+        bob.clock().unix_seconds(),
+    )
+    .unwrap();
 
     // Alice loses all devices and her paper root backup; starts on a clean device.
     let clean_alice = Vauchi::in_memory().unwrap();
@@ -311,11 +316,11 @@ fn test_two_of_three_guardian_recovery_rotates_both_roots_atomically_for_online_
     assert_eq!(bob_pin.emergency_pk(), &new_emerg_pk);
 
     // Old compromised phone is rejected; clean device ML-DSA-44 update is accepted.
-    assert!(verify_daily_update(&old_alice_update, &bob_pin).is_err());
+    assert!(verify_daily_update(&old_alice_update, &bob_pin, bob.clock().unix_seconds()).is_err());
     let fresh_update = clean_alice
         .sign_daily_update_with_device_key(1, b"post-recovery update")
         .unwrap();
-    verify_daily_update(&fresh_update, &bob_pin).unwrap();
+    verify_daily_update(&fresh_update, &bob_pin, bob.clock().unix_seconds()).unwrap();
 
     // Fresh hybrid X25519 + ML-KEM-768 session key encapsulation to clean device succeeds.
     let active_cert = bob_pin.active_devices().values().next().unwrap();
@@ -354,8 +359,8 @@ fn test_two_of_three_guardian_recovery_rotates_both_roots_atomically_for_online_
         .unwrap();
     assert_eq!(eve_pin.root_pk(), &new_root_pk);
     assert_eq!(eve_pin.emergency_pk(), &new_emerg_pk);
-    assert!(verify_daily_update(&old_alice_update, &eve_pin).is_err());
-    verify_daily_update(&fresh_update, &eve_pin).unwrap();
+    assert!(verify_daily_update(&old_alice_update, &eve_pin, eve.clock().unix_seconds()).is_err());
+    verify_daily_update(&fresh_update, &eve_pin, eve.clock().unix_seconds()).unwrap();
     let _ = DoubleRatchetState::initialize_initiator(&SymmetricKey::generate(), [0x55; 32]);
 }
 

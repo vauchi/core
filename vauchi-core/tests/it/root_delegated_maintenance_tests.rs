@@ -22,7 +22,6 @@ use vauchi_core::recovery::root_delegated_guardians::{
 use vauchi_core::recovery::root_delegated_maintenance::{
     GuardianMaintenanceCapability, PendingRecoveryDeliveryState,
 };
-use vauchi_core::recovery::root_delegated_primitives::reconstruct_emergency_seed_from_releases;
 use vauchi_core::recovery::root_delegated_setup::{
     NewOrdinaryDeviceKeys, RootAuthorizationSession,
 };
@@ -284,7 +283,6 @@ fn test_guardian_maintenance_device_replacement_vs_trusted_revocation_and_loss_t
         alice.guardian_health_summary().unwrap().overall_readiness,
         GuardianRecoveryReadiness::Unavailable
     );
-    let _ = reconstruct_emergency_seed_from_releases;
 }
 
 // @scenario: root_delegated_recovery :: Restored backup enters uncertain recovery state and blocks certificate replay

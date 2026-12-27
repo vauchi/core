@@ -174,6 +174,7 @@ fn a_separate_process_excludes_a_writer_and_exit_releases_it() {
     let storage = Storage::open(&path, key()).unwrap();
     let next_directory = tempfile::tempdir().unwrap();
     let other = Storage::open(next_directory.path().join("profile.db"), key()).unwrap();
+    // nosemgrep: rust.lang.security.current-exe.current-exe — test spawns itself as a child process
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",

@@ -281,6 +281,7 @@ fn run_the_features() {
     // A filter given to `filter_run` is ignored once the command line names
     // tags, so the tag filter is taken off the options and applied here.
     let cli = match cucumber_cli::parse_from(
+        // nosemgrep: rust.lang.security.args.args — cucumber integration test runner CLI flags
         std::env::args()
             .collect::<Vec<_>>()
             .iter()

@@ -669,6 +669,7 @@ fn run_listener(listener: TcpListener, state: Arc<Mutex<State>>, shutdown: Arc<A
                         let _ = handle_connection(stream, state);
                     })
                 {
+                    // nosemgrep: vauchi-no-eprintln-in-lib — dev-only testkit crate (never published or depended on by production libs)
                     eprintln!("mock relay: no thread for a connection: {error}");
                 }
             }

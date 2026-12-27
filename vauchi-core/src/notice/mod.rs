@@ -9,8 +9,9 @@
 //! OHTTP relay, at any growth stage; the alpha ships with this path
 //! (release gate RG-16, vauchi/private#1281).
 //!
-//! Not yet wired into the app (vauchi/private#1375) and built only behind
-//! the `notice-core` feature, so no shipped build contains it until then.
+//! Enabled by default in `vauchi-app` and `vauchi-platform` (single-cohort
+//! runtime active in alpha; multi-cohort routing, timing measurement, and
+//! external cryptographic review remain pre-release work).
 
 pub mod card;
 pub mod chain;

@@ -1,0 +1,99 @@
+{
+  "description": "ADR-089 Slice 1 structural wire-contract vectors (planned, not built): bounded encodings, domain-separated hashes, maximum-size registry and rotation budgets under Notice Core's 3,984-byte body limit. Generated independently in Python; real FIPS 203/204 cryptographic vectors are added in Slice 2.",
+  "format_version": 1,
+  "suite_version": 1,
+  "constants": {
+    "ml_dsa_44_pk_bytes": 1312,
+    "ml_dsa_44_sig_bytes": 2420,
+    "ml_kem_768_ek_bytes": 1184,
+    "ml_kem_768_ct_bytes": 1088,
+    "max_active_devices": 10,
+    "max_retired_devices": 32,
+    "notice_max_body_bytes": 3984
+  },
+  "identity": {
+    "root_seed_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "emergency_seed_hex": "2222222222222222222222222222222222222222222222222222222222222222",
+    "identity_id_hex": "186c129732ec94b94425489b5fb0df56a24a47f297ca0549d8674028660f4cbe",
+    "root_pk_fp_hex": "22b3cc73d74c858b18db083678133602c89368a893a958c2563e179b604c2c32",
+    "emergency_pk_fp_hex": "c6936822f6569e989c9bcc61a47a3d5a20aa4b52a0d485b2f77d73d3d621d063",
+    "root_seed_payload_hex": "56525344010101000011111111111111111111111111111111111111111111111111111111111111118039b776",
+    "emergency_seed_payload_hex": "5652534401010200002222222222222222222222222222222222222222222222222222222222222222bea78b40"
+  },
+  "device_certificate": {
+    "no_expiry_bytes": 3880,
+    "no_expiry_sha256": "2914501cf70beeb889e462ef9150ec496b9e2ea963cfa554ec76b31c53f1cbdc",
+    "no_expiry_cert_hash_hex": "22bd3d1047739ec5ea7db7343317ceeb90ae17170f53b1fb356a79baa380aabd",
+    "no_expiry_notice_bodies": 1,
+    "with_expiry_bytes": 3888,
+    "with_expiry_sha256": "8161b75a9bc02b4f7f0257abb73f0a9c232f267619501488f8c3d8e155822e4f",
+    "with_expiry_notice_bodies": 1,
+    "device_kem_key_bytes": 1222,
+    "device_kem_key_sha256": "550f78b758a94ced55b18a48424eae9d345c6c08dd18599bdb21076d71d3e945",
+    "device_mlkem_ek_hash_hex": "e699dfe17f9102ef1e3bcd22640768df765da14155156dd9feb7c04224d5ac50",
+    "device_kem_key_notice_bodies": 1
+  },
+  "registry_certificates": {
+    "empty": {
+      "active_count": 0,
+      "retired_count": 0,
+      "wire_bytes": 2526,
+      "wire_sha256": "ab2abe9085c4140a9ec214bb9dc779a72bf8fa3cc85d37cafd91507931015f56",
+      "registry_hash_hex": "77babf391dbabec01e7adc023590fb07679c75ca96e07c2bd808371de67cef8f",
+      "notice_bodies": 1
+    },
+    "one_device": {
+      "active_count": 1,
+      "retired_count": 0,
+      "wire_bytes": 2558,
+      "wire_sha256": "5b32c4944f9f82805ff3330c5475d863478f74b947ee1a49353822c5cf741ae7",
+      "registry_hash_hex": "808275d3f2f1e0f9a3644f15f2d1f1e533aa0627d940db2f933491f88e2f98ac",
+      "notice_bodies": 1
+    },
+    "max_device": {
+      "active_count": 10,
+      "retired_count": 32,
+      "wire_bytes": 3870,
+      "wire_sha256": "91426a3364825e616207dfed2f6fe500fa83fee4e2341781855d380d0b77f570",
+      "registry_hash_hex": "5bceb6e8ff09abf2f226409689f73610778d15d4ead142144b1c1b1acd58b369",
+      "notice_bodies": 1
+    }
+  },
+  "emergency_rotation_certificates": {
+    "empty": {
+      "active_count": 0,
+      "retired_count": 0,
+      "wire_bytes": 5158,
+      "wire_sha256": "ede9a8e40a6c4e1aadd7a74c6545ba92961b05a07bb711db37544fa47c8ff909",
+      "notice_bodies": 2
+    },
+    "one_device": {
+      "active_count": 1,
+      "retired_count": 0,
+      "wire_bytes": 5190,
+      "wire_sha256": "aee25f2856e0480ac7a67960d151ec460a14f601f174fa95630fe429784bacd9",
+      "notice_bodies": 2
+    },
+    "max_device": {
+      "active_count": 10,
+      "retired_count": 32,
+      "wire_bytes": 6502,
+      "wire_sha256": "044114b15c873b13695faf8cf656b03f6efce91d75d21d6d6560eb3268599eed",
+      "notice_bodies": 2
+    }
+  },
+  "root_recovery_challenge": {
+    "wire_bytes": 2598,
+    "wire_sha256": "641e263dc9b972c7b23a2edcb45c9f832aabdee01bfd7349da8048d4b116ab41",
+    "sas": "327072"
+  },
+  "guardian_share_release": {
+    "wire_bytes": 1267,
+    "wire_sha256": "3e2fc9a9cdde1f96d951f1eb193c4fce2c54ab5a7f8e85f42d257d80f6801df3"
+  },
+  "registry_state_response": {
+    "wire_bytes": 2570,
+    "wire_sha256": "1cff4b092d5b8f521f72898211fcf2bafda194af6071710a913c127607eb84f2",
+    "notice_bodies": 1
+  }
+}

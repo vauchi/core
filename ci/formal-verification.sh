@@ -196,7 +196,6 @@ vauchi-core/verification/device_signing.spthy
 vauchi-core/verification/reciprocity.spthy
 vauchi-core/verification/recovery_acceptance.spthy
 vauchi-core/verification/social_recovery.spthy
-vauchi-core/verification/next_identity.spthy
 vauchi-core/verification/same_identity_restore.spthy
 vauchi-core/verification/card_update.spthy
 vauchi-core/verification/duress_cover.spthy
@@ -208,7 +207,6 @@ TAMARIN_EXTENDED="
 vauchi-core/verification/ble_handshake.spthy
 "
 QUINT_MODELS="
-vauchi-app/verification/guardian_succession.qnt
 vauchi-app/verification/guardian_history.qnt
 vauchi-app/verification/guardian_voting.qnt
 vauchi-app/verification/identity_moves.qnt

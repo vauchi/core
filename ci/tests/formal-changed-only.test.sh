@@ -139,7 +139,7 @@ out=$(FORMAL_SET=models FORMAL_HOME="$home" \
     sh "$script" 2>&1) || status=$?
 [ "$status" = 0 ] || fail "single changed Quint model exited $status"
 grep -qF 'device_link_machines.qnt' "$qlog" || fail "device_link_machines.qnt did not run"
-if grep -qF 'guardian_voting.qnt' "$qlog" || grep -qF 'guardian_succession.qnt' "$qlog"; then
+if grep -qF 'guardian_voting.qnt' "$qlog" || grep -qF 'guardian_history.qnt' "$qlog"; then
     fail "unchanged Quint models ran when only device_link_machines.qnt changed"
 fi
 [ ! -s "$tlog" ] || fail "Tamarin ran when only a Quint model changed"

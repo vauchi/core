@@ -13,6 +13,7 @@
 
 use proptest::prelude::{Strategy, any};
 use vauchi_core::exchange::link_mode::*;
+use vauchi_core::exchange::link_pake::LINK_PAKE_MESSAGE_LEN;
 use vauchi_core::exchange::link_responder::{
     LinkResponderFailureReason, LinkResponderSession, LinkResponderState,
 };
@@ -151,7 +152,7 @@ fn a_fresh_session_deposits_its_handshake_blob_and_no_card() {
         ] => {
             assert_eq!(*gate_hash, handshake);
             assert_eq!(*checked, handshake);
-            assert_eq!(encrypted_card.len(), 32 + 33);
+            assert_eq!(encrypted_card.len(), 32 + LINK_PAKE_MESSAGE_LEN);
         }
         other => panic!("expected the handshake deposit and a check, got {other:?}"),
     }

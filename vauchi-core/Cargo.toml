@@ -56,11 +56,9 @@ ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
-# Link exchange PAKE, from our fork so it wipes its secrets. A direct git
-# dependency because a [patch] here would not reach Core's consumers. Accepted
-# risks in the ADR-002 amendment; src/exchange/link_pake.rs fails the build if
-# this ever resolves to the crates.io crate.
-spake2 = { git = "https://gitlab.com/vauchi/utils/spake2.git", tag = "v0.5.0-pre.0+vauchi.1", version = "=0.5.0-pre.0" }
+# Link exchange PAKE: 1Password's Cure53-audited CPace (Ristretto255 + SHA-512),
+# pinned to the audited commit (ADR-002 amendment 2026-12-27).
+pake-cpace = { git = "https://github.com/1Password/cpace.git", rev = "7e2e42c7d359969f4356292c2bd2cf3ff6eeeecc", version = "=0.1.0" }
 
 # XChaCha20-Poly1305 (spec-mandated cipher, outside RustCrypto primary set but spec-mandated)
 chacha20poly1305 = "0.10.1"
@@ -184,7 +182,7 @@ ort = { version = "2.0.0-rc.9", optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1.0", features = ["js"] }
 getrandom = { version = "0.2", features = ["js"] }
-# The dalek 3 crates and the spake2 fork draw from getrandom 0.4, which
+# The dalek 3 crates draw from getrandom 0.4, which
 # refuses wasm32-unknown-unknown until its browser backend is named
 # (vauchi/private#1428). Two generations coexist, hence the rename.
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }

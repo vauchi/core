@@ -9,7 +9,7 @@ use proptest::prelude::any;
 use vauchi_core::Command;
 use vauchi_core::exchange::escrow::EscrowKeys;
 use vauchi_core::exchange::link_mode::*;
-use vauchi_core::exchange::link_pake::{LinkCode, LinkPakeError};
+use vauchi_core::exchange::link_pake::{LINK_PAKE_MESSAGE_LEN, LinkCode, LinkPakeError};
 
 fn deposit_blob(command: &Command) -> Vec<u8> {
     match command {
@@ -343,7 +343,7 @@ fn the_responder_deposits_its_key_and_pake_message_in_the_handshake_gate() {
         } => {
             assert_eq!(gate_hash, handshake_gate(&parsed.nonce));
             assert_eq!(slot_hash, opening.epk_slot());
-            assert_eq!(encrypted_card.len(), 32 + 33);
+            assert_eq!(encrypted_card.len(), 32 + LINK_PAKE_MESSAGE_LEN);
             assert_eq!(&encrypted_card[..32], &opening.binding().responder_epk);
         }
         other => panic!("expected a deposit, got {other:?}"),
@@ -483,7 +483,7 @@ proptest::proptest! {
     fn a_handshake_deposit_of_the_wrong_length_is_refused(
         blob in proptest::collection::vec(any::<u8>(), 0..128),
     ) {
-        proptest::prop_assume!(blob.len() != 32 + 33);
+        proptest::prop_assume!(blob.len() != 32 + LINK_PAKE_MESSAGE_LEN);
         let (mut init, _) = initiator_generate();
         let parsed = parse_link_url(&init.url).unwrap();
 
@@ -511,7 +511,7 @@ proptest::proptest! {
     // @internal
     #[test]
     fn a_garbage_pake_message_never_reaches_the_senders_gate(
-        message in proptest::collection::vec(any::<u8>(), 33..=33),
+        message in proptest::collection::vec(any::<u8>(), LINK_PAKE_MESSAGE_LEN..=LINK_PAKE_MESSAGE_LEN),
         pk in any::<[u8; 32]>(),
     ) {
         let (mut init, presence) = initiator_generate();
@@ -623,7 +623,11 @@ fn presence_deposit_targets_handshake_gate() {
 fn presence_deposit_uses_initiator_epk_as_blob() {
     let (init, commands) = initiator_generate();
     let blob = deposit_blob(&commands[0]);
-    assert_eq!(blob.len(), 32 + 33, "presence blob is pk_i || msg_i");
+    assert_eq!(
+        blob.len(),
+        32 + LINK_PAKE_MESSAGE_LEN,
+        "presence blob is pk_i || msg_i"
+    );
     assert_eq!(&blob[..32], &init.public_key);
 }
 

@@ -171,7 +171,7 @@ pub fn initiator_generate_named(display_name: &str) -> (LinkInitiation, Vec<Comm
     let presence_slot = derive_initiator_presence_slot(&nonce);
     let secret_bytes = Zeroizing::new(secret.to_bytes());
     let code = LinkCode::generate();
-    let (pake, pake_message) = LinkPake::start(&code, &nonce, public.as_bytes());
+    let (pake, pake_message) = LinkPake::start_initiator(&code, &nonce, public.as_bytes());
 
     // Deposit initiator's public key as presence in the handshake gate.
     // This creates the initiator's slot so GET(handshake, presence_slot)
@@ -602,7 +602,8 @@ pub fn responder_open(
     if !shared_secret.was_contributory() {
         return Err(LinkModeError::NonContributoryDh);
     }
-    let (pake, pake_message) = LinkPake::start(code, &parsed.nonce, &parsed.initiator_public_key);
+    let (pake, pake_message) =
+        LinkPake::start_responder(code, &parsed.nonce, &parsed.initiator_public_key);
     Ok(LinkOpening {
         shared_secret,
         pake,

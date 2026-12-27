@@ -16,8 +16,8 @@ fn code(digits: &str) -> LinkCode {
 }
 
 fn run(a: &LinkCode, b: &LinkCode) -> ([u8; 32], [u8; 32]) {
-    let (side_a, msg_a) = LinkPake::start(a, &NONCE, &PK_I);
-    let (side_b, msg_b) = LinkPake::start(b, &NONCE, &PK_I);
+    let (side_a, msg_a) = LinkPake::start_initiator(a, &NONCE, &PK_I);
+    let (side_b, msg_b) = LinkPake::start_responder(b, &NONCE, &PK_I);
     (
         *side_a.finish(&msg_b).unwrap(),
         *side_b.finish(&msg_a).unwrap(),
@@ -43,15 +43,15 @@ fn a_different_code_gives_different_keys() {
 #[test]
 fn the_key_is_bound_to_this_link() {
     let shared = code("123456");
-    let (side_a, msg_a) = LinkPake::start(&shared, &NONCE, &PK_I);
-    let (side_b, msg_b) = LinkPake::start(&shared, &[0x33; 32], &PK_I);
-    let (side_c, msg_c) = LinkPake::start(&shared, &NONCE, &[0x44; 32]);
+    let (side_a, msg_a) = LinkPake::start_initiator(&shared, &NONCE, &PK_I);
+    let (side_b, msg_b) = LinkPake::start_responder(&shared, &[0x33; 32], &PK_I);
+    let (side_c, msg_c) = LinkPake::start_initiator(&shared, &NONCE, &[0x44; 32]);
 
     let a = side_a.finish(&msg_b).unwrap();
     let b = side_b.finish(&msg_a).unwrap();
     assert_ne!(*a, *b, "another nonce is another link");
 
-    let (side_d, msg_d) = LinkPake::start(&shared, &NONCE, &PK_I);
+    let (side_d, msg_d) = LinkPake::start_responder(&shared, &NONCE, &PK_I);
     let c = side_c.finish(&msg_d).unwrap();
     let d = side_d.finish(&msg_c).unwrap();
     assert_ne!(*c, *d, "another initiator key is another link");
@@ -60,14 +60,14 @@ fn the_key_is_bound_to_this_link() {
 // @internal
 #[test]
 fn a_message_has_the_length_the_blobs_rely_on() {
-    let (_, message) = LinkPake::start(&code("000000"), &NONCE, &PK_I);
+    let (_, message) = LinkPake::start_initiator(&code("000000"), &NONCE, &PK_I);
     assert_eq!(message.len(), LINK_PAKE_MESSAGE_LEN);
 }
 
 // @internal
 #[test]
 fn our_own_message_reflected_back_is_refused() {
-    let (side, message) = LinkPake::start(&code("123456"), &NONCE, &PK_I);
+    let (side, message) = LinkPake::start_initiator(&code("123456"), &NONCE, &PK_I);
     assert!(matches!(
         side.finish(&message),
         Err(LinkPakeError::ReflectedMessage)
@@ -85,7 +85,7 @@ fn malformed_peer_messages_are_refused() {
         vec![0xFF; LINK_PAKE_MESSAGE_LEN],
         vec![b'S'; 4096],
     ] {
-        let (side, _) = LinkPake::start(&code("123456"), &NONCE, &PK_I);
+        let (side, _) = LinkPake::start_initiator(&code("123456"), &NONCE, &PK_I);
         assert!(
             matches!(side.finish(&bad), Err(LinkPakeError::InvalidMessage)),
             "accepted {} bytes",
@@ -161,7 +161,7 @@ proptest! {
     // @internal
     #[test]
     fn a_peer_message_of_any_other_length_is_refused(bytes in proptest::collection::vec(any::<u8>(), 0..64)) {
-        let (side, _) = LinkPake::start(&code("123456"), &NONCE, &PK_I);
+        let (side, _) = LinkPake::start_initiator(&code("123456"), &NONCE, &PK_I);
         let outcome = side.finish(&bytes);
         if bytes.len() != LINK_PAKE_MESSAGE_LEN {
             prop_assert_eq!(outcome.err(), Some(LinkPakeError::InvalidMessage));

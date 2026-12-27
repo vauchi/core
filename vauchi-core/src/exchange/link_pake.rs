@@ -4,35 +4,28 @@
 
 //! The link exchange's out-of-band confirmation (#727, SC-74).
 //!
-//! The sender gives the opener a short code over another channel. Symmetric
-//! SPAKE2 turns it into a shared key, so whoever holds only the link gets one
-//! guess and cannot test guesses offline.
-//!
-//! `spake2` comes from the fork in `vauchi/utils/spake2`, which wipes its
-//! secrets on drop: the ADR-002 amendment of 2026-11-06.
+//! The sender gives the opener a short code over another channel. Balanced
+//! CPace (Ristretto255 + SHA-512, Cure53-audited `1Password/cpace`, ADR-002
+//! amendment 2026-12-27) turns it into a shared key, so whoever holds only
+//! the link gets one guess and cannot test guesses offline.
 
 use std::fmt;
 
-use spake2::{Ed25519Group, Identity, Password, Spake2};
+use pake_cpace::{BIG_Y_BYTES, CPace, ChannelIdentifier, NoAD, SESSION_ID_BYTES};
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-// The crates.io 0.4.0 holds the same API without the wiping, so resolving to it
-// would build and run while leaving the code and scalar in memory. This fails
-// that build in every consumer, whose lock files Core's tests cannot read.
-const _: fn() = || {
-    fn wipes_on_drop<T: ZeroizeOnDrop>() {}
-    wipes_on_drop::<Spake2<Ed25519Group>>();
-    wipes_on_drop::<Password>();
-};
+use crate::crypto::hkdf::HKDF;
 
-const IDENTITY_DOMAIN: &[u8] = b"vauchi-link-pake-v1";
+const INITIATOR_ID: &[u8] = b"vauchi-link-pake-cpace-v1-init";
+const RESPONDER_ID: &[u8] = b"vauchi-link-pake-cpace-v1-resp";
+const KEY_INFO: &[u8] = b"vauchi-link-pake-cpace-v1";
 const CODE_DIGITS: usize = 6;
 const CODE_SPACE: u32 = 1_000_000;
 const KEY_LEN: usize = 32;
 
-/// Length of a SPAKE2 message over `Ed25519Group`: a side byte and a point.
-pub const LINK_PAKE_MESSAGE_LEN: usize = 33;
+/// Length of a CPace message over Ristretto255: one compressed point.
+pub const LINK_PAKE_MESSAGE_LEN: usize = BIG_Y_BYTES;
 
 /// Why a code or a peer's message was refused.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -40,11 +33,10 @@ pub enum LinkPakeError {
     /// The typed code is not six ASCII digits.
     #[error("the code must be six digits")]
     InvalidCode,
-    /// The peer's message is not a valid SPAKE2 message.
+    /// The peer's message is not a valid CPace message.
     #[error("invalid PAKE message")]
     InvalidMessage,
-    /// The peer's message is our own: symmetric SPAKE2 would complete against
-    /// itself with no second party.
+    /// The peer's message is our own.
     #[error("the PAKE message is our own")]
     ReflectedMessage,
 }
@@ -105,34 +97,63 @@ impl fmt::Debug for LinkCode {
     }
 }
 
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Role {
+    Initiator,
+    Responder,
+}
+
 /// One side of a run, waiting for the other side's message.
 pub struct LinkPake {
-    state: Spake2<Ed25519Group>,
+    role: Role,
+    state: CPace,
     our_message: Vec<u8>,
 }
 
 impl LinkPake {
-    /// Starts a run bound to this link, returning the message to deposit.
-    pub fn start(
+    fn start_with_role(
+        role: Role,
         code: &LinkCode,
         nonce: &[u8; 32],
         initiator_public_key: &[u8; 32],
     ) -> (Self, Vec<u8>) {
-        let mut identity = Vec::with_capacity(IDENTITY_DOMAIN.len() + 64);
-        identity.extend_from_slice(IDENTITY_DOMAIN);
-        identity.extend_from_slice(nonce);
-        identity.extend_from_slice(initiator_public_key);
-        let (state, message) = Spake2::<Ed25519Group>::start_symmetric(
-            &Password::new(code.as_str()),
-            &Identity::new(&identity),
-        );
+        let mut session_id = [0u8; SESSION_ID_BYTES];
+        session_id.copy_from_slice(&nonce[..SESSION_ID_BYTES]);
+        let extra = [nonce.as_slice(), initiator_public_key.as_slice()];
+        let ci = ChannelIdentifier {
+            id_a: INITIATOR_ID,
+            id_b: RESPONDER_ID,
+            extra_context: &extra,
+        };
+        let state = CPace::new(&session_id, code.as_str().as_bytes(), &ci, &NoAD {})
+            .expect("OS CSPRNG unavailable for CPace");
+        let message = state.message().to_vec();
         (
             Self {
+                role,
                 state,
                 our_message: message.clone(),
             },
             message,
         )
+    }
+
+    /// Starts the initiator's side of a run bound to this link.
+    pub fn start_initiator(
+        code: &LinkCode,
+        nonce: &[u8; 32],
+        initiator_public_key: &[u8; 32],
+    ) -> (Self, Vec<u8>) {
+        Self::start_with_role(Role::Initiator, code, nonce, initiator_public_key)
+    }
+
+    /// Starts the responder's side of a run bound to this link.
+    pub fn start_responder(
+        code: &LinkCode,
+        nonce: &[u8; 32],
+        initiator_public_key: &[u8; 32],
+    ) -> (Self, Vec<u8>) {
+        Self::start_with_role(Role::Responder, code, nonce, initiator_public_key)
     }
 
     /// Finishes the run. A wrong code is not an error here: it yields a key
@@ -141,16 +162,25 @@ impl LinkPake {
         if peer_message == self.our_message {
             return Err(LinkPakeError::ReflectedMessage);
         }
-        let key = Zeroizing::new(
-            self.state
-                .finish(peer_message)
-                .map_err(|_| LinkPakeError::InvalidMessage)?,
-        );
-        let mut out = Zeroizing::new([0u8; KEY_LEN]);
-        if key.len() != KEY_LEN {
+        if peer_message.len() != LINK_PAKE_MESSAGE_LEN {
             return Err(LinkPakeError::InvalidMessage);
         }
-        out.copy_from_slice(&key);
-        Ok(out)
+        let unverified = match self.role {
+            Role::Initiator => self
+                .state
+                .initiator_process_message::<NoAD>(peer_message.to_vec())
+                .map(|(u, _)| u)
+                .map_err(|_| LinkPakeError::InvalidMessage)?,
+            Role::Responder => {
+                let (processed, _) =
+                    CPace::responder_process_message::<NoAD>(peer_message.to_vec())
+                        .map_err(|_| LinkPakeError::InvalidMessage)?;
+                processed
+                    .finish(self.state)
+                    .map_err(|_| LinkPakeError::InvalidMessage)?
+            }
+        };
+        let isk = Zeroizing::new(unverified.isk);
+        Ok(HKDF::derive_key(None, &*isk, KEY_INFO))
     }
 }

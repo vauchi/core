@@ -31,10 +31,10 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 [imports.zcash]
 url = "https://raw.githubusercontent.com/zcash/rust-ecosystem/main/supply-chain/audits.toml"
 
-[policy.rqrr]
-audit-as-crates-io = true
+[policy.pake-cpace]
+audit-as-crates-io = false
 
-[policy.spake2]
+[policy.rqrr]
 audit-as-crates-io = true
 
 [policy.vauchi-core-testkit]
@@ -103,10 +103,6 @@ criteria = "safe-to-deploy"
 [[exemptions.console]]
 version = "0.15.11"
 criteria = "safe-to-run"
-
-[[exemptions.cookie]]
-version = "0.18.3"
-criteria = "safe-to-deploy"
 
 [[exemptions.cookie_store]]
 version = "0.22.1"
@@ -288,11 +284,6 @@ criteria = "safe-to-deploy"
 version = "2.7.1"
 criteria = "safe-to-run"
 
-[[exemptions.hashbrown]]
-version = "0.16.1"
-criteria = "safe-to-deploy"
-notes = "Unaudited dependency added for private#806 avatar encoding."
-
 [[exemptions.hashlink]]
 version = "0.12.2"
 criteria = "safe-to-deploy"
@@ -304,6 +295,11 @@ criteria = "safe-to-deploy"
 [[exemptions.hmac-sha256]]
 version = "1.1.14"
 criteria = "safe-to-deploy"
+
+[[exemptions.hmac-sha512]]
+version = "1.1.15"
+criteria = "safe-to-deploy"
+notes = "Transitive dependency of Cure53-audited 1Password/cpace (ADR-002 amendment 2026-12-27)."
 
 [[exemptions.iana-time-zone]]
 version = "0.1.65"
@@ -519,7 +515,7 @@ criteria = "safe-to-deploy"
 
 [[exemptions.r-efi]]
 version = "5.3.0"
-criteria = "safe-to-deploy"
+criteria = "safe-to-run"
 
 [[exemptions.r-efi]]
 version = "6.0.0"
@@ -531,7 +527,7 @@ criteria = "safe-to-deploy"
 
 [[exemptions.rand]]
 version = "0.9.5"
-criteria = "safe-to-deploy"
+criteria = "safe-to-run"
 
 [[exemptions.rand]]
 version = "0.10.4"
@@ -666,15 +662,6 @@ criteria = "safe-to-deploy"
 version = "0.3.3"
 criteria = "safe-to-deploy"
 
-[[exemptions.spake2]]
-version = "0.5.0-pre.0@git:76d13255d0b5b7cfc9211f165db80e5c6ea2e576"
-criteria = "safe-to-deploy"
-notes = "The vauchi fork at tag v0.5.0-pre.0+vauchi.1: upstream 0.5.0-pre.0 plus zeroize support (vauchi/private#1428)."
-
-[[exemptions.spki]]
-version = "0.7.3"
-criteria = "safe-to-deploy"
-
 [[exemptions.sqlite-wasm-rs]]
 version = "0.6.2"
 criteria = "safe-to-deploy"
@@ -765,10 +752,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.uriparse]]
 version = "0.6.4"
-criteria = "safe-to-deploy"
-
-[[exemptions.url]]
-version = "2.5.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.urlencoding]]

@@ -985,6 +985,21 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
+version = "4.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00ec63202285a38b173f6a32e4d8accb41002d00329bffad4e59b9f2741dc8e2"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.2.17",
+ "curve25519-dalek-derive",
+ "fiat-crypto 0.2.9",
+ "rustc_version",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "curve25519-dalek"
 version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
@@ -993,7 +1008,7 @@ dependencies = [
  "cpufeatures 0.3.1",
  "curve25519-dalek-derive",
  "digest 0.11.3",
- "fiat-crypto",
+ "fiat-crypto 0.3.0",
  "rand_core 0.10.1",
  "rustc_version",
  "subtle",
@@ -1174,7 +1189,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek",
+ "curve25519-dalek 5.1.0",
  "ed25519",
  "rand_core 0.10.1",
  "sha2 0.11.3",
@@ -1311,6 +1326,12 @@ dependencies = [
  "rand_core 0.10.1",
  "subtle",
 ]
+
+[[package]]
+name = "fiat-crypto"
+version = "0.2.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
 name = "fiat-crypto"
@@ -1745,6 +1766,12 @@ name = "hmac-sha256"
 version = "1.1.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec9d92d097f4749b64e8cc33d924d9f40a2d4eb91402b458014b781f5733d60f"
+
+[[package]]
+name = "hmac-sha512"
+version = "1.1.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec31d929d1a810c65d402e1872cf28affc83857caca8fd1430db6cb2d5c39e97"
 
 [[package]]
 name = "hpke"
@@ -2698,7 +2725,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d17b851e6b3e378ab4ecb07fa2ed23f4d15f075735f8fec9fa1e7bdce5f8301f"
 dependencies = [
  "elliptic-curve",
- "fiat-crypto",
+ "fiat-crypto 0.3.0",
  "primefield",
  "primeorder",
 ]
@@ -2713,6 +2740,17 @@ dependencies = [
  "elliptic-curve",
  "primefield",
  "primeorder",
+]
+
+[[package]]
+name = "pake-cpace"
+version = "0.1.0"
+source = "git+https://github.com/1Password/cpace.git?rev=7e2e42c7d359969f4356292c2bd2cf3ff6eeeecc#7e2e42c7d359969f4356292c2bd2cf3ff6eeeecc"
+dependencies = [
+ "curve25519-dalek 4.1.4",
+ "getrandom 0.2.17",
+ "hmac-sha512",
+ "subtle",
 ]
 
 [[package]]
@@ -3788,19 +3826,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spake2"
-version = "0.5.0-pre.0"
-source = "git+https://gitlab.com/vauchi/utils/spake2.git?tag=v0.5.0-pre.0%2Bvauchi.1#76d13255d0b5b7cfc9211f165db80e5c6ea2e576"
-dependencies = [
- "curve25519-dalek",
- "getrandom 0.4.3",
- "hkdf 0.13.0",
- "rand_core 0.10.1",
- "sha2 0.11.3",
- "zeroize",
-]
-
-[[package]]
 name = "sponge-cursor"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4623,6 +4648,7 @@ dependencies = [
  "keyring",
  "ohttp",
  "ort",
+ "pake-cpace",
  "postcard",
  "proptest",
  "qrcode",
@@ -4639,7 +4665,6 @@ dependencies = [
  "serde_json",
  "serde_with",
  "sha2 0.10.9",
- "spake2",
  "subtle",
  "tempfile",
  "thiserror 2.0.21",
@@ -5165,7 +5190,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
 dependencies = [
- "curve25519-dalek",
+ "curve25519-dalek 5.1.0",
  "getrandom 0.4.3",
  "rand_core 0.10.1",
  "zeroize",

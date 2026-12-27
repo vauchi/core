@@ -108,6 +108,14 @@ fn secret_type_contract() {
     assert!(has_zeroizing_drop::<
         vauchi_core::recovery::root_delegated_guardians::KeptGuardianShare,
     >());
+    // ADR-089 Slice 7 (vauchi/private#1664): ephemeral guardian recovery session
+    // and atomic emergency rotation result.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_recovery::GuardianRecoverySession,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_recovery::GuardianRecoveryRotationResult,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

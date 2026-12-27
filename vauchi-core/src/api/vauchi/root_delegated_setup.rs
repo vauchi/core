@@ -22,8 +22,8 @@ use crate::recovery::root_delegated_setup::{
     RootAuthorizationSession, RootDelegatedSetupResult, SignedDailyUpdate,
 };
 use crate::recovery::root_delegated_wire::{
-    CAPABILITY_MASK, DeviceCertificate, DeviceRole, RegistryCertificate, device_cert_hash,
-    device_mlkem_ek_hash,
+    CAPABILITY_MASK, DeviceCertificate, DeviceRole, EmergencyRotationCertificate,
+    RegistryCertificate, device_cert_hash, device_mlkem_ek_hash,
 };
 
 use super::super::super::error::{VauchiError, VauchiResult};
@@ -242,6 +242,7 @@ impl ProfileEngine {
             root_generation: 0,
             registry_seq: 1,
             current_registry_wire: registry_wire,
+            current_emergency_rotation_wire: None,
             active_device_certs: vec![device_cert_wire.clone()],
             retired_device_ids: vec![],
             this_device_id: device_id,
@@ -418,8 +419,21 @@ fn decode_own_state(record: &OwnRootDelegatedRecord) -> VauchiResult<OwnRootDele
         .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
     let emergency_pk = MlDsa44PublicKey::from_bytes(&record.emergency_pk)
         .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-    let current_registry = RegistryCertificate::from_bytes(&record.current_registry_wire)
-        .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+    let current_registry = if record.current_registry_wire.is_empty() {
+        None
+    } else {
+        Some(
+            RegistryCertificate::from_bytes(&record.current_registry_wire)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?,
+        )
+    };
+    let current_emergency_rotation = match &record.current_emergency_rotation_wire {
+        Some(wire) => Some(
+            EmergencyRotationCertificate::from_bytes(wire)
+                .map_err(|e| VauchiError::InvalidState(e.to_string()))?,
+        ),
+        None => None,
+    };
     let mut active_device_certs = Vec::with_capacity(record.active_device_certs.len());
     for wire in &record.active_device_certs {
         active_device_certs.push(
@@ -435,6 +449,7 @@ fn decode_own_state(record: &OwnRootDelegatedRecord) -> VauchiResult<OwnRootDele
         registry_seq: record.registry_seq,
         this_device_id: record.this_device_id,
         current_registry,
+        current_emergency_rotation,
         active_device_certs,
         retired_device_ids: record.retired_device_ids.clone(),
     })

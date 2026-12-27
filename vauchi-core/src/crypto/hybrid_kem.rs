@@ -213,7 +213,11 @@ impl fmt::Debug for HybridKemEncapsulation {
 #[derive(ZeroizeOnDrop)]
 pub struct HybridKemKeyPair {
     x25519: X25519KeyPair,
-    mlkem_dk: DecapsulationKey<MlKem768>,
+    // Heap-allocated to keep mobile/test thread stacks small (~20 KiB key).
+    // `DecapsulationKey<MlKem768>: ZeroizeOnDrop` is statically asserted above,
+    // so `Box::drop` runs its zeroizing destructor before deallocating.
+    #[zeroize(skip)]
+    mlkem_dk: Box<DecapsulationKey<MlKem768>>,
 }
 
 impl fmt::Debug for HybridKemKeyPair {
@@ -243,7 +247,7 @@ impl HybridKemKeyPair {
         x25519_seed.zeroize();
         let mut kem_seed = Seed::from(mlkem_seed);
         mlkem_seed.zeroize();
-        let mlkem_dk = DecapsulationKey::<MlKem768>::from_seed(kem_seed);
+        let mlkem_dk = Box::new(DecapsulationKey::<MlKem768>::from_seed(kem_seed));
         kem_seed.zeroize();
         Self { x25519, mlkem_dk }
     }

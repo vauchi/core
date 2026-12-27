@@ -37,8 +37,8 @@ use crate::recovery::root_delegated_certificates::{PinnedIdentityState, RootDele
 #[cfg(feature = "storage")]
 use crate::recovery::root_delegated_wire::{CAPABILITY_MASK, DeviceRole, device_mlkem_ek_hash};
 use crate::recovery::root_delegated_wire::{
-    DeviceCertificate, DeviceKemKey, RegistryCertificate, SEED_LEN, SeedKind, SeedPayload,
-    device_cert_hash,
+    DeviceCertificate, DeviceKemKey, EmergencyRotationCertificate, RegistryCertificate, SEED_LEN,
+    SeedKind, SeedPayload, device_cert_hash,
 };
 
 const LABEL_DAILY_UPDATE_SIGN: &[u8] = b"vauchi-device-daily-update-v1";
@@ -472,6 +472,8 @@ pub struct OwnRootDelegatedRecord {
     pub root_generation: u64,
     pub registry_seq: u64,
     pub current_registry_wire: Vec<u8>,
+    #[serde(default)]
+    pub current_emergency_rotation_wire: Option<Vec<u8>>,
     pub active_device_certs: Vec<Vec<u8>>,
     pub retired_device_ids: Vec<[u8; 32]>,
     pub this_device_id: [u8; 32],
@@ -491,7 +493,8 @@ pub struct OwnRootDelegatedState {
     pub(crate) root_generation: u64,
     pub(crate) registry_seq: u64,
     pub(crate) this_device_id: [u8; 32],
-    pub(crate) current_registry: RegistryCertificate,
+    pub(crate) current_registry: Option<RegistryCertificate>,
+    pub(crate) current_emergency_rotation: Option<EmergencyRotationCertificate>,
     pub(crate) active_device_certs: Vec<DeviceCertificate>,
     pub(crate) retired_device_ids: Vec<[u8; 32]>,
 }
@@ -521,8 +524,12 @@ impl OwnRootDelegatedState {
         &self.this_device_id
     }
 
-    pub fn current_registry(&self) -> &RegistryCertificate {
-        &self.current_registry
+    pub fn current_registry(&self) -> Option<&RegistryCertificate> {
+        self.current_registry.as_ref()
+    }
+
+    pub fn current_emergency_rotation(&self) -> Option<&EmergencyRotationCertificate> {
+        self.current_emergency_rotation.as_ref()
     }
 
     pub fn active_device_certs(&self) -> &[DeviceCertificate] {

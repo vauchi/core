@@ -62,7 +62,11 @@ pub enum PqSigningError {
 /// secret key material. Zeroizes both the seed and expanded key on drop.
 #[derive(ZeroizeOnDrop)]
 pub struct MlDsa44KeyPair {
-    signing_key: SigningKey<MlDsa44>,
+    // Heap-allocated to keep mobile/test thread stacks small (~25 KiB key).
+    // `SigningKey<MlDsa44>: ZeroizeOnDrop` is statically asserted above, so
+    // `Box::drop` runs its zeroizing destructor before deallocating.
+    #[zeroize(skip)]
+    signing_key: Box<SigningKey<MlDsa44>>,
 }
 
 impl fmt::Debug for MlDsa44KeyPair {
@@ -85,7 +89,7 @@ impl MlDsa44KeyPair {
     pub fn from_seed(mut seed: [u8; ML_DSA_44_SEED_LEN]) -> Self {
         let mut seed_arr = Seed::from(seed);
         seed.zeroize();
-        let signing_key = SigningKey::<MlDsa44>::from_seed(&seed_arr);
+        let signing_key = Box::new(SigningKey::<MlDsa44>::from_seed(&seed_arr));
         seed_arr.zeroize();
         Self { signing_key }
     }

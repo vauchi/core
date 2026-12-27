@@ -101,6 +101,8 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("block_wipes", "card_encrypted"),
     // V135 root-delegated contact identity pins (ADR-089 Slice 4)
     ("contact_root_delegated_pins", "pin_encrypted"),
+    // V136 own ordinary root-delegated device state (ADR-089 Slice 5)
+    ("own_root_delegated_identity", "state_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -384,6 +386,14 @@ impl Storage {
             "pin_encrypted",
         )?;
         report("contact_root_delegated_pins");
+
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "own_root_delegated_identity",
+            "state_encrypted",
+        )?;
+        report("own_root_delegated_identity");
 
         self.rekey_version_vector(old_key, new_key)?;
         report("version_vector");

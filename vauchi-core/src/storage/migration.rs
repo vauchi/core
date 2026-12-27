@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 135] = [
+const MIGRATIONS: [Migration; 136] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -965,6 +965,11 @@ const MIGRATIONS: [Migration; 135] = [
         name: "contact_root_delegated_pins",
         action: MigrationAction::Sql(MIGRATION_V135_CONTACT_ROOT_DELEGATED_PINS),
     },
+    Migration {
+        version: 136,
+        name: "own_root_delegated_identity",
+        action: MigrationAction::Sql(MIGRATION_V136_OWN_ROOT_DELEGATED_IDENTITY),
+    },
 ];
 
 /// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
@@ -977,6 +982,17 @@ CREATE TABLE IF NOT EXISTS block_wipes (
     requested_at INTEGER NOT NULL,
     card_encrypted BLOB,
     started_at INTEGER
+);
+";
+
+/// v136 (vauchi/private#1664, ADR-089 Slice 5): this ordinary device's
+/// encrypted root-delegated identity anchor and delegated device keys
+/// (never stores offline root `R`, emergency root `E`, or guardian shares).
+const MIGRATION_V136_OWN_ROOT_DELEGATED_IDENTITY: &str = "
+CREATE TABLE IF NOT EXISTS own_root_delegated_identity (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    state_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 ";
 

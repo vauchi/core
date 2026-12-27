@@ -22,6 +22,9 @@ use crate::sync::device_sync::SyncItem;
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
 
+#[path = "root_delegated_setup.rs"]
+mod setup;
+
 impl ProfileEngine {
     /// Pins a contact's ADR-089 root-delegated identity (`identity_id`, `root_pk`,
     /// `emergency_pk`, initial signed `RegistryCertificate`, and accompanying

@@ -87,6 +87,23 @@ fn secret_type_contract() {
     assert!(has_zeroizing_drop::<
         vauchi_core::recovery::root_delegated_custody::EphemeralEmergencyCustody,
     >());
+    // ADR-089 Slice 5 (vauchi/private#1664): paper root backup, ordinary device
+    // keys, short-lived root authorization session, and own persisted record.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_setup::PaperRootBackup,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_setup::NewOrdinaryDeviceKeys,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_setup::RootAuthorizationSession,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_setup::OwnRootDelegatedRecord,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_setup::RootDelegatedSetupResult,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

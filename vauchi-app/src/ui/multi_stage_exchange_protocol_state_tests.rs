@@ -287,10 +287,7 @@ fn grace_screen_defers_rich_summary_until_session_ends() {
         peer_name: "Bob".into(),
         received_fields: vec![("email".into(), "Email".into(), "bob@example.com".into())],
         my_visible_fields: vec!["Phone".into()],
-        group_names: Vec::new(),
-        is_reconnection: false,
-        already_held_unchanged: false,
-        already_held_use_hover: false,
+        ..Default::default()
     });
 
     let grace = engine.current_screen();
@@ -522,10 +519,7 @@ fn the_rich_final_screen_carries_the_confirmation_under_its_status() {
         peer_name: "Bob".into(),
         received_fields: vec![("email".into(), "Email".into(), "bob@example.com".into())],
         my_visible_fields: vec!["Phone".into()],
-        group_names: Vec::new(),
-        is_reconnection: false,
-        already_held_unchanged: false,
-        already_held_use_hover: false,
+        ..Default::default()
     });
     engine.set_peer_confirmed(true);
     engine.set_session_ended();

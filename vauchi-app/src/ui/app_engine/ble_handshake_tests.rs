@@ -202,6 +202,33 @@ pub(super) fn pump(from: &mut AppEngine, to: &mut AppEngine) -> usize {
     routed
 }
 
+pub(super) fn run_ble_handshake(alice: &mut AppEngine, bob: &mut AppEngine) {
+    let alice_token = alice.ble_attempt_token().to_vec();
+    let bob_token = bob.ble_attempt_token().to_vec();
+
+    alice.start_ble_handshake_on_discovery(&bob_token);
+    bob.start_ble_handshake_on_discovery(&alice_token);
+
+    let ea = alice.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
+        device_id: "bob".into(),
+        direction: BleLinkDirection::Outbound,
+    });
+    alice.apply_ble_machine_event(ea);
+    let eb = bob.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
+        device_id: "alice".into(),
+        direction: BleLinkDirection::Inbound,
+    });
+    bob.apply_ble_machine_event(eb);
+
+    for _ in 0..50 {
+        let a = pump(alice, bob);
+        let b = pump(bob, alice);
+        if a + b == 0 {
+            break;
+        }
+    }
+}
+
 // @internal
 #[test]
 fn two_device_ble_exchange_peer_receives_only_group_visible_fields() {
@@ -277,30 +304,7 @@ fn two_device_ble_exchange_persists_contact_for_both_roles() {
     vb.create_identity("Bob").expect("bob identity");
     let mut bob = AppEngine::new(vb);
 
-    let alice_token = alice.ble_attempt_token().to_vec();
-    let bob_token = bob.ble_attempt_token().to_vec();
-
-    alice.start_ble_handshake_on_discovery(&bob_token);
-    bob.start_ble_handshake_on_discovery(&alice_token);
-
-    let ea = alice.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-        device_id: "bob".into(),
-        direction: BleLinkDirection::Outbound,
-    });
-    alice.apply_ble_machine_event(ea);
-    let eb = bob.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-        device_id: "alice".into(),
-        direction: BleLinkDirection::Inbound,
-    });
-    bob.apply_ble_machine_event(eb);
-
-    for _ in 0..50 {
-        let a = pump(&mut alice, &mut bob);
-        let b = pump(&mut bob, &mut alice);
-        if a + b == 0 {
-            break;
-        }
-    }
+    run_ble_handshake(&mut alice, &mut bob);
 
     assert_eq!(
         alice.vauchi.list_contacts().expect("alice contacts").len(),
@@ -335,30 +339,7 @@ fn two_device_ble_exchange_persisted_ratchets_interoperate() {
     vb.create_identity("Bob").expect("bob identity");
     let mut bob = AppEngine::new(vb);
 
-    let alice_token = alice.ble_attempt_token().to_vec();
-    let bob_token = bob.ble_attempt_token().to_vec();
-
-    alice.start_ble_handshake_on_discovery(&bob_token);
-    bob.start_ble_handshake_on_discovery(&alice_token);
-
-    let ea = alice.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-        device_id: "bob".into(),
-        direction: BleLinkDirection::Outbound,
-    });
-    alice.apply_ble_machine_event(ea);
-    let eb = bob.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-        device_id: "alice".into(),
-        direction: BleLinkDirection::Inbound,
-    });
-    bob.apply_ble_machine_event(eb);
-
-    for _ in 0..50 {
-        let a = pump(&mut alice, &mut bob);
-        let b = pump(&mut bob, &mut alice);
-        if a + b == 0 {
-            break;
-        }
-    }
+    run_ble_handshake(&mut alice, &mut bob);
 
     let alices_bob = alice.vauchi.list_contacts().expect("alice contacts");
     let bobs_alice = bob.vauchi.list_contacts().expect("bob contacts");

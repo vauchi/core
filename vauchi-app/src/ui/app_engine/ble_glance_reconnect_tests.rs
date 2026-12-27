@@ -6,11 +6,10 @@
 //! maintainer decision 2026-12-11).
 
 // INLINE_TEST_REQUIRED: sets the private `pending_exchange_groups` field
-// and reuses `super::tests::pump` to drive an in-process BLE handshake.
-use super::tests::pump;
+// and reuses `super::tests::run_ble_handshake` to drive an in-process BLE handshake.
+use super::tests::run_ble_handshake;
 use super::*;
 use vauchi_core::api::Vauchi;
-use vauchi_core::platform::BleLinkDirection;
 
 // Decision (maintainer, 2026-12-11, vauchi/private#1285): in the alpha
 // Glance does not reconnect. When the holder meets a contact they already
@@ -27,7 +26,7 @@ fn glance_repeat_exchange_leaves_existing_contact_unchanged_and_says_use_hover()
     vb.create_identity("Bob").expect("bob identity");
     let mut bob = AppEngine::new(vb);
 
-    let run_ble = |alice: &mut AppEngine, bob: &mut AppEngine| {
+    let run_glance = |alice: &mut AppEngine, bob: &mut AppEngine| {
         alice.navigate_to(AppScreen::Contacts);
         bob.navigate_to(AppScreen::Contacts);
         alice.navigate_to(AppScreen::BleExchange {
@@ -36,30 +35,10 @@ fn glance_repeat_exchange_leaves_existing_contact_unchanged_and_says_use_hover()
         bob.navigate_to(AppScreen::BleExchange {
             mode: vauchi_core::exchange::mode::ExchangeMode::Glance,
         });
-        let alice_token = alice.ble_attempt_token().to_vec();
-        let bob_token = bob.ble_attempt_token().to_vec();
-        alice.start_ble_handshake_on_discovery(&bob_token);
-        bob.start_ble_handshake_on_discovery(&alice_token);
-        let ea = alice.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-            device_id: "bob".into(),
-            direction: BleLinkDirection::Outbound,
-        });
-        alice.apply_ble_machine_event(ea);
-        let eb = bob.forward_ble_hardware_event(&vauchi_core::Event::BleConnected {
-            device_id: "alice".into(),
-            direction: BleLinkDirection::Inbound,
-        });
-        bob.apply_ble_machine_event(eb);
-        for _ in 0..50 {
-            let a = pump(alice, bob);
-            let b = pump(bob, alice);
-            if a + b == 0 {
-                break;
-            }
-        }
+        run_ble_handshake(alice, bob);
     };
 
-    run_ble(&mut alice, &mut bob);
+    run_glance(&mut alice, &mut bob);
     let contacts_before = alice.vauchi.list_contacts().expect("contacts before");
     assert_eq!(
         contacts_before.len(),
@@ -79,7 +58,7 @@ fn glance_repeat_exchange_leaves_existing_contact_unchanged_and_says_use_hover()
     alice.pending_exchange_groups = vec![work.id().to_string()];
 
     // Second Glance with the same peer while Alice still holds Bob.
-    run_ble(&mut alice, &mut bob);
+    run_glance(&mut alice, &mut bob);
 
     let contact_after = alice
         .vauchi

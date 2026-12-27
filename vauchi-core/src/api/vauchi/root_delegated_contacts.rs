@@ -11,7 +11,7 @@
 
 use crate::crypto::pq_signing::MlDsa44PublicKey;
 use crate::recovery::root_delegated_certificates::{
-    CertificateApplyOutcome, PinnedIdentityState, RootDelegatedPinRecord,
+    CertificateApplyOutcome, PinnedIdentityState, RootDelegatedCertError, RootDelegatedPinRecord,
     VerifiedRegistryStateResponse, verify_registry_state_response,
 };
 use crate::recovery::root_delegated_wire::{
@@ -73,34 +73,9 @@ impl ProfileEngine {
         cert: &RegistryCertificate,
         presented_device_certs: &[DeviceCertificate],
     ) -> VauchiResult<CertificateApplyOutcome> {
-        let now = self.clock.unix_seconds();
-        let (outcome, updated_pin) = self.storage.with_transaction(|| -> VauchiResult<_> {
-            self.require_contact_exists(contact_id)?;
-            let current = self
-                .storage
-                .root_delegated_pins()
-                .load_pin(contact_id)?
-                .ok_or_else(|| {
-                    VauchiError::InvalidState(
-                        "contact has no pinned root-delegated identity".into(),
-                    )
-                })?;
-            let (next, outcome) = current
-                .verify_and_apply_registry(cert, presented_device_certs, now)
-                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
-            if outcome == CertificateApplyOutcome::Applied {
-                self.storage
-                    .root_delegated_pins()
-                    .save_pin(contact_id, &next, now)?;
-                Ok((outcome, Some(next)))
-            } else {
-                Ok((outcome, None))
-            }
-        })?;
-        if let Some(pin) = updated_pin {
-            self.stage_root_delegated_pin_sync(contact_id, &pin, now)?;
-        }
-        Ok(outcome)
+        self.apply_contact_certificate(contact_id, |current, now| {
+            current.verify_and_apply_registry(cert, presented_device_certs, now)
+        })
     }
 
     /// Verifies and atomically applies an emergency-root-signed
@@ -114,6 +89,22 @@ impl ProfileEngine {
         cert: &EmergencyRotationCertificate,
         presented_device_certs: &[DeviceCertificate],
     ) -> VauchiResult<CertificateApplyOutcome> {
+        self.apply_contact_certificate(contact_id, |current, now| {
+            current.verify_and_apply_emergency_rotation(cert, presented_device_certs, now)
+        })
+    }
+
+    fn apply_contact_certificate(
+        &self,
+        contact_id: &str,
+        apply: impl FnOnce(
+            &PinnedIdentityState,
+            u64,
+        ) -> Result<
+            (PinnedIdentityState, CertificateApplyOutcome),
+            RootDelegatedCertError,
+        >,
+    ) -> VauchiResult<CertificateApplyOutcome> {
         let now = self.clock.unix_seconds();
         let (outcome, updated_pin) = self.storage.with_transaction(|| -> VauchiResult<_> {
             self.require_contact_exists(contact_id)?;
@@ -126,9 +117,8 @@ impl ProfileEngine {
                         "contact has no pinned root-delegated identity".into(),
                     )
                 })?;
-            let (next, outcome) = current
-                .verify_and_apply_emergency_rotation(cert, presented_device_certs, now)
-                .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
+            let (next, outcome) =
+                apply(&current, now).map_err(|e| VauchiError::InvalidState(e.to_string()))?;
             if outcome == CertificateApplyOutcome::Applied {
                 self.storage
                     .root_delegated_pins()

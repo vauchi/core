@@ -153,21 +153,8 @@ impl DeviceSyncPayload {
             contacts: exchanged,
             imported_contacts: imported,
             own_card_json,
-            tags: Vec::new(),
-            groups: Vec::new(),
-            places: Vec::new(),
-            exchange_locations: Vec::new(),
-            contact_visibility_overrides: BTreeMap::new(),
-            contact_device_registries: Vec::new(),
-            contact_activations: Vec::new(),
-            recovery_rekey: None,
-            personal_notes: None,
-            field_notes: None,
-            conflict_stamps: None,
-            contact_card_revisions: Vec::new(),
-            owed_pictures: Vec::new(),
-            contact_root_delegated_pins: Vec::new(),
             version,
+            ..Self::empty()
         }
     }
 

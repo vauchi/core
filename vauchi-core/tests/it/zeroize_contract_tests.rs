@@ -104,6 +104,10 @@ fn secret_type_contract() {
     assert!(has_zeroizing_drop::<
         vauchi_core::recovery::root_delegated_setup::RootDelegatedSetupResult,
     >());
+    // ADR-089 Slice 6 (vauchi/private#1664): guardian-held decrypted share.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_guardians::KeptGuardianShare,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

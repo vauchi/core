@@ -103,6 +103,9 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("contact_root_delegated_pins", "pin_encrypted"),
     // V136 own ordinary root-delegated device state (ADR-089 Slice 5)
     ("own_root_delegated_identity", "state_encrypted"),
+    // V137 local 2-of-3 guardian metadata & kept shares (ADR-089 Slice 6)
+    ("root_delegated_guardian_slots", "slot_encrypted"),
+    ("root_delegated_kept_shares", "share_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -394,6 +397,20 @@ impl Storage {
             "state_encrypted",
         )?;
         report("own_root_delegated_identity");
+
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "root_delegated_guardian_slots",
+            "slot_encrypted",
+        )?;
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "root_delegated_kept_shares",
+            "share_encrypted",
+        )?;
+        report("root_delegated_guardians");
 
         self.rekey_version_vector(old_key, new_key)?;
         report("version_vector");

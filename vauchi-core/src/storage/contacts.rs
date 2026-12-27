@@ -62,6 +62,7 @@ impl Storage {
         self.guardian_backups().forget_designator(id)?;
         self.block_wipes().cancel(id)?;
         self.root_delegated_pins().delete_pin(id)?;
+        self.root_delegated_guardians().delete_slot(id)?;
         self.conn.execute(
             "DELETE FROM dismissed_duplicates WHERE id1 = ?1 OR id2 = ?1",
             params![id],

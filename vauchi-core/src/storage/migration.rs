@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 136] = [
+const MIGRATIONS: [Migration; 137] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -970,6 +970,11 @@ const MIGRATIONS: [Migration; 136] = [
         name: "own_root_delegated_identity",
         action: MigrationAction::Sql(MIGRATION_V136_OWN_ROOT_DELEGATED_IDENTITY),
     },
+    Migration {
+        version: 137,
+        name: "root_delegated_guardians",
+        action: MigrationAction::Sql(MIGRATION_V137_ROOT_DELEGATED_GUARDIANS),
+    },
 ];
 
 /// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
@@ -982,6 +987,21 @@ CREATE TABLE IF NOT EXISTS block_wipes (
     requested_at INTEGER NOT NULL,
     card_encrypted BLOB,
     started_at INTEGER
+);
+";
+
+/// v137 (vauchi/private#1664, ADR-089 Slice 6): encrypted owner-side guardian
+/// metadata slots (no share plaintext) and guardian-held encrypted shares.
+const MIGRATION_V137_ROOT_DELEGATED_GUARDIANS: &str = "
+CREATE TABLE IF NOT EXISTS root_delegated_guardian_slots (
+    contact_id TEXT PRIMARY KEY NOT NULL,
+    slot_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS root_delegated_kept_shares (
+    ceremony_id_hex TEXT PRIMARY KEY NOT NULL,
+    share_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 ";
 

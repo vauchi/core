@@ -85,6 +85,7 @@ mod group_detail_engine_tests;
 mod groups_list_engine_tests;
 mod guardian_designation_hidden_tests;
 mod guardian_group_picker_tests;
+mod guardian_health_ui_tests;
 mod guardian_restore_screen_tests;
 mod help_encryption_answer_tests;
 mod help_engine_tests;

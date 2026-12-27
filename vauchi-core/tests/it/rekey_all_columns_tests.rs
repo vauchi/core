@@ -1170,6 +1170,8 @@ const COVERED_ELSEWHERE: &[(&str, &str)] = &[
     // ADR-089 root-delegated recovery (vauchi/private#1664): root_delegated_*_tests.rs.
     ("contact_root_delegated_pins", "pin_encrypted"),
     ("own_root_delegated_identity", "state_encrypted"),
+    ("root_delegated_guardian_slots", "slot_encrypted"),
+    ("root_delegated_kept_shares", "share_encrypted"),
 ];
 
 // @internal

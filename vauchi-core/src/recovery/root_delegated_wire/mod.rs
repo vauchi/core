@@ -336,7 +336,7 @@ pub fn validate_rotation_advance(
     Ok(SequenceDecision::Accept)
 }
 
-pub(super) fn read_header(
+pub(crate) fn read_header(
     r: &mut ByteReader<'_>,
     expected_magic: [u8; 4],
 ) -> Result<(u8, u8), RootDelegatedWireError> {
@@ -373,7 +373,7 @@ pub(super) fn read_u64_be(r: &mut ByteReader<'_>) -> Result<u64, RootDelegatedWi
         .ok_or(RootDelegatedWireError::Truncated)
 }
 
-pub(super) fn validate_versions(
+pub(crate) fn validate_versions(
     format_version: u8,
     suite_version: u8,
 ) -> Result<(), RootDelegatedWireError> {
@@ -382,6 +382,21 @@ pub(super) fn validate_versions(
     }
     if suite_version != SUITE_PQ_V1 {
         return Err(RootDelegatedWireError::UnknownSuiteVersion(suite_version));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_guardian_share_params(
+    share_index: u8,
+    threshold: u8,
+    total_shares: u8,
+) -> Result<(), RootDelegatedWireError> {
+    if share_index == 0
+        || share_index > GUARDIAN_TOTAL_SHARES
+        || threshold != GUARDIAN_THRESHOLD
+        || total_shares != GUARDIAN_TOTAL_SHARES
+    {
+        return Err(RootDelegatedWireError::InvalidField);
     }
     Ok(())
 }

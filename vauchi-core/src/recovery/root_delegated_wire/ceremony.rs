@@ -7,11 +7,11 @@
 use crate::byte_reader::ByteReader;
 
 use super::{
-    AEAD_NONCE_LEN, CHALLENGE_WIRE_LEN, GUARDIAN_THRESHOLD, GUARDIAN_TOTAL_SHARES, MAGIC_CHALLENGE,
-    MAGIC_SHARE_RELEASE, MAGIC_STATE_RESPONSE, ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN,
-    ML_KEM_768_CT_LEN, ML_KEM_768_EK_LEN, RootDelegatedWireError, SEALED_SHARE_LEN,
-    SHARE_RELEASE_WIRE_LEN, STATE_RESPONSE_WIRE_LEN, X25519_PK_LEN, check_exact_end, read_header,
-    read_u16_be, read_u64_be, validate_versions,
+    AEAD_NONCE_LEN, CHALLENGE_WIRE_LEN, MAGIC_CHALLENGE, MAGIC_SHARE_RELEASE, MAGIC_STATE_RESPONSE,
+    ML_DSA_44_PK_LEN, ML_DSA_44_SIG_LEN, ML_KEM_768_CT_LEN, ML_KEM_768_EK_LEN,
+    RootDelegatedWireError, SEALED_SHARE_LEN, SHARE_RELEASE_WIRE_LEN, STATE_RESPONSE_WIRE_LEN,
+    X25519_PK_LEN, check_exact_end, read_header, read_u16_be, read_u64_be,
+    validate_guardian_share_params, validate_versions,
 };
 
 /// Unverified local QR/BLE guardian recovery request from a clean device (2,598 bytes).
@@ -115,13 +115,7 @@ pub struct GuardianShareRelease {
 impl GuardianShareRelease {
     pub fn to_bytes(&self) -> Result<Vec<u8>, RootDelegatedWireError> {
         validate_versions(self.format_version, self.suite_version)?;
-        if self.share_index == 0
-            || self.share_index > GUARDIAN_TOTAL_SHARES
-            || self.threshold != GUARDIAN_THRESHOLD
-            || self.total_shares != GUARDIAN_TOTAL_SHARES
-        {
-            return Err(RootDelegatedWireError::InvalidField);
-        }
+        validate_guardian_share_params(self.share_index, self.threshold, self.total_shares)?;
         if self.mlkem_ciphertext.len() != ML_KEM_768_CT_LEN {
             return Err(RootDelegatedWireError::InvalidKeyOrSignatureLength);
         }
@@ -158,13 +152,7 @@ impl GuardianShareRelease {
         let share_index = r.array::<1>().ok_or(RootDelegatedWireError::Truncated)?[0];
         let threshold = r.array::<1>().ok_or(RootDelegatedWireError::Truncated)?[0];
         let total_shares = r.array::<1>().ok_or(RootDelegatedWireError::Truncated)?[0];
-        if share_index == 0
-            || share_index > GUARDIAN_TOTAL_SHARES
-            || threshold != GUARDIAN_THRESHOLD
-            || total_shares != GUARDIAN_TOTAL_SHARES
-        {
-            return Err(RootDelegatedWireError::InvalidField);
-        }
+        validate_guardian_share_params(share_index, threshold, total_shares)?;
         let sender_x25519_pk = r
             .array::<X25519_PK_LEN>()
             .ok_or(RootDelegatedWireError::Truncated)?;

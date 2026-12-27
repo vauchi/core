@@ -50,6 +50,7 @@ mod form_dialog;
 mod gdpr;
 pub mod group_detail;
 mod groups_list;
+pub mod guardian_health;
 pub(crate) mod hardware_route;
 mod help;
 pub mod info_content;
@@ -179,6 +180,9 @@ pub use form_dialog::{FormDialogEngine, FormDialogType};
 pub use gdpr::{DataInventory, DeletionSummary, GdprEngine};
 pub use group_detail::{GroupDetailEngine, GroupFieldVisibility};
 pub use groups_list::{GroupInfo, GroupsEngine};
+pub use guardian_health::{
+    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_VERIFY_ACTION_ID, build_guardian_health_screen,
+};
 pub use help::{HelpEngine, HelpItem};
 pub use link_exchange::{
     ACTION_CANCEL as LINK_EXCHANGE_ACTION_CANCEL, ACTION_DONE as LINK_EXCHANGE_ACTION_DONE,

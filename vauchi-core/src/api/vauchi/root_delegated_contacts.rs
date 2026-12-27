@@ -22,6 +22,8 @@ use crate::sync::device_sync::SyncItem;
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
 
+#[path = "root_delegated_guardians.rs"]
+mod guardians;
 #[path = "root_delegated_setup.rs"]
 mod setup;
 

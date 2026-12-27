@@ -1174,6 +1174,7 @@
   "exchange.qr_detected": "QR-Code erkannt!",
   "exchange.qr_error": "QR-Code konnte nicht erzeugt werden",
   "exchange.reconnect.ask": "Ist {name} bei dir?",
+  "exchange.reconnect.glance_needs_hover": "Du hattest {name} bereits, und es wurde nichts geändert. Falls zwischen euch keine Aktualisierungen mehr ankommen, nutze {mode}, um euch neu zu verbinden.",
   "exchange.reconnect.kept_by_them": "{name} hat keine neue Verbindung begonnen. Auf diesem Telefon wurde nichts gespeichert.",
   "exchange.reconnect.kept_by_you": "Es wurde nichts geändert. Aktualisierungen zwischen dir und {name} bleiben aus, bis ihr euch trefft und neu verbindet.",
   "exchange.reconnect.link_needs_meeting": "Du hattest {name} bereits, und es wurde nichts geändert. Falls zwischen euch keine Aktualisierungen mehr ankommen, trefft euch, um euch neu zu verbinden.",

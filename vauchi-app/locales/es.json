@@ -1174,6 +1174,7 @@
   "exchange.qr_detected": "¡Código QR Detectado!",
   "exchange.qr_error": "No se pudo generar el código QR",
   "exchange.reconnect.ask": "¿{name} está a tu lado?",
+  "exchange.reconnect.glance_needs_hover": "Ya tenías a {name}, y no se ha cambiado nada. Si las actualizaciones entre vosotros se han detenido, usa {mode} para volver a conectaros.",
   "exchange.reconnect.kept_by_them": "{name} no ha iniciado una conexión nueva. No se ha guardado nada en este teléfono.",
   "exchange.reconnect.kept_by_you": "No se ha cambiado nada. Las actualizaciones entre {name} y tú siguen detenidas hasta que os veáis y os volváis a conectar.",
   "exchange.reconnect.link_needs_meeting": "Ya tenías a {name}, y no se ha cambiado nada. Si las actualizaciones entre vosotros se han detenido, quedad en persona para volver a conectaros.",

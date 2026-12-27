@@ -6,7 +6,7 @@
  * The link exchange (ADR-050; `exchange/link_initiator.rs`,
  * `link_responder.rs`): the sender shares a link carrying an ephemeral key
  * and a nonce over a channel of their choosing, and gives the person it is
- * for a short code another way. Whoever opens it runs SPAKE2 over that code
+ * for a short code another way. Whoever opens it runs CPace over that code
  * in the relay's two-slot handshake gate, both sides derive the escrow keys
  * and swap cards, and each becomes the other's contact (vauchi/private#727).
  *
@@ -16,10 +16,10 @@
  * whose contact.
  *
  * Run: tamarin-prover --prove link_exchange.spthy
- *   The protocol as shipped (#727, SC-74): SPAKE2 over a short code, its key
+ *   The protocol as shipped (#727, SC-74, core!2653): CPace over a short code, its key
  *   protecting the opener's identity. VERIFIED, except for the one online
  *   guess per link the design accepts, which rule Online_guess states. The
- *   model assumes SPAKE2's messages offer no offline test; it does not prove
+ *   model assumes CPace's messages offer no offline test; it does not prove
  *   that, and blind/unblind is an abstraction of the primitive.
  * tamarin-prover --prove -DFIRST_OPENER link_exchange.spthy
  *   The protocol before the code. FALSIFIED: the first opener, here the

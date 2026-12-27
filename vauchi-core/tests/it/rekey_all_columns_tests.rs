@@ -1134,30 +1134,21 @@ fn rekey_is_idempotent_under_repeated_calls() {
 /// "every column" claim cannot silently go stale again (it had, for seven
 /// columns, until vauchi/private#522).
 const COVERED_ELSEWHERE: &[(&str, &str)] = &[
-    // peer_card_ordering_survives_storage_key_rotation in sync_store_tests.rs.
+    // sync_store_tests, device_signing_key_tests, device_link_{agreement,pictures}_tests,
+    // device_removal_tests, recovery_after_revocation_tests:
     ("peer_card_ordering", "state_encrypted"),
-    // the_key_survives_a_storage_rekey in device_signing_key_tests.rs.
     ("device_signing_key", "key_encrypted"),
-    // device_link_ceremonies_survive_storage_rekey in device_link_agreement_tests.rs.
     ("device_link_ceremonies", "state_encrypted"),
-    // owed_pictures_survive_storage_rekey in device_link_pictures_tests.rs.
     ("owed_pictures", "ref_encrypted"),
     ("host_link_owed_pictures", "ref_encrypted"),
-    // self_removal_state_survives_storage_rekey in device_removal_tests.rs.
     ("self_removal_state", "state_encrypted"),
-    // the_revoked_contacts_name_survives_a_key_rotation in
-    // recovery_after_revocation_tests.rs.
     ("revoked_senders", "display_name_encrypted"),
-    // a_kept_backup_and_waiting_pieces_survive_a_storage_rekey in
-    // guardian_backup_keep_tests.rs.
+    // guardian_backup_{keep,return}_tests:
     ("guardian_backup_pieces", "piece_encrypted"),
     ("guardian_backups", "delivery_encrypted"),
-    // a_returned_backup_survives_a_storage_rekey in
-    // guardian_backup_return_tests.rs.
     ("returned_backup_pieces", "piece_encrypted"),
     ("returned_backups", "delivery_encrypted"),
-    // The social recovery tables (#796), each with a survives_a_storage_rekey
-    // test in guardian_backup_passphrase_tests.rs and recovery_rekey_*_tests.rs.
+    // Social recovery tables (#796): guardian_backup_passphrase_tests + recovery_rekey_*_tests.
     ("recovery_passphrase", "key_encrypted"),
     ("recovery_own_proof", "proof_encrypted"),
     ("recovery_rekey_offers", "exchange_secret_encrypted"),
@@ -1167,22 +1158,17 @@ const COVERED_ELSEWHERE: &[(&str, &str)] = &[
     ("recovery_mode_key", "seed_encrypted"),
     ("recovery_hand_backs", "delivery_encrypted"),
     ("recovery_backup_pieces", "piece_encrypted"),
-    // the_inbox_survives_a_storage_rekey in receive_inbox_tests.rs.
+    // receive_inbox_tests, identifying_columns_at_rest_tests, rekey_coverage_tests,
+    // label_hmac (recomputed), duress_at_rest_tests:
     ("inbox_key", "private_key_encrypted"),
-    // the_vcard_uid_lookup_survives_a_rekey in
-    // identifying_columns_at_rest_tests.rs (value and lookup hash).
     ("contacts", "original_uid_encrypted"),
     ("contacts", "original_uid_hmac"),
-    // test_rekey_preserves_label_bio_and_avatar_overrides in
-    // rekey_coverage_tests.rs.
     ("visibility_labels", "avatar_override_encrypted"),
     ("visibility_labels", "bio_override_encrypted"),
-    // Recomputed (not re-encrypted) during rekey; populated and checked in
-    // this file through label_hmac rather than through the fixtures.
     ("visibility_labels", "name_hmac"),
-    // Re-sealed whole from the duress tables above;
-    // the_duress_content_survives_a_storage_rekey in duress_at_rest_tests.rs.
     ("duress_content", "content_encrypted"),
+    // ADR-089 root-delegated recovery (vauchi/private#1664): root_delegated_*_tests.rs.
+    ("contact_root_delegated_pins", "pin_encrypted"),
 ];
 
 // @internal

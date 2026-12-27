@@ -464,3 +464,12 @@ impl ContactExchangeLocation {
         }
     }
 }
+
+/// A contact's ADR-089 root-delegated identity pin transferred across the
+/// owner's devices (vauchi/private#1664, Slice 4). Contains only public pins
+/// and verified certificates — never `R` or `E` secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactRootDelegatedPinSyncData {
+    pub contact_id: String,
+    pub pin: crate::recovery::root_delegated_certificates::RootDelegatedPinRecord,
+}

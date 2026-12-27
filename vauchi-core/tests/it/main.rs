@@ -673,6 +673,7 @@ mod revocation_protocol_tests;
 mod rng_tests;
 mod root_delegated_certificates_tests;
 mod root_delegated_pq_primitives_tests;
+mod root_delegated_storage_acceptance_tests;
 mod root_delegated_wire_tests;
 mod rqrr_fork_tests;
 mod safety_alert_fact_storage_tests;

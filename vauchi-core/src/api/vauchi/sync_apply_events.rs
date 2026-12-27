@@ -40,6 +40,7 @@ pub(super) fn sync_item_event(item: &SyncItem) -> Option<VauchiEvent> {
         SyncItem::RekeySettled { .. }
         | SyncItem::DeviceRegistryChanged { .. }
         | SyncItem::ContactRegistryReceived { .. }
+        | SyncItem::ContactRootDelegatedPinUpdated { .. }
         | SyncItem::ContactActivationChanged { .. } => None,
         SyncItem::CardUpdated { field_label, .. } => Some(VauchiEvent::OwnCardUpdated {
             changed_fields: vec![field_label.clone()],
@@ -149,5 +150,27 @@ pub(super) fn sync_item_event(item: &SyncItem) -> Option<VauchiEvent> {
         SyncItem::DeletionScheduled { .. }
         | SyncItem::DeletionCancelled { .. }
         | SyncItem::WipeThisDevice { .. } => None,
+    }
+}
+
+/// Returns the target `contact_id` for contact-scoped sync items that park
+/// when the contact has not yet arrived on a sibling device.
+pub(super) fn contact_scoped_id(item: &SyncItem) -> Option<&str> {
+    match item {
+        SyncItem::ContactRegistryReceived { contact_id, .. }
+        | SyncItem::ContactRootDelegatedPinUpdated { contact_id, .. }
+        | SyncItem::ContactActivationChanged { contact_id, .. }
+        | SyncItem::ContactTrustChanged { contact_id, .. }
+        | SyncItem::ProposalTrustChanged { contact_id, .. }
+        | SyncItem::PersonalNoteChanged { contact_id, .. }
+        | SyncItem::PersonalNoteRemoved { contact_id, .. }
+        | SyncItem::ContactFieldNoteChanged { contact_id, .. }
+        | SyncItem::ContactArchived { contact_id, .. }
+        | SyncItem::ContactUnarchived { contact_id, .. }
+        | SyncItem::ContactIgnored { contact_id, .. }
+        | SyncItem::ContactUnignored { contact_id, .. }
+        | SyncItem::ContactBlocked { contact_id, .. }
+        | SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.as_str()),
+        _ => None,
     }
 }

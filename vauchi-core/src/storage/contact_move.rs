@@ -55,6 +55,11 @@ pub const CONTACT_REFERENCES: &[(&str, &str, ContactReference)] = &[
     ("decoy_ids", "contact_id", ContactReference::Id),
     ("field_validations", "contact_id", ContactReference::Id),
     ("recovery_responses", "contact_id", ContactReference::Id),
+    (
+        "contact_root_delegated_pins",
+        "contact_id",
+        ContactReference::Id,
+    ),
     ("resync_honored", "contact_id", ContactReference::Id),
     ("pending_updates", "contact_id", ContactReference::StaleId),
     ("replay_nonces", "contact_id", ContactReference::StaleId),

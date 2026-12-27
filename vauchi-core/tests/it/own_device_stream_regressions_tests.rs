@@ -279,30 +279,40 @@ fn review_f6_in_memory_emergency_wipe_clears_pending_remote_wipe() {
     );
 }
 
-/// Review F7 / Redteam F3 regression: version-1 and version-2 compact link
-/// snapshots still decode cleanly via `from_wire_bytes`, while v3 preserves
-/// revisions and owed pictures.
+/// Review F7 / Redteam F3 regression: version-1, version-2, and version-3
+/// compact link snapshots still decode cleanly via `from_wire_bytes`, while v4
+/// preserves revisions, owed pictures, and ADR-089 root-delegated pins.
 // @internal
 #[test]
 fn review_f7_redteam_f3_v1_compact_snapshot_bytes_still_decode() {
     let empty = DeviceSyncPayload::empty();
-    let v3_bytes = empty.to_compact_bytes().expect("v3 encode");
-    assert_eq!(v3_bytes[0], 3);
+    let v4_bytes = empty.to_compact_bytes().expect("v4 encode");
+    assert_eq!(v4_bytes[0], 4);
 
-    assert_eq!(&v3_bytes[v3_bytes.len() - 2..], &[0x00, 0x00]);
-    let mut v2_bytes = v3_bytes[..v3_bytes.len() - 1].to_vec();
+    assert_eq!(&v4_bytes[v4_bytes.len() - 3..], &[0x00, 0x00, 0x00]);
+    let mut v3_bytes = v4_bytes[..v4_bytes.len() - 1].to_vec();
+    v3_bytes[0] = 3;
+    let decoded_v3 = DeviceSyncPayload::from_wire_bytes(&v3_bytes).expect("v3 must decode");
+    assert_eq!(decoded_v3.version, 0);
+    assert!(decoded_v3.contact_card_revisions.is_empty());
+    assert!(decoded_v3.owed_pictures.is_empty());
+    assert!(decoded_v3.contact_root_delegated_pins.is_empty());
+
+    let mut v2_bytes = v4_bytes[..v4_bytes.len() - 2].to_vec();
     v2_bytes[0] = 2;
     let decoded_v2 = DeviceSyncPayload::from_wire_bytes(&v2_bytes).expect("v2 must decode");
     assert_eq!(decoded_v2.version, 0);
     assert!(decoded_v2.contact_card_revisions.is_empty());
     assert!(decoded_v2.owed_pictures.is_empty());
+    assert!(decoded_v2.contact_root_delegated_pins.is_empty());
 
-    let mut v1_bytes = v3_bytes[..v3_bytes.len() - 2].to_vec();
+    let mut v1_bytes = v4_bytes[..v4_bytes.len() - 3].to_vec();
     v1_bytes[0] = 1;
     let decoded_v1 = DeviceSyncPayload::from_wire_bytes(&v1_bytes).expect("v1 must decode");
     assert_eq!(decoded_v1.version, 0);
     assert!(decoded_v1.contact_card_revisions.is_empty());
     assert!(decoded_v1.owed_pictures.is_empty());
+    assert!(decoded_v1.contact_root_delegated_pins.is_empty());
 
     let mut with_rev = DeviceSyncPayload::empty();
     with_rev

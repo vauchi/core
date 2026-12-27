@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 134] = [
+const MIGRATIONS: [Migration; 135] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -960,6 +960,11 @@ const MIGRATIONS: [Migration; 134] = [
         name: "contact_save_to_address_book",
         action: MigrationAction::Callback(migrate_v134_contact_save_to_address_book),
     },
+    Migration {
+        version: 135,
+        name: "contact_root_delegated_pins",
+        action: MigrationAction::Sql(MIGRATION_V135_CONTACT_ROOT_DELEGATED_PINS),
+    },
 ];
 
 /// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
@@ -972,6 +977,18 @@ CREATE TABLE IF NOT EXISTS block_wipes (
     requested_at INTEGER NOT NULL,
     card_encrypted BLOB,
     started_at INTEGER
+);
+";
+
+/// v135 (vauchi/private#1664, ADR-089 Slice 4): per-contact encrypted
+/// root-delegated identity pins (root/emergency public keys, monotonic
+/// generation/sequence, registry hash, active certs, retired ids, and
+/// restored-backup uncertainty flag).
+const MIGRATION_V135_CONTACT_ROOT_DELEGATED_PINS: &str = "
+CREATE TABLE IF NOT EXISTS contact_root_delegated_pins (
+    contact_id TEXT PRIMARY KEY NOT NULL,
+    pin_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
 );
 ";
 

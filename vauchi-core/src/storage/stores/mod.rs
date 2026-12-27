@@ -48,6 +48,7 @@ mod recovery;
 mod registry_activation;
 mod replay;
 mod retry;
+mod root_delegated_pin;
 mod safety_alert;
 mod self_removal;
 pub(in crate::storage) mod stream;
@@ -101,6 +102,7 @@ pub use receive_tokens::ReceiveTokenStore;
 pub use recovery::RecoveryStore;
 pub use replay::ReplayStore;
 pub use retry::RetryStore;
+pub use root_delegated_pin::RootDelegatedPinStore;
 pub use safety_alert::{GenesisFactWrite, SafetyAlertFactStore, StoredSafetyAlertFact};
 pub use self_removal::{SelfRemovalState, SelfRemovalStore};
 #[cfg(feature = "notice-core")]

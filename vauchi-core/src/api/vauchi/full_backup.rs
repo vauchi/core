@@ -209,6 +209,17 @@ impl ProfileEngine {
                         .device()
                         .save_contact_device_pins(&routing.contact_id, &routing.pins)?;
                 }
+                for pin_entry in &snapshot.contact_root_delegated_pins {
+                    let restored_pin =
+                        crate::recovery::root_delegated_certificates::PinnedIdentityState::from_record(
+                            &pin_entry.pin,
+                        )
+                        .map_err(|e| VauchiError::InvalidState(e.to_string()))?
+                        .mark_restored_from_backup();
+                    storage
+                        .root_delegated_pins()
+                        .save_pin(&pin_entry.contact_id, &restored_pin, now)?;
+                }
                 for group in &groups {
                     storage.labels().save_group(group)?;
                 }

@@ -83,6 +83,20 @@ impl BackupSnapshot {
         if !routing_ids.is_subset(&ids) {
             return Err(invalid());
         }
+        let pin_ids = unique(
+            self.contact_root_delegated_pins
+                .iter()
+                .map(|entry| entry.contact_id.as_str()),
+        )?;
+        if !pin_ids.is_subset(&ids) {
+            return Err(invalid());
+        }
+        for entry in &self.contact_root_delegated_pins {
+            crate::recovery::root_delegated_certificates::PinnedIdentityState::from_record(
+                &entry.pin,
+            )
+            .map_err(|_| invalid())?;
+        }
         for (state, contact) in self.contacts.iter().zip(&contacts) {
             state.validate(contact)?;
             validate_card(contact.card())?;

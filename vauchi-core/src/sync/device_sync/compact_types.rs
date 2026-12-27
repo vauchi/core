@@ -261,3 +261,12 @@ pub(super) struct CompactSnapshotV3 {
     pub(super) v2: CompactSnapshotV2,
     pub(super) owed_pictures: Vec<super::OwedPictureRef>,
 }
+
+/// Version-4 compact snapshot: v3 layout followed by ADR-089 per-contact
+/// `contact_root_delegated_pins` (vauchi/private#1664, Slice 4), preserving
+/// full backward decode of v1, v2, and v3 snapshots.
+#[derive(Serialize, Deserialize)]
+pub(super) struct CompactSnapshotV4 {
+    pub(super) v3: CompactSnapshotV3,
+    pub(super) contact_root_delegated_pins: Vec<super::ContactRootDelegatedPinSyncData>,
+}

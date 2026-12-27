@@ -80,6 +80,13 @@ fn secret_type_contract() {
     assert!(has_zeroizing_drop::<
         vauchi_core::recovery::root_delegated_primitives::ReconstructedEmergencySeed,
     >());
+    // ADR-089 Slice 4 (vauchi/private#1664): ephemeral root/emergency custody.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_custody::EphemeralRootCustody,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_custody::EphemeralEmergencyCustody,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use crate::contact::Contact;
 use crate::limits::OwnerText;
 use crate::storage::{Storage, StorageError};
-use crate::sync::device_sync::ContactDeviceRegistrySyncData;
+use crate::sync::device_sync::{ContactDeviceRegistrySyncData, ContactRootDelegatedPinSyncData};
 use crate::sync::{DeviceSyncError, DeviceSyncPayload};
 
 /// Every non-deleted contact (shown and archived) read in a single query;
@@ -44,6 +44,27 @@ pub(super) fn collect_contact_device_registries(
         })
         .collect::<Result<Vec<_>, StorageError>>()
         .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))
+}
+
+/// Verified per-contact ADR-089 root-delegated identity pins for the link snapshot.
+pub(super) fn collect_contact_root_delegated_pins(
+    storage: &Storage,
+) -> Result<Vec<ContactRootDelegatedPinSyncData>, DeviceSyncError> {
+    storage
+        .root_delegated_pins()
+        .list_pins()
+        .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+        .into_iter()
+        .map(|(contact_id, pin)| {
+            let record = pin
+                .to_record()
+                .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            Ok(ContactRootDelegatedPinSyncData {
+                contact_id,
+                pin: record,
+            })
+        })
+        .collect()
 }
 
 /// Refuses a snapshot holding text over its limit, naming the item: the
@@ -163,6 +184,14 @@ fn drop_left_out_topology_and_rekey(
     for contact_id in storage.device().list_contact_device_pin_ids()? {
         if !registries.contains(contact_id.as_str()) {
             storage.device().delete_contact_device_pins(&contact_id)?;
+        }
+    }
+    let root_pins: HashSet<&str> = (payload.contact_root_delegated_pins.iter())
+        .map(|entry| entry.contact_id.as_str())
+        .collect();
+    for (contact_id, _) in storage.root_delegated_pins().list_pins()? {
+        if !root_pins.contains(contact_id.as_str()) {
+            storage.root_delegated_pins().delete_pin(&contact_id)?;
         }
     }
     let activations: HashSet<&str> = (payload.contact_activations.iter())

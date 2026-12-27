@@ -13,8 +13,9 @@ use crate::contact::Contact;
 
 use super::{
     ContactActivationSyncData, ContactDeviceRegistrySyncData, ContactExchangeLocation,
-    ContactSyncData, DeviceSyncError, GroupSyncData, GroupedStamps, ImportedContactSyncData,
-    OwedPictureRef, PlaceSyncData, RecoveryRekeySyncData, TagSyncData,
+    ContactRootDelegatedPinSyncData, ContactSyncData, DeviceSyncError, GroupSyncData,
+    GroupedStamps, ImportedContactSyncData, OwedPictureRef, PlaceSyncData, RecoveryRekeySyncData,
+    TagSyncData,
 };
 
 /// One contact-card revision watermark snapshotted during device linking
@@ -95,6 +96,9 @@ pub struct DeviceSyncPayload {
     /// post-Ack burst or own-device stream (vauchi/private#1486 / #1528, Slice 9e).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub owed_pictures: Vec<OwedPictureRef>,
+    /// Per-contact ADR-089 root-delegated identity pins (vauchi/private#1664, Slice 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact_root_delegated_pins: Vec<ContactRootDelegatedPinSyncData>,
     /// Version number for conflict resolution.
     pub version: u64,
 }
@@ -119,6 +123,7 @@ impl DeviceSyncPayload {
             conflict_stamps: None,
             contact_card_revisions: Vec::new(),
             owed_pictures: Vec::new(),
+            contact_root_delegated_pins: Vec::new(),
             version: 0,
         }
     }
@@ -161,6 +166,7 @@ impl DeviceSyncPayload {
             conflict_stamps: None,
             contact_card_revisions: Vec::new(),
             owed_pictures: Vec::new(),
+            contact_root_delegated_pins: Vec::new(),
             version,
         }
     }
@@ -211,6 +217,16 @@ impl DeviceSyncPayload {
         registries: Vec<ContactDeviceRegistrySyncData>,
     ) -> Self {
         self.contact_device_registries = registries;
+        self
+    }
+
+    /// Attaches per-contact ADR-089 root-delegated pins to the owner-device payload.
+    #[must_use]
+    pub fn with_contact_root_delegated_pins(
+        mut self,
+        pins: Vec<ContactRootDelegatedPinSyncData>,
+    ) -> Self {
+        self.contact_root_delegated_pins = pins;
         self
     }
 
@@ -289,7 +305,7 @@ impl DeviceSyncPayload {
         super::compact_snapshot::decode_compact_snapshot(bytes)
     }
 
-    /// Decodes either the compact binary boundary format (`0x01`/`0x02`/`0x03 || postcard`)
+    /// Decodes either the compact binary boundary format (`0x01`..=`0x04` || postcard)
     /// or a legacy UTF-8 JSON snapshot (`{...}`).
     pub fn from_wire_bytes(bytes: &[u8]) -> Result<Self, DeviceSyncError> {
         if matches!(
@@ -297,6 +313,7 @@ impl DeviceSyncPayload {
             Some(
                 &super::compact_snapshot::COMPACT_SNAPSHOT_VERSION_V1
                     | &super::compact_snapshot::COMPACT_SNAPSHOT_VERSION_V2
+                    | &super::compact_snapshot::COMPACT_SNAPSHOT_VERSION_V3
                     | &super::COMPACT_SNAPSHOT_VERSION
             )
         ) {

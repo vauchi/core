@@ -14,7 +14,7 @@ use crate::sync::device_sync::{FieldStamp, SyncItem};
 use super::super::error::{VauchiError, VauchiResult};
 use super::super::events::VauchiEvent;
 use super::ProfileEngine;
-use super::sync_apply_events::sync_item_event;
+use super::sync_apply_events::{contact_scoped_id, sync_item_event};
 
 /// Deterministic content hash of a contact card used as tie-breaker in
 /// cross-source card revision ordering (T19, consult F4).
@@ -114,6 +114,7 @@ impl ProfileEngine {
             item,
             SyncItem::DeviceRegistryChanged { .. }
                 | SyncItem::ContactRegistryReceived { .. }
+                | SyncItem::ContactRootDelegatedPinUpdated { .. }
                 | SyncItem::ContactActivationChanged { .. }
                 | SyncItem::ContactAdded { .. }
                 | SyncItem::ContactAddedWithRegistry { .. }
@@ -188,6 +189,7 @@ impl ProfileEngine {
             | SyncItem::ContactBlocked { .. }
             | SyncItem::ContactUnblocked { .. }
             | SyncItem::ContactRegistryReceived { .. }
+            | SyncItem::ContactRootDelegatedPinUpdated { .. }
             | SyncItem::ContactActivationChanged { .. } => {
                 self.apply_contact_scoped_item(item, event)
             }
@@ -422,6 +424,15 @@ impl ProfileEngine {
                 ..
             } => match self.apply_contact_registry_received(contact_id, registry_json, pins) {
                 Ok(()) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
+                Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
+                Err(err) => Err(err),
+            },
+            SyncItem::ContactRootDelegatedPinUpdated {
+                ref contact_id,
+                ref pin,
+                timestamp,
+            } => match self.apply_contact_root_delegated_pin_sync(contact_id, pin, timestamp) {
+                Ok(_) => Ok(ApplyOutcome::applied(event.into_iter().collect())),
                 Err(VauchiError::InvalidState(_)) => Ok(ApplyOutcome::SkippedDomainRejection),
                 Err(err) => Err(err),
             },
@@ -953,25 +964,6 @@ pub(super) fn same_shared_key(
         (Some(ka), Some(kb)) => bool::from(ka.as_bytes().ct_eq(kb.as_bytes())),
         (None, None) => true,
         _ => false,
-    }
-}
-
-fn contact_scoped_id(item: &SyncItem) -> Option<&str> {
-    match item {
-        SyncItem::ContactRegistryReceived { contact_id, .. }
-        | SyncItem::ContactActivationChanged { contact_id, .. }
-        | SyncItem::ContactTrustChanged { contact_id, .. }
-        | SyncItem::ProposalTrustChanged { contact_id, .. }
-        | SyncItem::PersonalNoteChanged { contact_id, .. }
-        | SyncItem::PersonalNoteRemoved { contact_id, .. }
-        | SyncItem::ContactFieldNoteChanged { contact_id, .. }
-        | SyncItem::ContactArchived { contact_id, .. }
-        | SyncItem::ContactUnarchived { contact_id, .. }
-        | SyncItem::ContactIgnored { contact_id, .. }
-        | SyncItem::ContactUnignored { contact_id, .. }
-        | SyncItem::ContactBlocked { contact_id, .. }
-        | SyncItem::ContactUnblocked { contact_id, .. } => Some(contact_id.as_str()),
-        _ => None,
     }
 }
 

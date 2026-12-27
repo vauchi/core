@@ -72,6 +72,25 @@ impl BackupSnapshot {
                 })
             })
             .collect();
+        let mut root_pins = Vec::new();
+        for (contact_id, pin) in storage
+            .root_delegated_pins()
+            .list_pins()
+            .map_err(map_error)?
+        {
+            if contact_ids.contains(contact_id.as_str()) {
+                let record = pin.to_record().map_err(|_| {
+                    BackupError::Serialization("Could not serialize root-delegated pin".into())
+                })?;
+                root_pins.push(
+                    super::super::backup::snapshot::ContactRootDelegatedPinBackup {
+                        contact_id,
+                        pin: record,
+                    },
+                );
+            }
+        }
+        snapshot.contact_root_delegated_pins = root_pins;
         Ok(snapshot)
     }
 }

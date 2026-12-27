@@ -99,6 +99,8 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     // V133 block wipes (ADR-056 amendment 2026-12-15)
     ("block_wipes", "name_encrypted"),
     ("block_wipes", "card_encrypted"),
+    // V135 root-delegated contact identity pins (ADR-089 Slice 4)
+    ("contact_root_delegated_pins", "pin_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -374,6 +376,14 @@ impl Storage {
         self.rekey_nullable_column(old_key, new_key, "block_wipes", "name_encrypted")?;
         self.rekey_nullable_column(old_key, new_key, "block_wipes", "card_encrypted")?;
         report("block_wipes");
+
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "contact_root_delegated_pins",
+            "pin_encrypted",
+        )?;
+        report("contact_root_delegated_pins");
 
         self.rekey_version_vector(old_key, new_key)?;
         report("version_vector");

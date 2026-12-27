@@ -32,8 +32,10 @@ use crate::recovery::root_delegated_wire::{
 };
 
 pub mod issue;
+mod snapshot;
 mod verify;
 
+pub use snapshot::RootDelegatedPinRecord;
 pub use verify::{
     verify_device_certificate, verify_device_kem_key, verify_recovery_challenge,
     verify_registry_state_response,
@@ -85,6 +87,8 @@ pub enum RootDelegatedCertError {
     UnknownResponderDevice,
     #[error("root and emergency public keys must be distinct")]
     IdenticalRootAndEmergencyKeys,
+    #[error("persisted or synced root-delegated pin record failed integrity validation")]
+    CorruptedPinRecord,
 }
 
 /// Result of applying a verified registry or emergency-rotation certificate.

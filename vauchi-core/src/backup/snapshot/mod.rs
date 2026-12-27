@@ -47,6 +47,15 @@ pub(crate) struct BackupSnapshot {
     pub device_registry: Option<DeviceRegistry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contact_routing: Vec<ContactRoutingBackup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contact_root_delegated_pins: Vec<ContactRootDelegatedPinBackup>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ContactRootDelegatedPinBackup {
+    pub contact_id: String,
+    pub pin: crate::recovery::root_delegated_certificates::RootDelegatedPinRecord,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -99,6 +108,7 @@ impl BackupSnapshot {
             duress: None,
             device_registry: None,
             contact_routing: Vec::new(),
+            contact_root_delegated_pins: Vec::new(),
         };
         snapshot.normalize_references()?;
         Ok(snapshot)

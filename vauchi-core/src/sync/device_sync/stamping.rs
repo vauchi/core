@@ -55,6 +55,7 @@ impl super::SyncItem {
             | I::ContactRekeyed { timestamp, .. }
             | I::RekeySettled { timestamp, .. }
             | I::ContactRegistryReceived { timestamp, .. }
+            | I::ContactRootDelegatedPinUpdated { timestamp, .. }
             | I::ContactActivationChanged { timestamp, .. }
             | I::CardUpdated { timestamp, .. }
             | I::CardFieldSynced { timestamp, .. }

@@ -44,9 +44,9 @@ pub use stamp_groups::{GroupedStamps, StampingDevice};
 mod sync_data;
 
 pub use sync_data::{
-    ContactExchangeLocation, ContactRekeySyncData, ContactSyncData, GroupSyncData,
-    ImportedContactSyncData, PlaceSyncData, RecoveryRekeySyncData, RekeySettledSyncData,
-    RekeyWaitingSyncData, TagSyncData,
+    ContactExchangeLocation, ContactRekeySyncData, ContactRootDelegatedPinSyncData,
+    ContactSyncData, GroupSyncData, ImportedContactSyncData, PlaceSyncData, RecoveryRekeySyncData,
+    RekeySettledSyncData, RekeyWaitingSyncData, TagSyncData,
 };
 
 /// Why a device is being linked.
@@ -238,6 +238,18 @@ pub enum SyncItem {
         /// (private#970). `#[serde(default)]` for items from older devices.
         #[serde(default)]
         pins: crate::identity::PinnedDeviceKeys,
+    },
+
+    /// A contact's ADR-089 root-delegated identity pin advanced or reconciled
+    /// (vauchi/private#1664, Slice 4). Siblings verify the record before
+    /// persisting and refuse stale sequence downgrades.
+    ContactRootDelegatedPinUpdated {
+        /// Existing exchanged contact whose root-delegated pin updated.
+        contact_id: String,
+        /// Verified durable pin record (public keys and signed certs only).
+        pin: crate::recovery::root_delegated_certificates::RootDelegatedPinRecord,
+        /// Timestamp when this device updated or reconciled the pin.
+        timestamp: u64,
     },
 
     /// This identity's F4 activation handshake state for a contact changed.
@@ -615,6 +627,7 @@ impl SyncItem {
             SyncItem::RekeySettled { timestamp, .. } => *timestamp,
             SyncItem::DeviceRegistryChanged { version, .. } => *version,
             SyncItem::ContactRegistryReceived { timestamp, .. } => *timestamp,
+            SyncItem::ContactRootDelegatedPinUpdated { timestamp, .. } => *timestamp,
             SyncItem::ContactActivationChanged { timestamp, .. } => *timestamp,
             SyncItem::CardUpdated { timestamp, .. } => *timestamp,
             SyncItem::CardFieldSynced { timestamp, .. } => *timestamp,

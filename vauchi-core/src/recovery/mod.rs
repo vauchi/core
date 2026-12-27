@@ -43,6 +43,7 @@ pub mod guardian;
 mod proofs;
 pub mod rekey;
 pub mod root_delegated_certificates;
+pub mod root_delegated_custody;
 pub mod root_delegated_primitives;
 pub mod root_delegated_wire;
 pub mod sealed_box;

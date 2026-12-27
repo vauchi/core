@@ -564,6 +564,9 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                                 is_winner: r.is_winner,
                             })
                             .collect(),
+                    )
+                    .with_contact_root_delegated_pins(
+                        super::snapshot_scope::collect_contact_root_delegated_pins(self.storage)?,
                     ),
             )
         })?;
@@ -803,6 +806,19 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                 self.storage
                     .sync()
                     .save_contact_card_revisions_snapshot(&rows)
+                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+            }
+
+            let now = self.storage.clock().unix_seconds();
+            for pin_data in &payload.contact_root_delegated_pins {
+                let pin =
+                    crate::recovery::root_delegated_certificates::PinnedIdentityState::from_record(
+                        &pin_data.pin,
+                    )
+                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
+                self.storage
+                    .root_delegated_pins()
+                    .save_pin(&pin_data.contact_id, &pin, now)
                     .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
             }
 

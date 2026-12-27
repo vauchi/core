@@ -108,6 +108,9 @@ pub(crate) fn conflict_key(item: &SyncItem) -> String {
         SyncItem::ContactRegistryReceived { contact_id, .. } => {
             format!("contact_registry:{}", contact_id)
         }
+        SyncItem::ContactRootDelegatedPinUpdated { contact_id, .. } => {
+            format!("contact_root_delegated_pin:{}", contact_id)
+        }
         SyncItem::ContactActivationChanged { contact_id, .. } => {
             format!("contact_activation:{}", contact_id)
         }

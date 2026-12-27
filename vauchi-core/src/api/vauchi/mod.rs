@@ -83,6 +83,7 @@ mod registry_sibling_apply;
 #[cfg(feature = "network-http")]
 mod relay_purge;
 mod resync;
+mod root_delegated_contacts;
 mod sealed_events;
 mod sealed_profile;
 mod sealing;

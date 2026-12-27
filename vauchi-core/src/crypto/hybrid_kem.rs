@@ -210,12 +210,11 @@ impl fmt::Debug for HybridKemEncapsulation {
 /// Secret keypair for mandatory hybrid X25519 + ML-KEM-768 decapsulation.
 ///
 /// Does not implement `Clone`. Zeroizes both secret keys on drop.
+#[derive(ZeroizeOnDrop)]
 pub struct HybridKemKeyPair {
     x25519: X25519KeyPair,
     mlkem_dk: DecapsulationKey<MlKem768>,
 }
-
-impl ZeroizeOnDrop for HybridKemKeyPair {}
 
 impl fmt::Debug for HybridKemKeyPair {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

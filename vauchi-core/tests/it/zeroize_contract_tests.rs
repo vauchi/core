@@ -13,9 +13,6 @@
 //! Page: `_private/docs/lint-errors/vrs01-zeroize-contract.md`
 //!
 //! Deliberately NOT listed (each with its reason):
-//! - X25519 key pair containers — hold dalek `StaticSecret`, which zeroizes
-//!   itself on drop; the container cannot derive `Zeroize` because
-//!   `StaticSecret` does not expose it (field-level guarantee).
 //! - `ConfirmationEscrowKeys` — carries only public hex gate/slot
 //!   hashes, no key material.
 //! - `DoubleRatchetState` — secret material at rest (ADR-015) but a
@@ -65,6 +62,24 @@ fn secret_type_contract() {
     >());
     assert!(has_zeroizing_drop::<vauchi_core::platform::SealedSecret>());
     assert!(has_zeroizing_drop::<vauchi_core::api::RelayExchangeOffer>());
+    assert!(has_zeroizing_drop::<vauchi_core::crypto::X25519KeyPair>());
+    // ADR-089 Slice 2 (vauchi/private#1664): post-quantum signing, hybrid KEM,
+    // and guardian recovery seed/share containers.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::crypto::pq_signing::MlDsa44KeyPair,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::crypto::hybrid_kem::HybridKemKeyPair,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_primitives::RootSeedBundle,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_primitives::OpenedGuardianShare,
+    >());
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_primitives::ReconstructedEmergencySeed,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

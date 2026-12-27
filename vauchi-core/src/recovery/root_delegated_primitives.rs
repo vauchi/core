@@ -76,17 +76,19 @@ pub enum RootDelegatedPrimitivesError {
 
 /// Ephemeral bundle holding independent 32-byte `R` and `E` seeds and their
 /// deterministic ML-DSA-44 keypairs (zeroized on drop; never `Clone`).
+#[derive(ZeroizeOnDrop)]
 pub struct RootSeedBundle {
     root_seed: Zeroizing<[u8; SEED_LEN]>,
     emergency_seed: Zeroizing<[u8; SEED_LEN]>,
     root_kp: MlDsa44KeyPair,
     emergency_kp: MlDsa44KeyPair,
+    #[zeroize(skip)]
     identity_id: [u8; 32],
+    #[zeroize(skip)]
     root_pk_fp: [u8; 32],
+    #[zeroize(skip)]
     emergency_pk_fp: [u8; 32],
 }
-
-impl ZeroizeOnDrop for RootSeedBundle {}
 
 impl fmt::Debug for RootSeedBundle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -207,14 +209,13 @@ pub fn split_emergency_seed(
 }
 
 /// A decrypted guardian share ready for 2-of-3 reconstruction (zeroized on drop).
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct OpenedGuardianShare {
     share_index: u8,
     ceremony_id: [u8; 16],
     emergency_pk_fp: [u8; 32],
     share_value: Zeroizing<[u8; SEED_LEN]>,
 }
-
-impl ZeroizeOnDrop for OpenedGuardianShare {}
 
 impl fmt::Debug for OpenedGuardianShare {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -241,13 +242,13 @@ impl OpenedGuardianShare {
 
 /// Verified reconstructed emergency seed `E` and derived ML-DSA-44 keypair
 /// (zeroized on drop; never `Clone`).
+#[derive(ZeroizeOnDrop)]
 pub struct ReconstructedEmergencySeed {
     emergency_seed: Zeroizing<[u8; SEED_LEN]>,
     emergency_kp: MlDsa44KeyPair,
+    #[zeroize(skip)]
     emergency_pk_fp: [u8; 32],
 }
-
-impl ZeroizeOnDrop for ReconstructedEmergencySeed {}
 
 impl fmt::Debug for ReconstructedEmergencySeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -60,11 +60,10 @@ pub enum PqSigningError {
 ///
 /// Intentionally does not implement `Clone` to prevent untracked copies of
 /// secret key material. Zeroizes both the seed and expanded key on drop.
+#[derive(ZeroizeOnDrop)]
 pub struct MlDsa44KeyPair {
     signing_key: SigningKey<MlDsa44>,
 }
-
-impl ZeroizeOnDrop for MlDsa44KeyPair {}
 
 impl fmt::Debug for MlDsa44KeyPair {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

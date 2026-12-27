@@ -19,7 +19,7 @@
 )]
 
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::Zeroizing;
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// Error returned when a Diffie-Hellman computation produces a non-contributory output
 /// (e.g., the all-zero shared secret from a small-subgroup public key).
@@ -30,10 +30,12 @@ pub struct DhError;
 /// X25519 keypair for key agreement.
 ///
 /// Used for establishing shared secrets during contact exchange.
+#[derive(ZeroizeOnDrop)]
 pub struct X25519KeyPair {
     /// The static secret key
     secret: StaticSecret,
     /// The public key (cached for efficiency)
+    #[zeroize(skip)]
     public: PublicKey,
 }
 
@@ -91,5 +93,5 @@ impl X25519KeyPair {
     }
 }
 
-// No manual Drop needed: x25519-dalek's StaticSecret implements ZeroizeOnDrop.
-// PublicKey is not secret material.
+// PublicKey is not secret material (`#[zeroize(skip)]`); `secret: StaticSecret`
+// satisfies `ZeroizeOnDrop` at compile time via `#[derive(ZeroizeOnDrop)]`.

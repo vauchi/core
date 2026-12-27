@@ -28,6 +28,17 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 unused-ignored-advisory = "deny"
 
 [[advisories.ignore]]
+id = "RUSTSEC-2026-0620"
+reason = """\
+  issue=vauchi/private#727; owner=maintainer; class=vulnerability; \
+  introduced=2026-12-27; review-by=2027-01-26; \
+  exit=1Password/cpace#1 (curve25519-dalek 5.1) merges or we fork it; \
+  curve25519-dalek 4.1.4 pulled by 1Password/cpace (default-features=false); \
+  affects only the AVX-512 backend which 4.x enables only on nightly with \
+  avx512ifma; Vauchi builds on stable Rust using serial/fiat/AVX2 backends \
+  which are unaffected"""
+
+[[advisories.ignore]]
 id = "RUSTSEC-2026-0374"
 reason = """\
   issue=vauchi/private#718; owner=maintainer; class=warning; \

@@ -56,6 +56,12 @@ ed25519-dalek = { version = "3.0", features = ["rand_core"] }
 sha2 = "0.10"
 hmac = "0.12"
 hkdf = "0.12"
+# Post-quantum primitives approved for ADR-089 root-delegated device recovery
+# (ADR-061 ML-KEM-768, ADR-063 ML-DSA-44; pre-release audit gate documented in
+# spec/src/crypto-and-models.md). Compile-time ZeroizeOnDrop assertions in
+# crypto/pq_signing.rs and crypto/hybrid_kem.rs enforce key wiping.
+ml-kem = { version = "0.3.8", default-features = false, features = ["zeroize"] }
+ml-dsa = { version = "0.1.3", default-features = false, features = ["zeroize"] }
 # Link exchange PAKE: 1Password's Cure53-audited CPace (Ristretto255 + SHA-512),
 # pinned to the audited commit (ADR-002 amendment 2026-12-27).
 pake-cpace = { git = "https://github.com/1Password/cpace.git", rev = "7e2e42c7d359969f4356292c2bd2cf3ff6eeeecc", version = "=0.1.0" }

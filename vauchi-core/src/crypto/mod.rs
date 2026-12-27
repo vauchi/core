@@ -6,12 +6,14 @@ pub mod cek;
 pub mod chain;
 pub mod encryption;
 pub mod hkdf;
+pub mod hybrid_kem;
 pub mod ohttp_key_trust;
 pub mod padding;
 #[cfg(kani)]
 mod padding_proofs;
 pub mod password_kdf;
 pub mod pinning;
+pub mod pq_signing;
 pub mod random;
 pub mod ratchet;
 #[cfg(feature = "testing")]

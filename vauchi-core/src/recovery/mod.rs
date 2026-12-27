@@ -42,6 +42,7 @@ pub mod guardian;
 #[cfg(kani)]
 mod proofs;
 pub mod rekey;
+pub mod root_delegated_primitives;
 pub mod root_delegated_wire;
 pub mod sealed_box;
 

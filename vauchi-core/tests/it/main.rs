@@ -674,6 +674,7 @@ mod rng_tests;
 mod root_delegated_certificates_tests;
 mod root_delegated_guardian_recovery_tests;
 mod root_delegated_guardians_tests;
+mod root_delegated_maintenance_tests;
 mod root_delegated_pq_primitives_tests;
 mod root_delegated_setup_tests;
 mod root_delegated_storage_acceptance_tests;

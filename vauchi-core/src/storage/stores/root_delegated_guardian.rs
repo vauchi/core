@@ -11,6 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{SymmetricKey, decrypt, encrypt};
 use crate::recovery::root_delegated_guardians::{GuardianSlotRecord, KeptGuardianShare};
+use crate::recovery::root_delegated_maintenance::PendingRecoveryContactRecord;
 
 use super::super::{Storage, StorageError};
 
@@ -158,6 +159,85 @@ impl RootDelegatedGuardianStore<'_> {
             "DELETE FROM root_delegated_kept_shares WHERE ceremony_id_hex = ?1",
             params![key_hex],
         )?;
+        Ok(())
+    }
+
+    /// Saves or updates an encrypted per-contact pending-recovery tracking record.
+    pub fn save_pending_recovery(
+        &self,
+        record: &PendingRecoveryContactRecord,
+        now: u64,
+    ) -> Result<(), StorageError> {
+        let plain =
+            serde_json::to_vec(record).map_err(|e| StorageError::Serialization(e.to_string()))?;
+        let encrypted = encrypt(self.key, &plain)
+            .map_err(|e| StorageError::Encryption(format!("encrypt pending recovery: {e}")))?;
+        self.conn.execute(
+            "INSERT INTO root_delegated_pending_recovery (contact_id, state_encrypted, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(contact_id) DO UPDATE SET
+               state_encrypted = excluded.state_encrypted,
+               updated_at = excluded.updated_at",
+            params![record.contact_id, encrypted, now as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Loads one per-contact pending-recovery tracking record.
+    pub fn load_pending_recovery(
+        &self,
+        contact_id: &str,
+    ) -> Result<Option<PendingRecoveryContactRecord>, StorageError> {
+        let row: Option<Vec<u8>> = self
+            .conn
+            .query_row(
+                "SELECT state_encrypted FROM root_delegated_pending_recovery WHERE contact_id = ?1",
+                params![contact_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(encrypted) = row else {
+            return Ok(None);
+        };
+        let plain = decrypt(self.key, &encrypted)
+            .map_err(|e| StorageError::Encryption(format!("decrypt pending recovery: {e}")))?;
+        let rec = serde_json::from_slice(&plain)
+            .map_err(|e| StorageError::Serialization(e.to_string()))?;
+        Ok(Some(rec))
+    }
+
+    /// Lists all encrypted per-contact pending-recovery tracking records.
+    pub fn list_pending_recovery(&self) -> Result<Vec<PendingRecoveryContactRecord>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT state_encrypted FROM root_delegated_pending_recovery ORDER BY contact_id",
+        )?;
+        let rows: Vec<Vec<u8>> = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut out = Vec::with_capacity(rows.len());
+        for encrypted in rows {
+            let plain = decrypt(self.key, &encrypted)
+                .map_err(|e| StorageError::Encryption(format!("decrypt pending recovery: {e}")))?;
+            let rec: PendingRecoveryContactRecord = serde_json::from_slice(&plain)
+                .map_err(|e| StorageError::Serialization(e.to_string()))?;
+            out.push(rec);
+        }
+        Ok(out)
+    }
+
+    /// Deletes a single contact's pending-recovery tracking record.
+    pub fn delete_pending_recovery(&self, contact_id: &str) -> Result<(), StorageError> {
+        self.conn.execute(
+            "DELETE FROM root_delegated_pending_recovery WHERE contact_id = ?1",
+            params![contact_id],
+        )?;
+        Ok(())
+    }
+
+    /// Clears all pending-recovery tracking records.
+    pub fn clear_pending_recovery(&self) -> Result<(), StorageError> {
+        self.conn
+            .execute("DELETE FROM root_delegated_pending_recovery", [])?;
         Ok(())
     }
 }

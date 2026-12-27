@@ -106,6 +106,7 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     // V137 local 2-of-3 guardian metadata & kept shares (ADR-089 Slice 6)
     ("root_delegated_guardian_slots", "slot_encrypted"),
     ("root_delegated_kept_shares", "share_encrypted"),
+    ("root_delegated_pending_recovery", "state_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -409,6 +410,12 @@ impl Storage {
             new_key,
             "root_delegated_kept_shares",
             "share_encrypted",
+        )?;
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "root_delegated_pending_recovery",
+            "state_encrypted",
         )?;
         report("root_delegated_guardians");
 

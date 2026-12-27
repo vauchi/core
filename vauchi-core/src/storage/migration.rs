@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 137] = [
+const MIGRATIONS: [Migration; 138] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -975,6 +975,11 @@ const MIGRATIONS: [Migration; 137] = [
         name: "root_delegated_guardians",
         action: MigrationAction::Sql(MIGRATION_V137_ROOT_DELEGATED_GUARDIANS),
     },
+    Migration {
+        version: 138,
+        name: "root_delegated_pending_recovery",
+        action: MigrationAction::Sql(MIGRATION_V138_ROOT_DELEGATED_PENDING_RECOVERY),
+    },
 ];
 
 /// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
@@ -1001,6 +1006,16 @@ CREATE TABLE IF NOT EXISTS root_delegated_guardian_slots (
 CREATE TABLE IF NOT EXISTS root_delegated_kept_shares (
     ceremony_id_hex TEXT PRIMARY KEY NOT NULL,
     share_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
+/// v138 (vauchi/private#1664, ADR-089 Slice 8): encrypted per-contact
+/// pending-recovery propagation tracking (Pending / Accepted / Deferred).
+const MIGRATION_V138_ROOT_DELEGATED_PENDING_RECOVERY: &str = "
+CREATE TABLE IF NOT EXISTS root_delegated_pending_recovery (
+    contact_id TEXT PRIMARY KEY NOT NULL,
+    state_encrypted BLOB NOT NULL,
     updated_at INTEGER NOT NULL
 );
 ";

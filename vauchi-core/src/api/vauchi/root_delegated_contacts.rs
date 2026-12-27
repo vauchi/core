@@ -24,6 +24,8 @@ use super::ProfileEngine;
 
 #[path = "root_delegated_guardians.rs"]
 mod guardians;
+#[path = "root_delegated_maintenance.rs"]
+mod maintenance;
 #[path = "root_delegated_recovery.rs"]
 mod recovery;
 #[path = "root_delegated_setup.rs"]

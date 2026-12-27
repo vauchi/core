@@ -116,6 +116,10 @@ fn secret_type_contract() {
     assert!(has_zeroizing_drop::<
         vauchi_core::recovery::root_delegated_recovery::GuardianRecoveryRotationResult,
     >());
+    // ADR-089 Slice 8 (vauchi/private#1664): trusted guardian revocation result.
+    assert!(has_zeroizing_drop::<
+        vauchi_core::recovery::root_delegated_maintenance::TrustedGuardianRevocationResult,
+    >());
 }
 
 fn wiped_when_dropped<T: ZeroizeOnDrop>(_: &T) -> bool {

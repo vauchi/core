@@ -45,6 +45,7 @@ pub mod rekey;
 pub mod root_delegated_certificates;
 pub mod root_delegated_custody;
 pub mod root_delegated_guardians;
+pub mod root_delegated_maintenance;
 pub mod root_delegated_primitives;
 pub mod root_delegated_recovery;
 pub mod root_delegated_setup;

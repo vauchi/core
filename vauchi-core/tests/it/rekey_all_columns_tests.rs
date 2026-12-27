@@ -1172,6 +1172,7 @@ const COVERED_ELSEWHERE: &[(&str, &str)] = &[
     ("own_root_delegated_identity", "state_encrypted"),
     ("root_delegated_guardian_slots", "slot_encrypted"),
     ("root_delegated_kept_shares", "share_encrypted"),
+    ("root_delegated_pending_recovery", "state_encrypted"),
 ];
 
 // @internal

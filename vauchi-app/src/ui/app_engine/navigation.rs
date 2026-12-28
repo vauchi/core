@@ -58,7 +58,7 @@ impl AppScreen {
             Self::SettingsAdvanced | Self::SettingsAppearance | Self::SettingsAccessibility => {
                 Self::Settings
             }
-            Self::RecoveryHelp | Self::RecoveryClaimReview => Self::Recovery,
+            Self::RecoveryHelp | Self::RecoveryClaimReview | Self::GuardianHealth => Self::Recovery,
             Self::DeviceLinking | Self::DeviceReplacement => Self::DeviceManagement,
             Self::FormDialog { .. } => return None,
             Self::Lock => return None,

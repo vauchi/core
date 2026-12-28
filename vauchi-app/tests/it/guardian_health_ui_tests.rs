@@ -85,3 +85,38 @@ fn test_coreui_guardian_health_distinguishes_designation_from_readiness_and_repo
         }
     ));
 }
+
+// @internal
+#[test]
+fn test_app_engine_routes_guardian_health_screen_from_live_vauchi_storage() {
+    use vauchi_app::ui::{AppEngine, AppScreen};
+    use vauchi_core::api::Vauchi;
+
+    assert_eq!(
+        AppScreen::from_screen_id("guardian_health"),
+        Some(AppScreen::GuardianHealth)
+    );
+    assert_eq!(AppScreen::GuardianHealth.screen_id(), "guardian_health");
+    assert_eq!(
+        AppScreen::GuardianHealth.parent_screen_id(),
+        Some("recovery")
+    );
+
+    let mut vauchi = Vauchi::in_memory().expect("in-memory vauchi");
+    vauchi
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("create root-delegated identity");
+
+    let mut engine = AppEngine::new(vauchi);
+    let screen = engine.navigate_to(AppScreen::GuardianHealth);
+    assert_eq!(screen.screen_id, "guardian_health");
+    assert_eq!(screen.parent_screen_id.as_deref(), Some("recovery"));
+    assert_eq!(screen.contextual_actions[0].id, GUARDIAN_SETUP_ACTION_ID);
+    assert!(matches!(
+        &screen.components[0],
+        Component::StatusIndicator {
+            status: Status::Pending,
+            ..
+        }
+    ));
+}

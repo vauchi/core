@@ -181,7 +181,8 @@ pub use gdpr::{DataInventory, DeletionSummary, GdprEngine};
 pub use group_detail::{GroupDetailEngine, GroupFieldVisibility};
 pub use groups_list::{GroupInfo, GroupsEngine};
 pub use guardian_health::{
-    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_VERIFY_ACTION_ID, build_guardian_health_screen,
+    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_VERIFY_ACTION_ID, GuardianHealthEngine,
+    build_guardian_health_screen,
 };
 pub use help::{HelpEngine, HelpItem};
 pub use link_exchange::{

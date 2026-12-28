@@ -12,6 +12,7 @@ use crate::ui::backup_recovery::BackupRecoveryEngine;
 use crate::ui::component::Item;
 use crate::ui::duress_pin::{DuressConfig, DuressPinEngine};
 use crate::ui::engine::WorkflowEngine;
+use crate::ui::guardian_health::GuardianHealthEngine;
 use crate::ui::recovery_status::RecoveryEngine;
 use vauchi_core::api::Vauchi;
 
@@ -115,6 +116,25 @@ impl AppEngine {
                     ));
                 }
                 Box::new(engine)
+            }
+            AppScreen::RecoveryHelp => Box::new(
+                crate::ui::recovery_help::RecoveryHelpEngine::new()
+                    .with_locale(render_context.resolved_locale()),
+            ),
+            AppScreen::GuardianHealth => {
+                let summary = vauchi.guardian_health_summary().unwrap_or_else(|_| {
+                    vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary {
+                        overall_readiness: vauchi_core::recovery::root_delegated_guardians::GuardianRecoveryReadiness::NotConfigured,
+                        slots: Vec::new(),
+                    }
+                });
+                let contact_names = vauchi
+                    .list_contacts()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| (c.id().to_string(), c.display_name().to_string()))
+                    .collect();
+                Box::new(GuardianHealthEngine::new(summary, contact_names))
             }
             AppScreen::DuressPin => {
                 let enabled = vauchi.is_duress_enabled().unwrap_or(false);

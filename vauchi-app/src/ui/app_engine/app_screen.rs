@@ -54,6 +54,8 @@ pub enum AppScreen {
     Recovery,
     /// Helper-side recovery — vouch for a contact who lost their device.
     RecoveryHelp,
+    /// ADR-089 2-of-3 local guardian recovery health and readiness.
+    GuardianHealth,
     Groups,
     /// Owner-private tag management list (ADR-051).
     Tags,
@@ -256,6 +258,7 @@ impl AppScreen {
             Self::DeliveryStatus => "delivery_status",
             Self::Recovery => "recovery",
             Self::RecoveryHelp => "recovery_help",
+            Self::GuardianHealth => "guardian_health",
             Self::Groups => "groups",
             Self::Tags => "tags",
             Self::Places => "places",
@@ -339,6 +342,7 @@ impl AppScreen {
             "delivery_status" => Self::DeliveryStatus,
             "recovery" => Self::Recovery,
             "recovery_help" => Self::RecoveryHelp,
+            "guardian_health" => Self::GuardianHealth,
             "groups" => Self::Groups,
             "tags" => Self::Tags,
             "places" => Self::Places,
@@ -376,7 +380,9 @@ impl AppScreen {
             Self::Tags => Some("more"),
             Self::Places => Some("more"),
             Self::TagPromotion { .. } => Some("tags"),
-            Self::RecoveryHelp | Self::RecoveryClaimReview => Some("recovery"),
+            Self::RecoveryHelp | Self::RecoveryClaimReview | Self::GuardianHealth => {
+                Some("recovery")
+            }
             Self::DeviceLinking | Self::DeviceReplacement => Some("device_management"),
             Self::SettingsAdvanced | Self::SettingsAppearance | Self::SettingsAccessibility => {
                 Some("settings")
@@ -460,6 +466,7 @@ impl AppScreen {
             | Self::DeliveryStatus
             | Self::Recovery
             | Self::RecoveryHelp
+            | Self::GuardianHealth
             | Self::RecoveryClaimReview
             | Self::Privacy
             | Self::Support

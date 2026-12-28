@@ -14,12 +14,51 @@ use vauchi_core::recovery::root_delegated_guardians::{
     GuardianHealthSummary, GuardianRecoveryReadiness, GuardianShareHealth,
 };
 
-use super::{ActionStyle, Component, InfoItem, ScreenAction, ScreenModel, Status};
+use super::{
+    ActionResult, ActionStyle, Component, InfoItem, ScreenAction, ScreenModel, Status, UserAction,
+    WorkflowEngine,
+};
 
 /// Action ID for starting local QR/BLE guardian share verification.
 pub const GUARDIAN_VERIFY_ACTION_ID: &str = "guardian_verify_local";
 /// Action ID for opening local QR/BLE guardian setup/redistribution.
 pub const GUARDIAN_SETUP_ACTION_ID: &str = "guardian_setup_local";
+
+/// Pure CoreUI [`WorkflowEngine`] wrapping [`build_guardian_health_screen`] so
+/// `AppEngine` and every native shell render ADR-089 2-of-3 guardian readiness
+/// without shell-side domain logic.
+#[derive(Debug, Clone)]
+pub struct GuardianHealthEngine {
+    summary: GuardianHealthSummary,
+    contact_names: HashMap<String, String>,
+}
+
+impl GuardianHealthEngine {
+    pub fn new(summary: GuardianHealthSummary, contact_names: HashMap<String, String>) -> Self {
+        Self {
+            summary,
+            contact_names,
+        }
+    }
+}
+
+impl WorkflowEngine for GuardianHealthEngine {
+    fn current_screen(&self) -> ScreenModel {
+        build_guardian_health_screen(&self.summary, &self.contact_names)
+    }
+
+    fn handle_action(&mut self, action: UserAction) -> ActionResult {
+        match action {
+            UserAction::ActionPressed { action_id }
+                if action_id == GUARDIAN_SETUP_ACTION_ID
+                    || action_id == GUARDIAN_VERIFY_ACTION_ID =>
+            {
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            _ => ActionResult::UpdateScreen(self.current_screen()),
+        }
+    }
+}
 
 /// Builds a pure display-only [`ScreenModel`] from Core's [`GuardianHealthSummary`].
 pub fn build_guardian_health_screen(

@@ -548,6 +548,64 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::verify_recovery_proof, StandIn),
         row!(ProfileEngine::vouch_for_claim, StandIn),
         row!(ProfileEngine::was_wiped_by_another_device, read),
+        // ADR-089 root-delegated device & guardian recovery surface
+        row!(ProfileEngine::accept_contact_emergency_rotation, StandIn),
+        row!(ProfileEngine::accept_contact_registry_certificate, StandIn),
+        row!(ProfileEngine::approve_and_release_guardian_share, StandIn),
+        row!(ProfileEngine::authorize_device_add_with_root, StandIn),
+        row!(ProfileEngine::authorize_device_replace_with_root, StandIn),
+        row!(ProfileEngine::authorize_device_revoke_with_root, StandIn),
+        row!(ProfileEngine::begin_pending_recovery_tracking, StandIn),
+        row!(ProfileEngine::complete_guardian_emergency_rotation, StandIn),
+        row!(ProfileEngine::create_root_delegated_identity, StandIn),
+        row!(ProfileEngine::defer_contact_recovery, StandIn),
+        row!(ProfileEngine::designate_root_delegated_guardians, StandIn),
+        row!(ProfileEngine::get_contact_root_delegated_pin, StandIn),
+        row!(ProfileEngine::guardian_health_summary, read),
+        row!(ProfileEngine::guardian_maintenance_capability, read),
+        row!(ProfileEngine::load_kept_guardian_share, StandIn),
+        row!(ProfileEngine::mark_contact_recovery_accepted, StandIn),
+        row!(ProfileEngine::mark_guardian_unavailable, StandIn),
+        row!(ProfileEngine::open_hybrid_for_this_device, StandIn),
+        row!(ProfileEngine::own_root_delegated_state, read),
+        row!(ProfileEngine::pending_recovery_summary, read),
+        row!(ProfileEngine::pin_contact_root_delegated_identity, StandIn),
+        row!(ProfileEngine::prepare_local_guardian_distribution, StandIn),
+        row!(
+            ProfileEngine::prepare_local_guardian_distribution_with_transports,
+            StandIn
+        ),
+        row!(ProfileEngine::proactive_verify_guardian_in_person, StandIn),
+        row!(
+            ProfileEngine::reconcile_contact_root_delegated_pin_from_sibling,
+            StandIn
+        ),
+        row!(
+            ProfileEngine::reconcile_contact_root_delegated_pin_in_person,
+            StandIn
+        ),
+        row!(ProfileEngine::record_guardian_local_delivery, StandIn),
+        row!(ProfileEngine::record_guardian_local_verification, StandIn),
+        row!(
+            ProfileEngine::replace_guardian_device_reshare_same_emergency,
+            StandIn
+        ),
+        row!(
+            ProfileEngine::reset_legacy_profile_to_root_delegated,
+            StandIn
+        ),
+        row!(
+            ProfileEngine::revoke_untrusted_guardian_via_emergency_rotation,
+            StandIn
+        ),
+        row!(ProfileEngine::self_remove_ordinary_device, read),
+        row!(ProfileEngine::sign_daily_update_with_device_key, StandIn),
+        row!(ProfileEngine::start_guardian_recovery_challenge, StandIn),
+        row!(ProfileEngine::store_kept_guardian_share, StandIn),
+        row!(
+            ProfileEngine::verify_contact_registry_state_response,
+            StandIn
+        ),
         row!(Vauchi::adopt_device_link_response, StandIn),
         row!(Vauchi::adopt_device_link_response_with_digest, StandIn),
         row!(Vauchi::apply_pending_wipe, Sealed),
@@ -801,7 +859,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            137 + 2 * usize::from(cfg!(feature = "notice-core")),
+            142 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

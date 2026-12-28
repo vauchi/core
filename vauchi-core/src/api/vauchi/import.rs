@@ -214,11 +214,15 @@ impl ProfileEngine {
     ) -> VauchiResult<(String, bool)> {
         use crate::exchange::ExchangeError;
         use crate::exchange::link_mode::{
-            LinkCardPayload, derive_link_shared_key, parse_link_card_payload,
+            LinkCardPayload, derive_link_shared_key, parse_link_card_payload_for_relay,
         };
 
-        let payload = parse_link_card_payload(card_bytes, binding)
-            .map_err(|e| VauchiError::Exchange(ExchangeError::InvalidState(e.to_string())))?;
+        let payload = parse_link_card_payload_for_relay(
+            card_bytes,
+            binding,
+            Some(&self.config.relay.server_url),
+        )
+        .map_err(|e| VauchiError::Exchange(ExchangeError::InvalidState(e.to_string())))?;
 
         let LinkCardPayload {
             identity_pubkey,

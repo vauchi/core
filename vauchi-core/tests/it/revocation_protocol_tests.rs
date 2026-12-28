@@ -610,3 +610,61 @@ fn test_broadcast_identity_revocations_transmits_to_relay() {
     let decoded = decode_revocation_blob(&raw).expect("relay-delivered blob decodes");
     assert_eq!(decoded.recipient_id.as_str(), recipient_id);
 }
+
+// @internal
+#[test]
+fn test_process_revocation_for_recipient_rejects_cross_recipient_replay() {
+    use vauchi_core::network::revocation::process_revocation_for_recipient;
+
+    let alice = Identity::create("Alice", 0);
+    let bob = Identity::create("Bob", 0);
+    let carol = Identity::create("Carol", 0);
+    let carol_storage = test_storage();
+
+    // Carol holds Alice as an exchanged contact.
+    let exchange_ts = 1_700_000_000;
+    let alice_in_carol = Contact::from_exchange(
+        *alice.signing_public_key(),
+        ContactCard::new("Alice"),
+        SymmetricKey::generate(),
+        exchange_ts,
+    );
+    carol_storage
+        .contacts()
+        .save_contact(&alice_in_carol)
+        .unwrap();
+
+    // Alice signs a revocation specifically for Bob.
+    let rev_for_bob = IdentityRevoked::create(&alice, &bob.public_id(), exchange_ts + 10);
+
+    // Replaying Bob's revocation to Carol must be rejected without mutating Carol's storage.
+    let acted = process_revocation_for_recipient(&rev_for_bob, &carol.public_id(), &carol_storage)
+        .expect("process_revocation_for_recipient");
+    assert!(
+        !acted,
+        "revocation addressed to Bob must not act when replayed to Carol"
+    );
+    assert!(
+        carol_storage
+            .contacts()
+            .load_contact(alice_in_carol.id())
+            .unwrap()
+            .is_some(),
+        "Alice must remain in Carol's contacts"
+    );
+    assert!(
+        !carol_storage
+            .contacts()
+            .is_sender_revoked(alice_in_carol.id())
+            .unwrap(),
+        "Alice must not be tombstoned in Carol's storage"
+    );
+
+    // A revocation actually addressed to Carol still succeeds.
+    let rev_for_carol = IdentityRevoked::create(&alice, &carol.public_id(), exchange_ts + 10);
+    assert!(
+        process_revocation_for_recipient(&rev_for_carol, &carol.public_id(), &carol_storage)
+            .expect("process_revocation_for_recipient"),
+        "revocation addressed to Carol must succeed"
+    );
+}

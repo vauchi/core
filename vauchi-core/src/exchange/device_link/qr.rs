@@ -32,7 +32,7 @@ use super::super::ExchangeError;
 ///
 /// Security: Clone intentionally omitted — cloning would create a second copy of
 /// `link_key` that is independently zeroized, defeating the zeroization guarantee.
-#[derive(Debug)]
+/// Debug is implemented manually to redact `link_key`.
 pub struct DeviceLinkQR {
     /// Protocol version
     pub(super) version: u8,
@@ -44,6 +44,18 @@ pub struct DeviceLinkQR {
     pub(super) timestamp: u64,
     /// Signature over the above fields (proves identity ownership)
     pub(super) signature: [u8; 64],
+}
+
+impl std::fmt::Debug for DeviceLinkQR {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceLinkQR")
+            .field("version", &self.version)
+            .field("identity_public_key", &self.identity_public_key)
+            .field("link_key", &"[REDACTED]")
+            .field("timestamp", &self.timestamp)
+            .field("signature", &"[64 bytes]")
+            .finish()
+    }
 }
 
 impl DeviceLinkQR {

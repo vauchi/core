@@ -22,7 +22,7 @@ use crate::exchange::link_mode::link_card_payload;
 use crate::exchange::link_mode::link_card_payload_with_registry;
 use crate::exchange::link_mode::{
     LinkExchangeBinding, OwnCardFault, initiator_generate_named, parse_exchange_deep_link,
-    parse_link_card_payload, responder_open,
+    parse_link_card_payload_for_relay, responder_open,
 };
 use crate::exchange::link_pake::LinkCode;
 use crate::exchange::link_responder::{
@@ -392,7 +392,12 @@ impl ProfileEngine {
     ) -> Result<Vec<u8>, OwnCardFault> {
         let signed = self.signed_card(exchange_keypair, card, binding)?;
         if signed.len() <= MAX_BLOB_BYTES {
-            parse_link_card_payload(&signed, binding).map_err(|error| OwnCardFault::Failed {
+            parse_link_card_payload_for_relay(
+                &signed,
+                binding,
+                Some(&self.config.relay.server_url),
+            )
+            .map_err(|error| OwnCardFault::Failed {
                 detail: error.to_string(),
             })?;
         }

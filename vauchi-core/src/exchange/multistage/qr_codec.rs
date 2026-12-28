@@ -470,7 +470,6 @@ fn parse_ini2(body: &str) -> Result<StageQr, QrCodecError> {
         let url = take(body, &mut pos, url_len)?;
 
         // SSRF prevention: validate relay URL at parse time
-        #[cfg(feature = "network-rustls")]
         crate::relay_url::validate_relay_url(url).map_err(|_| QrCodecError::InvalidFieldCount)?;
 
         Some(url.to_string())

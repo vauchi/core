@@ -849,41 +849,39 @@ fn malformed(reason: &str) -> LinkModeError {
     LinkModeError::MalformedCardPayload(reason.to_string())
 }
 
-/// Parse a link-mode card payload signed for `binding`. Only the current
-/// version is accepted, and its signature is verified against the embedded
-/// identity key; a carried registry must be signed by that identity and
-/// proved, over this payload, by the device that signed it. Any failure is
-/// a rejection (fail-closed).
+/// Parse a link-mode card payload signed for `binding` (fail-closed).
 pub fn parse_link_card_payload(
     data: &[u8],
     binding: &LinkExchangeBinding,
 ) -> Result<LinkCardPayload, LinkModeError> {
+    parse_link_card_payload_for_relay(data, binding, None)
+}
+
+/// Same as [`parse_link_card_payload`], accepting a verbatim `configured_relay_url` match.
+pub(crate) fn parse_link_card_payload_for_relay(
+    data: &[u8],
+    binding: &LinkExchangeBinding,
+    configured_relay_url: Option<&str>,
+) -> Result<LinkCardPayload, LinkModeError> {
     if data.len() > MAX_BLOB_BYTES {
-        return Err(LinkModeError::MalformedCardPayload(format!(
-            "{} bytes, over the {MAX_BLOB_BYTES}-byte escrow limit",
+        return Err(malformed(&format!(
+            "{} bytes, over {MAX_BLOB_BYTES}-byte limit",
             data.len()
         )));
     }
     let rest = match data.split_first() {
         Some((&CARD_PAYLOAD_VERSION, rest)) => rest,
-        Some((other, _)) => {
-            return Err(LinkModeError::MalformedCardPayload(format!(
-                "unsupported version byte: {other}"
-            )));
-        }
+        Some((other, _)) => return Err(malformed(&format!("unsupported version byte: {other}"))),
         None => return Err(malformed("empty payload")),
     };
     let Some((signature, body_and_proof)) = rest.split_first_chunk::<SIGNATURE_LEN>() else {
-        return Err(LinkModeError::MalformedCardPayload(format!(
-            "payload shorter than its {SIGNATURE_LEN}-byte signature"
-        )));
+        return Err(malformed("payload shorter than signature"));
     };
-    // The body is one JSON object; whatever follows it is the device proof.
     let mut bodies =
         serde_json::Deserializer::from_slice(body_and_proof).into_iter::<CardPayloadBody>();
     let body = match bodies.next() {
         Some(Ok(body)) => body,
-        Some(Err(e)) => return Err(LinkModeError::MalformedCardPayload(e.to_string())),
+        Some(Err(e)) => return Err(malformed(&e.to_string())),
         None => return Err(malformed("empty body")),
     };
     let (body_bytes, proof) = body_and_proof.split_at(bodies.byte_offset());
@@ -896,6 +894,18 @@ pub fn parse_link_card_payload(
         return Err(malformed("bootstrap signature verification failed"));
     }
     let registry = proved_registry(&body, signature, &message, proof)?;
+    if !body.relay_url.is_empty() {
+        crate::relay_url::validate_peer_or_configured_relay_url(
+            &body.relay_url,
+            configured_relay_url,
+        )
+        .map_err(|_| malformed("invalid relay_url in link card payload"))?;
+    }
+    if body.card.fields().len() > crate::contact_card::MAX_FIELDS
+        || body.card.fields().iter().any(|f| f.validate().is_err())
+    {
+        return Err(malformed("invalid card fields in link card payload"));
+    }
     Ok(LinkCardPayload {
         identity_pubkey: body.identity_pubkey,
         exchange_pubkey: body.exchange_pubkey,
@@ -959,37 +969,21 @@ pub fn handshake_gate(nonce: &[u8; 32]) -> Vec<u8> {
     hex::decode(derive_handshake_slot(nonce)).expect("hex from hex::encode is always valid")
 }
 
-/// Derive the handshake slot hash from the nonce.
-///
-/// `handshake_slot = H(nonce || "handshake")`
-///
-/// This is deliberately NOT derived from the shared secret, so the relay
-/// cannot link the handshake slot to the escrow gate.
+/// Derive a nonce-tagged slot hash `H(nonce || label)` (unlinked to shared secret).
+fn derive_tagged_slot(nonce: &[u8; 32], label: &[u8]) -> String {
+    let mut input = nonce.to_vec();
+    input.extend_from_slice(label);
+    hex::encode(Sha256::digest(&input))
+}
+
 fn derive_handshake_slot(nonce: &[u8; 32]) -> String {
-    let mut input = nonce.to_vec();
-    input.extend_from_slice(b"handshake");
-    hex::encode(Sha256::digest(&input))
+    derive_tagged_slot(nonce, b"handshake")
 }
 
-/// Derive the slot hash for the ephemeral public key deposit.
-///
-/// `epk_slot = H(nonce || "epk")` — derived from the nonce so the relay
-/// cannot fingerprint Link mode exchanges by a constant slot hash.
 fn derive_epk_slot(nonce: &[u8; 32]) -> String {
-    let mut input = nonce.to_vec();
-    input.extend_from_slice(b"epk");
-    hex::encode(Sha256::digest(&input))
+    derive_tagged_slot(nonce, b"epk")
 }
 
-/// Derive the initiator's presence slot in the handshake gate.
-///
-/// `presence_slot = H(nonce || "initiator_presence")`
-///
-/// The initiator deposits their public key to this slot before sharing
-/// the URL. This ensures the handshake gate has 2 slots (presence + epk)
-/// so the relay's GET authentication works correctly.
 fn derive_initiator_presence_slot(nonce: &[u8; 32]) -> String {
-    let mut input = nonce.to_vec();
-    input.extend_from_slice(b"initiator_presence");
-    hex::encode(Sha256::digest(&input))
+    derive_tagged_slot(nonce, b"initiator_presence")
 }

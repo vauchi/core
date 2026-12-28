@@ -983,3 +983,31 @@ proptest::proptest! {
         }
     }
 }
+
+// @internal
+#[test]
+fn parse_link_card_payload_rejects_unsafe_relay_url() {
+    let keypair = vauchi_core::crypto::SigningKeyPair::generate();
+    let card = vauchi_core::contact_card::ContactCard::new("Alice");
+    let binding = LinkExchangeBinding {
+        nonce: [1u8; 32],
+        initiator_epk: [2u8; 32],
+        responder_epk: [3u8; 32],
+    };
+
+    for unsafe_url in [
+        "http://relay.example.com",
+        "https://127.0.0.1",
+        "https://169.254.169.254/latest/meta-data/",
+    ] {
+        let payload = vauchi_core::exchange::link_mode::serialize_link_card_payload(
+            &keypair, &[4u8; 32], unsafe_url, &card, &binding,
+        );
+        let err = vauchi_core::exchange::link_mode::parse_link_card_payload(&payload, &binding)
+            .expect_err("unsafe relay_url must be rejected at parse boundary");
+        assert!(
+            matches!(err, LinkModeError::MalformedCardPayload(_)),
+            "expected MalformedCardPayload for {unsafe_url}, got {err:?}"
+        );
+    }
+}

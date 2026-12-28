@@ -848,3 +848,25 @@ fn tampered_card_leg_payload_is_rejected() {
     );
     assert!(!alice.is_complete());
 }
+
+// @internal
+#[test]
+fn reflected_card_leg_payload_is_rejected() {
+    let (mut alice, mut bob) = usb_pair();
+    let alice_payload = direct_send_payload(&mut alice);
+    let bob_payload = direct_send_payload(&mut bob);
+    let alice_card_bytes = key_agree_and_get_card_leg_bytes(&mut alice, bob_payload);
+    let _ = key_agree_and_get_card_leg_bytes(&mut bob, alice_payload);
+
+    // Reflecting Alice's own DirectSend card ciphertext back to Alice must fail
+    // directional AEAD authentication rather than saving Alice's card as Bob's.
+    let result = alice.apply_hardware_event(Event::DirectPayloadReceived {
+        data: alice_card_bytes,
+    });
+
+    assert!(
+        matches!(result, Err(ExchangeError::UsbDecryptionFailed)),
+        "reflected card ciphertext must fail directional AEAD, got {result:?}"
+    );
+    assert!(!alice.is_complete());
+}

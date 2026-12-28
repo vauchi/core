@@ -75,6 +75,20 @@ pub fn validate_configured_relay_url(url: &str) -> Result<(), RelayUrlError> {
     }
 }
 
+/// Validates a relay URL received in a card payload: allows a verbatim match
+/// with `configured` (for self-hosted/local relays) and enforces strict
+/// [`validate_relay_url`] for every other URL.
+pub(crate) fn validate_peer_or_configured_relay_url(
+    url: &str,
+    configured: Option<&str>,
+) -> Result<(), RelayUrlError> {
+    if configured == Some(url) {
+        validate_configured_relay_url(url)
+    } else {
+        validate_relay_url(url)
+    }
+}
+
 fn parse_bounded(url: &str) -> Result<Url, RelayUrlError> {
     if url.is_empty() {
         return Err(RelayUrlError::Empty);

@@ -1199,7 +1199,7 @@ impl ExchangeSession {
         // the second wire leg (the peer decrypts with the same shared key). Built
         // here, before `shared_key` moves into the state below.
         let usb_card_command = if self.transport == ExchangeTransport::Usb {
-            Some(self.encrypted_card_send(&shared_key)?)
+            Some(self.encrypted_card_send(&shared_key, &their_public_key)?)
         } else {
             None
         };
@@ -1450,6 +1450,17 @@ impl ExchangeSession {
         crate::crypto::SymmetricKey::from_bytes(*derived)
     }
 
+    /// Directional AEAD associated data binding sender and receiver identity
+    /// keys on the USB card leg so a peer or MITM cannot reflect our own
+    /// `DirectSend` ciphertext back to us (regardless of `usb_role`).
+    fn usb_card_ad(sender_pk: &[u8; 32], receiver_pk: &[u8; 32]) -> Vec<u8> {
+        let mut ad = Vec::with_capacity(USB_CARD_EXCHANGE_INFO.len() + 64);
+        ad.extend_from_slice(USB_CARD_EXCHANGE_INFO);
+        ad.extend_from_slice(sender_pk);
+        ad.extend_from_slice(receiver_pk);
+        ad
+    }
+
     /// The `DirectSend` that carries our card, serialized and AEAD-encrypted
     /// under the USB card key. The shell sees only bytes, on the same
     /// command as the key leg: the retired card command is never built
@@ -1457,15 +1468,18 @@ impl ExchangeSession {
     fn encrypted_card_send(
         &self,
         shared_key: &crate::crypto::SymmetricKey,
+        their_public_key: &[u8; 32],
     ) -> Result<Command, ExchangeError> {
         let card_key = Self::usb_card_key(shared_key);
+        let is_initiator = self.usb_role == Some(UsbRole::Initiator);
         let plaintext =
             serde_json::to_vec(&self.our_card).map_err(|_| ExchangeError::SerializationFailed)?;
-        let ciphertext = crate::crypto::encryption::encrypt(&card_key, &plaintext)
+        let ad = Self::usb_card_ad(self.identity.signing_public_key(), their_public_key);
+        let ciphertext = crate::crypto::encryption::encrypt_with_ad(&card_key, &plaintext, &ad)
             .map_err(|_| ExchangeError::SerializationFailed)?;
         Ok(Command::DirectSend {
             payload: ciphertext,
-            is_initiator: self.usb_role == Some(UsbRole::Initiator),
+            is_initiator,
             endpoint: crate::platform::DirectEndpoint::default(),
         })
     }
@@ -1473,8 +1487,11 @@ impl ExchangeSession {
     /// Handle the peer's encrypted card (USB second leg): decrypt under the
     /// shared card key, parse, and complete the exchange.
     fn handle_direct_card_received(&mut self, ciphertext: Vec<u8>) -> Result<(), ExchangeError> {
-        let shared_key = match &self.state {
-            ExchangeState::AwaitingCardExchange { shared_key, .. } => shared_key.clone(),
+        let (their_public_key, shared_key) = match &self.state {
+            ExchangeState::AwaitingCardExchange {
+                their_public_key,
+                shared_key,
+            } => (*their_public_key, shared_key.clone()),
             _ => {
                 return Err(ExchangeError::InvalidState(
                     "The card leg requires AwaitingCardExchange state".into(),
@@ -1482,7 +1499,8 @@ impl ExchangeSession {
             }
         };
         let card_key = Self::usb_card_key(&shared_key);
-        let plaintext = crate::crypto::encryption::decrypt(&card_key, &ciphertext)
+        let ad = Self::usb_card_ad(&their_public_key, self.identity.signing_public_key());
+        let plaintext = crate::crypto::encryption::decrypt_with_ad(&card_key, &ciphertext, &ad)
             .map_err(|_| ExchangeError::UsbDecryptionFailed)?;
         let their_card: ContactCard =
             serde_json::from_slice(&plaintext).map_err(|_| ExchangeError::SerializationFailed)?;

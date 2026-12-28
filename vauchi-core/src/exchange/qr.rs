@@ -386,7 +386,6 @@ impl ExchangeQR {
 
         // Validate relay URL safety (SSRF prevention: reject private hosts,
         // insecure schemes, and malformed URLs from untrusted QR payloads)
-        #[cfg(feature = "network-rustls")]
         if let Some(ref url) = qr.relay_url {
             validate_relay_url(url).map_err(|_| ExchangeError::InvalidQRFormat)?;
         }

@@ -33,6 +33,30 @@ pub fn canonical_revocation_bytes(
     bytes
 }
 
+/// Processes a revocation only if it is bound to `local_recipient_id`.
+///
+/// `VRV1` revocation blobs are signed-but-unencrypted; verifying that
+/// `revocation.recipient_id` matches the local identity prevents a relay or
+/// observer from replaying a revocation addressed to another contact.
+pub fn process_revocation_for_recipient(
+    revocation: &IdentityRevoked,
+    local_recipient_id: &str,
+    storage: &Storage,
+) -> Result<bool, crate::storage::StorageError> {
+    use subtle::ConstantTimeEq;
+
+    if !bool::from(
+        revocation
+            .recipient_id
+            .as_str()
+            .as_bytes()
+            .ct_eq(local_recipient_id.as_bytes()),
+    ) {
+        return Ok(false);
+    }
+    process_revocation(revocation, storage)
+}
+
 /// Processes an incoming revocation signal from a contact.
 ///
 /// Steps:

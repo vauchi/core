@@ -291,8 +291,16 @@ fn apply_draft_revocations(
     if engine.is_mask() {
         return Ok(deleted);
     }
+    let Some(identity) = engine.identity.as_ref() else {
+        return Ok(deleted);
+    };
+    let local_id = identity.public_id();
     for revoked in revocations {
-        if crate::network::revocation::process_revocation(revoked, &engine.storage)? {
+        if crate::network::revocation::process_revocation_for_recipient(
+            revoked,
+            &local_id,
+            &engine.storage,
+        )? {
             deleted.insert(revoked.sender_id.as_str().to_owned());
         }
     }

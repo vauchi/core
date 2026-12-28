@@ -119,3 +119,21 @@ fn test_parse_url_public_https_relay_preserves_value() {
 
     assert_eq!(invitation.relay_url.as_deref(), Some(relay_url));
 }
+
+// @internal
+#[test]
+fn test_device_link_qr_debug_redacts_link_key() {
+    let identity = vauchi_core::identity::Identity::create("Alice", 0);
+    let qr = vauchi_core::exchange::DeviceLinkQR::generate(&identity, 1_700_000_000);
+    let debug = format!("{qr:?}");
+    let raw_key_debug = format!("{:?}", qr.link_key());
+
+    assert!(
+        debug.contains("[REDACTED]"),
+        "Debug output must indicate link_key is redacted, got: {debug}"
+    );
+    assert!(
+        !debug.contains(&raw_key_debug),
+        "Debug output must never contain raw link_key bytes"
+    );
+}

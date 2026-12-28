@@ -429,11 +429,16 @@ pub fn evaluate_guardian_health(slots: &[GuardianSlotRecord], now: u64) -> Guard
     }
 
     let available_total = current_count.saturating_add(stale_or_unknown_count);
-    let overall_readiness = if undelivered_count > 0 {
+    let potentially_available = available_total.saturating_add(undelivered_count);
+    let missing_slots = usize::from(GUARDIAN_TOTAL_SHARES).saturating_sub(slots.len());
+    let effective_unavailable = unavailable_count.saturating_add(missing_slots);
+    let overall_readiness = if potentially_available < usize::from(GUARDIAN_THRESHOLD) {
+        GuardianRecoveryReadiness::Unavailable
+    } else if undelivered_count > 0 {
         GuardianRecoveryReadiness::PendingDelivery
     } else if available_total < usize::from(GUARDIAN_THRESHOLD) {
         GuardianRecoveryReadiness::Unavailable
-    } else if unavailable_count == 1 && current_count >= usize::from(GUARDIAN_THRESHOLD) {
+    } else if effective_unavailable == 1 && current_count >= usize::from(GUARDIAN_THRESHOLD) {
         GuardianRecoveryReadiness::DegradedOneUnavailable
     } else if current_count == usize::from(GUARDIAN_TOTAL_SHARES) {
         GuardianRecoveryReadiness::Ready

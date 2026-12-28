@@ -179,7 +179,7 @@ fn test_two_of_three_guardian_recovery_rotates_both_roots_atomically_for_online_
     .unwrap();
 
     // Alice loses all devices and her paper root backup; starts on a clean device.
-    let clean_alice = Vauchi::in_memory().unwrap();
+    let mut clean_alice = Vauchi::in_memory().unwrap();
     let session = clean_alice.start_guardian_recovery_challenge(600).unwrap();
     assert_eq!(session.sas().len(), 6);
     assert!(session.sas().chars().all(|c| c.is_ascii_digit()));
@@ -372,7 +372,7 @@ fn test_guardian_recovery_tolerates_one_corrupted_share_via_ck2_pair_search() {
     let old_emerg_fp = emergency_pk_fingerprint(setup.emergency_pk().as_bytes()).unwrap();
 
     // Case 1: Guardian 2 returns a legitimately sealed share with corrupted plaintext bytes.
-    let clean1 = Vauchi::in_memory().unwrap();
+    let mut clean1 = Vauchi::in_memory().unwrap();
     let session1 = clean1.start_guardian_recovery_challenge(600).unwrap();
     let rel1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony_id, session1.challenge(), session1.sas())
@@ -405,7 +405,7 @@ fn test_guardian_recovery_tolerates_one_corrupted_share_via_ck2_pair_search() {
     assert_eq!(recovered1.next_root_generation(), 1);
 
     // Case 2: Guardian 2 returns a ciphertext-tampered release (fails AEAD open); honest pair still succeeds.
-    let clean2 = Vauchi::in_memory().unwrap();
+    let mut clean2 = Vauchi::in_memory().unwrap();
     let session2 = clean2.start_guardian_recovery_challenge(600).unwrap();
     let r1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony_id, session2.challenge(), session2.sas())
@@ -443,7 +443,7 @@ fn test_invalid_single_duplicate_expired_wrong_recipient_and_mixed_releases_refu
     let old_emerg_fp = emergency_pk_fingerprint(setup.emergency_pk().as_bytes()).unwrap();
 
     // 1. Single valid release -> refused, no state imported.
-    let clean = Vauchi::in_memory().unwrap();
+    let mut clean = Vauchi::in_memory().unwrap();
     let s1 = clean.start_guardian_recovery_challenge(600).unwrap();
     let rel1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony_a, s1.challenge(), s1.sas())
@@ -494,7 +494,7 @@ fn test_invalid_single_duplicate_expired_wrong_recipient_and_mixed_releases_refu
         .approve_and_release_guardian_share(&ceremony_a, s3.challenge(), s3.sas())
         .unwrap();
     // Advance clock past expiry.
-    let expired_clean = Vauchi::in_memory_with_clock(std::sync::Arc::new(FakeClock::new(
+    let mut expired_clean = Vauchi::in_memory_with_clock(std::sync::Arc::new(FakeClock::new(
         std::time::UNIX_EPOCH + std::time::Duration::from_secs(s3.challenge().expires_at + 1),
     )))
     .unwrap();
@@ -636,7 +636,7 @@ fn test_compromised_root_cannot_rotate_itself_and_guardian_recovery_replaces_it_
 
     // Alice uses 2-of-3 guardians (E) to rotate both R and E atomically, retaining her clean tablet.
     let tablet_keys = NewOrdinaryDeviceKeys::generate();
-    let clean_phone = Vauchi::in_memory().unwrap();
+    let mut clean_phone = Vauchi::in_memory().unwrap();
     let session = clean_phone.start_guardian_recovery_challenge(600).unwrap();
     let r1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony_id, session.challenge(), session.sas())
@@ -726,7 +726,7 @@ fn test_duress_refuses_guardian_recovery_and_two_buddy_collusion_is_explicit_acc
     let mut bob = Vauchi::in_memory().unwrap();
     let alice_on_bob = pin_alice_on_contact(&mut bob, "Bob", 0xC1, &setup);
 
-    let colluder_device = Vauchi::in_memory().unwrap();
+    let mut colluder_device = Vauchi::in_memory().unwrap();
     let collude_session = colluder_device
         .start_guardian_recovery_challenge(600)
         .unwrap();

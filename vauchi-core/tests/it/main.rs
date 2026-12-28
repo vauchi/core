@@ -676,6 +676,7 @@ mod root_delegated_e2e_verification_tests;
 mod root_delegated_guardian_recovery_tests;
 mod root_delegated_guardians_tests;
 mod root_delegated_maintenance_tests;
+mod root_delegated_multi_device_e2e_tests;
 mod root_delegated_pq_primitives_tests;
 mod root_delegated_red_team_tests;
 mod root_delegated_setup_tests;

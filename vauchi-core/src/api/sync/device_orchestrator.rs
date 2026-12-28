@@ -828,25 +828,23 @@ impl<'a> DeviceSyncOrchestrator<'a> {
                             .into(),
                     ));
                 }
-                let pin =
-                    crate::recovery::root_delegated_certificates::PinnedIdentityState::from_record(
-                        &pin_data.pin,
-                    )
-                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?;
-                if let Some(existing) = self
+                let existing = self
                     .storage
                     .root_delegated_pins()
                     .load_pin(&pin_data.contact_id)
-                    .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?
-                    && (existing.root_generation(), existing.registry_seq())
-                        > (pin.root_generation(), pin.registry_seq())
-                {
-                    continue;
-                }
-                self.storage
-                    .root_delegated_pins()
-                    .save_pin(&pin_data.contact_id, &pin, now)
                     .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                if let Some(merged) =
+                    crate::recovery::root_delegated_certificates::PinnedIdentityState::merge_synced_record(
+                        existing.as_ref(),
+                        &pin_data.pin,
+                    )
+                    .map_err(|e| DeviceSyncError::Deserialization(e.to_string()))?
+                {
+                    self.storage
+                        .root_delegated_pins()
+                        .save_pin(&pin_data.contact_id, &merged, now)
+                        .map_err(|e| DeviceSyncError::Serialization(e.to_string()))?;
+                }
             }
 
             // Update version vector to match received version

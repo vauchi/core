@@ -92,7 +92,7 @@ impl ProfileEngine {
     /// ordinary device keys, and zeroizes all old/new recovery secrets.
     #[allow(clippy::too_many_arguments)]
     pub fn complete_guardian_emergency_rotation(
-        &self,
+        &mut self,
         session: GuardianRecoverySession,
         identity_id: [u8; 32],
         expected_emergency_pk_fp: Option<[u8; 32]>,
@@ -125,6 +125,7 @@ impl ProfileEngine {
             self.storage.identity().delete_identity()?;
             Ok(())
         })?;
+        self.identity = None;
 
         Ok(result)
     }
@@ -147,11 +148,23 @@ impl ProfileEngine {
             ));
         }
         let now = self.clock.unix_seconds();
+        let mut prior_retired: BTreeSet<[u8; 32]> = BTreeSet::new();
         if let Some(existing) = self.storage.root_delegated_own().load_record()? {
             if highest_known_root_generation < existing.root_generation {
                 session.cancel();
                 return Err(VauchiError::InvalidState(
                     "emergency rotation generation cannot regress below stored generation".into(),
+                ));
+            }
+            prior_retired.extend(existing.retired_device_ids.iter().copied());
+            if prior_retired.contains(session.device_keys().device_id())
+                || retained_devices
+                    .iter()
+                    .any(|d| prior_retired.contains(&d.device_id))
+            {
+                session.cancel();
+                return Err(VauchiError::InvalidState(
+                    "retired device cannot be retained during emergency rotation".into(),
                 ));
             }
             let retained_ids: BTreeSet<[u8; 32]> =
@@ -212,6 +225,8 @@ impl ProfileEngine {
             .to_bytes()
             .map_err(|e| VauchiError::Serialization(e.to_string()))?;
         let signing_seed = session.device_keys().signing_seed();
+        prior_retired.extend(result.rotation_cert().retired_device_ids.iter().copied());
+        let cumulative_retired: Vec<[u8; 32]> = prior_retired.into_iter().collect();
         let record = OwnRootDelegatedRecord {
             identity_id,
             root_pk: result.new_root_pk().as_bytes().to_vec(),
@@ -221,7 +236,7 @@ impl ProfileEngine {
             current_registry_wire: Vec::new(),
             current_emergency_rotation_wire: Some(rotation_wire),
             active_device_certs,
-            retired_device_ids: result.rotation_cert().retired_device_ids.clone(),
+            retired_device_ids: cumulative_retired,
             this_device_id: *session.device_keys().device_id(),
             this_device_signing_seed: *signing_seed,
             this_device_x25519_seed: *session.device_keys().x25519_seed(),
@@ -254,6 +269,7 @@ impl ProfileEngine {
             .root_delegated_own()
             .load_record()?
             .ok_or(VauchiError::IdentityNotInitialized)?;
+        super::setup::ensure_this_device_is_active(&record)?;
         let device_keys = NewOrdinaryDeviceKeys::from_parts(
             record.this_device_id,
             record.this_device_signing_seed,

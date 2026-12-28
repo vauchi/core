@@ -38,7 +38,7 @@ fn test_guardian_maintenance_device_replacement_vs_trusted_revocation_and_loss_t
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
     let ceremony_1 = [0x81; 16];
-    let (alice, setup, guardians, g_kems, g_ids) =
+    let (mut alice, setup, guardians, g_kems, g_ids) =
         setup_alice_with_three_guardians_with_clock(Some(clock.clone()), ceremony_1);
     let emerg_fp_0 = emergency_pk_fingerprint(setup.emergency_pk().as_bytes()).unwrap();
 
@@ -249,7 +249,7 @@ fn test_guardian_maintenance_device_replacement_vs_trusted_revocation_and_loss_t
         .unwrap(),
         CertificateApplyOutcome::Applied
     );
-    let mix_probe = Vauchi::in_memory_with_clock(clock.clone()).unwrap();
+    let mut mix_probe = Vauchi::in_memory_with_clock(clock.clone()).unwrap();
     let mix_session = mix_probe.start_guardian_recovery_challenge(600).unwrap();
     let old_g3_rel = guardians[2]
         .approve_and_release_guardian_share(&ceremony_2, mix_session.challenge(), mix_session.sas())

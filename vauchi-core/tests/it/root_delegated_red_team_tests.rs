@@ -47,6 +47,34 @@ use super::root_delegated_guardian_recovery_tests::{
     add_contact_record, setup_alice_with_three_guardians_with_clock,
 };
 
+pub(super) fn issue_test_device_cert(
+    kp: &MlDsa44KeyPair,
+    id: [u8; 32],
+    dk: &NewOrdinaryDeviceKeys,
+    now: u64,
+) -> (
+    vauchi_core::recovery::root_delegated_wire::DeviceCertificate,
+    [u8; 32],
+) {
+    let pb = dk.public_bundle();
+    let ek_hash = device_mlkem_ek_hash(pb.device_kem_pk.mlkem_ek()).unwrap();
+    issue_device_certificate(
+        kp,
+        DeviceCertParams {
+            identity_id: id,
+            device_id: pb.device_id,
+            role: DeviceRole::Ordinary,
+            capabilities: CAPABILITY_MASK,
+            issued_at: now,
+            expires_at: None,
+            device_signing_pk: pb.device_signing_pk,
+            device_x25519_pk: *pb.device_kem_pk.x25519_pk(),
+            device_mlkem_ek_hash: ek_hash,
+        },
+    )
+    .unwrap()
+}
+
 // @internal
 #[test]
 fn redteam_p0_1_multi_step_retirement_and_rotation_roundtrip_never_bricks_pin() {
@@ -57,28 +85,8 @@ fn redteam_p0_1_multi_step_retirement_and_rotation_roundtrip_never_bricks_pin() 
     let d2 = NewOrdinaryDeviceKeys::generate();
     let d3 = NewOrdinaryDeviceKeys::generate();
 
-    let issue_dev = |kp: &MlDsa44KeyPair, dk: &NewOrdinaryDeviceKeys| {
-        let pb = dk.public_bundle();
-        let ek_hash = device_mlkem_ek_hash(pb.device_kem_pk.mlkem_ek()).unwrap();
-        issue_device_certificate(
-            kp,
-            DeviceCertParams {
-                identity_id: id,
-                device_id: pb.device_id,
-                role: DeviceRole::Ordinary,
-                capabilities: CAPABILITY_MASK,
-                issued_at: now,
-                expires_at: None,
-                device_signing_pk: pb.device_signing_pk,
-                device_x25519_pk: *pb.device_kem_pk.x25519_pk(),
-                device_mlkem_ek_hash: ek_hash,
-            },
-        )
-        .unwrap()
-    };
-
-    let (c1, h1) = issue_dev(b0.root_keypair(), &d1);
-    let (c2, h2) = issue_dev(b0.root_keypair(), &d2);
+    let (c1, h1) = issue_test_device_cert(b0.root_keypair(), id, &d1, now);
+    let (c2, h2) = issue_test_device_cert(b0.root_keypair(), id, &d2, now);
     let init_reg = issue_registry_certificate(
         b0.root_keypair(),
         RegistryCertParams {
@@ -120,7 +128,7 @@ fn redteam_p0_1_multi_step_retirement_and_rotation_roundtrip_never_bricks_pin() 
     // (does not know historical D1) -> cumulative retired becomes {D1, D2} while
     // latest_cert_retired_device_ids is [D2]!
     let b1 = RootSeedBundle::generate().unwrap();
-    let (c3, h3) = issue_dev(b1.root_keypair(), &d3);
+    let (c3, h3) = issue_test_device_cert(b1.root_keypair(), id, &d3, now);
     let rot = issue_emergency_rotation_certificate(
         b0.emergency_keypair(),
         EmergencyRotationParams {
@@ -207,7 +215,7 @@ fn redteam_p0_3_p1_4_failed_revocation_or_reshare_never_mutates_db_or_orphans_ke
         UNIX_EPOCH + Duration::from_secs(1_700_000_000),
     ));
     let ceremony_1 = [0x41; 16];
-    let (alice, setup, guardians, g_kems, g_ids) =
+    let (mut alice, setup, guardians, g_kems, g_ids) =
         setup_alice_with_three_guardians_with_clock(Some(clock), ceremony_1);
     let g1_pk = g_kems[0].public_key();
     let g2_pk = g_kems[1].public_key();
@@ -389,7 +397,7 @@ fn redteam_p1_2_active_byzantine_third_guardian_header_poisoning_cannot_dos_reco
         setup_alice_with_three_guardians_with_clock(None, ceremony);
     let expected_fp = emergency_pk_fingerprint(setup.emergency_pk().as_bytes()).unwrap();
 
-    let clean = Vauchi::in_memory().unwrap();
+    let mut clean = Vauchi::in_memory().unwrap();
     let session = clean.start_guardian_recovery_challenge(600).unwrap();
     let honest_1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony, session.challenge(), session.sas())

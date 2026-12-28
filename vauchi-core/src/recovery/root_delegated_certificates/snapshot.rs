@@ -189,4 +189,59 @@ impl PinnedIdentityState {
             recovery_state_uncertain: record.recovery_state_uncertain,
         })
     }
+
+    /// Verifies an incoming synced [`RootDelegatedPinRecord`] and merges it
+    /// with an optional existing [`PinnedIdentityState`].
+    ///
+    /// Returns `Ok(Some(merged))` if storage should save `merged`, or
+    /// `Ok(None)` if the incoming record is stale or redundant (no write).
+    /// Refuses tampered records, identity mismatches, same-generation key
+    /// changes, hash conflicts at the same `(root_generation, registry_seq)`,
+    /// and attempts to reactivate permanently retired devices.
+    #[cfg(feature = "storage")]
+    pub fn merge_synced_record(
+        existing: Option<&Self>,
+        record: &RootDelegatedPinRecord,
+    ) -> Result<Option<Self>, RootDelegatedCertError> {
+        let mut incoming = Self::from_record(record)?;
+        let Some(current) = existing else {
+            return Ok(Some(incoming));
+        };
+        if !bool::from(current.identity_id.ct_eq(&incoming.identity_id)) {
+            return Err(RootDelegatedCertError::IdentityIdMismatch);
+        }
+        if incoming
+            .active_devices
+            .values()
+            .any(|cert| current.retired_device_ids.contains(cert.device_id()))
+        {
+            return Err(RootDelegatedCertError::RetiredDeviceCannotReturn);
+        }
+        if incoming.root_generation == current.root_generation
+            && (incoming.root_pk != current.root_pk
+                || incoming.emergency_pk != current.emergency_pk)
+        {
+            return Err(RootDelegatedCertError::AuthorizingKeyMismatch);
+        }
+        let cur_pos = (current.root_generation, current.registry_seq);
+        let inc_pos = (incoming.root_generation, incoming.registry_seq);
+        if inc_pos > cur_pos {
+            let accept = !incoming.recovery_state_uncertain || current.recovery_state_uncertain;
+            if accept {
+                incoming.merge_retired_device_ids(&current.retired_device_ids);
+                return Ok(Some(incoming));
+            }
+            return Ok(None);
+        }
+        if inc_pos == cur_pos {
+            if !bool::from(incoming.registry_hash.ct_eq(&current.registry_hash)) {
+                return Err(RootDelegatedWireError::ConflictingSequence.into());
+            }
+            if current.recovery_state_uncertain && !incoming.recovery_state_uncertain {
+                incoming.merge_retired_device_ids(&current.retired_device_ids);
+                return Ok(Some(incoming));
+            }
+        }
+        Ok(None)
+    }
 }

@@ -186,11 +186,16 @@ fn drop_left_out_topology_and_rekey(
             storage.device().delete_contact_device_pins(&contact_id)?;
         }
     }
-    let root_pins: HashSet<&str> = (payload.contact_root_delegated_pins.iter())
-        .map(|entry| entry.contact_id.as_str())
+    // Keep existing root-delegated pins for contacts still present in the
+    // snapshot so older v1/v2/v3 siblings or unpinned siblings never silently
+    // wipe a verified pin; remove pins only when the contact itself is gone.
+    let snapshot_contacts: HashSet<&str> = payload
+        .contacts
+        .iter()
+        .map(|entry| entry.id.as_str())
         .collect();
     for (contact_id, _) in storage.root_delegated_pins().list_pins()? {
-        if !root_pins.contains(contact_id.as_str()) {
+        if !snapshot_contacts.contains(contact_id.as_str()) {
             storage.root_delegated_pins().delete_pin(&contact_id)?;
         }
     }

@@ -417,7 +417,7 @@ fn test_full_end_to_end_root_delegated_lifecycle_across_all_adversarial_scenario
     );
 
     // 3. Total loss + 2-of-3 guardian recovery with 1 corrupted share -> atomic root rotation (gen 1, seq 0).
-    let clean_phone3 = Vauchi::in_memory().unwrap();
+    let mut clean_phone3 = Vauchi::in_memory().unwrap();
     let rec_session = clean_phone3.start_guardian_recovery_challenge(600).unwrap();
     let rel1 = guardians[0]
         .approve_and_release_guardian_share(&ceremony_1, rec_session.challenge(), rec_session.sas())

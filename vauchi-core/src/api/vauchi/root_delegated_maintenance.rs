@@ -173,7 +173,7 @@ impl ProfileEngine {
     /// guardian slots atomically (preventing half-committed lockout).
     #[allow(clippy::too_many_arguments)]
     pub fn revoke_untrusted_guardian_via_emergency_rotation(
-        &self,
+        &mut self,
         session: GuardianRecoverySession,
         releases: &[GuardianShareRelease],
         retained_devices: &[OrdinaryDevicePublicBundle],
@@ -248,6 +248,7 @@ impl ProfileEngine {
             self.storage.identity().delete_identity()?;
             self.write_guardian_slots_in_tx(new_ceremony, contact_ids, now)
         })?;
+        self.identity = None;
 
         Ok(TrustedGuardianRevocationResult::new(rotation, packages))
     }

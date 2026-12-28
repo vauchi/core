@@ -134,6 +134,11 @@ fn test_phone_replacement_preserves_tablet_retires_lost_phone_and_keeps_roots_un
         CertificateApplyOutcome::Applied
     );
 
+    // Capture a pre-retirement daily update from Phone (D1) before D1 is retired.
+    let lost_update = alice_phone
+        .sign_daily_update_with_device_key(1, b"stale card from lost phone")
+        .unwrap();
+
     // 2. Alice loses Phone (D1), unlocks R on a new Phone (D3), and sees max_seen_seq = 4
     // from contacts -> single contact-independent RegistryCertificate at (gen=0, seq=5).
     let new_phone_keys = NewOrdinaryDeviceKeys::generate();
@@ -182,11 +187,13 @@ fn test_phone_replacement_preserves_tablet_retires_lost_phone_and_keeps_roots_un
     assert!(bob_pin.active_device_by_id(&phone_device_id).is_none());
     assert!(bob_pin.retired_device_ids().contains(&phone_device_id));
 
-    // Daily ML-DSA-44 update from lost Phone (D1) is rejected; daily updates from
-    // retained Tablet (D2) and new Phone (D3) verify WITHOUT root access!
-    let lost_update = alice_phone
-        .sign_daily_update_with_device_key(1, b"stale card from lost phone")
-        .unwrap();
+    // Daily ML-DSA-44 update from lost Phone (D1) is refused locally AND rejected by Bob;
+    // daily updates from retained Tablet (D2) and new Phone (D3) verify WITHOUT root access!
+    assert!(
+        alice_phone
+            .sign_daily_update_with_device_key(2, b"retired phone cannot sign")
+            .is_err()
+    );
     let now = bob.clock().unix_seconds();
     assert_eq!(
         verify_daily_update(&lost_update, &bob_pin, now).unwrap_err(),

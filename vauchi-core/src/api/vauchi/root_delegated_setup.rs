@@ -157,6 +157,7 @@ impl ProfileEngine {
             .root_delegated_own()
             .load_record()?
             .ok_or(VauchiError::IdentityNotInitialized)?;
+        ensure_this_device_is_active(&record)?;
         let device_keys = NewOrdinaryDeviceKeys::from_parts(
             record.this_device_id,
             record.this_device_signing_seed,
@@ -500,7 +501,24 @@ fn remove_device_cert_by_id(
     Ok(())
 }
 
-fn decode_own_state(record: &OwnRootDelegatedRecord) -> VauchiResult<OwnRootDelegatedState> {
+pub(super) fn ensure_this_device_is_active(record: &OwnRootDelegatedRecord) -> VauchiResult<()> {
+    if record.retired_device_ids.contains(&record.this_device_id) {
+        return Err(VauchiError::InvalidState(
+            "this ordinary device has been retired".into(),
+        ));
+    }
+    let active_ids = collect_active_device_ids(&record.active_device_certs)?;
+    if !active_ids.contains(&record.this_device_id) {
+        return Err(VauchiError::InvalidState(
+            "this ordinary device is not active in current registry".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn decode_own_state(
+    record: &OwnRootDelegatedRecord,
+) -> VauchiResult<OwnRootDelegatedState> {
     let root_pk = MlDsa44PublicKey::from_bytes(&record.root_pk)
         .map_err(|e| VauchiError::InvalidState(e.to_string()))?;
     let emergency_pk = MlDsa44PublicKey::from_bytes(&record.emergency_pk)

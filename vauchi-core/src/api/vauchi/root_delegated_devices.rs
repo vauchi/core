@@ -136,24 +136,12 @@ impl ProfileEngine {
                 return decode_own_state(&record);
             }
 
-            if let Some(updated_cert) = next_pin
-                .active_devices()
-                .values()
-                .find(|c| c.device_id() == &record.this_device_id)
-            {
-                verify_cert_matches_record_keys(updated_cert, &record)?;
-                record.this_device_cert_wire = updated_cert
-                    .wire_cert()
-                    .to_bytes()
-                    .map_err(|e| VauchiError::Serialization(e.to_string()))?;
-            }
+            sync_own_record_devices_from_pin(&mut record, &next_pin)?;
             record.root_generation = next_pin.root_generation();
             record.registry_seq = next_pin.registry_seq();
             record.current_registry_wire = registry_cert
                 .to_bytes()
                 .map_err(|e| VauchiError::Serialization(e.to_string()))?;
-            record.active_device_certs = serialize_active_certs(&next_pin)?;
-            record.retired_device_ids = next_pin.retired_device_ids().iter().copied().collect();
             self.storage
                 .root_delegated_own()
                 .save_record(&record, now)?;
@@ -194,17 +182,7 @@ impl ProfileEngine {
                 return decode_own_state(&record);
             }
 
-            if let Some(updated_cert) = next_pin
-                .active_devices()
-                .values()
-                .find(|c| c.device_id() == &record.this_device_id)
-            {
-                verify_cert_matches_record_keys(updated_cert, &record)?;
-                record.this_device_cert_wire = updated_cert
-                    .wire_cert()
-                    .to_bytes()
-                    .map_err(|e| VauchiError::Serialization(e.to_string()))?;
-            }
+            sync_own_record_devices_from_pin(&mut record, &next_pin)?;
             record.root_pk = next_pin.root_pk().as_bytes().to_vec();
             record.emergency_pk = next_pin.emergency_pk().as_bytes().to_vec();
             record.root_generation = next_pin.root_generation();
@@ -215,8 +193,6 @@ impl ProfileEngine {
                     .to_bytes()
                     .map_err(|e| VauchiError::Serialization(e.to_string()))?,
             );
-            record.active_device_certs = serialize_active_certs(&next_pin)?;
-            record.retired_device_ids = next_pin.retired_device_ids().iter().copied().collect();
             self.storage
                 .root_delegated_own()
                 .save_record(&record, now)?;
@@ -331,6 +307,26 @@ fn verify_cert_matches_bundle(
             "device certificate public keys do not match this ordinary device".into(),
         ));
     }
+    Ok(())
+}
+
+fn sync_own_record_devices_from_pin(
+    record: &mut OwnRootDelegatedRecord,
+    next_pin: &PinnedIdentityState,
+) -> VauchiResult<()> {
+    if let Some(updated_cert) = next_pin
+        .active_devices()
+        .values()
+        .find(|c| c.device_id() == &record.this_device_id)
+    {
+        verify_cert_matches_record_keys(updated_cert, record)?;
+        record.this_device_cert_wire = updated_cert
+            .wire_cert()
+            .to_bytes()
+            .map_err(|e| VauchiError::Serialization(e.to_string()))?;
+    }
+    record.active_device_certs = serialize_active_certs(next_pin)?;
+    record.retired_device_ids = next_pin.retired_device_ids().iter().copied().collect();
     Ok(())
 }
 

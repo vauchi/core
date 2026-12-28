@@ -551,6 +551,8 @@ fn surface() -> Vec<(&'static str, Row)> {
         // ADR-089 root-delegated device & guardian recovery surface
         row!(ProfileEngine::accept_contact_emergency_rotation, StandIn),
         row!(ProfileEngine::accept_contact_registry_certificate, StandIn),
+        row!(ProfileEngine::adopt_own_emergency_rotation, StandIn),
+        row!(ProfileEngine::adopt_own_registry_certificate, StandIn),
         row!(ProfileEngine::approve_and_release_guardian_share, StandIn),
         row!(ProfileEngine::authorize_device_add_with_root, StandIn),
         row!(ProfileEngine::authorize_device_replace_with_root, StandIn),
@@ -563,6 +565,10 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::get_contact_root_delegated_pin, StandIn),
         row!(ProfileEngine::guardian_health_summary, read),
         row!(ProfileEngine::guardian_maintenance_capability, read),
+        row!(
+            ProfileEngine::join_root_delegated_as_ordinary_device,
+            StandIn
+        ),
         row!(ProfileEngine::load_kept_guardian_share, StandIn),
         row!(ProfileEngine::mark_contact_recovery_accepted, StandIn),
         row!(ProfileEngine::mark_guardian_unavailable, StandIn),
@@ -602,6 +608,8 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::sign_daily_update_with_device_key, StandIn),
         row!(ProfileEngine::start_guardian_recovery_challenge, StandIn),
         row!(ProfileEngine::store_kept_guardian_share, StandIn),
+        row!(ProfileEngine::verify_contact_daily_update, StandIn),
+        row!(ProfileEngine::verify_contact_device_kem_key, StandIn),
         row!(
             ProfileEngine::verify_contact_registry_state_response,
             StandIn

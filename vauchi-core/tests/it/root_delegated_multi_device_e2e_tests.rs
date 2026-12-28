@@ -311,9 +311,7 @@ fn e2e_device_sync_orchestrator_link_snapshot_enforces_pin_security_and_preserve
     let now = 1_700_000_000u64;
     let b0 = RootSeedBundle::generate().unwrap();
     let id = b0.identity_id();
-    let d1 = NewOrdinaryDeviceKeys::generate();
-    let d2 = NewOrdinaryDeviceKeys::generate();
-    let d3 = NewOrdinaryDeviceKeys::generate();
+    let [d1, d2, d3] = std::array::from_fn(|_| NewOrdinaryDeviceKeys::generate());
 
     let (c1, h1) = issue_test_device_cert(b0.root_keypair(), id, &d1, now);
     let (c2, h2) = issue_test_device_cert(b0.root_keypair(), id, &d2, now);
@@ -325,10 +323,10 @@ fn e2e_device_sync_orchestrator_link_snapshot_enforces_pin_security_and_preserve
             registry_seq: 1,
             auth_id: random_bytes::<16>(),
             active_cert_hashes: vec![h1, h2],
-            retired_device_ids: vec![],
+            retired_device_ids: Vec::new(),
         },
     )
-    .unwrap();
+    .expect("initial registry cert");
     let pin1 = PinnedIdentityState::from_initial_pin(
         id,
         b0.root_public_key(),

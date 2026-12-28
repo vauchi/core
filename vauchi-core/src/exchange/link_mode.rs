@@ -865,7 +865,7 @@ pub(crate) fn parse_link_card_payload_for_relay(
 ) -> Result<LinkCardPayload, LinkModeError> {
     if data.len() > MAX_BLOB_BYTES {
         return Err(malformed(&format!(
-            "{} bytes, over {MAX_BLOB_BYTES}-byte limit",
+            "{} bytes, over the {MAX_BLOB_BYTES}-byte escrow limit",
             data.len()
         )));
     }

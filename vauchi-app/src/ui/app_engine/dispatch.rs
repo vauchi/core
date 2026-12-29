@@ -568,6 +568,31 @@ impl AppEngine {
         }
 
         if self.screen == AppScreen::Recovery
+            && matches!(action, UserAction::ListItemSelected { component_id, item_id }
+                if component_id == "recovery_actions"
+                    && item_id == crate::ui::recovery_status::GUARDIAN_HEALTH_ACTION)
+        {
+            let screen = self.navigate_to(AppScreen::GuardianHealth);
+            return Some(ActionResult::NavigateTo(screen));
+        }
+        if self.screen == AppScreen::GuardianHealth {
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID)
+                && let Some(result) = self.intercept_guardian_designate_action()
+            {
+                return Some(result);
+            }
+            if let UserAction::ListItemSelected {
+                component_id,
+                item_id,
+            } = action
+                && component_id == crate::ui::GUARDIAN_SLOT_ACTIONS_ID
+                && let Some(result) = self.intercept_guardian_slot_action(item_id)
+            {
+                return Some(result);
+            }
+        }
+        if self.screen == AppScreen::Recovery
             && matches!(action, UserAction::ActionPressed { action_id } if action_id == crate::ui::recovery_status::CANCEL_TRANSFER_ACTION)
         {
             return Some(self.intercept_cancel_transfer_action());

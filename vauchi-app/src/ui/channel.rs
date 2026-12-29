@@ -122,6 +122,8 @@ pub enum EngineOutput {
     },
     /// The pasted claim input on the RecoveryHelp screen.
     RecoveryHelp { claim_input: String },
+    /// Selected candidate contact IDs on the ADR-089 GuardianHealth screen.
+    GuardianHealth { selected_ids: Vec<String> },
     /// Decoy-contacts form state.
     DecoyContacts {
         new_name: String,
@@ -202,6 +204,8 @@ pub enum EngineUpdate {
     ContactList(ContactListUpdate),
     Recovery(RecoveryUpdate),
     RecoveryHelp(RecoveryHelpUpdate),
+    /// Updated ADR-089 2-of-3 guardian health summary after a storage mutation.
+    GuardianHealth(vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary),
     Onboarding(OnboardingUpdate),
     /// Tags/Places management screens: commit the armed row delete.
     ConfirmPendingDelete,
@@ -579,6 +583,7 @@ impl EngineUpdate {
                 RecoveryHelpUpdate::ClaimParseError(_) => "RecoveryHelp::ClaimParseError",
                 RecoveryHelpUpdate::VoucherData(_) => "RecoveryHelp::VoucherData",
             },
+            Self::GuardianHealth(_) => "GuardianHealth",
             Self::Onboarding(u) => match u {
                 OnboardingUpdate::PendingBackupBytes(_) => "Onboarding::PendingBackupBytes",
                 OnboardingUpdate::ClearPendingBackup => "Onboarding::ClearPendingBackup",
@@ -857,6 +862,10 @@ impl std::fmt::Debug for EngineOutput {
             Self::RecoveryHelp { claim_input } => f
                 .debug_struct("RecoveryHelp")
                 .field("claim_input_len", &claim_input.len())
+                .finish(),
+            Self::GuardianHealth { selected_ids } => f
+                .debug_struct("GuardianHealth")
+                .field("selected_count", &selected_ids.len())
                 .finish(),
             Self::DecoyContacts {
                 new_name,

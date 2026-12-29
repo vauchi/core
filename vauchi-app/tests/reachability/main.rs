@@ -39,6 +39,7 @@ mod form_dialog;
 mod gdpr;
 mod group_detail;
 mod groups;
+mod guardian_health;
 mod help;
 mod link_exchange;
 mod link_responder;

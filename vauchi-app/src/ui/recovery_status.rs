@@ -59,6 +59,7 @@ const TRUSTED_LIST_ID: &str = "recovery_trusted";
 const ACTIONS_ID: &str = "recovery_actions";
 const START_ACTION: &str = "start_recovery_process";
 const HOW_IT_WORKS_ACTION: &str = "how_it_works";
+pub(in crate::ui) const GUARDIAN_HEALTH_ACTION: &str = "guardian_health";
 
 /// A voucher collected during recovery (display-only).
 #[derive(Clone, Debug)]
@@ -107,6 +108,7 @@ pub struct RecoveryEngine {
     /// answer in 14 days.
     rekey_waiting: Vec<(String, bool)>,
     guardian_designation_offered: bool,
+    root_delegated_guardians_offered: bool,
     locale: Locale,
 }
 
@@ -131,6 +133,7 @@ impl RecoveryEngine {
             passphrase: PassphraseState::default(),
             rekey_waiting: Vec::new(),
             guardian_designation_offered: false,
+            root_delegated_guardians_offered: false,
             locale: Locale::ENGLISH,
         }
     }
@@ -140,6 +143,13 @@ impl RecoveryEngine {
     #[cfg(feature = "network-rustls")]
     pub(crate) fn with_guardian_designation_offered(mut self, offered: bool) -> Self {
         self.guardian_designation_offered = offered;
+        self
+    }
+
+    /// Whether ADR-089 2-of-3 local guardians are offered (true for
+    /// root-delegated identities).
+    pub fn with_root_delegated_guardians_offered(mut self, offered: bool) -> Self {
+        self.root_delegated_guardians_offered = offered;
         self
     }
 
@@ -348,10 +358,21 @@ impl RecoveryEngine {
             .restore
             .as_ref()
             .map(|state| restore_row(self.locale, state));
+        let guardian_health_row = (self.root_delegated_guardians_offered
+            && !self.identity_free_recovery)
+            .then(|| ActionListItem {
+                id: GUARDIAN_HEALTH_ACTION.into(),
+                label: "Local Guardians (2-of-3)".into(),
+                icon: None,
+                detail: Some("Manage local QR/Bluetooth emergency recovery guardians".into()),
+                a11y: None,
+                info_key: None,
+            });
         components.push(Component::ButtonList {
             id: ACTIONS_ID.into(),
             items: restore_row
                 .into_iter()
+                .chain(guardian_health_row)
                 .chain([
                     ActionListItem {
                         id: START_ACTION.into(),

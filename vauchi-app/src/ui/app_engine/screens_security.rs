@@ -48,11 +48,13 @@ impl AppEngine {
                     .list_devices()
                     .map(|d| d.len().saturating_sub(1))
                     .unwrap_or(0);
+                let has_root_delegated = vauchi.own_root_delegated_state().ok().flatten().is_some();
                 let mut engine = RecoveryEngine::new(contacts, threshold)
                     .with_locale(render_context.resolved_locale())
-                    .with_guardian_designation_offered(guardian_designation_offered);
+                    .with_guardian_designation_offered(guardian_designation_offered)
+                    .with_root_delegated_guardians_offered(has_root_delegated);
                 engine.set_linked_device_count(device_count);
-                if !vauchi.has_identity() {
+                if !vauchi.has_identity() && !has_root_delegated {
                     engine.set_identity_free_recovery();
                 }
                 let pending_claim = match vauchi.pending_recovery_claim() {
@@ -84,7 +86,7 @@ impl AppEngine {
                         Ok(None) | Err(_) => engine.set_load_error(),
                     }
                     return Box::new(engine);
-                } else if !vauchi.has_identity() {
+                } else if !vauchi.has_identity() && !has_root_delegated {
                     return Box::new(engine);
                 } else if let Ok(Some(progress)) = vauchi.get_recovery_progress()
                     && !progress.claim.is_expired(vauchi.clock().unix_seconds())

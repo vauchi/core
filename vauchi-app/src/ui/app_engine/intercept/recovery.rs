@@ -370,6 +370,82 @@ impl AppEngine {
             .apply_update(crate::ui::EngineUpdate::Recovery(update))
             .then(|| ActionResult::UpdateScreen(self.engine.current_screen()))
     }
+
+    /// Intercept confirming 3 selected guardians on `AppScreen::GuardianHealth`
+    /// and persist the ADR-089 2-of-3 local guardian slots to storage.
+    pub(in crate::ui::app_engine) fn intercept_guardian_designate_action(
+        &mut self,
+    ) -> Option<ActionResult> {
+        let selected_ids = match self.engine.engine_output() {
+            Some(crate::ui::EngineOutput::GuardianHealth { selected_ids }) => selected_ids,
+            _ => return None,
+        };
+        if selected_ids.len() != 3 {
+            return Some(ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Choose 3 distinct contacts for 2-of-3 guardian recovery.".into(),
+            });
+        }
+        let ceremony_id: [u8; 16] = vauchi_core::crypto::random_bytes();
+        let refs = [
+            selected_ids[0].as_str(),
+            selected_ids[1].as_str(),
+            selected_ids[2].as_str(),
+        ];
+        match self
+            .vauchi
+            .designate_root_delegated_guardians(ceremony_id, refs)
+        {
+            Ok(summary) => {
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(summary));
+                Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+            }
+            Err(_) => Some(ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not designate the selected guardians.".into(),
+            }),
+        }
+    }
+
+    /// Intercept per-guardian local delivery, local in-person verification, or
+    /// availability toggles on `AppScreen::GuardianHealth`.
+    pub(in crate::ui::app_engine) fn intercept_guardian_slot_action(
+        &mut self,
+        item_id: &str,
+    ) -> Option<ActionResult> {
+        let (verb, contact_id) = item_id.split_once(':')?;
+        let summary = self.vauchi.guardian_health_summary().ok()?;
+        let ceremony_id = summary
+            .slots
+            .iter()
+            .find(|s| s.contact_id == contact_id)
+            .map(|s| s.ceremony_id)?;
+
+        let result = match verb {
+            "deliver" => self
+                .vauchi
+                .record_guardian_local_delivery(contact_id, ceremony_id),
+            "verify" => self
+                .vauchi
+                .record_guardian_local_verification(contact_id, ceremony_id),
+            "mark_unavailable" => self.vauchi.mark_guardian_unavailable(contact_id, true),
+            "mark_available" => self.vauchi.mark_guardian_unavailable(contact_id, false),
+            _ => return None,
+        };
+
+        match result {
+            Ok(updated) => {
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(updated));
+                Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+            }
+            Err(_) => Some(ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not update guardian status.".into(),
+            }),
+        }
+    }
 }
 
 /// The first four groups of a key's fingerprint, in the format of

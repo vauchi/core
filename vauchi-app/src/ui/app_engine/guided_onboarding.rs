@@ -44,8 +44,9 @@ impl AppEngine {
             .begin_root_delegated_guided_onboarding(&data.display_name, "This device")
         {
             Ok(setup) => {
-                #[allow(clippy::let_underscore_must_use)]
-                let _ = self.vauchi.initialize_demo_contact();
+                if let Err(error) = self.vauchi.initialize_demo_contact() {
+                    tracing::warn!(%error, "guided onboarding demo contact initialization failed");
+                }
                 self.pending_root_onboarding = Some(PendingRootOnboarding {
                     setup,
                     data,

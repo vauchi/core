@@ -28,10 +28,8 @@ mod error;
 mod exchange;
 mod json_helpers;
 mod logging;
-mod mobile_contact_detail;
 mod mobile_contacts;
 mod mobile_import;
-mod mobile_visibility;
 mod pae_dispatch;
 mod platform_app_engine;
 mod platform_app_engine_internals;
@@ -39,7 +37,6 @@ mod platform_app_engine_locked;
 mod platform_app_engine_reopen;
 mod platform_app_engine_test_helpers;
 mod platform_app_engine_untrusted;
-mod sync_presentation;
 mod types;
 
 // Re-export public types
@@ -71,17 +68,10 @@ pub use error::{KeychainError, MobileError};
 pub use exchange::{
     MobileBleLinkDirection, MobileCommand, MobileEvent, MobileExchangeState, MobileNetworkCost,
 };
-pub use mobile_contact_detail::{
-    MobileContactDetailAction, MobileContactDetailBadge, MobileContactDetailBanner,
-    MobileContactDetailViewState,
-};
 pub use mobile_import::{MobileImportResult, MobileImportWarning};
 pub use platform_app_engine::{HandedOverSecret, PlatformAppEngine, PlatformEventListener};
 #[doc(hidden)]
 pub use platform_app_engine_test_helpers::PlatformAppEngineTestHelpers;
-pub use sync_presentation::{
-    MobileAnimationToken, MobileCelebration, MobileHapticPattern, MobileSoundToken,
-};
 pub use types::{
     MobileAhaMoment, MobileAhaMomentType, MobileAuthMode, MobileAvatarTokens,
     MobileBiometricUnlockOutcome, MobileBorderRadiusTokens, MobileBroadcastResult,
@@ -98,10 +88,10 @@ pub use types::{
     MobilePendingNotification, MobileRecoveryClaim, MobileRecoveryProgress,
     MobileRecoveryVerification, MobileRecoveryVoucher, MobileRetryEntry, MobileShredReport,
     MobileShredStatus, MobileShredToken, MobileSocialNetwork, MobileSpacingDirectionTokens,
-    MobileSpacingTokens, MobileSyncIndicatorState, MobileSyncResult, MobileSyncStatus,
-    MobileSyncStatusKind, MobileSyncStatusView, MobileTabInfo, MobileTabLayout, MobileTheme,
-    MobileThemeColors, MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens,
-    MobileVisibilityLabel, MobileVisibilityLabelDetail,
+    MobileSpacingTokens, MobileSyncIndicatorState, MobileSyncStatus, MobileSyncStatusKind,
+    MobileSyncStatusView, MobileTabInfo, MobileTabLayout, MobileTheme, MobileThemeColors,
+    MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens, MobileVisibilityLabel,
+    MobileVisibilityLabelDetail,
 };
 
 uniffi::setup_scaffolding!();
@@ -390,152 +380,9 @@ pub fn widget_panic_shred(
     Ok(MobileShredReport::from(&report))
 }
 
-// === Shred Network Senders ===
-
-/// Sends relay purge messages via HTTP transport during shred.
-///
-/// `pub(crate)` + `pub(crate) from_transport` so `PlatformAppEngine`'s
-/// shred dispatch arms (B7 Phase 1b) can build the purge sender.
-pub(crate) struct MobileRelaySender {
-    client: vauchi_core::network::RelayClient<vauchi_core::network::HttpTransportAdapter>,
-}
-
-impl MobileRelaySender {
-    /// Wrap an already-built `HttpTransport` into a relay sender.
-    ///
-    /// The transport should be constructed via `Vauchi::build_relay_transport`
-    /// so that shred requests flow through OHTTP when a gateway key is
-    /// available (ADR-037). If OHTTP is unavailable, relay notification fails
-    /// closed while local shred still completes independently.
-    pub(crate) fn from_transport(
-        transport: vauchi_core::network::HttpTransport,
-        relay_url: String,
-        sender_id: &str,
-    ) -> Self {
-        use vauchi_core::network::{
-            HttpTransportAdapter, RelayClient, RelayClientConfig, TransportConfig,
-        };
-        let adapter = HttpTransportAdapter::new(transport);
-        let config = RelayClientConfig {
-            transport: TransportConfig {
-                server_url: relay_url,
-                ..TransportConfig::default()
-            },
-            ..RelayClientConfig::default()
-        };
-        Self {
-            client: RelayClient::new(adapter, config, sender_id.to_string()),
-        }
-    }
-}
-
-impl vauchi_core::api::PurgeSender for MobileRelaySender {
-    fn send_purge(
-        &mut self,
-        purge: &vauchi_core::api::PreSignedPurgeRequest,
-        now: u64,
-    ) -> Result<bool, vauchi_core::api::ShredError> {
-        self.client
-            .connect()
-            .map_err(|e| vauchi_core::api::ShredError::FileError(format!("Connect: {e}")))?;
-        self.client.send_purge(purge, now)
-    }
-}
-
-// Methods extracted to child modules:
-// - mobile_identity.rs: Identity operations, aha moments, demo contact
-// - mobile_contacts.rs: Contact card/CRUD, hidden contacts, pagination, social networks, field validation
-// - mobile_visibility.rs: Visibility operations and labels
-// - mobile_exchange.rs: Contact exchange operations
-// - mobile_delivery.rs: Sync, delivery status, retry/offline queue, multi-device, backup, async sync
-// - mobile_gdpr.rs: GDPR, crypto-shredding, consent
-// - mobile_content.rs: Content updates (feature-gated)
-
-// INLINE_TEST_REQUIRED: Tests require tempfile for VauchiPlatform instance creation
+// INLINE_TEST_REQUIRED: exercises crate-root re-exports in isolation
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    // @scenario: device_sync:Sync result aggregation
-    #[test]
-    fn test_mobile_sync_result_total_and_has_changes() {
-        let empty = MobileSyncResult {
-            contacts_added: 0,
-            cards_updated: 0,
-            updates_sent: 0,
-            total: 0,
-            has_changes: false,
-            updated_contact_names: vec![],
-            blobs_fetched: 0,
-            rejected: 0,
-            unresolved: 0,
-            reject_reasons: String::new(),
-            summary: String::new(),
-            should_refresh_presentation: false,
-            celebrate: None,
-        };
-        assert_eq!(empty.total, 0);
-        assert!(!empty.has_changes);
-
-        let with_changes = MobileSyncResult {
-            contacts_added: 2,
-            cards_updated: 1,
-            updates_sent: 3,
-            total: 6,
-            has_changes: true,
-            updated_contact_names: vec!["Alice".to_string()],
-            blobs_fetched: 0,
-            rejected: 0,
-            unresolved: 0,
-            reject_reasons: String::new(),
-            summary: String::new(),
-            should_refresh_presentation: false,
-            celebrate: None,
-        };
-        assert_eq!(with_changes.total, 6);
-        assert!(with_changes.has_changes);
-
-        let partial = MobileSyncResult {
-            contacts_added: 0,
-            cards_updated: 0,
-            updates_sent: 1,
-            total: 1,
-            has_changes: true,
-            updated_contact_names: vec![],
-            blobs_fetched: 0,
-            rejected: 0,
-            unresolved: 0,
-            reject_reasons: String::new(),
-            summary: String::new(),
-            should_refresh_presentation: false,
-            celebrate: None,
-        };
-        assert_eq!(partial.total, 1);
-        assert!(partial.has_changes);
-    }
-
-    fn test_shred_sender() -> MobileRelaySender {
-        use vauchi_core::network::{HttpTransport, HttpTransportConfig};
-        let transport = HttpTransport::new(HttpTransportConfig::for_testing(
-            "http://localhost:8080",
-            1000,
-        ));
-        MobileRelaySender::from_transport(
-            transport,
-            "http://localhost:8080".to_string(),
-            "abcd1234",
-        )
-    }
-
-    // @scenario: privacy_compliance:Identity purge sends relay purge request
-    #[test]
-    fn test_mobile_relay_sender_implements_purge_trait() {
-        // allow(zero_assertions): compile-time trait-impl check via dyn coercion.
-        fn accepts_sender(_: &mut dyn vauchi_core::api::PurgeSender) {}
-        let mut sender = test_shred_sender();
-        accepts_sender(&mut sender);
-    }
-
     // @scenario: security:Contact card signatures verified
     #[test]
     fn test_identity_revoked_fields() {

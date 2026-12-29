@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use vauchi_app::ui::{AppEngine, AppScreen};
-use vauchi_core::api::Vauchi;
 
 use crate::error::MobileError;
 use crate::platform_app_engine::PlatformAppEngine;
@@ -85,107 +84,9 @@ impl PlatformAppEngine {
             .unwrap_or(&self.storage_path)
             .to_path_buf()
     }
-
-    /// Build the relay purge sender for hard/panic shred from the live
-    /// engine `Vauchi` + the configured relay URL (B7 1b). Sending is
-    /// best-effort — failures don't abort the shred.
-    pub(crate) fn shred_sender(
-        &self,
-        vauchi: &Vauchi,
-        sender_id: &str,
-    ) -> crate::MobileRelaySender {
-        let transport = vauchi.build_relay_transport(&self.relay_url, 10_000);
-        crate::MobileRelaySender::from_transport(transport, self.relay_url.clone(), sender_id)
-    }
 }
 
 impl PlatformAppEngine {
-    /// File path holding the in-progress recovery proof, parallel to
-    /// the SQLite database. Mirrors the legacy `VauchiPlatform` layout
-    /// so both surfaces observe the same on-disk state during the
-    /// Phase-C migration window.
-    pub(crate) fn recovery_proof_path(&self) -> std::path::PathBuf {
-        self.storage_path
-            .parent()
-            .unwrap_or(&self.storage_path)
-            .join(".recovery_proof")
-    }
-
-    /// File path holding the aha-moments tracker JSON (B7 batch 5).
-    /// Mirrors `VauchiPlatform::aha_moments_path` so both surfaces
-    /// observe the same on-disk state during the Phase-C window.
-    fn aha_moments_path_engine(&self) -> std::path::PathBuf {
-        self.storage_path
-            .parent()
-            .unwrap_or(&self.storage_path)
-            .join(".aha_moments")
-    }
-
-    pub(crate) fn load_aha_tracker_engine(&self) -> vauchi_core::AhaMomentTracker {
-        let path = self.aha_moments_path_engine();
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            vauchi_core::AhaMomentTracker::from_json(&data).unwrap_or_default()
-        } else {
-            vauchi_core::AhaMomentTracker::new()
-        }
-    }
-
-    pub(crate) fn save_aha_tracker_engine(
-        &self,
-        tracker: &vauchi_core::AhaMomentTracker,
-    ) -> Result<(), MobileError> {
-        let path = self.aha_moments_path_engine();
-        let data = tracker.to_json().map_err(|e| MobileError::StorageError {
-            detail: e.to_string(),
-        })?;
-        std::fs::write(&path, data).map_err(|e| MobileError::StorageError {
-            detail: e.to_string(),
-        })?;
-        Ok(())
-    }
-
-    /// File path holding the demo-contact tracker JSON (B7 batch 5).
-    fn demo_contact_path_engine(&self) -> std::path::PathBuf {
-        self.storage_path
-            .parent()
-            .unwrap_or(&self.storage_path)
-            .join(".demo_contact")
-    }
-
-    pub(crate) fn load_demo_state_engine(&self) -> vauchi_core::DemoContactState {
-        let path = self.demo_contact_path_engine();
-        if let Ok(data) = std::fs::read_to_string(&path) {
-            vauchi_core::DemoContactState::from_json(&data).unwrap_or_default()
-        } else {
-            vauchi_core::DemoContactState::default()
-        }
-    }
-
-    pub(crate) fn save_demo_state_engine(
-        &self,
-        state: &vauchi_core::DemoContactState,
-    ) -> Result<(), MobileError> {
-        let path = self.demo_contact_path_engine();
-        let data = state.to_json().map_err(|e| MobileError::StorageError {
-            detail: e.to_string(),
-        })?;
-        std::fs::write(&path, data).map_err(|e| MobileError::StorageError {
-            detail: e.to_string(),
-        })?;
-        Ok(())
-    }
-
-    /// File path holding the persisted sync-flags JSON (B7 batch 18).
-    /// Mirrors the aha-moments / demo-contact sidecar layout.
-    /// File path holding the pinned TLS certificate PEM (B7 batch 21).
-    /// Existence of the file = pinning enabled. Empty / missing = disabled.
-    pub(crate) fn cert_pin_path_engine(&self) -> std::path::PathBuf {
-        self.storage_path
-            .parent()
-            .unwrap_or(&self.storage_path)
-            .join(".cert_pin")
-    }
-
     /// Starts Core's own content cycle once a shell listens, so a
     /// background update can re-render (vauchi/private#733 D10). The first
     /// cycle waits for the app to settle.
@@ -242,7 +143,7 @@ impl PlatformAppEngine {
             if let Ok(mut slot) = self.lock_engine()
                 && let Ok(engine) = open_engine(&mut slot)
             {
-                crate::pae_dispatch::engagement::invalidate_content_screens(engine, &outcome);
+                crate::pae_dispatch::invalidate_content_screens(engine, &outcome);
             }
             if let Ok(notifier) = self.event_notifier.lock()
                 && let Some(notifier) = notifier.as_ref()

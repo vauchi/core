@@ -15,16 +15,15 @@ mod social;
 mod ux;
 
 pub use core_types::{
-    MobileAvatarOption, MobileContact, MobileContactCard, MobileContactDisplayOptions,
-    MobileContactField, MobileContactTrustLevel, MobileDuplicatePair, MobileExchangeResult,
-    MobileFieldNote, MobileFieldType, MobileNameOption,
+    MobileContact, MobileContactCard, MobileContactField, MobileContactTrustLevel,
+    MobileExchangeResult, MobileFieldNote, MobileFieldType,
 };
 pub use device::{
     MobileDeliveryRecord, MobileDeliveryStatus, MobileDeliverySummary, MobileDeviceDeliveryRecord,
     MobileDeviceDeliveryStatus, MobileDeviceInfo, MobileDeviceJoinResult,
     MobileDeviceLinkConfirmation, MobileDeviceLinkData, MobileDeviceLinkInfo,
     MobileDeviceLinkRequest, MobileDeviceLinkResult, MobileRetryEntry, MobileSyncIndicatorState,
-    MobileSyncResult, MobileSyncStatus, MobileSyncStatusKind, MobileSyncStatusView,
+    MobileSyncStatus, MobileSyncStatusKind, MobileSyncStatusView,
 };
 pub use notification::{
     MobileNotificationCategory, MobileNotificationPriority, MobilePendingNotification,

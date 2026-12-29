@@ -62,43 +62,6 @@ pub struct MobileSyncStatusView {
     pub kind: MobileSyncStatusKind,
 }
 
-/// Sync result with statistics.
-#[derive(Debug, Clone, uniffi::Record)]
-pub struct MobileSyncResult {
-    /// Number of new contacts added from exchange messages.
-    pub contacts_added: u32,
-    /// Number of contact cards updated.
-    pub cards_updated: u32,
-    /// Number of outbound updates sent.
-    pub updates_sent: u32,
-    /// Total number of operations (contacts_added + cards_updated + updates_sent).
-    pub total: u32,
-    /// Whether any changes were synced.
-    pub has_changes: bool,
-    /// Display names of contacts whose cards were updated (for UI notification).
-    pub updated_contact_names: Vec<String>,
-    /// Diagnostics: total blobs fetched from the mailbox this sync.
-    /// `blobs_fetched=0` = nothing delivered (relay store/forward or token);
-    /// `>0` with `cards_updated=0` = arrived but rejected (decrypt).
-    /// 2026-06-28-sync-delivery-sent-not-received.
-    pub blobs_fetched: u32,
-    /// Diagnostics: token-resolved but undecryptable.
-    pub rejected: u32,
-    /// Diagnostics: token-unresolved (no contact-token match).
-    pub unresolved: u32,
-    /// Diagnostics: PII-free per-category tally of WHY rejected blobs failed
-    /// (e.g. `decrypt:2,signature:1`) — names the failing receive step.
-    /// 2026-06-28-sync-delivery-sent-not-received.
-    pub reject_reasons: String,
-    /// Localized one-line outcome copy, ready to toast as-is.
-    pub summary: String,
-    /// Whether the shell must reload what it currently shows (contact
-    /// list, badges, widgets) because this cycle changed it.
-    pub should_refresh_presentation: bool,
-    /// Present when this cycle triggered core's first-update milestone.
-    pub celebrate: Option<crate::MobileCelebration>,
-}
-
 /// Incoming device link request received via relay.
 ///
 /// Returned by `listen_for_device_link_request` on the existing device.

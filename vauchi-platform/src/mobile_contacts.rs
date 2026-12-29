@@ -6,41 +6,6 @@
 
 use super::types::MobileContact;
 
-/// Enriches a single contact with display context (nickname, resolved name, custom avatar flag).
-///
-/// Use this for single-contact operations (`get_contact`). For list operations use
-/// `enrich_contacts_batch` to avoid N+1 queries.
-///
-/// Promoted from a private associated function on `VauchiPlatform` to
-/// a `pub(crate)` free function so `PlatformAppEngine` dispatch arms
-/// (B7 batch 10/11) can reuse the same enrichment helper.
-pub(crate) fn enrich_contact(
-    storage: &vauchi_core::Storage,
-    contact: &vauchi_core::Contact,
-) -> MobileContact {
-    let cid = contact.id();
-    let nickname = storage.contacts().load_contact_nickname(cid).ok().flatten();
-    let has_custom_avatar = storage
-        .contacts()
-        .has_contact_custom_avatar(cid)
-        .unwrap_or(false);
-    let shared_names = storage
-        .contacts()
-        .list_shared_names(cid)
-        .unwrap_or_default();
-    let (name_pref, _avatar_pref) = storage.contacts().load_display_preferences(cid).unwrap_or((
-        vauchi_core::DisplayNamePreference::Primary,
-        vauchi_core::AvatarPreference::Primary,
-    ));
-    let resolved = vauchi_core::contact::display::resolve_display_name(
-        contact.display_name(),
-        &name_pref,
-        &shared_names,
-        nickname.as_deref(),
-    );
-    MobileContact::with_display_context(contact, nickname, resolved, has_custom_avatar)
-}
-
 /// Batch-enriches a slice of contacts using a single round of queries per data type.
 ///
 /// Issues four queries total (shared names, nicknames, preferences, avatar flags)

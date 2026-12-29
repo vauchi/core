@@ -558,6 +558,11 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::authorize_device_replace_with_root, StandIn),
         row!(ProfileEngine::authorize_device_revoke_with_root, StandIn),
         row!(
+            ProfileEngine::authorize_device_join_challenge_with_root,
+            StandIn
+        ),
+        row!(ProfileEngine::authorize_device_join_with_root, StandIn),
+        row!(
             ProfileEngine::abandon_incomplete_root_delegated_onboarding,
             read
         ),
@@ -577,6 +582,8 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::guardian_maintenance_capability, read),
         row!(ProfileEngine::enroll_three_guardians, StandIn),
         row!(ProfileEngine::guided_onboarding_in_progress, read),
+        row!(ProfileEngine::join_with_device_join_session, StandIn),
+        row!(ProfileEngine::join_with_root_signed_response, StandIn),
         row!(
             ProfileEngine::join_root_delegated_as_ordinary_device,
             StandIn
@@ -618,6 +625,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         ),
         row!(ProfileEngine::self_remove_ordinary_device, read),
         row!(ProfileEngine::sign_daily_update_with_device_key, StandIn),
+        row!(ProfileEngine::start_device_join_challenge, StandIn),
         row!(ProfileEngine::start_guardian_recovery_challenge, StandIn),
         row!(ProfileEngine::store_kept_guardian_share, StandIn),
         row!(ProfileEngine::verify_contact_daily_update, StandIn),

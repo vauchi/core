@@ -140,3 +140,137 @@ fn test_join_refusals_leave_clean_device_uninitialized() {
     );
     assert!(clean.own_root_delegated_state().unwrap().is_none());
 }
+
+// @scenario: root_delegated_recovery :: Routine device replacement with the root preserves retained devices and retires the lost phone
+#[test]
+fn test_challenge_bootstrap_authorizes_clean_device_with_sas_and_root() {
+    let (host, setup) = make_host();
+    let mut clean = Vauchi::in_memory().unwrap();
+    let mut session = clean
+        .start_device_join_challenge(300)
+        .expect("join session");
+    let challenge = session.challenge().to_bytes().expect("challenge bytes");
+    let wrong_sas = if session.sas() == "000000" {
+        "000001"
+    } else {
+        "000000"
+    };
+    let words = setup.paper_root().to_english_words().join(" ");
+
+    assert!(
+        host.authorize_device_join_challenge_with_root(&challenge, wrong_sas, &words, None,)
+            .is_err()
+    );
+    assert!(clean.own_root_delegated_state().unwrap().is_none());
+
+    let mut expired = session.challenge().clone();
+    expired.created_at = 1;
+    expired.expires_at = 2;
+    assert!(
+        host.authorize_device_join_challenge_with_root(
+            &expired.to_bytes().unwrap(),
+            session.sas(),
+            &words,
+            None,
+        )
+        .is_err()
+    );
+
+    let authorization = host
+        .authorize_device_join_challenge_with_root(&challenge, session.sas(), &words, None)
+        .expect("SAS and root authorize challenge");
+    clean
+        .join_with_device_join_session(&mut session, &authorization.offer, &authorization.response)
+        .expect("clean device joins from challenge");
+
+    assert!(clean.own_root_delegated_state().unwrap().is_some());
+    assert!(
+        clean
+            .sign_daily_update_with_device_key(1, b"bootstrap")
+            .is_ok()
+    );
+
+    let original_device_id = *clean
+        .own_root_delegated_state()
+        .unwrap()
+        .unwrap()
+        .this_device_id();
+    let mut replacement = Vauchi::in_memory().unwrap();
+    let mut replacement_session = replacement
+        .start_device_join_challenge(300)
+        .expect("replacement session");
+    let authorization = host
+        .authorize_device_join_challenge_with_root(
+            &replacement_session.challenge().to_bytes().unwrap(),
+            replacement_session.sas(),
+            &words,
+            Some(original_device_id),
+        )
+        .expect("replacement authorization");
+    replacement
+        .join_with_device_join_session(
+            &mut replacement_session,
+            &authorization.offer,
+            &authorization.response,
+        )
+        .expect("replacement joins");
+    assert!(
+        replacement
+            .own_root_delegated_state()
+            .unwrap()
+            .unwrap()
+            .retired_device_ids()
+            .contains(&original_device_id)
+    );
+    assert!(
+        replacement
+            .join_with_device_join_session(
+                &mut replacement_session,
+                &authorization.offer,
+                &authorization.response,
+            )
+            .is_err(),
+        "a consumed session cannot authorize another join"
+    );
+}
+
+// @scenario: root_delegated_recovery :: Stale sequences, conflicting authorizations, and unknown versions fail closed
+#[test]
+fn test_challenge_bootstrap_refuses_expired_or_mismatched_join_offer() {
+    let (host, setup) = make_host();
+    let mut clean = Vauchi::in_memory().unwrap();
+    let mut session = clean
+        .start_device_join_challenge(300)
+        .expect("join session");
+    let words = setup.paper_root().to_english_words().join(" ");
+    let authorization = host
+        .authorize_device_join_challenge_with_root(
+            &session.challenge().to_bytes().unwrap(),
+            session.sas(),
+            &words,
+            None,
+        )
+        .expect("authorize challenge");
+
+    let other_keys = NewOrdinaryDeviceKeys::generate();
+    let mismatched_offer = DeviceJoinOffer::new(
+        *setup.identity_id(),
+        setup.root_pk(),
+        setup.emergency_pk(),
+        &other_keys.public_bundle(),
+        None,
+        "Alice".into(),
+    )
+    .and_then(|offer| offer.to_bytes())
+    .unwrap();
+    assert!(
+        clean
+            .join_with_device_join_session(
+                &mut session,
+                &mismatched_offer,
+                &authorization.response,
+            )
+            .is_err()
+    );
+    assert!(clean.own_root_delegated_state().unwrap().is_none());
+}

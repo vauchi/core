@@ -2,10 +2,18 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use std::fmt;
+
+use zeroize::ZeroizeOnDrop;
+
 use crate::crypto::hybrid_kem::{HybridKemError, HybridKemPublicKey};
 use crate::crypto::pq_signing::{MlDsa44PublicKey, PqSigningError};
+use crate::crypto::random_bytes;
+use crate::recovery::root_delegated_certificates::issue::RecoveryChallengeParams;
+use crate::recovery::root_delegated_certificates::issue::issue_recovery_challenge;
 use crate::recovery::root_delegated_certificates::{PinnedIdentityState, RootDelegatedCertError};
-use crate::recovery::root_delegated_setup::OrdinaryDevicePublicBundle;
+use crate::recovery::root_delegated_setup::{NewOrdinaryDeviceKeys, OrdinaryDevicePublicBundle};
+use crate::recovery::root_delegated_wire::RootRecoveryChallenge;
 use crate::recovery::root_delegated_wire::{
     DeviceCertificate, FORMAT_VERSION_V1, RegistryCertificate, RootDelegatedWireError, SUITE_PQ_V1,
 };
@@ -14,6 +22,71 @@ const OFFER_MAGIC: &[u8; 4] = b"VDJO";
 const RESPONSE_MAGIC: &[u8; 4] = b"VDJR";
 const MAX_PAYLOAD_BYTES: usize = 65_536;
 const MAX_DISPLAY_NAME_CHARS: usize = 100;
+
+#[derive(Debug)]
+pub struct DeviceJoinChallengeAuthorization {
+    pub offer: Vec<u8>,
+    pub response: Vec<u8>,
+}
+
+#[derive(ZeroizeOnDrop)]
+pub struct DeviceJoinSession {
+    device_keys: Option<NewOrdinaryDeviceKeys>,
+    #[zeroize(skip)]
+    challenge: RootRecoveryChallenge,
+    #[zeroize(skip)]
+    sas: String,
+}
+
+impl fmt::Debug for DeviceJoinSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceJoinSession")
+            .field(
+                "device_keys",
+                &self.device_keys.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("challenge_id_len", &self.challenge.challenge_id.len())
+            .finish()
+    }
+}
+
+impl DeviceJoinSession {
+    pub(crate) fn start(now: u64, ttl_secs: u64) -> Result<Self, DeviceJoinError> {
+        let expires_at = now
+            .checked_add(ttl_secs)
+            .filter(|expires| *expires > now)
+            .ok_or(DeviceJoinError::InvalidPayload)?;
+        let device_keys = NewOrdinaryDeviceKeys::generate();
+        let bundle = device_keys.public_bundle();
+        let (challenge, sas) = issue_recovery_challenge(RecoveryChallengeParams {
+            challenge_id: random_bytes::<16>(),
+            created_at: now,
+            expires_at,
+            new_device_id: bundle.device_id,
+            new_device_kem_pk: bundle.device_kem_pk,
+            new_device_signing_pk: bundle.device_signing_pk,
+        })?;
+        Ok(Self {
+            device_keys: Some(device_keys),
+            challenge,
+            sas,
+        })
+    }
+
+    pub fn challenge(&self) -> &RootRecoveryChallenge {
+        &self.challenge
+    }
+
+    pub fn sas(&self) -> &str {
+        &self.sas
+    }
+
+    pub(crate) fn take_device_keys(&mut self) -> Result<NewOrdinaryDeviceKeys, DeviceJoinError> {
+        self.device_keys
+            .take()
+            .ok_or(DeviceJoinError::InvalidPayload)
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceJoinError {

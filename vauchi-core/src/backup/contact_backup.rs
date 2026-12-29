@@ -28,22 +28,12 @@
     )
 )]
 
-use crate::capacity::capacity;
 use serde::{Deserialize, Serialize};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
 use crate::card::ContactCard;
 use crate::contact::{Contact, ImportSource};
-use crate::crypto::{decrypt, derive_key_argon2id, encrypt, random_bytes};
 use crate::visibility::VisibilityRules;
-
-/// Backup format version byte for contact backups.
-pub(crate) const CONTACT_BACKUP_VERSION: u8 = 0x01;
-
-/// Maximum accepted encrypted contact-backup size.
-const MAX_CONTACT_BACKUP_BYTES: usize = 32 * 1024 * 1024;
-/// Version, salt, algorithm tag, XChaCha20 nonce, and Poly1305 tag bytes.
-const CONTACT_BACKUP_ENCRYPTION_OVERHEAD: usize = 1 + 16 + 1 + 24 + 16;
 
 /// Error type for contact backup operations.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -361,85 +351,6 @@ impl ContactBackupEntry {
     }
 }
 
-/// Exports all contacts to an encrypted blob.
-///
-/// Uses Argon2id KDF + XChaCha20-Poly1305, matching the identity backup format.
-///
-/// ## Format
-///
-/// `CONTACT_BACKUP_VERSION (0x01) || salt (16 bytes) || ciphertext`
-pub fn export_contact_backup(contacts: &[Contact], password: &str) -> Result<Vec<u8>, BackupError> {
-    let entries: Vec<ContactBackupEntry> = contacts
-        .iter()
-        .map(ContactBackupEntry::from_contact)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let plaintext = Zeroizing::new(
-        serde_json::to_vec(&entries).map_err(|e| BackupError::Serialization(e.to_string()))?,
-    );
-    if plaintext.len() > MAX_CONTACT_BACKUP_BYTES - CONTACT_BACKUP_ENCRYPTION_OVERHEAD {
-        return Err(BackupError::TooLarge);
-    }
-
-    let salt: [u8; 16] = random_bytes();
-
-    let key =
-        derive_key_argon2id(password.as_bytes(), &salt).map_err(|_| BackupError::KeyDerivation)?;
-
-    let ciphertext =
-        encrypt(&key, &plaintext).map_err(|e| BackupError::EncryptionFailed(e.to_string()))?;
-
-    // Assemble: version || salt || ciphertext
-    let mut out = Vec::with_capacity(capacity(&[1, 16, ciphertext.len()]));
-    out.push(CONTACT_BACKUP_VERSION);
-    out.extend_from_slice(&salt);
-    out.extend_from_slice(&ciphertext);
-    if out.len() > MAX_CONTACT_BACKUP_BYTES {
-        return Err(BackupError::TooLarge);
-    }
-    Ok(out)
-}
-
-/// Imports contacts from an encrypted backup blob.
-///
-/// Returns an error if the data is corrupted, the version is unknown, or the
-/// password is wrong (authentication tag mismatch).
-pub fn import_contact_backup(data: &[u8], password: &str) -> Result<Vec<Contact>, BackupError> {
-    if data.len() > MAX_CONTACT_BACKUP_BYTES {
-        return Err(BackupError::TooLarge);
-    }
-    if data.len() < 1 + 16 {
-        return Err(BackupError::TooShort);
-    }
-
-    let Some((&version, body)) = data.split_first() else {
-        return Err(BackupError::TooShort);
-    };
-    match version {
-        CONTACT_BACKUP_VERSION => import_v1(body, password),
-        other => Err(BackupError::UnsupportedVersion(other)),
-    }
-}
-
-/// Import v1: Argon2id + XChaCha20-Poly1305.
-fn import_v1(data: &[u8], password: &str) -> Result<Vec<Contact>, BackupError> {
-    let (salt, ciphertext) = data
-        .split_first_chunk::<16>()
-        .ok_or(BackupError::TooShort)?;
-    let salt = *salt;
-
-    let key =
-        derive_key_argon2id(password.as_bytes(), &salt).map_err(|_| BackupError::KeyDerivation)?;
-
-    let plaintext =
-        Zeroizing::new(decrypt(&key, ciphertext).map_err(|_| BackupError::DecryptionFailed)?);
-
-    let entries: Vec<ContactBackupEntry> = serde_json::from_slice(&plaintext)
-        .map_err(|e| BackupError::Deserialization(e.to_string()))?;
-
-    entries.iter().map(ContactBackupEntry::to_contact).collect()
-}
-
 // INLINE_TEST_REQUIRED: tests exercise the private base64_option (de)serializer
 // and BackupContactCard struct; they belong next to the code they verify.
 #[cfg(test)]
@@ -490,51 +401,6 @@ mod tests {
         assert!(
             err.to_string().contains("base64"),
             "unexpected error: {err}"
-        );
-    }
-
-    // @scenario: security :: Every successful contact backup export is importable
-    #[test]
-    fn test_crypto_hardening_contact_backup_export_rejects_output_over_import_limit() {
-        use crate::card::{ContactField, FieldType, MAX_FIELDS};
-
-        let fields: Vec<ContactField> = (0..MAX_FIELDS)
-            .map(|i| {
-                ContactField::new(
-                    FieldType::Custom,
-                    &format!("Field {i}"),
-                    &"v".repeat(1_000),
-                    0,
-                )
-                .with_note("n".repeat(500))
-            })
-            .collect();
-        let contacts: Vec<Contact> = (0..120)
-            .map(|i| {
-                let card = ContactCard::from_backup_parts(
-                    1,
-                    format!("card-{i}"),
-                    format!("Contact {i}"),
-                    fields.clone(),
-                    None,
-                    None,
-                    VisibilityRules::new(),
-                );
-                Contact::from_import_stored(
-                    format!("contact-{i}"),
-                    card,
-                    ImportSource::Manual,
-                    0,
-                    None,
-                )
-            })
-            .collect();
-
-        let result = export_contact_backup(&contacts, "password");
-        assert!(
-            matches!(result, Err(BackupError::TooLarge)),
-            "export must not create a blob that import rejects, got {} bytes",
-            result.as_ref().map_or(0, Vec::len)
         );
     }
 }

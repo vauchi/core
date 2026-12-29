@@ -19,7 +19,6 @@ use crate::common;
 
 use common::helpers::create_vauchi_with_card;
 use common::link_payload::signed_link_card;
-use vauchi_core::contact::statistics::compute_statistics;
 use vauchi_core::exchange::X25519KeyPair;
 use vauchi_core::exchange::link_mode::LinkExchangeBinding;
 use vauchi_core::{ContactField, ExchangeTransport, FieldType, Vauchi};
@@ -88,19 +87,6 @@ fn link_exchange_yields_live_updatable_contacts_on_both_sides() {
         bobs_alice.shared_key().unwrap().as_bytes(),
         "both sides must derive the same symmetric link shared key",
     );
-
-    // Each side counts exactly one Link exchange in its statistics breakdown.
-    for v in [&alice, &bob] {
-        let stats = compute_statistics(&v.list_contacts().unwrap(), 0);
-        assert_eq!(
-            stats
-                .exchange_method_breakdown
-                .get(&ExchangeTransport::Link)
-                .copied(),
-            Some(1),
-            "the link contact is counted as a Link exchange",
-        );
-    }
 
     // A card update propagates over the new channel. The Double Ratchet
     // initiator (smaller identity key) must speak first — the responder has

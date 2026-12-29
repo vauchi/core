@@ -129,7 +129,6 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::cancel_identity_deletion, read),
         row!(ProfileEngine::change_app_password, StandIn),
         row!(ProfileEngine::check_consent, StandIn),
-        row!(ProfileEngine::claim_relay_exchange, StandIn),
         row!(ProfileEngine::cleanup_stale_soft_deletes, read),
         row!(ProfileEngine::clear_contact_custom_avatar, StandIn),
         row!(ProfileEngine::clear_contact_nickname, StandIn),
@@ -137,7 +136,6 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::clear_event_handlers, read),
         row!(ProfileEngine::clear_exchange_location, StandIn),
         row!(ProfileEngine::clear_recovery_passphrase, read),
-        row!(ProfileEngine::clear_relay_list, read),
         row!(ProfileEngine::clock, Seam),
         #[cfg(feature = "notice-core")]
         row!(
@@ -150,7 +148,6 @@ fn surface() -> Vec<(&'static str, Row)> {
         ),
         row!(ProfileEngine::cohort_exchange_session, StandIn),
         row!(ProfileEngine::complete_link_exchange, StandIn),
-        row!(ProfileEngine::complete_relay_exchange, StandIn),
         row!(ProfileEngine::config, read),
         row!(ProfileEngine::config_mut, read),
         row!(ProfileEngine::configure_emergency_broadcast, StandIn),
@@ -378,7 +375,6 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::rekey_offer_deliveries, read),
         row!(ProfileEngine::rekey_pending_contacts, read),
         row!(ProfileEngine::rekey_waiting, read),
-        row!(ProfileEngine::relay_list, read),
         row!(ProfileEngine::relay_requests_that_may_have_left, read),
         row!(ProfileEngine::relay_server_url, read),
         row!(ProfileEngine::remove_contact, StandIn),
@@ -481,7 +477,6 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::set_post_exchange_delay, read),
         row!(ProfileEngine::set_recovery_passphrase, StandIn),
         row!(ProfileEngine::set_relay, StandIn),
-        row!(ProfileEngine::set_relay_list, StandIn),
         row!(ProfileEngine::set_relay_url, StandIn),
         row!(ProfileEngine::set_secure_storage, StandIn),
         row!(ProfileEngine::setup_app_password, StandIn),
@@ -507,7 +502,6 @@ fn surface() -> Vec<(&'static str, Row)> {
             })
         ),
         row!(ProfileEngine::start_link_exchange_for, StandIn),
-        row!(ProfileEngine::start_relay_exchange, StandIn),
         row!(ProfileEngine::storage, Read(stored)),
         row!(ProfileEngine::suggest_place_near, StandIn),
         row!(ProfileEngine::surface_pending_safety_alerts, read),
@@ -887,7 +881,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            144 + 2 * usize::from(cfg!(feature = "notice-core")),
+            142 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

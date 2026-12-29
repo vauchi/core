@@ -15,7 +15,6 @@ use vauchi_app::ui::*;
 use vauchi_core::api::Vauchi;
 
 mod app;
-mod app_import_warnings;
 #[cfg(test)]
 mod app_keyring_tests;
 mod app_locked;
@@ -29,25 +28,18 @@ mod config;
 mod content_updates;
 #[cfg(test)]
 mod content_updates_tests;
-mod design_tokens;
 #[cfg(test)]
 mod hardware_batch_tests;
 mod i18n;
 #[cfg(test)]
 mod kept_pick_tests;
-mod logging;
 pub(crate) mod platform_event;
-mod version;
-#[cfg(test)]
-mod version_tests;
 #[cfg(test)]
 pub use app::*;
 #[cfg(test)]
 pub use app_navigation::*;
 pub use app_presentation::*;
 pub use i18n::*;
-pub use logging::*;
-pub use version::{vauchi_contract_version, vauchi_core_version};
 
 use config::CabiConfig;
 

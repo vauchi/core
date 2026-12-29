@@ -37,8 +37,6 @@ mod platform_app_engine_shred_tests;
 mod platform_app_engine_tests;
 mod platform_app_engine_unlink_told_tests;
 mod platform_app_engine_untrusted_tests;
-mod policies_tests;
 mod render_context_json_tests;
 mod support;
 mod system_locale_open_tests;
-mod validation_tests;

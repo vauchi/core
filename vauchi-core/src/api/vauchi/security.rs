@@ -446,18 +446,6 @@ impl ProfileEngine {
         self.restart_duress_own_card()?;
         Ok(())
     }
-
-    /// Returns a string identifier for this device.
-    ///
-    /// Uses the identity's public ID if available, otherwise falls
-    /// back to a placeholder.
-    #[allow(dead_code)]
-    pub(super) fn device_id_string(&self) -> String {
-        self.identity
-            .as_ref()
-            .map(|id| hex::encode(id.signing_public_key()))
-            .unwrap_or_else(|| "unknown-device".to_string())
-    }
 }
 
 /// Sleep just long enough that the elapsed time since `start` is at

@@ -75,11 +75,6 @@ pub mod transport;
 #[cfg(not(feature = "testing"))]
 mod transport;
 
-#[cfg(feature = "testing")]
-pub mod multi_relay;
-#[cfg(not(feature = "testing"))]
-mod multi_relay;
-
 // websocket and noise modules removed — relay uses HTTP v2 transport
 
 #[cfg(feature = "network-http")]
@@ -118,11 +113,6 @@ pub use mock::MockTransport;
 pub use connection::ConnectionManager;
 
 pub use relay_client::{AckEvent, IncomingResult, ProcessResult, RelayClient, RelayClientConfig};
-
-pub use multi_relay::{
-    MultiRelayConfig, MultiRelayConfigBuilder, MultiRelayError, MultiRelayManager, RelayHealth,
-    RelaySelector,
-};
 
 pub use anonymous::{
     AnonymousSender, SenderIndex, compute_anonymous_id, compute_anonymous_id_for_device,

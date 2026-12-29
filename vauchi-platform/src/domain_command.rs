@@ -690,14 +690,6 @@ pub enum DomainCommand {
     /// `SearchSocialNetworks`.
     ListSocialNetworks,
 
-    // ── Multipart QR encoding (B7 batch 20) ──
-    /// Encode arbitrary bytes into a sequence of multipart-QR
-    /// payload strings (max ~1800 bytes per frame). Stateless —
-    /// the decode side is a separate `MultipartDecoder`.
-    EncodeMultipartQr {
-        data: Vec<u8>,
-    },
-
     // ── Certificate pinning (B7 batch 21) ──
     /// Set the pinned TLS certificate (PEM-encoded). Empty string
     /// disables pinning. Persisted to a sidecar file at `.cert_pin`

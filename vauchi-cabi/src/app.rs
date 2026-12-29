@@ -12,7 +12,6 @@ use vauchi_core::api::Vauchi;
 use vauchi_core::storage::SecureStorage;
 use vauchi_core::storage::local_keys::load_or_generate_fallback_key;
 
-use super::app_import_warnings::warnings_to_json;
 use super::{VauchiApp, from_c_str, to_c_string};
 
 pub(crate) fn open_with_file_fallback(
@@ -842,71 +841,6 @@ pub unsafe extern "C" fn vauchi_app_create_with_keyring(
         let keyring: Option<Arc<dyn SecureStorage>> = None;
 
         open_app(&data_path, config, keyring)
-    })) {
-        Ok(result) => result,
-        Err(_) => std::ptr::null_mut(),
-    }
-}
-
-/// Import contacts from vCard (.vcf) data.
-///
-/// Returns a JSON object on success:
-/// ```json
-/// {
-///   "imported": 3,
-///   "skipped": 1,
-///   "warnings": [
-///     {"key": "import.warning.duplicate_uid", "args": {"uid": "abc"}, "legacy_text": "Skipped duplicate (UID: abc)"}
-///   ]
-/// }
-/// ```
-///
-/// Each warning object carries the stable i18n `key`, a string map of
-/// placeholder `args`, and a pre-rendered English `legacy_text` frontends
-/// may use as a fallback. The shape matches the UniFFI
-/// `MobileImportWarning` record so CABI + UniFFI consumers stay aligned
-/// (G6 of the pure-renderer remediation).
-///
-/// Returns `{"error":"..."}` on failure. Returns null if `handle` or
-/// `data` is null.
-///
-/// The caller must free the returned string with `vauchi_string_free`.
-///
-/// # Safety
-/// `handle` must be a valid app handle or null.
-/// `data` must point to at least `data_len` valid bytes, or be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn vauchi_app_import_contacts_from_vcf(
-    handle: *mut VauchiApp,
-    data: *const u8,
-    data_len: usize,
-) -> *mut c_char {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if handle.is_null() || data.is_null() {
-            return std::ptr::null_mut();
-        }
-        // SAFETY: caller guarantees data points to data_len valid bytes
-        let bytes = unsafe { std::slice::from_raw_parts(data, data_len) };
-        let app = unsafe { &*handle };
-        match app
-            .lock_engine()
-            .ok()
-            .as_mut()
-            .and_then(|slot| slot.as_mut())
-        {
-            Some(engine) => match engine.vauchi().import_contacts_from_vcf(bytes) {
-                Ok(result) => {
-                    let json = serde_json::json!({
-                        "imported": result.imported,
-                        "skipped": result.skipped,
-                        "warnings": warnings_to_json(&result.warnings),
-                    });
-                    to_c_string(&json.to_string())
-                }
-                Err(e) => to_c_string(&format!(r#"{{"error":"{}"}}"#, e)),
-            },
-            None => to_c_string(r#"{"error":"lock poisoned"}"#),
-        }
     })) {
         Ok(result) => result,
         Err(_) => std::ptr::null_mut(),

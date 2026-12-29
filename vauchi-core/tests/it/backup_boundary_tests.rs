@@ -6,36 +6,7 @@
 //! debug output never carries identity secrets or contact data
 //! (vauchi/private#522).
 
-use vauchi_core::backup::{BackupError, import_contact_backup};
 use vauchi_core::identity::DeviceNumber;
-
-const THIRTY_TWO_MIB: usize = 32 * 1024 * 1024;
-const CONTACT_BACKUP_VERSION: u8 = 0x01;
-
-fn blob(version: u8, len: usize) -> Vec<u8> {
-    let mut data = vec![0u8; len];
-    data[0] = version;
-    data
-}
-
-// Inputs at the documented edges get past the size checks and fail only on
-// authentication; one byte beyond either edge is refused unopened.
-// @internal
-#[test]
-fn a_contact_backup_import_accepts_sizes_from_17_bytes_to_32_mib() {
-    let import = |len| import_contact_backup(&blob(CONTACT_BACKUP_VERSION, len), "pw");
-
-    assert!(matches!(import(16), Err(BackupError::TooShort)));
-    assert!(matches!(import(17), Err(BackupError::DecryptionFailed)));
-    assert!(matches!(
-        import(THIRTY_TWO_MIB),
-        Err(BackupError::DecryptionFailed)
-    ));
-    assert!(matches!(
-        import(THIRTY_TWO_MIB + 1),
-        Err(BackupError::TooLarge)
-    ));
-}
 
 // @claim: S13
 // Debug output can reach logs and crash reports.

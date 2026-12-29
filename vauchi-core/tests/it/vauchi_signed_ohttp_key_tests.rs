@@ -252,7 +252,8 @@ fn a_first_exchange_fetches_the_signed_key_before_posting() {
         .queue("ohttp-key-signed", stack.gateway.response(stack.today()));
     let vauchi = stack.open(stack.gateway.anchor());
 
-    let _ = vauchi.start_relay_exchange(None);
+    let (_, mut link) = vauchi.start_link_exchange().unwrap();
+    let _ = vauchi.advance_link_exchange(&mut link);
 
     assert_eq!(
         stack.outer_paths().first().map(String::as_str),

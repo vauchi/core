@@ -169,11 +169,6 @@ impl PlatformAppEngine {
                     },
                 })
             }
-            DomainCommand::EncodeMultipartQr { data } => {
-                let frames = crate::multipart_qr::encode_multipart(&data, 1800);
-                Ok(DomainCommandResult::Strings { values: frames })
-            }
-
             // ── Certificate pinning (B7 batch 21) ──
             other => unreachable!("non-devices command {other:?} routed to devices dispatcher"),
         }

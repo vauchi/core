@@ -14,9 +14,8 @@ use vauchi_core::crypto::SymmetricKey;
 use vauchi_core::identity::DeviceNumber;
 use vauchi_core::{
     BackupError, BackupSections, FullBackupEnvelope, FullBackupIdentityData,
-    GuardianBackupMetadata, IdentitySection, ImportSource, LabelSection, export_contact_backup,
-    export_guardian_backup, extract_master_seed, import_contact_backup, import_guardian_backup,
-    restore_contacts_from_envelope,
+    GuardianBackupMetadata, IdentitySection, ImportSource, LabelSection, export_guardian_backup,
+    extract_master_seed, import_guardian_backup, restore_contacts_from_envelope,
 };
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -439,20 +438,6 @@ fn v2_backward_compat() {
     let restored = vauchi_core::Identity::import_backup(&backup, password, 0).unwrap();
     assert_eq!(restored.public_id(), identity.public_id());
     assert_eq!(restored.display_name(), identity.display_name());
-}
-
-/// v1 contact backup still imports via existing code (no regression).
-// @scenario: backup_format_versioning :: Version byte identifies backup format
-#[test]
-fn v1_contact_backward_compat() {
-    let contact = make_exchanged("BackwardCompat");
-    let blob = export_contact_backup(std::slice::from_ref(&contact), PASSWORD).unwrap();
-
-    assert_eq!(blob[0], 0x01, "contact backup must use v1 format");
-
-    let restored = import_contact_backup(&blob, PASSWORD).unwrap();
-    assert_eq!(restored.len(), 1);
-    assert_eq!(restored[0].id(), contact.id());
 }
 
 /// Truncated data returns TooShort.

@@ -111,7 +111,6 @@ pub mod link_pake;
 pub mod link_responder;
 pub mod mode;
 pub mod mode_availability;
-pub mod mode_payload;
 pub mod oob_bootstrap;
 pub mod proximity_runner;
 mod qr_url;
@@ -119,19 +118,15 @@ pub mod ratchet_bootstrap;
 pub mod reciprocity;
 pub mod reciprocity_tokens;
 pub mod registry_bootstrap;
-pub mod relay_exchange;
 pub mod shake_protocol;
 pub mod tcp_transport;
-
-pub mod transport;
 
 pub use accelerometer::AccelerometerConfig;
 pub use audio_modem::AudioConfig;
 pub use ble::{
-    BLE_DEFAULT_USABLE, BLE_MIN_MTU, BLE_PAYLOAD_SIZE, BLEAdvertisement, BLEDevice, BLEError,
-    BLEExchangeSession, BLEExchangeState, CHAR_CARD_EXCHANGE, CHAR_CHALLENGE, CHAR_DATA_NOTIFY,
-    CHAR_DATA_WRITE, CHAR_EXCHANGE_PAYLOAD, CHAR_HANDSHAKE_NOTIFY, CHAR_HANDSHAKE_WRITE,
-    ExchangeBle, VAUCHI_BLE_DIAGNOSTIC_SERVICE_UUID, VAUCHI_BLE_SERVICE_UUID,
+    BLE_DEFAULT_USABLE, BLE_MIN_MTU, BLE_PAYLOAD_SIZE, CHAR_CARD_EXCHANGE, CHAR_CHALLENGE,
+    CHAR_DATA_NOTIFY, CHAR_DATA_WRITE, CHAR_EXCHANGE_PAYLOAD, CHAR_HANDSHAKE_NOTIFY,
+    CHAR_HANDSHAKE_WRITE, ExchangeBle, VAUCHI_BLE_DIAGNOSTIC_SERVICE_UUID, VAUCHI_BLE_SERVICE_UUID,
 };
 pub use ble_chunking::{BLE_CHUNK_OVERHEAD, BleChunker, BleReassembler};
 pub use ble_handshake::{
@@ -177,8 +172,7 @@ pub use proximity::{
 pub use qr::{ExchangeQR, check_clock_drift};
 pub use reciprocity::{ConfirmationChannel, Reciprocity};
 pub use session::{
-    DefaultPlatformCallbacks, DuplicateAction, ExchangeEvent, ExchangePlatformCallbacks,
-    ExchangeSession, ExchangeState, ExchangeTransport,
+    DuplicateAction, ExchangeEvent, ExchangeSession, ExchangeState, ExchangeTransport,
 };
 pub use trust_metrics::{TransportProximity, TrustMetrics};
 
@@ -196,4 +190,3 @@ pub use mode::{
     ModeConfig, ProximityMethod,
 };
 pub use mode_availability::{ModeAvailability, check_mode_availability, recommend_mode};
-pub use mode_payload::ExchangeModePayload;

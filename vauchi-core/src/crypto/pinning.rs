@@ -54,22 +54,6 @@ impl PinnedCertificate {
             sha256_fingerprint: fingerprint,
         })
     }
-
-    /// Creates a pin by hashing raw DER bytes directly (legacy, full-cert hash).
-    ///
-    /// Prefer `from_cert_der` for SPKI pinning — full-cert hash breaks on
-    /// certificate renewal even when the key stays the same.
-    #[deprecated(
-        note = "Use from_cert_der for SPKI pinning. from_der hashes the full cert and breaks on renewal."
-    )]
-    pub fn from_der(cert_der: &[u8]) -> Self {
-        let hash = Sha256::digest(cert_der);
-        let mut fingerprint = [0u8; 32];
-        fingerprint.copy_from_slice(hash.as_ref());
-        PinnedCertificate {
-            sha256_fingerprint: fingerprint,
-        }
-    }
 }
 
 /// Verifies that a certificate's SPKI matches one of the pinned fingerprints.
@@ -195,19 +179,6 @@ mod tests {
         let fingerprint = [0xAA; 32];
         let pin = PinnedCertificate::new(fingerprint);
         assert_eq!(pin.sha256_fingerprint, fingerprint);
-    }
-
-    // @internal — retained full-certificate hashing compatibility, not SPKI policy.
-    #[test]
-    #[allow(deprecated)]
-    fn test_from_der_legacy_hash() {
-        let cert_der = b"fake DER-encoded certificate data";
-        let pin = PinnedCertificate::from_der(cert_der);
-        assert_eq!(pin.sha256_fingerprint.len(), 32);
-
-        // Deterministic
-        let pin2 = PinnedCertificate::from_der(cert_der);
-        assert_eq!(pin, pin2);
     }
 
     // @scenario: certificate_pinning :: Empty pin list rejects all certificates

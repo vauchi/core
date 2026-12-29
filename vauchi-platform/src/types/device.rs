@@ -62,26 +62,6 @@ pub struct MobileSyncStatusView {
     pub kind: MobileSyncStatusKind,
 }
 
-/// Compute the presentational view-state for the sync-status indicator.
-///
-/// Pure mapping — the single source of truth for which i18n label and
-/// color role each indicator state shows.
-#[uniffi::export]
-pub fn sync_status_view(state: MobileSyncIndicatorState) -> MobileSyncStatusView {
-    let (label_key, kind) = match state {
-        MobileSyncIndicatorState::Syncing => ("sync.syncing", MobileSyncStatusKind::Active),
-        MobileSyncIndicatorState::Error => ("sync.error_failed", MobileSyncStatusKind::Error),
-        MobileSyncIndicatorState::Synced => ("sync.synced_at", MobileSyncStatusKind::Active),
-        MobileSyncIndicatorState::NeverSynced => {
-            ("sync.tap_to_sync", MobileSyncStatusKind::Neutral)
-        }
-    };
-    MobileSyncStatusView {
-        label_key: label_key.to_string(),
-        kind,
-    }
-}
-
 /// Sync result with statistics.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct MobileSyncResult {
@@ -395,45 +375,6 @@ impl From<&vauchi_core::storage::DeliverySummary> for MobileDeliverySummary {
             failed_devices: summary.failed_devices as u32,
             is_fully_delivered: summary.is_fully_delivered(),
             progress_percent: (summary.progress() * 100.0) as u32,
-        }
-    }
-}
-
-// INLINE_TEST_REQUIRED: sync_status_view is a pure mapping; co-locate its
-// label-key/kind table with the implementation.
-#[cfg(test)]
-mod sync_status_view_tests {
-    use super::{MobileSyncIndicatorState, MobileSyncStatusKind, sync_status_view};
-
-    // @internal
-    #[test]
-    fn maps_each_indicator_state_to_label_and_kind() {
-        let cases = [
-            (
-                MobileSyncIndicatorState::Syncing,
-                "sync.syncing",
-                MobileSyncStatusKind::Active,
-            ),
-            (
-                MobileSyncIndicatorState::Error,
-                "sync.error_failed",
-                MobileSyncStatusKind::Error,
-            ),
-            (
-                MobileSyncIndicatorState::Synced,
-                "sync.synced_at",
-                MobileSyncStatusKind::Active,
-            ),
-            (
-                MobileSyncIndicatorState::NeverSynced,
-                "sync.tap_to_sync",
-                MobileSyncStatusKind::Neutral,
-            ),
-        ];
-        for (state, expected_key, expected_kind) in cases {
-            let view = sync_status_view(state);
-            assert_eq!(view.label_key, expected_key, "label for {state:?}");
-            assert_eq!(view.kind, expected_kind, "kind for {state:?}");
         }
     }
 }

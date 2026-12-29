@@ -262,39 +262,6 @@ void vauchi_app_set_event_callback(struct VauchiApp *handle,
 struct VauchiApp *vauchi_app_create_with_keyring(const char *data_dir, const char *relay_url);
 
 /**
- * Import contacts from vCard (.vcf) data.
- *
- * Returns a JSON object on success:
- * ```json
- * {
- *   "imported": 3,
- *   "skipped": 1,
- *   "warnings": [
- *     {"key": "import.warning.duplicate_uid", "args": {"uid": "abc"}, "legacy_text": "Skipped duplicate (UID: abc)"}
- *   ]
- * }
- * ```
- *
- * Each warning object carries the stable i18n `key`, a string map of
- * placeholder `args`, and a pre-rendered English `legacy_text` frontends
- * may use as a fallback. The shape matches the UniFFI
- * `MobileImportWarning` record so CABI + UniFFI consumers stay aligned
- * (G6 of the pure-renderer remediation).
- *
- * Returns `{"error":"..."}` on failure. Returns null if `handle` or
- * `data` is null.
- *
- * The caller must free the returned string with `vauchi_string_free`.
- *
- * # Safety
- * `handle` must be a valid app handle or null.
- * `data` must point to at least `data_len` valid bytes, or be null.
- */
-char *vauchi_app_import_contacts_from_vcf(struct VauchiApp *handle,
-                                          const uint8_t *data,
-                                          uintptr_t data_len);
-
-/**
  * Drain pending OS notifications as a JSON array.
  *
  * Returns a JSON array of notification objects, e.g.:
@@ -352,20 +319,6 @@ char *vauchi_app_dispatch(struct VauchiApp *handle, const char *event_json);
 int32_t vauchi_app_set_render_context_json(struct VauchiApp *handle, const char *json);
 
 /**
- * Return the design tokens as JSON.
- *
- * The shape matches `vauchi_app::theme::DesignTokens`, which is the same
- * document `themes/tokens.json` holds and the same one iOS, macOS and
- * Android receive over UniFFI.
- *
- * Returns null only if the tokens cannot be serialized, which would mean
- * a broken build rather than a runtime condition.
- *
- * The caller must free the returned string with `vauchi_string_free`.
- */
-char *vauchi_design_tokens_json(void);
-
-/**
  * Get a translated string for the given locale and key.
  *
  * Returns the translated string, falling back to English if the
@@ -415,25 +368,6 @@ int32_t vauchi_i18n_init(const char *resource_dir);
  * No special requirements.
  */
 int32_t vauchi_i18n_is_initialized(void);
-
-/**
- * Install the stderr `tracing` subscriber. Safe to call more than once —
- * only the first call takes effect.
- *
- * # Safety
- * No special requirements.
- */
-void vauchi_cabi_init_logging(void);
-
-/**
- * Version of the linked vauchi-core crate. The library owns this static string.
- */
-const char *vauchi_core_version(void);
-
-/**
- * Version of the linked vauchi-contract crate. The library owns this static string.
- */
-const char *vauchi_contract_version(void);
 
 #ifdef __cplusplus
 }  // extern "C"

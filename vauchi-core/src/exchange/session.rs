@@ -1584,34 +1584,6 @@ impl ExchangeSession {
     }
 }
 
-/// Platform-specific callbacks for pre-exchange checks.
-///
-/// Mobile and desktop platforms can implement this trait to perform
-/// device-level checks (battery, storage) before starting an exchange.
-pub trait ExchangePlatformCallbacks: Send + Sync {
-    /// Check whether the device battery level is sufficient for an exchange.
-    fn check_battery_level(&self) -> Result<(), ExchangeError>;
-
-    /// Check whether the device has enough free storage for an exchange.
-    fn check_storage_available(&self) -> Result<(), ExchangeError>;
-}
-
-/// Default no-op implementation of platform callbacks.
-///
-/// Always succeeds, suitable for platforms where battery/storage
-/// checks are not applicable (e.g., CLI, tests).
-pub struct DefaultPlatformCallbacks;
-
-impl ExchangePlatformCallbacks for DefaultPlatformCallbacks {
-    fn check_battery_level(&self) -> Result<(), ExchangeError> {
-        Ok(())
-    }
-
-    fn check_storage_available(&self) -> Result<(), ExchangeError> {
-        Ok(())
-    }
-}
-
 /// Action to take when a duplicate contact is detected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]

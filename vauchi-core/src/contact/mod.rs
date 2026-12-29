@@ -15,11 +15,9 @@ pub mod place;
 pub mod reciprocity;
 pub mod reciprocity_tokens;
 mod recovery;
-pub mod statistics;
 pub mod tag;
 pub mod trust;
 pub mod trust_metrics;
-pub mod warnings;
 
 #[cfg(feature = "testing")]
 pub mod visibility;

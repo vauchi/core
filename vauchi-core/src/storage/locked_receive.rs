@@ -94,7 +94,6 @@ impl LockedReceiveStorage {
     }
 
     #[cfg(feature = "notice-core")]
-    #[allow(dead_code)] // Wired for locked-receive own-device reading in slice 4b.
     pub(crate) fn own_device_notices(&self) -> super::OwnDeviceNoticeStore<'_> {
         super::OwnDeviceNoticeStore::under_receive_key(&self.conn, &self.receive_key, &self.clock)
     }

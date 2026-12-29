@@ -12,9 +12,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::SymmetricKey;
-use crate::network::{
-    MultiRelayConfig, PinnedCertificate, ProxyConfig, RelayClientConfig, TransportConfig,
-};
+use crate::network::{PinnedCertificate, ProxyConfig, RelayClientConfig, TransportConfig};
 /// Configuration for Vauchi instance.
 ///
 /// Use `VauchiConfig::default()` with field overrides:
@@ -56,9 +54,6 @@ pub struct VauchiConfig {
 
     /// Recovery configuration for social key recovery.
     pub recovery: RecoveryConfig,
-
-    /// Multi-relay configuration (for federation client support).
-    pub relay_list: Option<MultiRelayConfig>,
 
     /// OHTTP privacy configuration.
     pub ohttp: OhttpConfig,
@@ -116,7 +111,6 @@ impl Default for VauchiConfig {
             suppress_presence: false,
             offline: false,
             recovery: RecoveryConfig::default(),
-            relay_list: None,
             ohttp: OhttpConfig::default(),
             contact_added_notifications: false,
             remember_where_met: false,
@@ -206,12 +200,6 @@ impl VauchiConfig {
     /// derivation (see [`ohttp_endpoint`]).
     pub fn with_ohttp_relay_url(mut self, url: impl Into<String>) -> Self {
         self.relay.ohttp_relay_url = Some(url.into());
-        self
-    }
-
-    /// Sets the multi-relay configuration.
-    pub fn with_relay_list(mut self, config: MultiRelayConfig) -> Self {
-        self.relay_list = Some(config);
         self
     }
 

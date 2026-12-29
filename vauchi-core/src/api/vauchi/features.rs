@@ -9,7 +9,6 @@ use crate::aha_moments::AhaMoment;
 use crate::card::ContactCard;
 use crate::contact::Contact;
 use crate::demo_contact::{DemoContactCard, DemoTip, generate_demo_contact_card};
-use crate::network::MultiRelayConfig;
 use crate::onboarding::AhaMomentType;
 use crate::onboarding::DemoContactState;
 use crate::rng::SecureRngExt;
@@ -227,24 +226,6 @@ impl ProfileEngine {
         let state = DemoContactState::new_active(self.clock.unix_seconds());
         self.storage.ux().save_demo_contact_state(&state)?;
         Ok(())
-    }
-
-    // === Multi-Relay Configuration ===
-
-    /// Returns the current multi-relay configuration, if any.
-    pub fn relay_list(&self) -> Option<&MultiRelayConfig> {
-        self.config.relay_list.as_ref()
-    }
-
-    /// Sets the multi-relay configuration.
-    pub fn set_relay_list(&mut self, config: MultiRelayConfig) -> VauchiResult<()> {
-        self.config.relay_list = Some(config);
-        Ok(())
-    }
-
-    /// Clears the multi-relay configuration (reverts to single relay).
-    pub fn clear_relay_list(&mut self) {
-        self.config.relay_list = None;
     }
 
     // === Hide/Unhide Contacts ===

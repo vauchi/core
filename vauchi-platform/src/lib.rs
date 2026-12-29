@@ -26,14 +26,12 @@ mod diagnostic;
 mod domain_command;
 mod error;
 mod exchange;
-mod exchange_view;
 mod json_helpers;
 mod logging;
 mod mobile_contact_detail;
 mod mobile_contacts;
 mod mobile_import;
 mod mobile_visibility;
-mod multipart_qr;
 mod pae_dispatch;
 mod platform_app_engine;
 mod platform_app_engine_internals;
@@ -41,10 +39,8 @@ mod platform_app_engine_locked;
 mod platform_app_engine_reopen;
 mod platform_app_engine_test_helpers;
 mod platform_app_engine_untrusted;
-mod policies;
 mod sync_presentation;
 mod types;
-mod validation;
 
 // Re-export public types
 pub use content::MobileContentCycleOutcome;
@@ -75,20 +71,14 @@ pub use error::{KeychainError, MobileError};
 pub use exchange::{
     MobileBleLinkDirection, MobileCommand, MobileEvent, MobileExchangeState, MobileNetworkCost,
 };
-pub use exchange_view::{MobileExchangeViewState, exchange_view_state};
 pub use mobile_contact_detail::{
     MobileContactDetailAction, MobileContactDetailBadge, MobileContactDetailBanner,
     MobileContactDetailViewState,
 };
 pub use mobile_import::{MobileImportResult, MobileImportWarning};
-pub use multipart_qr::{MultipartDecoder, encode_multipart};
 pub use platform_app_engine::{HandedOverSecret, PlatformAppEngine, PlatformEventListener};
 #[doc(hidden)]
 pub use platform_app_engine_test_helpers::PlatformAppEngineTestHelpers;
-pub use policies::{
-    MobileClipboardPolicy, mobile_clipboard_policy, mobile_generate_storage_key,
-    mobile_storage_key_byte_length,
-};
 pub use sync_presentation::{
     MobileAnimationToken, MobileCelebration, MobileHapticPattern, MobileSoundToken,
 };
@@ -111,12 +101,7 @@ pub use types::{
     MobileSpacingTokens, MobileSyncIndicatorState, MobileSyncResult, MobileSyncStatus,
     MobileSyncStatusKind, MobileSyncStatusView, MobileTabInfo, MobileTabLayout, MobileTheme,
     MobileThemeColors, MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens,
-    MobileVisibilityLabel, MobileVisibilityLabelDetail, sync_status_view,
-};
-pub use validation::{
-    mobile_is_valid_email, mobile_is_valid_pem_certificate, mobile_is_valid_phone,
-    mobile_is_valid_relay_url, passcode_max_length, passcode_min_length, password_min_length,
-    recovery_claim_min_input_length, recovery_public_key_hex_length,
+    MobileVisibilityLabel, MobileVisibilityLabelDetail,
 };
 
 uniffi::setup_scaffolding!();
@@ -127,14 +112,6 @@ uniffi::setup_scaffolding!();
 #[uniffi::export]
 pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
-}
-
-/// Return the app compatibility version (monotonic u16).
-///
-/// Mobile apps send this as `X-App-Compat-Version` header.
-#[uniffi::export]
-pub fn app_compat_version() -> u16 {
-    vauchi_core::version::APP_COMPAT_VERSION
 }
 
 /// Return the versioned Core presentation contract corpus as canonical JSON.
@@ -282,19 +259,6 @@ pub fn get_theme(theme_id: String) -> Option<MobileTheme> {
         .iter()
         .find(|t| t.id == theme_id)
         .map(MobileTheme::from)
-}
-
-/// Get the default theme ID based on system preference.
-///
-/// Returns "catppuccin-mocha" for dark mode, "catppuccin-latte" for light mode.
-#[uniffi::export]
-pub fn get_default_theme_id(prefer_dark: bool) -> String {
-    let color_scheme = if prefer_dark {
-        vauchi_core::ColorScheme::Dark
-    } else {
-        vauchi_core::ColorScheme::Light
-    };
-    vauchi_app::theme::default_theme_id(Some(color_scheme)).to_string()
 }
 
 // ============================================================

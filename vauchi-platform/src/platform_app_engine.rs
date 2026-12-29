@@ -1066,8 +1066,7 @@ impl PlatformAppEngine {
             | DomainCommand::GetDevices
             | DomainCommand::UnlinkDevice { .. }
             | DomainCommand::GenerateDeviceLinkQr
-            | DomainCommand::ParseDeviceLinkQr { .. }
-            | DomainCommand::EncodeMultipartQr { .. }) => self.dispatch_devices(engine, cmd),
+            | DomainCommand::ParseDeviceLinkQr { .. }) => self.dispatch_devices(engine, cmd),
         }
     }
 }

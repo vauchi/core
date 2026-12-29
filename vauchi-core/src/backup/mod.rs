@@ -22,7 +22,7 @@ pub(crate) mod snapshot;
 #[cfg(feature = "network-rustls")]
 pub(crate) use guardian_recovery::recover_from_shards;
 
-pub use contact_backup::{BackupError, export_contact_backup, import_contact_backup};
+pub use contact_backup::BackupError;
 
 #[cfg(feature = "network-rustls")]
 pub(crate) use full_backup::guardian_backup_key_matches;

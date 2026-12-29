@@ -16,7 +16,7 @@ use vauchi_core::recovery::root_delegated_certificates::{
 };
 use vauchi_core::recovery::root_delegated_setup::{
     NewOrdinaryDeviceKeys, PaperRootBackup, RootAuthorizationSession, bip39_indices_to_seed,
-    seed_to_bip39_indices, verify_daily_update,
+    english_words_to_indices, seed_to_bip39_indices, verify_daily_update,
 };
 use vauchi_core::recovery::root_delegated_wire::{DeviceRole, SeedKind};
 
@@ -429,4 +429,59 @@ fn test_duress_profile_refuses_root_delegated_authorization() {
         .authorize_device_add_with_root(session, fake_dev.public_bundle(), None)
         .unwrap_err();
     assert!(matches!(auth_err, VauchiError::InvalidState(_)));
+}
+
+// @scenario: root_delegated_recovery :: Setup generates independent offline root and emergency seeds
+#[test]
+fn test_paper_root_english_words_round_trip_and_invalid_words_fail() {
+    let mut alice = Vauchi::in_memory().unwrap();
+    let setup = alice
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("root-delegated setup succeeds");
+
+    let words = setup.paper_root().to_english_words();
+    assert_eq!(words.len(), 24);
+    let phrase = words.join(" ");
+    let indices = english_words_to_indices(&phrase).expect("valid English paper words");
+    assert_eq!(
+        indices.as_slice(),
+        setup.paper_root().word_indices().as_slice()
+    );
+    RootAuthorizationSession::unlock_from_paper_indices(&indices, setup.root_pk())
+        .expect("paper words unlock the matching root");
+
+    assert!(english_words_to_indices("abandon").is_err());
+    let (_, remaining) = phrase.split_once(' ').expect("24 words");
+    assert!(english_words_to_indices(&format!("notaword {remaining}")).is_err());
+}
+
+// @scenario: root_delegated_recovery :: Setup generates independent offline root and emergency seeds
+#[test]
+fn test_root_delegated_record_counts_as_identity_and_interrupted_setup_resets() {
+    let mut alice = Vauchi::in_memory().unwrap();
+    assert!(!alice.has_identity());
+    let _setup = alice
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("root-delegated setup succeeds");
+    assert!(alice.has_identity());
+    let contact_id = add_exchanged_contact(&alice, [0xD1; 32], "Future Guardian");
+
+    alice
+        .abandon_incomplete_root_delegated_onboarding()
+        .expect("interrupted guided setup resets");
+    assert!(!alice.has_identity());
+    assert!(alice.get_contact(&contact_id).unwrap().is_none());
+    assert!(alice.own_root_delegated_state().unwrap().is_none());
+
+    let _setup = alice
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("fresh setup after reset succeeds");
+    alice.mark_onboarding_complete().unwrap();
+    assert!(
+        alice
+            .abandon_incomplete_root_delegated_onboarding()
+            .is_err(),
+        "completed identities must not be reset by interrupted-setup cleanup"
+    );
+    assert!(alice.has_identity());
 }

@@ -80,6 +80,18 @@ impl ProfileEngine {
         self.initialize_root_delegated_identity(display_name)
     }
 
+    /// Clears an interrupted guided onboarding session whose one-time recovery
+    /// seeds are no longer available. Completed identities are never reset.
+    pub fn abandon_incomplete_root_delegated_onboarding(&mut self) -> VauchiResult<()> {
+        if self.is_onboarding_complete()? {
+            return Err(VauchiError::InvalidState(
+                "completed root-delegated identities cannot be reset as incomplete onboarding"
+                    .into(),
+            ));
+        }
+        self.clear_local_profile_for_pre_alpha_reset()
+    }
+
     /// Loads the public read-only view of this device's root-delegated identity.
     pub fn own_root_delegated_state(&self) -> VauchiResult<Option<OwnRootDelegatedState>> {
         if self.in_duress_mode() {

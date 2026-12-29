@@ -45,6 +45,43 @@ const LABEL_DAILY_UPDATE_SIGN: &[u8] = b"vauchi-device-daily-update-v1";
 const BIP39_WORD_COUNT: usize = 24;
 const BIP39_WORDLIST_LEN: u16 = 2048;
 
+fn english_word_list() -> &'static [&'static str; BIP39_WORDLIST_LEN as usize] {
+    static WORDS: std::sync::OnceLock<[&'static str; BIP39_WORDLIST_LEN as usize]> =
+        std::sync::OnceLock::new();
+    WORDS.get_or_init(|| {
+        let words: Vec<&str> = include_str!("bip39_english.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+            .map(str::trim)
+            .collect();
+        words
+            .try_into()
+            .expect("BIP-39 English list must contain exactly 2,048 words")
+    })
+}
+
+/// Decodes exactly 24 English BIP-39 words into their 11-bit indices.
+pub fn english_words_to_indices(
+    words: &str,
+) -> Result<Zeroizing<[u16; BIP39_WORD_COUNT]>, RootDelegatedCertError> {
+    let mut indices = Zeroizing::new([0u16; BIP39_WORD_COUNT]);
+    let mut words = words.split_whitespace();
+    for slot in indices.iter_mut() {
+        let word = words
+            .next()
+            .ok_or(RootDelegatedCertError::CorruptedPinRecord)?;
+        let index = english_word_list()
+            .iter()
+            .position(|candidate| candidate == &word)
+            .ok_or(RootDelegatedCertError::CorruptedPinRecord)?;
+        *slot = u16::try_from(index).map_err(|_| RootDelegatedCertError::CorruptedPinRecord)?;
+    }
+    if words.next().is_some() {
+        return Err(RootDelegatedCertError::CorruptedPinRecord);
+    }
+    Ok(indices)
+}
+
 /// Encodes a 32-byte seed into 24 standard BIP-39 11-bit word indices
 /// (`256-bit entropy || 8-bit SHA-256 checksum = 264 bits = 24 × 11 bits`),
 /// wrapped in [`Zeroizing`].
@@ -152,6 +189,10 @@ impl PaperRootBackup {
 
     pub fn identity_fingerprint(&self) -> &str {
         &self.identity_fingerprint
+    }
+
+    pub fn to_english_words(&self) -> Zeroizing<Vec<String>> {
+        self.to_words(english_word_list())
     }
 
     /// Maps the 24 BIP-39 word indices through a 2,048-word table.

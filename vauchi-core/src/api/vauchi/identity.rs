@@ -317,6 +317,7 @@ impl ProfileEngine {
             return true;
         }
         matches!(self.storage.identity().load_identity(), Ok(Some(_)))
+            || matches!(self.storage.root_delegated_own().load_record(), Ok(Some(_)))
     }
 
     /// Re-load identity from storage into `self.identity` if currently None.

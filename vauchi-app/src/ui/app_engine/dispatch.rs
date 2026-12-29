@@ -600,10 +600,18 @@ impl AppEngine {
                 return Some(result);
             }
             if matches!(action, UserAction::ActionPressed { action_id }
-                if action_id == crate::ui::GUARDIAN_CANCEL_ACTION_ID)
+                if action_id == crate::ui::GUARDIAN_COMPLETE_ROTATION_ACTION_ID)
+                && let Some(result) = self.intercept_guardian_complete_rotation_action()
+            {
+                return Some(result);
+            }
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_CANCEL_ACTION_ID
+                    || action_id == crate::ui::GUARDIAN_DONE_ROTATION_ACTION_ID)
             {
                 self.guardian_recovery_session = None;
                 self.guardian_recovery_releases.clear();
+                self.guardian_rotation_result = None;
             }
             if let UserAction::ListItemSelected {
                 component_id,

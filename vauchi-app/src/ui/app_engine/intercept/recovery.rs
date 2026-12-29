@@ -639,6 +639,100 @@ impl AppEngine {
             ),
         }
     }
+
+    /// Clean-device step 3: reconstructs `E` from the 2 or 3 collected
+    /// [`GuardianShareRelease`]s via `C(k, 2)` pair search, rotates `(R, E)`
+    /// atomically into `(R', E')`, persists clean ordinary keys, and emits the
+    /// signed [`EmergencyRotationCertificate`] QR.
+    pub(in crate::ui::app_engine) fn intercept_guardian_complete_rotation_action(
+        &mut self,
+    ) -> Option<ActionResult> {
+        use base64::Engine as _;
+        let (identity_id_input, display_name_input) = match self.engine.engine_output() {
+            Some(crate::ui::EngineOutput::GuardianHealth {
+                identity_id_input: Some(id),
+                display_name_input: Some(name),
+                ..
+            }) => (id, name),
+            _ => return None,
+        };
+        let reject = |this: &mut Self, msg: &str| {
+            this.engine
+                .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                    crate::ui::GuardianHealthUpdate::ReleaseRejected(msg.to_string()),
+                ));
+            Some(ActionResult::UpdateScreen(this.engine.current_screen()))
+        };
+        let trimmed_id = identity_id_input.trim();
+        let trimmed_name = display_name_input.trim();
+        if trimmed_id.len() != 64 || trimmed_name.is_empty() {
+            return reject(
+                self,
+                "Enter a 64-character hex identity ID and a display name.",
+            );
+        }
+        let Ok(id_bytes) = hex::decode(trimmed_id) else {
+            return reject(self, "Identity ID must be valid hex.");
+        };
+        let Ok(identity_id): Result<[u8; 32], _> = id_bytes.try_into() else {
+            return reject(self, "Identity ID must be 32 bytes.");
+        };
+        if self.guardian_recovery_releases.len() < 2 {
+            return reject(self, "At least 2 guardian share releases are required.");
+        }
+        let Some(session) = self.guardian_recovery_session.take() else {
+            return reject(self, "No active recovery challenge.");
+        };
+        let releases = std::mem::take(&mut self.guardian_recovery_releases);
+        let highest_known_gen = self
+            .vauchi
+            .own_root_delegated_state()
+            .ok()
+            .flatten()
+            .map_or(0, |s| s.root_generation());
+        match self.vauchi.complete_guardian_emergency_rotation(
+            session,
+            identity_id,
+            None,
+            highest_known_gen,
+            &[],
+            Vec::new(),
+            &releases,
+            trimmed_name,
+        ) {
+            Ok(result) => {
+                let Ok(cert_bytes) = result.rotation_cert().to_bytes() else {
+                    return reject(self, "Could not encode emergency rotation certificate.");
+                };
+                let rotation_cert_b64 =
+                    base64::engine::general_purpose::STANDARD.encode(cert_bytes);
+                let next_root_generation = result.next_root_generation();
+                let identity_fingerprint = result.paper_root().identity_fingerprint().to_string();
+                self.guardian_rotation_result = Some(result);
+                let summary = self.vauchi.guardian_health_summary().unwrap_or_else(|_| {
+                    vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary {
+                        overall_readiness:
+                            vauchi_core::recovery::root_delegated_guardians::GuardianRecoveryReadiness::NotConfigured,
+                        slots: Vec::new(),
+                    }
+                });
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                        crate::ui::GuardianHealthUpdate::RotationCompleted {
+                            next_root_generation,
+                            identity_fingerprint,
+                            rotation_cert_b64,
+                            summary,
+                        },
+                    ));
+                Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+            }
+            Err(_) => reject(
+                self,
+                "Emergency rotation failed: verify the guardian share releases.",
+            ),
+        }
+    }
 }
 
 /// The first four groups of a key's fingerprint, in the format of

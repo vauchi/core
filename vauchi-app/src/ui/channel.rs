@@ -128,6 +128,8 @@ pub enum EngineOutput {
         challenge_input: Option<String>,
         sas_input: Option<String>,
         release_input: Option<String>,
+        identity_id_input: Option<String>,
+        display_name_input: Option<String>,
     },
     /// Decoy-contacts form state.
     DecoyContacts {
@@ -437,11 +439,22 @@ pub enum RecoveryHelpUpdate {
 pub enum GuardianHealthUpdate {
     Summary(vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary),
     PendingRecovery(vauchi_core::recovery::root_delegated_maintenance::PendingRecoverySummary),
-    ChallengeStarted { challenge_b64: String, sas: String },
-    ReleaseCollected { count: usize },
+    ChallengeStarted {
+        challenge_b64: String,
+        sas: String,
+    },
+    ReleaseCollected {
+        count: usize,
+    },
     ReleaseRejected(String),
     ReleaseApproved(String),
     ApprovalRejected(String),
+    RotationCompleted {
+        next_root_generation: u64,
+        identity_fingerprint: String,
+        rotation_cert_b64: String,
+        summary: vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary,
+    },
 }
 
 /// How a hand-back's Bluetooth transfer stands, on either phone.
@@ -608,6 +621,9 @@ impl EngineUpdate {
                 GuardianHealthUpdate::ReleaseRejected(_) => "GuardianHealth::ReleaseRejected",
                 GuardianHealthUpdate::ReleaseApproved(_) => "GuardianHealth::ReleaseApproved",
                 GuardianHealthUpdate::ApprovalRejected(_) => "GuardianHealth::ApprovalRejected",
+                GuardianHealthUpdate::RotationCompleted { .. } => {
+                    "GuardianHealth::RotationCompleted"
+                }
             },
             Self::Onboarding(u) => match u {
                 OnboardingUpdate::PendingBackupBytes(_) => "Onboarding::PendingBackupBytes",
@@ -893,12 +909,22 @@ impl std::fmt::Debug for EngineOutput {
                 challenge_input,
                 sas_input,
                 release_input,
+                identity_id_input,
+                display_name_input,
             } => f
                 .debug_struct("GuardianHealth")
                 .field("selected_count", &selected_ids.len())
                 .field("challenge_len", &challenge_input.as_ref().map(String::len))
                 .field("sas_len", &sas_input.as_ref().map(String::len))
                 .field("release_len", &release_input.as_ref().map(String::len))
+                .field(
+                    "identity_id_len",
+                    &identity_id_input.as_ref().map(String::len),
+                )
+                .field(
+                    "display_name_len",
+                    &display_name_input.as_ref().map(String::len),
+                )
                 .finish(),
             Self::DecoyContacts {
                 new_name,

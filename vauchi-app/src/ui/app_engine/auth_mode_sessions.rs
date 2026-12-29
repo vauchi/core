@@ -46,6 +46,7 @@ impl AppEngine {
         self.cancel_recovery_link();
         self.guardian_recovery_session = None;
         self.guardian_recovery_releases.clear();
+        self.guardian_rotation_result = None;
         #[cfg(all(feature = "network-http", feature = "storage"))]
         {
             self.cancel_device_link_session();

@@ -659,3 +659,226 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
     assert_eq!(cancelled.screen_id, "guardian_health");
     assert_eq!(cancelled.contextual_actions[0].id, GUARDIAN_SETUP_ACTION_ID);
 }
+
+// @scenario: root_delegated_recovery.feature:Two-of-three guardian recovery rotates both recovery roots atomically
+#[test]
+fn test_guardian_recovery_completes_atomic_emergency_rotation_through_app_engine() {
+    use base64::Engine as _;
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_ADD_RELEASE_ACTION_ID,
+        GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CHALLENGE_INPUT_ID,
+        GUARDIAN_COMPLETE_ROTATION_ACTION_ID, GUARDIAN_DISPLAY_NAME_INPUT_ID,
+        GUARDIAN_DONE_ROTATION_ACTION_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
+        GUARDIAN_IDENTITY_ID_INPUT_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
+        GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+    use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
+    use vauchi_core::recovery::root_delegated_wire::EmergencyRotationCertificate;
+
+    // 1. Setup owner Alice and 3 guardians.
+    let mut alice = Vauchi::in_memory().expect("alice");
+    let setup = alice
+        .create_root_delegated_identity("Alice", "Old Phone")
+        .expect("alice setup");
+    let old_state = alice
+        .own_root_delegated_state()
+        .expect("load state")
+        .expect("some state");
+    let identity_id_hex = hex::encode(old_state.identity_id());
+    add_test_contact(&alice, "bob", "Bob");
+    add_test_contact(&alice, "carol", "Carol");
+    add_test_contact(&alice, "dave", "Dave");
+    let ceremony_id = [0x99u8; 16];
+    alice
+        .designate_root_delegated_guardians(ceremony_id, ["bob", "carol", "dave"])
+        .expect("designate");
+
+    let bob_kem = HybridKemKeyPair::generate();
+    let carol_kem = HybridKemKeyPair::generate();
+    let dave_kem = HybridKemKeyPair::generate();
+    let envelopes = alice
+        .prepare_local_guardian_distribution(
+            setup.emergency_seed_payload().seed(),
+            ceremony_id,
+            [
+                ("bob", &bob_kem.public_key()),
+                ("carol", &carol_kem.public_key()),
+                ("dave", &dave_kem.public_key()),
+            ],
+        )
+        .expect("distribute");
+
+    let mut bob_vauchi = Vauchi::in_memory().expect("bob");
+    bob_vauchi
+        .create_root_delegated_identity("Bob", "Bob Phone")
+        .expect("bob setup");
+    bob_vauchi
+        .store_kept_guardian_share(&bob_kem, &envelopes[0].envelope)
+        .expect("bob store");
+
+    let mut carol_vauchi = Vauchi::in_memory().expect("carol");
+    carol_vauchi
+        .create_root_delegated_identity("Carol", "Carol Phone")
+        .expect("carol setup");
+    carol_vauchi
+        .store_kept_guardian_share(&carol_kem, &envelopes[1].envelope)
+        .expect("carol store");
+
+    // 2. Clean device starts challenge and collects Bob + Carol releases.
+    let mut recovering = AppEngine::new(Vauchi::in_memory().expect("clean"));
+    recovering.navigate_to(AppScreen::GuardianHealth);
+    let challenge_screen = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected challenge screen, got {other:?}"),
+    };
+    let challenge_b64 = challenge_screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::QrCode { id, data, .. } if id == "recovery_challenge_qr" => {
+                Some(data.clone())
+            }
+            _ => None,
+        })
+        .expect("challenge qr");
+    let sas = challenge_screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::InfoPanel { id, items, .. } if id == "recovery_challenge_info" => items
+                .iter()
+                .find(|i| i.title == "Verification code (SAS)")
+                .map(|i| i.detail.clone()),
+            _ => None,
+        })
+        .expect("sas");
+
+    let approve = |v: Vauchi| -> String {
+        let mut g = AppEngine::new(v);
+        g.navigate_to(AppScreen::GuardianHealth);
+        assert!(matches!(
+            g.handle_action(UserAction::ActionPressed {
+                action_id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        assert!(matches!(
+            g.handle_action(UserAction::TextChanged {
+                component_id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
+                value: challenge_b64.clone(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        assert!(matches!(
+            g.handle_action(UserAction::TextChanged {
+                component_id: GUARDIAN_SAS_INPUT_ID.into(),
+                value: sas.clone(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        match g.handle_action(UserAction::ActionPressed {
+            action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
+        }) {
+            ActionResult::UpdateScreen(s) => s
+                .components
+                .iter()
+                .find_map(|c| match c {
+                    Component::QrCode { id, data, .. } if id == "guardian_release_qr" => {
+                        Some(data.clone())
+                    }
+                    _ => None,
+                })
+                .expect("release qr"),
+            other => panic!("expected release qr screen, got {other:?}"),
+        }
+    };
+
+    for release_b64 in [approve(bob_vauchi), approve(carol_vauchi)] {
+        assert!(matches!(
+            recovering.handle_action(UserAction::TextChanged {
+                component_id: GUARDIAN_RELEASE_INPUT_ID.into(),
+                value: release_b64,
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        assert!(matches!(
+            recovering.handle_action(UserAction::ActionPressed {
+                action_id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+    }
+
+    // 3. Fill identity_id + display_name and complete atomic emergency rotation.
+    assert!(matches!(
+        recovering.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_IDENTITY_ID_INPUT_ID.into(),
+            value: identity_id_hex,
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    assert!(matches!(
+        recovering.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_DISPLAY_NAME_INPUT_ID.into(),
+            value: "Alice".into(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+
+    let complete_screen = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_COMPLETE_ROTATION_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected RotationComplete screen, got {other:?}"),
+    };
+    assert!(matches!(
+        &complete_screen.components[0],
+        Component::StatusIndicator {
+            status: Status::Success,
+            ..
+        }
+    ));
+
+    // Verify emitted EmergencyRotationCertificate decodes cleanly with next_root_generation == 1.
+    let cert_b64 = complete_screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::QrCode { id, data, .. } if id == "rotation_cert_qr" => Some(data.clone()),
+            _ => None,
+        })
+        .expect("rotation_cert_qr");
+    let cert_bytes = base64::engine::general_purpose::STANDARD
+        .decode(cert_b64)
+        .expect("decode cert b64");
+    let cert = EmergencyRotationCertificate::from_bytes(&cert_bytes).expect("parse rotation cert");
+    assert_eq!(cert.next_root_generation, 1);
+
+    // Verify clean device persisted rotated ordinary state (gen 1, seq 0, rotated R' and E').
+    let new_state = recovering
+        .vauchi()
+        .own_root_delegated_state()
+        .expect("load rotated state")
+        .expect("rotated state present");
+    assert_eq!(new_state.identity_id(), old_state.identity_id());
+    assert_eq!(new_state.root_generation(), 1);
+    assert_eq!(new_state.registry_seq(), 0);
+    assert_ne!(new_state.root_pk(), old_state.root_pk());
+    assert_ne!(new_state.emergency_pk(), old_state.emergency_pk());
+
+    // Pressing Done clears the ephemeral rotation result and returns to Overview.
+    let done_screen = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_DONE_ROTATION_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected Overview after Done, got {other:?}"),
+    };
+    assert_eq!(done_screen.screen_id, "guardian_health");
+    assert_eq!(
+        done_screen.contextual_actions[0].id,
+        GUARDIAN_SETUP_ACTION_ID
+    );
+}

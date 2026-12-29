@@ -367,6 +367,10 @@ pub struct AppEngine {
     /// ADR-089 recovery ceremony (at most 3).
     guardian_recovery_releases:
         Vec<vauchi_core::recovery::root_delegated_wire::GuardianShareRelease>,
+    /// Ephemeral result of an atomic ADR-089 emergency root rotation
+    /// (`ZeroizeOnDrop`; cleared immediately on Done, Cancel, or auth-mode change).
+    guardian_rotation_result:
+        Option<vauchi_core::recovery::root_delegated_recovery::GuardianRecoveryRotationResult>,
     /// A window has rendered Core's presentation and not been backgrounded
     /// since. Until then this is a background run (Android's WorkManager
     /// starts the engine cold), which wakes at the drawn background gap
@@ -701,6 +705,7 @@ impl AppEngine {
             pending_file_pick: None,
             guardian_recovery_session: None,
             guardian_recovery_releases: Vec::new(),
+            guardian_rotation_result: None,
             in_foreground: false,
             background_budget: None,
             contextual_actions: HashMap::new(),

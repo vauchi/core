@@ -51,6 +51,14 @@ pub const GUARDIAN_APPROVE_RELEASE_ACTION_ID: &str = "guardian_approve_release";
 pub const GUARDIAN_RELEASE_INPUT_ID: &str = "guardian_release_input";
 /// Action ID on the recovering device to submit a GuardianShareRelease.
 pub const GUARDIAN_ADD_RELEASE_ACTION_ID: &str = "guardian_add_release";
+/// TextInput ID on the recovering device for entering the 64-char hex identity_id.
+pub const GUARDIAN_IDENTITY_ID_INPUT_ID: &str = "guardian_identity_id_input";
+/// TextInput ID on the recovering device for entering the profile display name.
+pub const GUARDIAN_DISPLAY_NAME_INPUT_ID: &str = "guardian_display_name_input";
+/// Action ID on the recovering device to complete atomic emergency root rotation.
+pub const GUARDIAN_COMPLETE_ROTATION_ACTION_ID: &str = "guardian_complete_rotation";
+/// Action ID on the rotation-complete screen to zeroize ephemeral secrets and finish.
+pub const GUARDIAN_DONE_ROTATION_ACTION_ID: &str = "guardian_done_rotation";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GuardianHealthStep {
@@ -61,6 +69,8 @@ enum GuardianHealthStep {
         sas: String,
         releases_collected: usize,
         release_input: String,
+        identity_id_input: String,
+        display_name_input: String,
         error: Option<String>,
     },
     ApproveShareRelease {
@@ -68,6 +78,11 @@ enum GuardianHealthStep {
         sas_input: String,
         release_b64: Option<String>,
         error: Option<String>,
+    },
+    RotationComplete {
+        next_root_generation: u64,
+        identity_fingerprint: String,
+        rotation_cert_b64: String,
     },
 }
 
@@ -292,12 +307,15 @@ impl GuardianHealthEngine {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_recovery_challenge_screen(
         &self,
         challenge_b64: &str,
         sas: &str,
         releases_collected: usize,
         release_input: &str,
+        identity_id_input: &str,
+        display_name_input: &str,
         error: Option<&str>,
     ) -> ScreenModel {
         let components = vec![
@@ -342,7 +360,33 @@ impl GuardianHealthEngine {
                 a11y: None,
                 info_key: None,
             },
+            Component::TextInput {
+                id: GUARDIAN_IDENTITY_ID_INPUT_ID.into(),
+                label: "Identity ID (64-char hex)".into(),
+                value: identity_id_input.to_string(),
+                placeholder: Some("64-character hex identity ID".into()),
+                max_length: Some(64),
+                validation_error: None,
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_DISPLAY_NAME_INPUT_ID.into(),
+                label: "Display name".into(),
+                value: display_name_input.to_string(),
+                placeholder: Some("Your card display name".into()),
+                max_length: Some(128),
+                validation_error: None,
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
         ];
+
+        let can_complete = releases_collected >= 2
+            && identity_id_input.trim().len() == 64
+            && !display_name_input.trim().is_empty();
 
         ScreenModel::new(
             "guardian_health",
@@ -357,6 +401,13 @@ impl GuardianHealthEngine {
                     a11y: None,
                 },
                 ScreenAction {
+                    id: GUARDIAN_COMPLETE_ROTATION_ACTION_ID.into(),
+                    label: "Complete emergency rotation".into(),
+                    style: ActionStyle::Primary,
+                    enabled: can_complete,
+                    a11y: None,
+                },
+                ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
                     label: "Cancel".into(),
                     style: ActionStyle::Secondary,
@@ -364,6 +415,71 @@ impl GuardianHealthEngine {
                     a11y: None,
                 },
             ],
+        )
+    }
+
+    fn build_rotation_complete_screen(
+        &self,
+        next_root_generation: u64,
+        identity_fingerprint: &str,
+        rotation_cert_b64: &str,
+    ) -> ScreenModel {
+        let components = vec![
+            Component::StatusIndicator {
+                id: "rotation_complete_status".into(),
+                icon: None,
+                title: "Emergency rotation complete".into(),
+                detail: Some(
+                    "Both recovery roots were rotated atomically. Write down your new paper root and redistribute 2-of-3 guardian shares locally."
+                        .into(),
+                ),
+                status: Status::Success,
+                status_label: "Rotated".into(),
+                a11y: None,
+            },
+            Component::InfoPanel {
+                id: "rotation_complete_info".into(),
+                icon: None,
+                title: "New recovery generation".into(),
+                items: vec![
+                    InfoItem {
+                        icon: None,
+                        title: "Root generation".into(),
+                        detail: next_root_generation.to_string(),
+                    },
+                    InfoItem {
+                        icon: None,
+                        title: "Identity fingerprint".into(),
+                        detail: identity_fingerprint.to_string(),
+                    },
+                ],
+                a11y: None,
+            },
+            Component::QrCode {
+                id: "rotation_cert_qr".into(),
+                data: rotation_cert_b64.to_string(),
+                frames: Vec::new(),
+                mode: QrMode::Display,
+                label: Some("Emergency rotation certificate for in-person contact catch-up".into()),
+                scan_quality: None,
+                placement: None,
+                error_correction: None,
+                size: None,
+                a11y: None,
+            },
+        ];
+
+        ScreenModel::new(
+            "guardian_health",
+            "Recovery Complete",
+            components,
+            vec![ScreenAction {
+                id: GUARDIAN_DONE_ROTATION_ACTION_ID.into(),
+                label: "Done".into(),
+                style: ActionStyle::Primary,
+                enabled: true,
+                a11y: None,
+            }],
         )
     }
 
@@ -454,12 +570,16 @@ impl WorkflowEngine for GuardianHealthEngine {
                 sas,
                 releases_collected,
                 release_input,
+                identity_id_input,
+                display_name_input,
                 error,
             } => self.build_recovery_challenge_screen(
                 challenge_b64,
                 sas,
                 *releases_collected,
                 release_input,
+                identity_id_input,
+                display_name_input,
                 error.as_deref(),
             ),
             GuardianHealthStep::ApproveShareRelease {
@@ -472,6 +592,15 @@ impl WorkflowEngine for GuardianHealthEngine {
                 sas_input,
                 release_b64.as_deref(),
                 error.as_deref(),
+            ),
+            GuardianHealthStep::RotationComplete {
+                next_root_generation,
+                identity_fingerprint,
+                rotation_cert_b64,
+            } => self.build_rotation_complete_screen(
+                *next_root_generation,
+                identity_fingerprint,
+                rotation_cert_b64,
             ),
         }
     }
@@ -515,6 +644,8 @@ impl WorkflowEngine for GuardianHealthEngine {
             (
                 GuardianHealthStep::RecoveryChallenge {
                     release_input,
+                    identity_id_input,
+                    display_name_input,
                     error,
                     ..
                 },
@@ -522,9 +653,17 @@ impl WorkflowEngine for GuardianHealthEngine {
                     component_id,
                     value,
                 },
-            ) if component_id == GUARDIAN_RELEASE_INPUT_ID => {
-                *release_input = value;
-                *error = None;
+            ) => {
+                if component_id == GUARDIAN_RELEASE_INPUT_ID {
+                    *release_input = value;
+                    *error = None;
+                } else if component_id == GUARDIAN_IDENTITY_ID_INPUT_ID {
+                    *identity_id_input = value;
+                    *error = None;
+                } else if component_id == GUARDIAN_DISPLAY_NAME_INPUT_ID {
+                    *display_name_input = value;
+                    *error = None;
+                }
                 ActionResult::UpdateScreen(self.current_screen())
             }
             (
@@ -549,7 +688,8 @@ impl WorkflowEngine for GuardianHealthEngine {
                 ActionResult::UpdateScreen(self.current_screen())
             }
             (_, UserAction::ActionPressed { action_id })
-                if action_id == GUARDIAN_CANCEL_ACTION_ID =>
+                if action_id == GUARDIAN_CANCEL_ACTION_ID
+                    || action_id == GUARDIAN_DONE_ROTATION_ACTION_ID =>
             {
                 self.selected_ids.clear();
                 self.step = GuardianHealthStep::Overview;
@@ -560,22 +700,40 @@ impl WorkflowEngine for GuardianHealthEngine {
     }
 
     fn engine_output(&self) -> Option<EngineOutput> {
-        let (challenge_input, sas_input, release_input) = match &self.step {
-            GuardianHealthStep::ApproveShareRelease {
-                challenge_input,
-                sas_input,
-                ..
-            } => (Some(challenge_input.clone()), Some(sas_input.clone()), None),
-            GuardianHealthStep::RecoveryChallenge { release_input, .. } => {
-                (None, None, Some(release_input.clone()))
-            }
-            _ => (None, None, None),
-        };
+        let (challenge_input, sas_input, release_input, identity_id_input, display_name_input) =
+            match &self.step {
+                GuardianHealthStep::ApproveShareRelease {
+                    challenge_input,
+                    sas_input,
+                    ..
+                } => (
+                    Some(challenge_input.clone()),
+                    Some(sas_input.clone()),
+                    None,
+                    None,
+                    None,
+                ),
+                GuardianHealthStep::RecoveryChallenge {
+                    release_input,
+                    identity_id_input,
+                    display_name_input,
+                    ..
+                } => (
+                    None,
+                    None,
+                    Some(release_input.clone()),
+                    Some(identity_id_input.clone()),
+                    Some(display_name_input.clone()),
+                ),
+                _ => (None, None, None, None, None),
+            };
         Some(EngineOutput::GuardianHealth {
             selected_ids: self.selected_ids.clone(),
             challenge_input,
             sas_input,
             release_input,
+            identity_id_input,
+            display_name_input,
         })
     }
 
@@ -597,6 +755,8 @@ impl WorkflowEngine for GuardianHealthEngine {
                             sas,
                             releases_collected: 0,
                             release_input: String::new(),
+                            identity_id_input: String::new(),
+                            display_name_input: String::new(),
                             error: None,
                         };
                     }
@@ -640,6 +800,20 @@ impl WorkflowEngine for GuardianHealthEngine {
                             *slot = None;
                             *error = Some(msg);
                         }
+                    }
+                    GuardianHealthUpdate::RotationCompleted {
+                        next_root_generation,
+                        identity_fingerprint,
+                        rotation_cert_b64,
+                        summary,
+                    } => {
+                        self.summary = summary;
+                        self.selected_ids.clear();
+                        self.step = GuardianHealthStep::RotationComplete {
+                            next_root_generation,
+                            identity_fingerprint,
+                            rotation_cert_b64,
+                        };
                     }
                 }
                 true

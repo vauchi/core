@@ -141,7 +141,11 @@ impl AppEngine {
                 Box::new(
                     GuardianHealthEngine::new(summary, contact_names)
                         .with_pending_recovery(pending_recovery)
-                        .with_uncertain_contacts(uncertain_contacts),
+                        .with_uncertain_contacts(uncertain_contacts)
+                        .with_guardian_enrollment_enabled(
+                            vauchi.own_root_delegated_state().ok().flatten().is_some()
+                                && vauchi.auth_mode() != vauchi_core::AuthMode::Duress,
+                        ),
                 )
             }
             AppScreen::DuressPin => {
@@ -176,7 +180,7 @@ impl AppEngine {
                 // Under duress the mask's session reports a duress PIN too,
                 // so the real profile is told apart by the auth mode.
                 .with_decoy_offer(
-                    vauchi.auth_mode() == vauchi_core::AuthMode::Normal
+                    vauchi.auth_mode() != vauchi_core::AuthMode::Duress
                         && vauchi.is_duress_enabled().unwrap_or(false),
                 )
                 .with_biometric_opt_in(

@@ -84,6 +84,7 @@ mod glance_without_notice_core_tests;
 mod group_detail_engine_tests;
 mod groups_list_engine_tests;
 mod guardian_designation_hidden_tests;
+mod guardian_enrollment_ui_tests;
 mod guardian_group_picker_tests;
 mod guardian_health_ui_tests;
 mod guardian_restore_screen_tests;

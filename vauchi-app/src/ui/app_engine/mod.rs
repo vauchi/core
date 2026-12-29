@@ -24,6 +24,7 @@ mod completion_contact;
 mod completion_forms;
 mod contact_visibility_view;
 mod glance;
+mod guardian_enrollment;
 mod guided_onboarding;
 mod handover;
 mod hardware_routing;
@@ -368,6 +369,7 @@ pub struct AppEngine {
     /// drop, cancel, or auth-mode change).
     guardian_recovery_session:
         Option<vauchi_core::recovery::root_delegated_recovery::GuardianRecoverySession>,
+    pending_guardian_enrollment: Option<guardian_enrollment::PendingGuardianEnrollment>,
     /// Deduplicated guardian share releases collected during the active
     /// ADR-089 recovery ceremony (at most 3).
     guardian_recovery_releases:
@@ -719,6 +721,7 @@ impl AppEngine {
             correlated_file_picker: false,
             pending_file_pick: None,
             guardian_recovery_session: None,
+            pending_guardian_enrollment: None,
             guardian_recovery_releases: Vec::new(),
             guardian_rotation_result: None,
             in_foreground: false,

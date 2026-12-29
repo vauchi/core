@@ -158,6 +158,7 @@ pub enum EngineOutput {
     /// Three local guardian offers collected during guided onboarding.
     GuidedOnboardingOffers([String; 3]),
     RootDeviceJoin(crate::ui::root_device_join::RootDeviceJoinOutput),
+    GuardianEnrollment(crate::ui::guardian_health::GuardianEnrollmentOutput),
     /// Decoy-contacts form state.
     DecoyContacts {
         new_name: String,
@@ -251,6 +252,7 @@ pub enum EngineUpdate {
     Onboarding(OnboardingUpdate),
     GuidedOnboarding(crate::ui::guided_onboarding::GuidedOnboardingUpdate),
     RootDeviceJoin(crate::ui::root_device_join::RootDeviceJoinUpdate),
+    GuardianEnrollment(crate::ui::guardian_health::GuardianEnrollmentUpdate),
     /// Tags/Places management screens: commit the armed row delete.
     ConfirmPendingDelete,
     MyInfoEntryDetail(MyInfoEntryDetailUpdate),
@@ -682,6 +684,7 @@ impl EngineUpdate {
                 }
             },
             Self::RootDeviceJoin(_) => "RootDeviceJoin",
+            Self::GuardianEnrollment(_) => "GuardianEnrollment",
             Self::ConfirmPendingDelete => "ConfirmPendingDelete",
             Self::DeviceCapabilities(_) => "DeviceCapabilities",
             Self::UnlockWait(_) => "UnlockWait",

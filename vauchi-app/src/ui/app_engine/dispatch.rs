@@ -581,6 +581,9 @@ impl AppEngine {
             return Some(result);
         }
         if self.screen == AppScreen::GuardianHealth {
+            if let Some(result) = self.intercept_guardian_enrollment_action(action) {
+                return Some(result);
+            }
             if matches!(action, UserAction::ActionPressed { action_id }
                 if action_id == crate::ui::GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID)
                 && let Some(result) = self.intercept_guardian_designate_action()
@@ -617,6 +620,7 @@ impl AppEngine {
                 self.guardian_recovery_session = None;
                 self.guardian_recovery_releases.clear();
                 self.guardian_rotation_result = None;
+                self.pending_guardian_enrollment = None;
             }
             if let UserAction::ListItemSelected {
                 component_id,

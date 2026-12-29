@@ -329,6 +329,11 @@ impl AppEngine {
             // M5 B3 Slice 3: tear down the engine-owned device-link join
             // (responder) machine on exit of the DeviceLinkJoin screen.
             #[cfg(all(feature = "network-http", feature = "storage"))]
+            if matches!(old_screen, AppScreen::GuardianHealth)
+                && screen != AppScreen::GuardianHealth
+            {
+                self.pending_guardian_enrollment = None;
+            }
             self.sync_device_link_responder_lifecycle(&old_screen, &screen);
             // Slice 32m T1.2b: build / drop the engine-owned multi-stage
             // machine on entry / exit of the MultiStageExchange screen.

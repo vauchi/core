@@ -14,10 +14,14 @@ use vauchi_core::recovery::root_delegated_maintenance::{
 };
 
 use super::{
-    GUARDIAN_ADD_RELEASE_ACTION_ID, GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CANCEL_ACTION_ID,
-    GUARDIAN_CANDIDATES_LIST_ID, GUARDIAN_CHALLENGE_INPUT_ID, GUARDIAN_COMPLETE_ROTATION_ACTION_ID,
-    GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID, GUARDIAN_DISPLAY_NAME_INPUT_ID,
-    GUARDIAN_DONE_ROTATION_ACTION_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
+    GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID, GUARDIAN_ADD_RELEASE_ACTION_ID,
+    GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CANCEL_ACTION_ID, GUARDIAN_CANDIDATES_LIST_ID,
+    GUARDIAN_CHALLENGE_INPUT_ID, GUARDIAN_COMPLETE_ROTATION_ACTION_ID,
+    GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID, GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID,
+    GUARDIAN_DISPLAY_NAME_INPUT_ID, GUARDIAN_DONE_ROTATION_ACTION_ID,
+    GUARDIAN_ENROLL_OWNER_ACTION_ID, GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID,
+    GUARDIAN_ENROLLMENT_DONE_ACTION_ID, GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID,
+    GUARDIAN_ENROLLMENT_SAS_INPUT_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
     GUARDIAN_IDENTITY_ID_INPUT_ID, GUARDIAN_PENDING_RECOVERY_ACTIONS_ID, GUARDIAN_RELEASE_INPUT_ID,
     GUARDIAN_SAS_INPUT_ID, GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID,
     GUARDIAN_START_RECOVERY_ACTION_ID, GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID,
@@ -219,6 +223,15 @@ impl GuardianHealthEngine {
             enabled: true,
             a11y: None,
         });
+        if self.guardian_enrollment_offered {
+            screen.contextual_actions.push(ScreenAction {
+                id: GUARDIAN_ENROLL_OWNER_ACTION_ID.into(),
+                label: "Enroll a new owner".into(),
+                style: ActionStyle::Secondary,
+                enabled: true,
+                a11y: None,
+            });
+        }
         screen
     }
 
@@ -527,6 +540,146 @@ impl GuardianHealthEngine {
                     a11y: None,
                 },
             ],
+        )
+    }
+}
+
+impl GuardianHealthEngine {
+    pub(super) fn build_enrollment_setup_screen(
+        &self,
+        ceremony_input: &str,
+        error: Option<&str>,
+    ) -> ScreenModel {
+        ScreenModel::new(
+            "guardian_health",
+            "Enroll a new owner",
+            vec![
+                Component::Text {
+                    id: "guardian_enrollment_setup_instructions".into(),
+                    content: "Ask the owner to show the ceremony ID from their guided onboarding screen and enter its 32 hex characters here.".into(),
+                    style: TextStyle::Body,
+                    a11y: None,
+                },
+                Component::TextInput {
+                    id: GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID.into(),
+                    label: "Owner ceremony ID".into(),
+                    value: ceremony_input.to_string(),
+                    placeholder: Some("32 hex characters".into()),
+                    max_length: Some(64),
+                    validation_error: error.map(str::to_string),
+                    input_type: InputType::Text,
+                    a11y: None,
+                    info_key: None,
+                },
+            ],
+            vec![
+                ScreenAction {
+                    id: GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID.into(),
+                    label: "Create enrollment offer".into(),
+                    style: ActionStyle::Primary,
+                    enabled: ceremony_input.trim().len() == 32,
+                    a11y: None,
+                },
+                ScreenAction {
+                    id: GUARDIAN_CANCEL_ACTION_ID.into(),
+                    label: "Cancel".into(),
+                    style: ActionStyle::Secondary,
+                    enabled: true,
+                    a11y: None,
+                },
+            ],
+        )
+    }
+
+    pub(super) fn build_enrollment_offer_screen(
+        &self,
+        offer_b64: &str,
+        response_input: &str,
+        sas_input: &str,
+        error: Option<&str>,
+    ) -> ScreenModel {
+        let components = vec![
+            Component::Text {
+                id: "guardian_enrollment_offer_instructions".into(),
+                content: "Show this offer to the new owner in person. Compare the 6-digit code on their response screen, then paste their response and code. Your sealed share stays on this device.".into(),
+                style: TextStyle::Body,
+                a11y: None,
+            },
+            Component::QrCode {
+                id: "guardian_enrollment_offer_qr".into(),
+                data: offer_b64.to_string(),
+                frames: Vec::new(),
+                mode: QrMode::Display,
+                label: Some("Guardian enrollment offer".into()),
+                scan_quality: None,
+                placement: None,
+                error_correction: None,
+                size: None,
+                a11y: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID.into(),
+                label: "Owner's enrollment response (base64)".into(),
+                value: response_input.to_string(),
+                placeholder: None,
+                max_length: Some(vauchi_core::MAX_EVENT_INPUT_VALUE_BYTES),
+                validation_error: error.map(str::to_string),
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_ENROLLMENT_SAS_INPUT_ID.into(),
+                label: "6-digit code shown by the owner".into(),
+                value: sas_input.to_string(),
+                placeholder: None,
+                max_length: Some(6),
+                validation_error: None,
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+        ];
+        ScreenModel::new(
+            "guardian_health",
+            "Accept guardian share",
+            components,
+            vec![
+                ScreenAction {
+                    id: GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID.into(),
+                    label: "Compare code and store share".into(),
+                    style: ActionStyle::Primary,
+                    enabled: !response_input.trim().is_empty() && sas_input.len() == 6,
+                    a11y: None,
+                },
+                ScreenAction {
+                    id: GUARDIAN_CANCEL_ACTION_ID.into(),
+                    label: "Cancel".into(),
+                    style: ActionStyle::Secondary,
+                    enabled: true,
+                    a11y: None,
+                },
+            ],
+        )
+    }
+
+    pub(super) fn build_enrollment_accepted_screen(&self) -> ScreenModel {
+        ScreenModel::new(
+            "guardian_health",
+            "Guardian share stored",
+            vec![Component::Text {
+                id: "guardian_enrollment_stored".into(),
+                content: "Your sealed guardian share is stored locally. Ask the owner to record your delivery and finish their setup.".into(),
+                style: TextStyle::Body,
+                a11y: None,
+            }],
+            vec![ScreenAction {
+                id: GUARDIAN_ENROLLMENT_DONE_ACTION_ID.into(),
+                label: "Done".into(),
+                style: ActionStyle::Primary,
+                enabled: true,
+                a11y: None,
+            }],
         )
     }
 }

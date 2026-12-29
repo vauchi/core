@@ -21,6 +21,18 @@ const MAX_DISPLAY_NAME_CHARS: usize = 100;
 const CONTACT_KEY_CONTEXT: &[u8] = b"vauchi-guardian-enrollment-contact-v1";
 const SAS_DOMAIN: &[u8] = b"vauchi-guardian-enrollment-sas-v1";
 
+pub fn guardian_enrollment_ceremony_id(identity_id: &[u8; 32]) -> [u8; 16] {
+    let digest = Sha256::new()
+        .chain_update(b"vauchi-guardian-enrollment-ceremony-v1")
+        .chain_update(identity_id)
+        .finalize();
+    let mut ceremony_id = [0_u8; 16];
+    for (dest, src) in ceremony_id.iter_mut().zip(digest.iter()) {
+        *dest = *src;
+    }
+    ceremony_id
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum GuardianEnrollmentError {
     #[error("invalid guardian enrollment payload")]

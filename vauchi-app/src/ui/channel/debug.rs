@@ -154,6 +154,12 @@ impl std::fmt::Debug for EngineOutput {
                 .field("offer_len", &output.offer_input.len())
                 .field("response_len", &output.response_input.len())
                 .finish(),
+            Self::GuardianEnrollment(output) => f
+                .debug_struct("GuardianEnrollment")
+                .field("ceremony_len", &output.ceremony_input.len())
+                .field("response_len", &output.response_input.len())
+                .field("sas_len", &output.sas_input.len())
+                .finish(),
             Self::DecoyContacts {
                 new_name,
                 pending_delete_id,

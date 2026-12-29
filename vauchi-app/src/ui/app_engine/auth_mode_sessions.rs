@@ -46,6 +46,7 @@ impl AppEngine {
         self.cancel_multi_stage_session();
         self.cancel_recovery_link();
         self.guardian_recovery_session = None;
+        self.pending_guardian_enrollment = None;
         self.guardian_recovery_releases.clear();
         self.guardian_rotation_result = None;
         #[cfg(all(feature = "network-http", feature = "storage"))]

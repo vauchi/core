@@ -60,6 +60,27 @@ pub const GUARDIAN_DISPLAY_NAME_INPUT_ID: &str = "guardian_display_name_input";
 pub const GUARDIAN_COMPLETE_ROTATION_ACTION_ID: &str = "guardian_complete_rotation";
 /// Action ID on the rotation-complete screen to zeroize ephemeral secrets and finish.
 pub const GUARDIAN_DONE_ROTATION_ACTION_ID: &str = "guardian_done_rotation";
+pub const GUARDIAN_ENROLL_OWNER_ACTION_ID: &str = "guardian_enroll_owner";
+pub const GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID: &str = "guardian_create_enrollment_offer";
+pub const GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID: &str = "guardian_accept_enrollment";
+pub const GUARDIAN_ENROLLMENT_DONE_ACTION_ID: &str = "guardian_enrollment_done";
+pub const GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID: &str = "guardian_enrollment_ceremony";
+pub const GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID: &str = "guardian_enrollment_response";
+pub const GUARDIAN_ENROLLMENT_SAS_INPUT_ID: &str = "guardian_enrollment_sas";
+
+#[derive(Clone, PartialEq)]
+pub struct GuardianEnrollmentOutput {
+    pub ceremony_input: String,
+    pub response_input: String,
+    pub sas_input: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GuardianEnrollmentUpdate {
+    OfferReady(String),
+    Failed(String),
+    Completed(GuardianHealthSummary),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum GuardianHealthStep {
@@ -80,6 +101,17 @@ pub(super) enum GuardianHealthStep {
         release_b64: Option<String>,
         error: Option<String>,
     },
+    EnrollmentSetup {
+        ceremony_input: String,
+        error: Option<String>,
+    },
+    EnrollmentOffer {
+        offer_b64: String,
+        response_input: String,
+        sas_input: String,
+        error: Option<String>,
+    },
+    EnrollmentAccepted,
     RotationComplete {
         next_root_generation: u64,
         identity_fingerprint: String,
@@ -99,6 +131,7 @@ pub struct GuardianHealthEngine {
     pub(super) contact_names: HashMap<String, String>,
     pub(super) candidates: Vec<(String, String)>,
     pub(super) selected_ids: Vec<String>,
+    pub(super) guardian_enrollment_offered: bool,
 }
 
 impl GuardianHealthEngine {
@@ -116,11 +149,17 @@ impl GuardianHealthEngine {
             contact_names,
             candidates,
             selected_ids: Vec::new(),
+            guardian_enrollment_offered: false,
         }
     }
 
     pub fn with_pending_recovery(mut self, pending: Option<PendingRecoverySummary>) -> Self {
         self.pending_recovery = pending;
+        self
+    }
+
+    pub fn with_guardian_enrollment_enabled(mut self, enabled: bool) -> Self {
+        self.guardian_enrollment_offered = enabled;
         self
     }
 
@@ -163,6 +202,22 @@ impl WorkflowEngine for GuardianHealthEngine {
                 release_b64.as_deref(),
                 error.as_deref(),
             ),
+            GuardianHealthStep::EnrollmentSetup {
+                ceremony_input,
+                error,
+            } => self.build_enrollment_setup_screen(ceremony_input, error.as_deref()),
+            GuardianHealthStep::EnrollmentOffer {
+                offer_b64,
+                response_input,
+                sas_input,
+                error,
+            } => self.build_enrollment_offer_screen(
+                offer_b64,
+                response_input,
+                sas_input,
+                error.as_deref(),
+            ),
+            GuardianHealthStep::EnrollmentAccepted => self.build_enrollment_accepted_screen(),
             GuardianHealthStep::RotationComplete {
                 next_root_generation,
                 identity_fingerprint,
@@ -257,9 +312,57 @@ impl WorkflowEngine for GuardianHealthEngine {
                 }
                 ActionResult::UpdateScreen(self.current_screen())
             }
+            (
+                GuardianHealthStep::EnrollmentOffer {
+                    response_input,
+                    sas_input,
+                    error,
+                    ..
+                },
+                UserAction::TextChanged {
+                    component_id,
+                    value,
+                },
+            ) => {
+                if component_id == GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID {
+                    *response_input = value;
+                    *error = None;
+                } else if component_id == GUARDIAN_ENROLLMENT_SAS_INPUT_ID {
+                    *sas_input = value;
+                    *error = None;
+                }
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            (GuardianHealthStep::Overview, UserAction::ActionPressed { action_id })
+                if action_id == GUARDIAN_ENROLL_OWNER_ACTION_ID
+                    && self.guardian_enrollment_offered =>
+            {
+                self.step = GuardianHealthStep::EnrollmentSetup {
+                    ceremony_input: String::new(),
+                    error: None,
+                };
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            (
+                GuardianHealthStep::EnrollmentSetup {
+                    ceremony_input,
+                    error,
+                },
+                UserAction::TextChanged {
+                    component_id,
+                    value,
+                },
+            ) => {
+                if component_id == GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID {
+                    *ceremony_input = value;
+                    *error = None;
+                }
+                ActionResult::UpdateScreen(self.current_screen())
+            }
             (_, UserAction::ActionPressed { action_id })
                 if action_id == GUARDIAN_CANCEL_ACTION_ID
-                    || action_id == GUARDIAN_DONE_ROTATION_ACTION_ID =>
+                    || action_id == GUARDIAN_DONE_ROTATION_ACTION_ID
+                    || action_id == GUARDIAN_ENROLLMENT_DONE_ACTION_ID =>
             {
                 self.selected_ids.clear();
                 self.step = GuardianHealthStep::Overview;
@@ -270,6 +373,27 @@ impl WorkflowEngine for GuardianHealthEngine {
     }
 
     fn engine_output(&self) -> Option<EngineOutput> {
+        match &self.step {
+            GuardianHealthStep::EnrollmentSetup { ceremony_input, .. } => {
+                return Some(EngineOutput::GuardianEnrollment(GuardianEnrollmentOutput {
+                    ceremony_input: ceremony_input.clone(),
+                    response_input: String::new(),
+                    sas_input: String::new(),
+                }));
+            }
+            GuardianHealthStep::EnrollmentOffer {
+                response_input,
+                sas_input,
+                ..
+            } => {
+                return Some(EngineOutput::GuardianEnrollment(GuardianEnrollmentOutput {
+                    ceremony_input: String::new(),
+                    response_input: response_input.clone(),
+                    sas_input: sas_input.clone(),
+                }));
+            }
+            _ => {}
+        }
         let (challenge_input, sas_input, release_input, identity_id_input, display_name_input) =
             match &self.step {
                 GuardianHealthStep::ApproveShareRelease {
@@ -308,6 +432,29 @@ impl WorkflowEngine for GuardianHealthEngine {
     }
 
     fn apply_update(&mut self, update: EngineUpdate) -> bool {
+        if let EngineUpdate::GuardianEnrollment(update) = update {
+            match update {
+                GuardianEnrollmentUpdate::OfferReady(offer_b64) => {
+                    self.step = GuardianHealthStep::EnrollmentOffer {
+                        offer_b64,
+                        response_input: String::new(),
+                        sas_input: String::new(),
+                        error: None,
+                    };
+                }
+                GuardianEnrollmentUpdate::Failed(message) => match &mut self.step {
+                    GuardianHealthStep::EnrollmentSetup { error, .. }
+                    | GuardianHealthStep::EnrollmentOffer { error, .. } => *error = Some(message),
+                    _ => {}
+                },
+                GuardianEnrollmentUpdate::Completed(summary) => {
+                    self.summary = summary;
+                    self.selected_ids.clear();
+                    self.step = GuardianHealthStep::EnrollmentAccepted;
+                }
+            }
+            return true;
+        }
         match update {
             EngineUpdate::GuardianHealth(u) => {
                 match u {

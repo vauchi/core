@@ -19,6 +19,7 @@ pub const PAPER_ROOT_RECORDED_ACTION_ID: &str = "paper_root_recorded";
 pub const GUIDED_ENROLL_OFFERS_ACTION_ID: &str = "guided_enroll_offers";
 pub const GUIDED_DELIVERY_ACTIONS_ID: &str = "guided_guardian_delivery";
 pub const GUIDED_FINISH_ACTION_ID: &str = "guided_finish_onboarding";
+pub const GUIDED_CEREMONY_ID_TEXT_ID: &str = "guided_ceremony_id";
 pub const GUIDED_OFFER_INPUT_IDS: [&str; 3] =
     ["guided_offer_0", "guided_offer_1", "guided_offer_2"];
 
@@ -41,9 +42,11 @@ enum Step {
     PaperRoot {
         words: Zeroizing<Vec<String>>,
         identity_fingerprint: String,
+        ceremony_id: String,
     },
     Offers {
         inputs: [String; 3],
+        ceremony_id: String,
         error: Option<String>,
     },
     Responses {
@@ -85,6 +88,11 @@ impl GuidedOnboardingEngine {
             step: Step::PaperRoot {
                 words: setup.paper_root().to_english_words(),
                 identity_fingerprint: setup.paper_root().identity_fingerprint().to_string(),
+                ceremony_id: hex::encode(
+                    vauchi_core::recovery::root_delegated_enrollment::guardian_enrollment_ceremony_id(
+                        setup.identity_id(),
+                    ),
+                ),
             },
         }
     }
@@ -131,13 +139,21 @@ impl GuidedOnboardingEngine {
         }
     }
 
-    fn offers_screen(inputs: &[String; 3], error: Option<&str>) -> ScreenModel {
-        let mut components = vec![Component::Text {
-            id: "guided_offers_instructions".into(),
-            content: "Meet each guardian in person. Scan or paste one enrollment offer from each of 3 different guardians. Their shares are sealed locally and never sent through a relay.".into(),
-            style: TextStyle::Body,
-            a11y: None,
-        }];
+    fn offers_screen(inputs: &[String; 3], ceremony_id: &str, error: Option<&str>) -> ScreenModel {
+        let mut components = vec![
+            Component::Text {
+                id: "guided_offers_instructions".into(),
+                content: "Give each guardian this ceremony ID and one enrollment offer request. They paste their offer back here. Shares are sealed locally and never sent through a relay.".into(),
+                style: TextStyle::Body,
+                a11y: None,
+            },
+            Component::Text {
+                id: GUIDED_CEREMONY_ID_TEXT_ID.into(),
+                content: ceremony_id.into(),
+                style: TextStyle::Body,
+                a11y: None,
+            },
+        ];
         components.extend(
             inputs
                 .iter()
@@ -247,8 +263,13 @@ impl WorkflowEngine for GuidedOnboardingEngine {
             Step::PaperRoot {
                 words,
                 identity_fingerprint,
+                ..
             } => Self::paper_root_screen(words, identity_fingerprint),
-            Step::Offers { inputs, error } => Self::offers_screen(inputs, error.as_deref()),
+            Step::Offers {
+                inputs,
+                ceremony_id,
+                error,
+            } => Self::offers_screen(inputs, ceremony_id, error.as_deref()),
             Step::Responses {
                 responses,
                 sas,
@@ -263,14 +284,19 @@ impl WorkflowEngine for GuidedOnboardingEngine {
             (Step::PaperRoot { .. }, UserAction::ActionPressed { action_id })
                 if action_id == PAPER_ROOT_RECORDED_ACTION_ID =>
             {
+                let Step::PaperRoot { ceremony_id, .. } = &self.step else {
+                    return ActionResult::UpdateScreen(self.current_screen());
+                };
+                let ceremony_id = ceremony_id.clone();
                 self.step = Step::Offers {
                     inputs: [String::new(), String::new(), String::new()],
+                    ceremony_id,
                     error: None,
                 };
                 ActionResult::UpdateScreen(self.current_screen())
             }
             (
-                Step::Offers { inputs, error },
+                Step::Offers { inputs, error, .. },
                 UserAction::TextChanged {
                     component_id,
                     value,

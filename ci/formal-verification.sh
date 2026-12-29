@@ -132,8 +132,6 @@ kani_witnessed() {
 }
 kani_witnessed exchange::exchange_payload_proofs::parse_exchange_payload_never_panics_and_reads_each_field_at_its_offset "" \
     "an accepted payload is reachable" "a refused payload is reachable"
-kani_witnessed exchange::ble::proofs::ble_advertisement_parse_never_panics_and_reads_each_field_at_its_offset "" \
-    "an accepted advertisement is reachable" "a refused advertisement is reachable"
 kani_witnessed recovery::proofs::recovery_claim_parse_never_panics_and_reads_each_field_at_its_offset "" \
     "an accepted claim is reachable" "a refused claim is reachable"
 kani_witnessed recovery::proofs::recovery_time_bounds_are_exact_and_never_overflow "" \

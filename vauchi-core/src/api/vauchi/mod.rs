@@ -30,6 +30,8 @@ mod emergency;
 mod escrow_exchange;
 mod exchange;
 mod exchange_card;
+#[cfg(feature = "network-http")]
+mod exchange_relay;
 mod export_check;
 mod features;
 mod full_backup;
@@ -103,6 +105,8 @@ pub use device_link_adopt::LinkAdoptOutcome;
 pub use device_removal::DeviceRemoval;
 pub use devices::{DeviceInfo, DeviceLinkResult};
 pub use exchange::ExchangeQrData;
+#[cfg(feature = "network-http")]
+pub use exchange_relay::{RelayExchangeOffer, RelayExchangeResult};
 pub use import::{ImportResult, ImportWarning};
 #[cfg(feature = "network-http")]
 pub use link_exchange::{LinkExchange, LinkExchangeProgress};

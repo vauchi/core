@@ -129,6 +129,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::cancel_identity_deletion, read),
         row!(ProfileEngine::change_app_password, StandIn),
         row!(ProfileEngine::check_consent, StandIn),
+        row!(ProfileEngine::claim_relay_exchange, StandIn),
         row!(ProfileEngine::cleanup_stale_soft_deletes, read),
         row!(ProfileEngine::clear_contact_custom_avatar, StandIn),
         row!(ProfileEngine::clear_contact_nickname, StandIn),
@@ -148,6 +149,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         ),
         row!(ProfileEngine::cohort_exchange_session, StandIn),
         row!(ProfileEngine::complete_link_exchange, StandIn),
+        row!(ProfileEngine::complete_relay_exchange, StandIn),
         row!(ProfileEngine::config, read),
         row!(ProfileEngine::config_mut, read),
         row!(ProfileEngine::configure_emergency_broadcast, StandIn),
@@ -502,6 +504,7 @@ fn surface() -> Vec<(&'static str, Row)> {
             })
         ),
         row!(ProfileEngine::start_link_exchange_for, StandIn),
+        row!(ProfileEngine::start_relay_exchange, StandIn),
         row!(ProfileEngine::storage, Read(stored)),
         row!(ProfileEngine::suggest_place_near, StandIn),
         row!(ProfileEngine::surface_pending_safety_alerts, read),

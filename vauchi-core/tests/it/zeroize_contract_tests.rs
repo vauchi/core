@@ -58,6 +58,7 @@ fn secret_type_contract() {
         vauchi_core::crypto::ratchet::SerializedRatchetState,
     >());
     assert!(has_zeroizing_drop::<vauchi_core::platform::SealedSecret>());
+    assert!(has_zeroizing_drop::<vauchi_core::api::RelayExchangeOffer>());
     assert!(has_zeroizing_drop::<vauchi_core::crypto::X25519KeyPair>());
     // ADR-089 Slice 1/2 (vauchi/private#1664): seed payload, post-quantum signing,
     // hybrid KEM, and guardian recovery seed/share containers.

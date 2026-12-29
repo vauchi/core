@@ -62,6 +62,7 @@ fn onboarding_completion_reports_a_detail_that_failed_to_save() {
     push_field(&mut engine, "phone", "Phone", "not a phone number");
 
     press(&mut engine, "start_app");
+    let _ = engine.complete_guided_onboarding_for_testing();
 
     assert_eq!(
         *engine.current_app_screen(),
@@ -99,6 +100,7 @@ fn onboarding_completion_without_a_shortfall_queues_no_alert() {
     push_field(&mut engine, "email", "Email", "alice@example.com");
 
     press(&mut engine, "start_app");
+    let _ = engine.complete_guided_onboarding_for_testing();
 
     assert_eq!(*engine.current_app_screen(), AppScreen::MyInfo);
     assert!(

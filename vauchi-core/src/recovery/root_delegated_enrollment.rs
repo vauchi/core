@@ -181,6 +181,7 @@ impl EnrollmentIdentity {
     }
 }
 
+#[cfg_attr(not(feature = "storage"), allow(dead_code))]
 pub(crate) struct ValidatedEnrollmentIdentity {
     pub pin: PinnedIdentityState,
     pub root_pk: MlDsa44PublicKey,
@@ -278,6 +279,7 @@ impl GuardianEnrollmentOffer {
     }
 }
 
+#[cfg_attr(not(feature = "storage"), allow(dead_code))]
 pub(crate) struct ValidatedOffer {
     pub kem_pk: HybridKemPublicKey,
 }
@@ -399,6 +401,7 @@ impl GuardianEnrollmentResponse {
     }
 }
 
+#[cfg_attr(not(feature = "storage"), allow(dead_code))]
 pub(crate) struct ValidatedResponse {
     pub identity: ValidatedEnrollmentIdentity,
     pub contact_encapsulation: HybridKemEncapsulation,

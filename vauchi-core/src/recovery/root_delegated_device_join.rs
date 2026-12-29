@@ -51,6 +51,7 @@ impl fmt::Debug for DeviceJoinSession {
 }
 
 impl DeviceJoinSession {
+    #[cfg_attr(not(feature = "storage"), allow(dead_code))]
     pub(crate) fn start(now: u64, ttl_secs: u64) -> Result<Self, DeviceJoinError> {
         let expires_at = now
             .checked_add(ttl_secs)
@@ -81,6 +82,7 @@ impl DeviceJoinSession {
         &self.sas
     }
 
+    #[cfg_attr(not(feature = "storage"), allow(dead_code))]
     pub(crate) fn take_device_keys(&mut self) -> Result<NewOrdinaryDeviceKeys, DeviceJoinError> {
         self.device_keys
             .take()

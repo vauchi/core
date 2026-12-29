@@ -323,7 +323,7 @@ impl WorkflowEngine for MyInfoEntryDetailEngine {
             }
             UserAction::ItemToggled {
                 component_id,
-                item_id,
+                item_id: _,
             } if component_id == "group_visibility" => {
                 // Toggle group visibility — return a signal so AppEngine can persist
                 ActionResult::NavigateTo(self.current_screen())

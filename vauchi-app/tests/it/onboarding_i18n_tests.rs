@@ -204,6 +204,7 @@ fn suggested_groups_picked_during_onboarding_are_created_in_the_active_locale() 
             action_id: action_id.into(),
         });
     }
+    let _ = super::common::app_engine_helpers::complete_guided_onboarding(&mut engine);
 
     let created: Vec<String> = engine
         .vauchi()

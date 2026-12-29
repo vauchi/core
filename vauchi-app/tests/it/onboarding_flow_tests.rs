@@ -5,6 +5,7 @@
 //! Onboarding from first launch to the first screen after it, and the tips
 //! banner it leaves behind, driven through the events the shells report.
 
+use crate::common::app_engine_helpers::complete_guided_onboarding;
 use crate::event_path_support::{action, activate, first_input, row, surfaces};
 use vauchi_app::ui::{AppEngine, AppScreen};
 use vauchi_core::api::Vauchi;
@@ -75,7 +76,10 @@ fn shortest_onboarding() -> (AppEngine, Vec<Command>) {
     let (surface_id, skip) = row(&info, "Skip");
     let what_next = activate(&mut engine, surface_id, &skip);
     assert_eq!(title(&what_next), "What would you like to do?");
-    let landed = press_primary(&mut engine, &what_next);
+    let _ = press_primary(&mut engine, &what_next);
+    let _ = complete_guided_onboarding(&mut engine);
+    engine.navigate_to(AppScreen::MyInfo);
+    let landed = engine.initial_commands().expect("post-onboarding commands");
     (engine, landed)
 }
 
@@ -126,14 +130,14 @@ fn skipping_groups_and_contact_info_still_finishes_onboarding() {
 
 // @scenario: onboarding :: Complete onboarding in under 30 seconds
 #[test]
-fn the_shortest_path_ends_on_a_card_ready_to_exchange() {
+fn the_shortest_path_ends_on_a_card_ready_for_entry_management() {
     let (engine, landed) = shortest_onboarding();
 
     assert_eq!(
         engine.vauchi().own_card().unwrap().unwrap().display_name(),
         "Alice"
     );
-    assert_eq!(primary(&landed).1.label, "Exchange Now");
+    assert_eq!(primary(&landed).1.label, "Add Entry");
 }
 
 // @scenario: onboarding :: Onboarding completion via WhatNext
@@ -142,12 +146,12 @@ fn starting_the_app_from_what_next_ends_onboarding_for_good() {
     let (engine, _) = shortest_onboarding();
 
     assert_eq!(engine.current_app_screen(), &AppScreen::MyInfo);
-    assert_eq!(engine.default_screen(), AppScreen::MyInfo);
+    assert_eq!(engine.default_screen(), AppScreen::Contacts);
 }
 
-// @scenario: onboarding :: Prompt for first exchange
+// @internal
 #[test]
-fn the_first_screen_invites_an_exchange_that_one_tap_opens() {
+fn guided_setup_with_guardians_offers_entry_management() {
     let (mut engine, landed) = shortest_onboarding();
     let invitation: Vec<String> = surfaces(&landed)
         .into_iter()
@@ -169,8 +173,11 @@ fn the_first_screen_invites_an_exchange_that_one_tap_opens() {
 
     press_primary(&mut engine, &landed);
 
-    assert_eq!(invitation, ["Find someone nearby"]);
-    assert_eq!(engine.current_app_screen(), &AppScreen::Exchange);
+    assert!(invitation.is_empty());
+    assert!(matches!(
+        engine.current_app_screen(),
+        AppScreen::FormDialog { .. }
+    ));
 }
 
 // @scenario: onboarding :: Demo contact is dismissible

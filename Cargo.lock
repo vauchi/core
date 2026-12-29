@@ -4651,7 +4651,6 @@ dependencies = [
  "argon2",
  "base64",
  "chacha20poly1305 0.10.1",
- "crc32fast",
  "criterion",
  "ctor",
  "ed25519-dalek",
@@ -4717,7 +4716,6 @@ dependencies = [
  "flate2",
  "hex",
  "ohttp",
- "proptest",
  "rusqlite",
  "serde_json",
  "sha2 0.10.9",
@@ -4730,12 +4728,9 @@ dependencies = [
 name = "vauchi-platform"
 version = "0.113.0"
 dependencies = [
- "base64",
- "crc32fast",
  "criterion",
  "hex",
  "ndk-sys",
- "proptest",
  "qrcode",
  "serde",
  "serde_json",

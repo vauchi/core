@@ -137,9 +137,11 @@ impl AppEngine {
                     .map(|c| (c.id().to_string(), c.display_name().to_string()))
                     .collect();
                 let pending_recovery = vauchi.pending_recovery_summary().ok();
+                let uncertain_contacts = load_uncertain_root_delegated_contacts(vauchi);
                 Box::new(
                     GuardianHealthEngine::new(summary, contact_names)
-                        .with_pending_recovery(pending_recovery),
+                        .with_pending_recovery(pending_recovery)
+                        .with_uncertain_contacts(uncertain_contacts),
                 )
             }
             AppScreen::DuressPin => {
@@ -187,6 +189,28 @@ impl AppEngine {
             _ => unreachable!("create_security_engine called for {screen:?}"),
         }
     }
+}
+
+/// Lists contacts whose restored-backup root-delegated pin requires sibling
+/// or in-person reconciliation (hidden in duress mode).
+pub(super) fn load_uncertain_root_delegated_contacts(
+    vauchi: &vauchi_core::api::Vauchi,
+) -> Vec<(String, String)> {
+    if vauchi.auth_mode() == vauchi_core::AuthMode::Duress {
+        return Vec::new();
+    }
+    let mut uncertain: Vec<(String, String)> = vauchi
+        .list_contacts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| {
+            let pin = vauchi.get_contact_root_delegated_pin(c.id()).ok()??;
+            pin.is_recovery_state_uncertain()
+                .then(|| (c.id().to_string(), c.display_name().to_string()))
+        })
+        .collect();
+    uncertain.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    uncertain
 }
 
 /// The recovered contacts still waiting for their rekey, by name, with

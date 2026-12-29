@@ -478,6 +478,35 @@ impl AppEngine {
         }
     }
 
+    /// Reconciles a restored-backup uncertain root-delegated contact pin
+    /// after in-person verification.
+    pub(in crate::ui::app_engine) fn intercept_guardian_uncertain_pin_action(
+        &mut self,
+        item_id: &str,
+    ) -> Option<ActionResult> {
+        let contact_id = item_id.strip_prefix("reconcile_in_person:")?;
+        match self
+            .vauchi
+            .reconcile_contact_root_delegated_pin_in_person(contact_id)
+        {
+            Ok(()) => {
+                let remaining =
+                    super::super::screens_security::load_uncertain_root_delegated_contacts(
+                        &self.vauchi,
+                    );
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                        crate::ui::GuardianHealthUpdate::UncertainContacts(remaining),
+                    ));
+                Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+            }
+            Err(_) => Some(ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not reconcile restored contact.".into(),
+            }),
+        }
+    }
+
     /// Clean-device step 1: starts an unverified ADR-089 recovery challenge
     /// with bound 6-digit SAS and stores the ephemeral session in memory.
     pub(in crate::ui::app_engine) fn intercept_guardian_start_recovery_action(

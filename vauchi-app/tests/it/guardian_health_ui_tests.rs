@@ -791,3 +791,202 @@ fn test_guardian_recovery_completes_atomic_emergency_rotation_through_app_engine
         GUARDIAN_SETUP_ACTION_ID
     );
 }
+
+// @scenario: root_delegated_recovery.feature:Guardian maintenance distinguishes device replacement from untrusted guardian revocation
+#[test]
+fn test_guardian_health_reports_maintenance_capability_across_one_and_two_lost_guardians() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_SLOT_ACTIONS_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+
+    let mut vauchi = Vauchi::in_memory().expect("in-memory vauchi");
+    vauchi
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("create root-delegated identity");
+    for (id, name) in [
+        ("bob-id", "Bob"),
+        ("carol-id", "Carol"),
+        ("dave-id", "Dave"),
+    ] {
+        add_test_contact(&vauchi, id, name);
+    }
+    let ceremony_id = [0x77u8; 16];
+    vauchi
+        .designate_root_delegated_guardians(ceremony_id, ["bob-id", "carol-id", "dave-id"])
+        .expect("designate");
+    for id in ["bob-id", "carol-id", "dave-id"] {
+        vauchi
+            .record_guardian_local_delivery(id, ceremony_id)
+            .expect("deliver");
+        vauchi
+            .record_guardian_local_verification(id, ceremony_id)
+            .expect("verify");
+    }
+
+    let mut engine = AppEngine::new(vauchi);
+    let full = engine.navigate_to(AppScreen::GuardianHealth);
+    assert!(
+        full.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, status: Status::Success, detail: Some(d), .. }
+                if id == "guardian_maintenance_status" && d.contains("emergency rotation")
+        )),
+        "expected guardian_maintenance_status Success explaining emergency rotation for untrusted revocation"
+    );
+
+    // Mark 1 guardian unavailable -> maintenance still allowed (Warning).
+    let one_lost = match engine.handle_action(UserAction::ListItemSelected {
+        component_id: GUARDIAN_SLOT_ACTIONS_ID.into(),
+        item_id: "mark_unavailable:bob-id".into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen, got {other:?}"),
+    };
+    assert!(
+        one_lost.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, status: Status::Warning, .. }
+                if id == "guardian_maintenance_status"
+        )),
+        "expected guardian_maintenance_status Warning with 1 unavailable guardian"
+    );
+
+    // Mark 2nd guardian unavailable -> guardian recovery unavailable (Failed), paper root fallback.
+    let two_lost = match engine.handle_action(UserAction::ListItemSelected {
+        component_id: GUARDIAN_SLOT_ACTIONS_ID.into(),
+        item_id: "mark_unavailable:carol-id".into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen, got {other:?}"),
+    };
+    assert!(
+        two_lost.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, status: Status::Failed, detail: Some(d), .. }
+                if id == "guardian_maintenance_status" && d.contains("paper root")
+        )),
+        "expected guardian_maintenance_status Failed directing to paper root when 2 guardians lost"
+    );
+}
+
+// @scenario: root_delegated_recovery.feature:Restored backup enters uncertain recovery state and blocks certificate replay
+#[test]
+fn test_guardian_health_surfaces_and_reconciles_restored_uncertain_contact_pins() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+
+    let mut alice = Vauchi::in_memory().expect("alice");
+    let setup = alice
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("alice root-delegated");
+
+    let mut bob = Vauchi::in_memory().expect("bob");
+    bob.create_identity("Bob").expect("bob identity");
+    add_test_contact(&bob, "alice-id", "Alice");
+    bob.pin_contact_root_delegated_identity(
+        "alice-id",
+        *setup.identity_id(),
+        setup.root_pk().clone(),
+        setup.emergency_pk().clone(),
+        setup.initial_registry(),
+        &[setup.initial_device_cert().clone()],
+    )
+    .expect("pin alice");
+    let backup = bob
+        .export_full_backup("Correct-Horse-Battery-42!")
+        .expect("export full backup");
+
+    let mut restored_bob = Vauchi::in_memory().expect("restored bob");
+    restored_bob
+        .import_full_backup(&backup, "Correct-Horse-Battery-42!")
+        .expect("import full backup");
+    assert!(
+        restored_bob
+            .get_contact_root_delegated_pin("alice-id")
+            .expect("load pin")
+            .expect("some pin")
+            .is_recovery_state_uncertain()
+    );
+
+    let mut engine = AppEngine::new(restored_bob);
+    let screen = engine.navigate_to(AppScreen::GuardianHealth);
+    assert!(
+        screen.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, status: Status::Warning, .. }
+                if id == "uncertain_pins_status"
+        )),
+        "expected uncertain_pins_status warning for restored contact pin"
+    );
+    assert!(
+        screen.components.iter().any(|c| matches!(
+            c,
+            Component::ButtonList { id, items }
+                if id == GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID
+                    && items.iter().any(|i| i.id == "reconcile_in_person:alice-id")
+        )),
+        "expected reconcile_in_person action for Alice"
+    );
+
+    let reconciled_screen = match engine.handle_action(UserAction::ListItemSelected {
+        component_id: GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID.into(),
+        item_id: "reconcile_in_person:alice-id".into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after reconcile_in_person, got {other:?}"),
+    };
+    assert!(
+        !reconciled_screen.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, .. } if id == "uncertain_pins_status"
+        )),
+        "uncertain_pins_status must disappear once all restored pins are reconciled"
+    );
+    assert!(
+        !engine
+            .vauchi()
+            .get_contact_root_delegated_pin("alice-id")
+            .expect("load pin")
+            .expect("some pin")
+            .is_recovery_state_uncertain()
+    );
+}
+
+// @scenario: root_delegated_recovery.feature:Duress profile holds no recovery authority and refuses recovery operations
+#[test]
+fn test_guardian_health_duress_profile_hides_state_and_refuses_recovery_operations() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+
+    let mut vauchi = Vauchi::in_memory().expect("alice");
+    vauchi.create_identity("Alice").expect("base identity");
+    vauchi
+        .setup_app_password("Real-Pass-1234!")
+        .expect("app password");
+    vauchi
+        .setup_duress_pin_with_biometric_unlock("482913")
+        .expect("duress pin");
+    vauchi.authenticate("482913").expect("duress auth");
+
+    let mut engine = AppEngine::new(vauchi);
+    let screen = engine.navigate_to(AppScreen::GuardianHealth);
+    assert!(
+        !screen.components.iter().any(|c| matches!(
+            c,
+            Component::InfoPanel { id, .. } if id == "guardian_slots_panel"
+        )),
+        "duress profile must not display real guardian slots"
+    );
+    let res = engine.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
+    });
+    assert!(
+        matches!(res, ActionResult::ShowAlert { .. }),
+        "duress profile must refuse starting a recovery challenge, got {res:?}"
+    );
+}

@@ -631,6 +631,15 @@ impl AppEngine {
             {
                 return Some(result);
             }
+            if let UserAction::ListItemSelected {
+                component_id,
+                item_id,
+            } = action
+                && component_id == crate::ui::GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID
+                && let Some(result) = self.intercept_guardian_uncertain_pin_action(item_id)
+            {
+                return Some(result);
+            }
         }
         if self.screen == AppScreen::Recovery
             && matches!(action, UserAction::ActionPressed { action_id } if action_id == crate::ui::recovery_status::CANCEL_TRANSFER_ACTION)

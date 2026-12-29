@@ -439,6 +439,7 @@ pub enum RecoveryHelpUpdate {
 pub enum GuardianHealthUpdate {
     Summary(vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary),
     PendingRecovery(vauchi_core::recovery::root_delegated_maintenance::PendingRecoverySummary),
+    UncertainContacts(Vec<(String, String)>),
     ChallengeStarted {
         challenge_b64: String,
         sas: String,
@@ -616,6 +617,7 @@ impl EngineUpdate {
             Self::GuardianHealth(u) => match u {
                 GuardianHealthUpdate::Summary(_) => "GuardianHealth::Summary",
                 GuardianHealthUpdate::PendingRecovery(_) => "GuardianHealth::PendingRecovery",
+                GuardianHealthUpdate::UncertainContacts(_) => "GuardianHealth::UncertainContacts",
                 GuardianHealthUpdate::ChallengeStarted { .. } => "GuardianHealth::ChallengeStarted",
                 GuardianHealthUpdate::ReleaseCollected { .. } => "GuardianHealth::ReleaseCollected",
                 GuardianHealthUpdate::ReleaseRejected(_) => "GuardianHealth::ReleaseRejected",

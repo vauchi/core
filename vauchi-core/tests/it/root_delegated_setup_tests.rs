@@ -461,9 +461,10 @@ fn test_root_delegated_record_counts_as_identity_and_interrupted_setup_resets() 
     let mut alice = Vauchi::in_memory().unwrap();
     assert!(!alice.has_identity());
     let _setup = alice
-        .create_root_delegated_identity("Alice", "Phone")
-        .expect("root-delegated setup succeeds");
+        .begin_root_delegated_guided_onboarding("Alice", "Phone")
+        .expect("guided setup succeeds");
     assert!(alice.has_identity());
+    assert!(alice.guided_onboarding_in_progress().unwrap());
     let contact_id = add_exchanged_contact(&alice, [0xD1; 32], "Future Guardian");
 
     alice
@@ -482,6 +483,23 @@ fn test_root_delegated_record_counts_as_identity_and_interrupted_setup_resets() 
             .abandon_incomplete_root_delegated_onboarding()
             .is_err(),
         "completed identities must not be reset by interrupted-setup cleanup"
+    );
+    assert!(alice.has_identity());
+    assert!(!alice.guided_onboarding_in_progress().unwrap());
+}
+
+// @internal
+#[test]
+fn test_unguided_root_identity_is_not_reset_as_interrupted_onboarding() {
+    let mut alice = Vauchi::in_memory().unwrap();
+    let _setup = alice
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("root-delegated setup succeeds");
+    assert!(!alice.guided_onboarding_in_progress().unwrap());
+    assert!(
+        alice
+            .abandon_incomplete_root_delegated_onboarding()
+            .is_err()
     );
     assert!(alice.has_identity());
 }

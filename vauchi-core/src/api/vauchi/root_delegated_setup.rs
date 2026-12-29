@@ -60,7 +60,26 @@ impl ProfileEngine {
         if self.identity.is_some() || self.storage.root_delegated_own().load_record()?.is_some() {
             return Err(VauchiError::AlreadyInitialized);
         }
-        self.initialize_root_delegated_identity(display_name)
+        self.initialize_root_delegated_identity(display_name, false)
+    }
+
+    /// Starts the one-time guided onboarding session. The progress marker and
+    /// ordinary-device record commit together so an interrupted process can
+    /// safely discard the incomplete identity on the next launch.
+    pub fn begin_root_delegated_guided_onboarding(
+        &mut self,
+        display_name: &str,
+        _device_name: &str,
+    ) -> VauchiResult<RootDelegatedSetupResult> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot create a root-delegated identity".into(),
+            ));
+        }
+        if self.identity.is_some() || self.storage.root_delegated_own().load_record()?.is_some() {
+            return Err(VauchiError::AlreadyInitialized);
+        }
+        self.initialize_root_delegated_identity(display_name, true)
     }
 
     /// Pre-alpha reset: wipes any legacy seed-bearing profile on this install
@@ -77,19 +96,27 @@ impl ProfileEngine {
             ));
         }
         self.clear_local_profile_for_pre_alpha_reset()?;
-        self.initialize_root_delegated_identity(display_name)
+        self.initialize_root_delegated_identity(display_name, false)
     }
 
     /// Clears an interrupted guided onboarding session whose one-time recovery
     /// seeds are no longer available. Completed identities are never reset.
     pub fn abandon_incomplete_root_delegated_onboarding(&mut self) -> VauchiResult<()> {
-        if self.is_onboarding_complete()? {
+        let progress = self.storage.ux().load_or_create_onboarding_progress()?;
+        if !progress.root_delegated_guided {
             return Err(VauchiError::InvalidState(
-                "completed root-delegated identities cannot be reset as incomplete onboarding"
-                    .into(),
+                "no guided root-delegated onboarding session is in progress".into(),
             ));
         }
         self.clear_local_profile_for_pre_alpha_reset()
+    }
+
+    pub fn guided_onboarding_in_progress(&self) -> VauchiResult<bool> {
+        Ok(self
+            .storage
+            .ux()
+            .load_or_create_onboarding_progress()?
+            .root_delegated_guided)
     }
 
     /// Loads the public read-only view of this device's root-delegated identity.
@@ -217,6 +244,7 @@ impl ProfileEngine {
     fn initialize_root_delegated_identity(
         &mut self,
         display_name: &str,
+        guided: bool,
     ) -> VauchiResult<RootDelegatedSetupResult> {
         let now = self.clock.unix_seconds();
         let bundle =
@@ -294,6 +322,11 @@ impl ProfileEngine {
                 .root_delegated_own()
                 .save_record(&record, now)?;
             self.storage.contacts().save_own_card(&own_card)?;
+            if guided {
+                let mut progress = self.storage.ux().load_or_create_onboarding_progress()?;
+                progress.root_delegated_guided = true;
+                self.storage.ux().save_onboarding_progress(&progress)?;
+            }
             Ok(())
         })?;
 

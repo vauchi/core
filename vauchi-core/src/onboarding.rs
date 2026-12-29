@@ -62,6 +62,9 @@ pub struct OnboardingProgress {
     pub completed_at: Option<u64>,
     /// Whether the user skipped the backup step.
     pub skipped_backup: bool,
+    /// Whether the one-time ADR-089 guardian setup is still in progress.
+    #[serde(default)]
+    pub root_delegated_guided: bool,
 }
 
 impl OnboardingStep {
@@ -145,6 +148,7 @@ impl OnboardingProgress {
             started_at: Some(now),
             completed_at: None,
             skipped_backup: false,
+            root_delegated_guided: false,
         }
     }
 
@@ -200,6 +204,7 @@ impl OnboardingProgress {
         if self.completed_at.is_none() {
             self.completed_at = Some(now);
         }
+        self.root_delegated_guided = false;
     }
 
     /// Resets onboarding to the beginning.
@@ -211,6 +216,7 @@ impl OnboardingProgress {
         self.started_at = Some(now);
         self.completed_at = None;
         self.skipped_backup = false;
+        self.root_delegated_guided = false;
     }
 
     /// Returns the current step.

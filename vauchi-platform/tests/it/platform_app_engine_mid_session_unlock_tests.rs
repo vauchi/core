@@ -105,8 +105,8 @@ fn prompt_succeeded(engine: &PlatformAppEngine) -> Value {
     parse(engine.dispatch_json(event).expect("dispatch"))
 }
 
-/// A fresh install on the last onboarding step, with the keychain's
-/// authentication lapsed: the next press creates the identity.
+/// A fresh install on the last onboarding step, with keychain writes locked.
+/// Guided root setup uses the already-open storage key rather than a new SMK.
 fn on_the_last_step_with_the_unlock_lapsed() -> (
     tempfile::TempDir,
     LapsingKeychain,
@@ -137,48 +137,29 @@ fn on_the_last_step_with_the_unlock_lapsed() -> (
 
 // @internal
 #[test]
-fn a_lapsed_unlock_during_onboarding_asks_for_the_prompt_instead_of_failing() {
+fn a_lapsed_keychain_does_not_block_starting_guided_onboarding() {
     let (_dir, _keychain, engine, batch) = on_the_last_step_with_the_unlock_lapsed();
 
     let after = press_primary(&engine, &batch);
 
     let names = command_names(&after);
-    assert!(
-        names.contains(&"RequestBiometricUnlock".to_string()),
-        "a lapsed keychain must ask for the unlock, got {names:?}"
-    );
-    assert!(
-        !names.contains(&"PresentAlert".to_string()),
-        "a lapsed keychain must not fail the step with an alert, got {names:?}"
-    );
-    assert!(
-        !engine.has_identity().unwrap(),
-        "nothing is created before the unlock"
-    );
+    assert!(!names.contains(&"RequestBiometricUnlock".to_string()));
+    assert!(!names.contains(&"PresentAlert".to_string()));
+    assert!(engine.has_identity().unwrap());
+    assert!(after.to_string().contains("paper_root"), "{after}");
 }
 
 // @internal
 #[test]
-fn the_unlock_retries_the_action_the_lapsed_keychain_held_up() {
+fn a_stray_unlock_during_guided_setup_preserves_the_one_time_identity() {
     let (_dir, keychain, engine, batch) = on_the_last_step_with_the_unlock_lapsed();
     press_primary(&engine, &batch);
     keychain.saves_locked.store(false, Ordering::SeqCst);
 
     let after = prompt_succeeded(&engine);
 
-    assert!(
-        engine.has_identity().unwrap(),
-        "the unlock must create the identity"
-    );
-    let surface = command_names(&after)
-        .iter()
-        .position(|name| name == "ReplaceSurface")
-        .map(|index| after["commands"][index]["ReplaceSurface"]["surface"].to_string())
-        .expect("the unlock must show the created card");
-    assert!(
-        surface.contains("\"Alice\""),
-        "the card must carry the entered name"
-    );
+    assert!(engine.has_identity().unwrap());
+    assert!(command_names(&after).is_empty());
 }
 
 // @internal

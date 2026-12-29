@@ -29,7 +29,7 @@ vauchi-protocol = { path = "vauchi-protocol", version = "0.113.0" }
 vauchi-core-testkit = { path = "vauchi-core-testkit", version = "0.113.0" }
 # The shell contract (ADR-078): the Command/Event types, their schema and the
 # fixture corpus; a release tag and exact version, since there is no registry.
-vauchi-contract = { git = "https://gitlab.com/vauchi/contract.git", tag = "v0.105.0", version = "=0.105.0" }
+vauchi-contract = { git = "https://gitlab.com/vauchi/contract.git", tag = "v0.105.1", version = "=0.105.1" }
 
 # rqrr 0.11.0 with the clamped Perspective::map (vauchi/utils/rqrr): upstream
 # aborts on a near-degenerate QR perspective, uncatchable under

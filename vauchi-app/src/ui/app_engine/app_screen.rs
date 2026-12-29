@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 #[non_exhaustive]
 pub enum AppScreen {
     Onboarding,
+    GuidedOnboarding,
     MyInfo,
     Contacts,
     /// The contact list opened from My Card's "Preview as..." row. A row
@@ -176,6 +177,7 @@ impl AppScreen {
         matches!(
             self,
             Self::Onboarding
+                | Self::GuidedOnboarding
                 | Self::MyInfo
                 | Self::Contacts
                 | Self::Exchange
@@ -234,6 +236,7 @@ impl AppScreen {
     pub fn screen_id(&self) -> &'static str {
         match self {
             Self::Onboarding => "onboarding",
+            Self::GuidedOnboarding => "guided_onboarding",
             Self::MyInfo => "my_info",
             Self::Contacts => "contacts",
             Self::ContactPicker => "contact_picker",
@@ -321,6 +324,7 @@ impl AppScreen {
     pub fn from_screen_id(id: &str) -> Option<Self> {
         Some(match id {
             "onboarding" => Self::Onboarding,
+            "guided_onboarding" => Self::GuidedOnboarding,
             "home" | "my_info" => Self::MyInfo,
             "contacts" => Self::Contacts,
             "contact_picker" => Self::ContactPicker,
@@ -383,6 +387,7 @@ impl AppScreen {
             Self::RecoveryHelp | Self::RecoveryClaimReview | Self::GuardianHealth => {
                 Some("recovery")
             }
+            Self::GuidedOnboarding => Some("onboarding"),
             Self::DeviceLinking | Self::DeviceReplacement => Some("device_management"),
             Self::SettingsAdvanced | Self::SettingsAppearance | Self::SettingsAccessibility => {
                 Some("settings")
@@ -418,6 +423,7 @@ impl AppScreen {
             // Pre-auth / transient overlays show no bottom nav — the shell
             // leaves the current highlight alone rather than force a tab.
             Self::Onboarding
+            | Self::GuidedOnboarding
             | Self::Lock
             | Self::FormDialog { .. }
             | Self::DeepLinkConsent { .. }

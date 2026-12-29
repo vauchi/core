@@ -51,6 +51,7 @@ mod gdpr;
 pub mod group_detail;
 mod groups_list;
 pub mod guardian_health;
+pub mod guided_onboarding;
 pub(crate) mod hardware_route;
 mod help;
 pub mod info_content;
@@ -189,6 +190,10 @@ pub use guardian_health::{
     GUARDIAN_SAS_INPUT_ID, GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID,
     GUARDIAN_START_RECOVERY_ACTION_ID, GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID,
     GUARDIAN_VERIFY_ACTION_ID, GuardianHealthEngine, build_guardian_health_screen,
+};
+pub use guided_onboarding::{
+    GUIDED_DELIVERY_ACTIONS_ID, GUIDED_ENROLL_OFFERS_ACTION_ID, GUIDED_FINISH_ACTION_ID,
+    GUIDED_OFFER_INPUT_IDS, GuidedOnboardingEngine, PAPER_ROOT_RECORDED_ACTION_ID,
 };
 pub use help::{HelpEngine, HelpItem};
 pub use link_exchange::{

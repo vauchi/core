@@ -75,9 +75,111 @@ pub fn drive_onboarding(engine: &mut AppEngine) -> ActionResult {
         "continue should navigate to what_next"
     );
 
-    // Step 6: start_app -> CompleteWith -> AppEngine routes to Home
-    engine.handle_action(UserAction::ActionPressed {
+    let _ = engine.handle_action(UserAction::ActionPressed {
         action_id: "start_app".into(),
+    });
+    complete_guided_onboarding(engine)
+}
+
+/// Complete the paper-root and three-guardian ceremony through CoreUI actions,
+/// with real guardian identities and hybrid KEM keypairs.
+pub fn complete_guided_onboarding(engine: &mut AppEngine) -> ActionResult {
+    use base64::Engine as _;
+    use vauchi_app::ui::{
+        AppScreen, Component, GUIDED_DELIVERY_ACTIONS_ID, GUIDED_ENROLL_OFFERS_ACTION_ID,
+        GUIDED_FINISH_ACTION_ID, GUIDED_OFFER_INPUT_IDS, PAPER_ROOT_RECORDED_ACTION_ID,
+    };
+    use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
+
+    assert_eq!(*engine.current_app_screen(), AppScreen::GuidedOnboarding);
+    let paper = engine.current_screen();
+    let words: Vec<&Component> = paper
+        .components
+        .iter()
+        .filter(|component| matches!(component, Component::Text { id, .. } if id.starts_with("paper_root_word_")))
+        .collect();
+    assert_eq!(words.len(), 24, "paper backup must show 24 English words");
+    let _ = engine.handle_action(UserAction::ActionPressed {
+        action_id: PAPER_ROOT_RECORDED_ACTION_ID.into(),
+    });
+
+    let codec = base64::engine::general_purpose::STANDARD;
+    let mut guardians = Vec::new();
+    for name in ["Guardian One", "Guardian Two", "Guardian Three"] {
+        let mut vauchi = Vauchi::in_memory().expect("guardian Vauchi");
+        let _ = vauchi
+            .create_root_delegated_identity(name, "Phone")
+            .expect("guardian identity");
+        guardians.push((vauchi, HybridKemKeyPair::generate()));
+    }
+    let ceremony_id = [0x42; 16];
+    let offers: Vec<Vec<u8>> = guardians
+        .iter()
+        .map(|(vauchi, kem)| {
+            vauchi
+                .create_guardian_enrollment_offer(kem, ceremony_id)
+                .expect("guardian offer")
+        })
+        .collect();
+    for (index, offer) in offers.iter().enumerate() {
+        let encoded = codec.encode(offer);
+        assert!(
+            encoded.len() <= vauchi_core::MAX_EVENT_INPUT_VALUE_BYTES,
+            "guided offer must fit the presentation input cap"
+        );
+        let _ = engine.handle_action(UserAction::TextChanged {
+            component_id: GUIDED_OFFER_INPUT_IDS[index].into(),
+            value: encoded,
+        });
+    }
+    let _ = engine.handle_action(UserAction::ActionPressed {
+        action_id: GUIDED_ENROLL_OFFERS_ACTION_ID.into(),
+    });
+
+    let response_screen = engine.current_screen();
+    assert_eq!(response_screen.screen_id, "guided_enrollment_responses");
+    for (index, (vauchi, kem)) in guardians.iter().enumerate() {
+        let response = response_screen
+            .components
+            .iter()
+            .find_map(|component| match component {
+                Component::QrCode { id, data, .. } if id == &format!("guided_response_{index}") => {
+                    Some(data.clone())
+                }
+                _ => None,
+            })
+            .expect("guardian response QR");
+        let sas = response_screen
+            .components
+            .iter()
+            .find_map(|component| match component {
+                Component::Text { id, content, .. } if id == &format!("guided_sas_{index}") => {
+                    Some(content.rsplit_once(": ").expect("SAS format").1.to_string())
+                }
+                _ => None,
+            })
+            .expect("guardian SAS");
+        vauchi
+            .accept_guardian_enrollment_response(
+                &offers[index],
+                kem,
+                &codec.decode(response).expect("response base64"),
+                &sas,
+            )
+            .expect("guardian accepts sealed share");
+    }
+    let summary = engine
+        .vauchi()
+        .guardian_health_summary()
+        .expect("guardian health");
+    for slot in &summary.slots {
+        let _ = engine.handle_action(UserAction::ListItemSelected {
+            component_id: GUIDED_DELIVERY_ACTIONS_ID.into(),
+            item_id: slot.contact_id.clone(),
+        });
+    }
+    engine.handle_action(UserAction::ActionPressed {
+        action_id: GUIDED_FINISH_ACTION_ID.into(),
     })
 }
 
@@ -109,10 +211,10 @@ pub fn drive_onboarding_with_destination(
         action_id: "continue".into(),
     });
 
-    // Step 6: press the chosen post-onboarding destination.
-    engine.handle_action(UserAction::ActionPressed {
+    let _ = engine.handle_action(UserAction::ActionPressed {
         action_id: final_action.into(),
-    })
+    });
+    complete_guided_onboarding(engine)
 }
 
 /// Drive onboarding to the name step and attempt to continue without entering a name.

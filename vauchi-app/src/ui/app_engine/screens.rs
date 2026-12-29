@@ -58,6 +58,7 @@ impl AppEngine {
         guardian_designation_offered: bool,
     ) -> Box<dyn WorkflowEngine> {
         match screen {
+            AppScreen::GuidedOnboarding => Box::new(OnboardingEngine::new()),
             AppScreen::Onboarding => Box::new(
                 OnboardingEngine::new()
                     .with_camera(device_capabilities.has_camera)

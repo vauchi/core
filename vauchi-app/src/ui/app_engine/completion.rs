@@ -11,7 +11,7 @@
 //! dispatcher flat and each handler independently testable.
 
 use super::{AppEngine, AppScreen, EntryFlow};
-use crate::ui::action::{ActionResult, UserAction};
+use crate::ui::action::{ActionResult, PostOnboardingDestination, UserAction};
 use crate::ui::engine::WorkflowEngine;
 use vauchi_core::contact_card::FieldType;
 use zeroize::Zeroize;
@@ -19,22 +19,21 @@ use zeroize::Zeroize;
 impl AppEngine {
     /// Onboarding complete: create identity + persist onboarding groups/fields.
     pub(super) fn complete_onboarding(&mut self) -> ActionResult {
-        // All onboarding input lives on the engine — it captures the display
-        // name, group selection, and ContactInfo fields as the user advances
-        // (and is still alive at completion time). Read everything from it
-        // here rather than from a duplicated AppEngine-level `pending_*` field
-        // (#2026-06-07-app-engine-dispatch-tier-consolidation, Phase 1).
-        let onboarding_data = match self.engine.engine_output() {
-            Some(crate::ui::EngineOutput::Onboarding(snap)) => Some(snap.data),
-            other => {
-                tracing::warn!(?other, "onboarding completion without Onboarding output");
-                None
-            }
+        if !self.guided_recovery_is_ready() {
+            return ActionResult::ShowAlert {
+                title: "Recovery setup".into(),
+                message: "Deliver and verify all 3 guardian shares before finishing.".into(),
+            };
+        }
+        let Some(pending) = self.pending_root_onboarding.as_ref() else {
+            return ActionResult::ShowAlert {
+                title: "Recovery setup".into(),
+                message: "The guided setup session is unavailable. Please restart setup.".into(),
+            };
         };
-        let name = onboarding_data
-            .as_ref()
-            .map(|ob| ob.display_name.clone())
-            .unwrap_or_default();
+        let onboarding_data = pending.data.clone();
+        let destination = pending.destination.clone();
+        let name = onboarding_data.display_name.clone();
         if name.trim().is_empty() {
             return ActionResult::ValidationError {
                 component_id: "display_name".into(),
@@ -42,20 +41,17 @@ impl AppEngine {
             };
         }
         let onboarding_groups: Vec<String> = onboarding_data
-            .as_ref()
-            .map(|ob| {
-                ob.selected_groups
-                    .iter()
-                    .filter(|g| g.selected)
-                    .map(|g| {
-                        crate::ui::onboarding::group_display_name(
-                            self.render_context.resolved_locale(),
-                            &g.name,
-                        )
-                    })
-                    .collect()
+            .selected_groups
+            .iter()
+            .filter(|group| group.selected)
+            .map(|group| {
+                crate::ui::onboarding::group_display_name(
+                    self.render_context.resolved_locale(),
+                    &group.name,
+                )
             })
-            .unwrap_or_default();
+            .collect();
+        // Slice 32c S2: also pull the fields collected during the
         // Slice 32c S2: also pull the fields collected during the
         // ContactInfo step. `OnboardingEngine::sync_quick_add_fields`
         // (onboarding.rs:855) pushes phone/email values into
@@ -64,17 +60,13 @@ impl AppEngine {
         // `shown == true` entries persist — `shown == false`
         // marks user-skipped inputs.
         let onboarding_fields: Vec<crate::ui::onboarding::FieldSetup> = onboarding_data
-            .map(|ob| ob.fields.into_iter().filter(|f| f.shown).collect())
-            .unwrap_or_default();
-        // Use the atomic helper so identity creation +
-        // onboarding-complete flag land in one call. Closes
-        // the crash window the audit
-        // `2026-04-28-app-launch-and-identity-orchestration-in-core`
-        // §2.5 calls out — a kill between the two writes
-        // used to leave the next launch in a state where
-        // identity exists but onboarding is "incomplete".
-        match self.vauchi.create_identity_with_onboarding(&name) {
+            .fields
+            .into_iter()
+            .filter(|field| field.shown)
+            .collect();
+        match self.vauchi.mark_onboarding_complete() {
             Ok(()) => {
+                self.pending_root_onboarding = None;
                 // Persist onboarding groups — best-effort:
                 // partial-groups failure is recoverable; user can
                 // create missing groups from Settings (slice 32c S2)
@@ -129,9 +121,15 @@ impl AppEngine {
                             },
                         });
                 }
-                let target = AppScreen::MyInfo;
-                let screen = self.navigate_to_internal(target);
-                ActionResult::NavigateTo(screen)
+                let target = match destination {
+                    PostOnboardingDestination::MainScreen => AppScreen::MyInfo,
+                    PostOnboardingDestination::Exchange => AppScreen::Exchange,
+                    PostOnboardingDestination::ImportContacts => AppScreen::Contacts,
+                    PostOnboardingDestination::SecurityInfo => AppScreen::Help,
+                    PostOnboardingDestination::BackupSetup => AppScreen::Backup,
+                };
+                let _screen = self.navigate_to_internal(target);
+                ActionResult::OnboardingComplete { destination }
             }
             Err(vauchi_core::VauchiError::Storage(
                 vauchi_core::StorageError::SecureStorageLocked,
@@ -141,7 +139,7 @@ impl AppEngine {
             }
             Err(e) => ActionResult::ShowAlert {
                 title: self.t("error.title"),
-                message: format!("Failed to create identity: {e}"),
+                message: format!("Failed to finish guided onboarding: {e}"),
             },
         }
     }

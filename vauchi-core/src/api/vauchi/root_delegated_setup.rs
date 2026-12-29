@@ -505,6 +505,9 @@ impl ProfileEngine {
                 .clear_pending_recovery()?;
             self.storage.root_delegated_own().delete_record()?;
             self.storage.identity().delete_identity()?;
+            let mut progress = self.storage.ux().load_or_create_onboarding_progress()?;
+            progress.root_delegated_guided = false;
+            self.storage.ux().save_onboarding_progress(&progress)?;
             Ok(())
         })?;
         self.identity = None;

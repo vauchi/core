@@ -575,6 +575,11 @@ impl AppEngine {
             let screen = self.navigate_to(AppScreen::GuardianHealth);
             return Some(ActionResult::NavigateTo(screen));
         }
+        if self.screen == AppScreen::GuidedOnboarding
+            && let Some(result) = self.intercept_guided_onboarding_action(action)
+        {
+            return Some(result);
+        }
         if self.screen == AppScreen::GuardianHealth {
             if matches!(action, UserAction::ActionPressed { action_id }
                 if action_id == crate::ui::GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID)

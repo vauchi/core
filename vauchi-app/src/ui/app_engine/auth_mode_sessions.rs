@@ -36,6 +36,7 @@ impl AppEngine {
             return AuthModeChange::Unchanged;
         }
         self.sessions_auth_session = session;
+        self.reset_guided_onboarding();
         // The outgoing screen's engine is replaced below: run its exit hook
         // once so it releases radio/display state as leaving the screen does.
         let exited = self.engine.screen_exited();

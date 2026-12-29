@@ -113,13 +113,13 @@ fn drive_full_onboarding_with_phone_and_email(engine: &mut AppEngine, display_na
         },
     );
 
-    // WhatNext → start_app → CompleteWith { MainScreen }
     act(
         engine,
         UserAction::ActionPressed {
             action_id: "start_app".into(),
         },
     );
+    let _ = super::common::app_engine_helpers::complete_guided_onboarding(engine);
 }
 
 // @scenario: onboarding :: User enters default name during onboarding
@@ -234,16 +234,15 @@ fn onboarding_completion_with_no_fields_does_not_panic_and_creates_identity() {
 /// banner never reads (vauchi/private#762).
 // @scenario: demo_contact :: Demo contact appears for users with no contacts
 #[test]
-fn onboarding_completion_starts_the_demo_contact() {
+fn guided_onboarding_enrolls_guardians_and_retires_the_demo_contact() {
     let mut engine = AppEngine::new(Vauchi::in_memory().unwrap());
 
     drive_full_onboarding_with_phone_and_email(&mut engine, "Alice");
 
     let vauchi = engine.vauchi();
-    assert!(vauchi.is_demo_contact_active().expect("demo state lookup"));
-    let demo = vauchi
-        .demo_contact_card()
-        .expect("demo contact lookup")
-        .expect("a demo contact after onboarding");
-    assert_eq!(demo.display_name, "Vauchi Tips");
+    let state = vauchi.demo_contact_state().expect("demo state");
+    assert!(state.auto_removed);
+    assert!(!vauchi.is_demo_contact_active().expect("demo state lookup"));
+    assert_eq!(vauchi.contact_count().expect("contact count"), 3);
+    assert!(vauchi.demo_contact_card().expect("demo card").is_none());
 }

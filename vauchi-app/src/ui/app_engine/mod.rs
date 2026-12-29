@@ -24,6 +24,7 @@ mod completion_contact;
 mod completion_forms;
 mod contact_visibility_view;
 mod glance;
+mod guided_onboarding;
 mod handover;
 mod hardware_routing;
 mod in_screen_scanner;
@@ -133,6 +134,7 @@ pub struct AppEngine {
     pending_exchange_display_name: Option<String>,
     /// A restore submitted and not yet run: it runs on the next wakeup.
     pending_restore: Option<pending_restore::PendingRestore>,
+    pending_root_onboarding: Option<guided_onboarding::PendingRootOnboarding>,
     /// Navigation history stack for back-button support.
     nav_history: Vec<AppScreen>,
     /// Field pending undo after delete from MyInfoEntryDetail.
@@ -563,7 +565,15 @@ impl AppEngine {
     }
 
     pub fn new(mut vauchi: Vauchi) -> Self {
-        let screen = startup::initial_screen(&vauchi);
+        let reset_failed = vauchi.guided_onboarding_in_progress().unwrap_or(false)
+            && vauchi
+                .abandon_incomplete_root_delegated_onboarding()
+                .is_err();
+        let screen = if reset_failed {
+            AppScreen::Recovery
+        } else {
+            startup::initial_screen(&vauchi)
+        };
         let session_locked = matches!(screen, AppScreen::Lock);
         if session_locked {
             startup::seal(&mut vauchi);
@@ -628,6 +638,7 @@ impl AppEngine {
             pending_exchange_groups: Vec::new(),
             pending_exchange_display_name: None,
             pending_restore: None,
+            pending_root_onboarding: None,
             nav_history: Vec::new(),
             pending_field_undo: None,
             pending_contact_undo: None,
@@ -792,6 +803,9 @@ impl AppEngine {
     /// - Android: `onPause()` or `Lifecycle.Event.ON_STOP`
     /// - Desktop: window focus lost (optional, configurable)
     pub fn handle_app_backgrounded(&mut self) -> Option<ScreenModel> {
+        if self.reset_guided_onboarding() {
+            return Some(self.engine.current_screen());
+        }
         // Don't lock during onboarding (no identity yet) or if already locked
         if matches!(self.screen, AppScreen::Lock | AppScreen::Onboarding) {
             return None;

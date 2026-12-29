@@ -192,7 +192,11 @@ fn test_enrollment_refusals_do_not_write_partial_state() {
             &offers[0],
             &kems[0],
             &batch.responses[0],
-            "000000",
+            if batch.sas[0] == "999999" {
+                "000000"
+            } else {
+                "999999"
+            },
         )
         .is_err(),
         "wrong SAS is refused"
@@ -210,6 +214,58 @@ fn test_enrollment_refusals_do_not_write_partial_state() {
         )
         .is_err(),
         "wrong recipient key is refused"
+    );
+    assert!(g1.list_contacts().unwrap().is_empty());
+    assert!(g1.load_kept_guardian_share(&ceremony_id).unwrap().is_none());
+}
+
+// @scenario: root_delegated_recovery :: Stale sequences, conflicting authorizations, and unknown versions fail closed
+#[test]
+fn test_enrollment_binary_versions_and_trailing_bytes_fail_closed() {
+    let ceremony_id = [0xE3; 16];
+    let (owner, owner_setup, _) = root_identity("Owner");
+    let (g1, _, k1) = root_identity("Guardian One");
+    let (g2, _, k2) = root_identity("Guardian Two");
+    let (g3, _, k3) = root_identity("Guardian Three");
+    let guardians = [&g1, &g2, &g3];
+    let kems = [k1, k2, k3];
+    let offers = three_offers(&guardians, &kems, ceremony_id);
+    assert_eq!(&offers[0][..4], b"VGEO");
+
+    let mut wrong_version = offers[0].clone();
+    wrong_version[4] = 0x7F;
+    assert!(
+        owner
+            .enroll_three_guardians(
+                [
+                    wrong_version.as_slice(),
+                    offers[1].as_slice(),
+                    offers[2].as_slice(),
+                ],
+                owner_setup.emergency_seed_payload().seed(),
+                ceremony_id,
+            )
+            .is_err()
+    );
+    assert!(owner.list_contacts().unwrap().is_empty());
+
+    let batch = owner
+        .enroll_three_guardians(
+            [
+                offers[0].as_slice(),
+                offers[1].as_slice(),
+                offers[2].as_slice(),
+            ],
+            owner_setup.emergency_seed_payload().seed(),
+            ceremony_id,
+        )
+        .expect("valid batch");
+    assert_eq!(&batch.responses[0][..4], b"VGER");
+    let mut trailing = batch.responses[0].clone();
+    trailing.push(0);
+    assert!(
+        g1.accept_guardian_enrollment_response(&offers[0], &kems[0], &trailing, &batch.sas[0],)
+            .is_err()
     );
     assert!(g1.list_contacts().unwrap().is_empty());
     assert!(g1.load_kept_guardian_share(&ceremony_id).unwrap().is_none());

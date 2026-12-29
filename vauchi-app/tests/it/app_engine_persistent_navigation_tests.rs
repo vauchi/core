@@ -7,7 +7,7 @@
 //! destination across navigation, and publishes no items while the app
 //! is locked.
 
-use vauchi_app::ui::{AppEngine, AppScreen};
+use vauchi_app::ui::{AppEngine, AppScreen, UserAction, WorkflowEngine};
 use vauchi_core::Command;
 use vauchi_core::api::Vauchi;
 
@@ -171,8 +171,8 @@ fn completing_onboarding_publishes_navigation_for_the_home_surface() {
         })
         .expect("type the display name");
 
-    // Display name -> groups -> contact info -> what next -> home.
-    for step in ["groups", "contact info", "what next", "home"] {
+    // Display name -> groups -> contact info -> what next.
+    for step in ["groups", "contact info", "what next"] {
         let (surface_id, interaction_id) = primary_action(&commands);
         commands = engine
             .dispatch(vauchi_core::Event::ActionActivated {
@@ -183,6 +183,12 @@ fn completing_onboarding_publishes_navigation_for_the_home_surface() {
         assert_navigation_follows_replacement(&commands, step);
     }
 
+    let _ = engine.handle_action(UserAction::ActionPressed {
+        action_id: "start_app".into(),
+    });
+    let _ = super::common::app_engine_helpers::complete_guided_onboarding(&mut engine);
+    commands = engine.initial_commands().expect("home commands");
+    assert_navigation_follows_replacement(&commands, "home");
     assert_eq!(engine.current_app_screen(), &AppScreen::MyInfo);
     let items = commands
         .iter()

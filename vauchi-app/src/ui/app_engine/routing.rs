@@ -8,7 +8,7 @@
 use super::AppEngine;
 use super::AppScreen;
 use super::credential_gate::CredentialChange;
-use crate::ui::action::{ActionResult, ContactActionKind};
+use crate::ui::action::{ActionResult, ContactActionKind, PostOnboardingDestination};
 use crate::ui::form_dialog::FormDialogType;
 use crate::ui::{ScreenModel, WorkflowEngine};
 use vauchi_core::Event;
@@ -534,7 +534,13 @@ impl AppEngine {
         // to a `complete_<screen>` handler in `completion.rs`.
         let screen = self.screen.clone();
         match &screen {
-            AppScreen::Onboarding => self.complete_onboarding(),
+            AppScreen::Onboarding => {
+                if self.pending_root_onboarding.is_none() {
+                    self.begin_guided_onboarding(PostOnboardingDestination::MainScreen)
+                } else {
+                    self.complete_onboarding()
+                }
+            }
             AppScreen::Lock => self.complete_lock(),
             AppScreen::Exchange => self.complete_exchange(),
             AppScreen::MultiStageExchange { .. } => self.complete_multi_stage_exchange(),

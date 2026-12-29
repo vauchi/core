@@ -10,6 +10,7 @@ use super::AppEngine;
 use super::AppScreen;
 use crate::i18n::{Locale, get_string};
 use crate::ui::screen::{ScreenModel, TabInfo};
+use crate::ui::{OnboardingEngine, WorkflowEngine};
 
 /// Form-factor lens for tab-resolution queries.
 ///
@@ -84,7 +85,8 @@ impl AppScreen {
             | Self::Exchange
             | Self::Settings
             | Self::DeviceManagement
-            | Self::Onboarding => canonical,
+            | Self::Onboarding
+            | Self::GuidedOnboarding => canonical,
             // The contact-book vocabularies are reached from Contacts.
             Self::Groups | Self::Tags | Self::Places => Self::Contacts,
             // Everything else the nav demoted is reached from Settings.
@@ -252,20 +254,32 @@ impl AppEngine {
         // Build or restore the engine for the new screen.
         // Pass preview_as_contact so MyInfo is built in PreviewAs mode when active.
         let preview_as = self.preview_as_contact.as_deref();
-        let new_engine = self.engine_cache.remove(&screen).unwrap_or_else(|| {
-            Self::create_engine(
-                &self.vauchi,
-                &screen,
-                preview_as,
-                &self.device_capabilities,
-                &self.transport_readiness,
-                &self.render_context,
-                &self.pending_exchange_groups,
-                self.glance_display_qr.as_deref(),
-                &self.ble_attempt_token,
-                self.guardian_designation_offered,
-            )
-        });
+        let new_engine = if screen == AppScreen::GuidedOnboarding {
+            self.pending_root_onboarding
+                .as_ref()
+                .map(|pending| {
+                    Box::new(crate::ui::GuidedOnboardingEngine::new(
+                        &pending.setup,
+                        pending.destination.clone(),
+                    )) as Box<dyn WorkflowEngine>
+                })
+                .unwrap_or_else(|| Box::new(OnboardingEngine::new()))
+        } else {
+            self.engine_cache.remove(&screen).unwrap_or_else(|| {
+                Self::create_engine(
+                    &self.vauchi,
+                    &screen,
+                    preview_as,
+                    &self.device_capabilities,
+                    &self.transport_readiness,
+                    &self.render_context,
+                    &self.pending_exchange_groups,
+                    self.glance_display_qr.as_deref(),
+                    &self.ble_attempt_token,
+                    self.guardian_designation_offered,
+                )
+            })
+        };
 
         // Swap in the new engine, get the old one back
         let mut old_engine = std::mem::replace(&mut self.engine, new_engine);
@@ -397,6 +411,9 @@ impl AppEngine {
     /// BACK from an exchange sub-step would tear down the whole Exchange
     /// screen instead of stepping back to mode selection.
     pub fn navigate_back(&mut self) -> ScreenModel {
+        if self.reset_guided_onboarding() {
+            return self.engine.current_screen();
+        }
         // Refused here as well as in `can_go_back`, so a caller that skips
         // the check still cannot pop past the lock (vauchi/private#639).
         if self.is_locked() {
@@ -489,6 +506,7 @@ impl AppEngine {
                 // Its exchange is dropped on exit; a kept screen would show
                 // that exchange's link over the next one.
                 | AppScreen::LinkExchange
+                | AppScreen::GuidedOnboarding
         )
     }
 
@@ -591,6 +609,7 @@ impl AppEngine {
         matches!(
             screen,
             AppScreen::Onboarding
+                | AppScreen::GuidedOnboarding
                 | AppScreen::FormDialog { .. }
                 | AppScreen::ContactEdit { .. }
                 | AppScreen::ChangePassword

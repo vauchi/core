@@ -224,21 +224,11 @@ impl AppEngine {
     /// `CompleteWith` — run completion, then route to the post-onboarding
     /// destination unless completion surfaced a validation error / alert.
     fn route_complete_with(&mut self, destination: PostOnboardingDestination) -> ActionResult {
-        let base_result = self.handle_completion();
-        if matches!(
-            base_result,
-            ActionResult::ValidationError { .. } | ActionResult::ShowAlert { .. }
-        ) {
-            return base_result;
+        if self.pending_root_onboarding.is_none() {
+            self.begin_guided_onboarding(destination)
+        } else {
+            self.complete_onboarding()
         }
-        let target = match destination {
-            PostOnboardingDestination::MainScreen => AppScreen::MyInfo,
-            PostOnboardingDestination::Exchange => AppScreen::Exchange,
-            PostOnboardingDestination::ImportContacts => AppScreen::Contacts,
-            PostOnboardingDestination::SecurityInfo => AppScreen::Help,
-            PostOnboardingDestination::BackupSetup => AppScreen::Backup,
-        };
-        ActionResult::NavigateTo(self.navigate_to(target))
     }
 
     /// `OnboardingComplete` — create identity, persist onboarding data, then
@@ -249,26 +239,11 @@ impl AppEngine {
         &mut self,
         destination: PostOnboardingDestination,
     ) -> ActionResult {
-        let base_result = self.complete_onboarding();
-        if matches!(
-            base_result,
-            ActionResult::ValidationError { .. } | ActionResult::ShowAlert { .. }
-        ) {
-            return base_result;
+        if self.pending_root_onboarding.is_none() {
+            self.begin_guided_onboarding(destination)
+        } else {
+            self.complete_onboarding()
         }
-        // `complete_onboarding` already navigates to MyInfo. If the user
-        // chose a different destination, navigate there now.
-        if destination != PostOnboardingDestination::MainScreen {
-            let target = match destination {
-                PostOnboardingDestination::Exchange => AppScreen::Exchange,
-                PostOnboardingDestination::ImportContacts => AppScreen::Contacts,
-                PostOnboardingDestination::SecurityInfo => AppScreen::Help,
-                PostOnboardingDestination::BackupSetup => AppScreen::Backup,
-                PostOnboardingDestination::MainScreen => AppScreen::MyInfo,
-            };
-            let _screen = self.navigate_to_internal(target);
-        }
-        ActionResult::OnboardingComplete { destination }
     }
 
     /// `ShowFormDialog` — resolve the group create/rename dialog and navigate

@@ -131,6 +131,8 @@ pub enum EngineOutput {
         identity_id_input: Option<String>,
         display_name_input: Option<String>,
     },
+    /// Three local guardian offers collected during guided onboarding.
+    GuidedOnboardingOffers([String; 3]),
     /// Decoy-contacts form state.
     DecoyContacts {
         new_name: String,
@@ -214,6 +216,7 @@ pub enum EngineUpdate {
     /// Updated ADR-089 2-of-3 guardian health, pending recovery, or ceremony state.
     GuardianHealth(GuardianHealthUpdate),
     Onboarding(OnboardingUpdate),
+    GuidedOnboarding(crate::ui::guided_onboarding::GuidedOnboardingUpdate),
     /// Tags/Places management screens: commit the armed row delete.
     ConfirmPendingDelete,
     MyInfoEntryDetail(MyInfoEntryDetailUpdate),
@@ -633,6 +636,17 @@ impl EngineUpdate {
                 OnboardingUpdate::ResetToIdentityCheck => "Onboarding::ResetToIdentityCheck",
                 OnboardingUpdate::PushField(_) => "Onboarding::PushField",
             },
+            Self::GuidedOnboarding(u) => match u {
+                crate::ui::guided_onboarding::GuidedOnboardingUpdate::Responses(_) => {
+                    "GuidedOnboarding::Responses"
+                }
+                crate::ui::guided_onboarding::GuidedOnboardingUpdate::DeliveryUpdated(_) => {
+                    "GuidedOnboarding::DeliveryUpdated"
+                }
+                crate::ui::guided_onboarding::GuidedOnboardingUpdate::EnrollmentFailed(_) => {
+                    "GuidedOnboarding::EnrollmentFailed"
+                }
+            },
             Self::ConfirmPendingDelete => "ConfirmPendingDelete",
             Self::DeviceCapabilities(_) => "DeviceCapabilities",
             Self::UnlockWait(_) => "UnlockWait",
@@ -927,6 +941,10 @@ impl std::fmt::Debug for EngineOutput {
                     "display_name_len",
                     &display_name_input.as_ref().map(String::len),
                 )
+                .finish(),
+            Self::GuidedOnboardingOffers(inputs) => f
+                .debug_tuple("GuidedOnboardingOffers")
+                .field(&inputs.each_ref().map(|input| input.len()))
                 .finish(),
             Self::DecoyContacts {
                 new_name,

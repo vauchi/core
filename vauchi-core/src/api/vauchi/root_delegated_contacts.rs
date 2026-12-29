@@ -25,6 +25,8 @@ use crate::sync::device_sync::SyncItem;
 use super::super::error::{VauchiError, VauchiResult};
 use super::ProfileEngine;
 
+#[path = "root_delegated_device_join.rs"]
+mod device_join;
 #[path = "root_delegated_devices.rs"]
 mod devices;
 #[path = "root_delegated_enrollment.rs"]

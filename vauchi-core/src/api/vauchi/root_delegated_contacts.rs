@@ -27,6 +27,8 @@ use super::ProfileEngine;
 
 #[path = "root_delegated_devices.rs"]
 mod devices;
+#[path = "root_delegated_enrollment.rs"]
+mod enrollment;
 #[path = "root_delegated_guardians.rs"]
 mod guardians;
 #[path = "root_delegated_maintenance.rs"]

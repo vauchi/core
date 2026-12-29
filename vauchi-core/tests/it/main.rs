@@ -673,6 +673,7 @@ mod revocation_protocol_tests;
 mod rng_tests;
 mod root_delegated_certificates_tests;
 mod root_delegated_e2e_verification_tests;
+mod root_delegated_enrollment_tests;
 mod root_delegated_guardian_recovery_tests;
 mod root_delegated_guardians_tests;
 mod root_delegated_maintenance_tests;

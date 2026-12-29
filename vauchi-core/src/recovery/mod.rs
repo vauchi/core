@@ -44,6 +44,7 @@ mod proofs;
 pub mod rekey;
 pub mod root_delegated_certificates;
 pub mod root_delegated_custody;
+pub mod root_delegated_enrollment;
 pub mod root_delegated_guardians;
 pub mod root_delegated_maintenance;
 pub mod root_delegated_primitives;

@@ -45,19 +45,11 @@ const LABEL_DAILY_UPDATE_SIGN: &[u8] = b"vauchi-device-daily-update-v1";
 const BIP39_WORD_COUNT: usize = 24;
 const BIP39_WORDLIST_LEN: u16 = 2048;
 
+#[path = "bip39_english.rs"]
+mod bip39_english;
+
 fn english_word_list() -> &'static [&'static str; BIP39_WORDLIST_LEN as usize] {
-    static WORDS: std::sync::OnceLock<[&'static str; BIP39_WORDLIST_LEN as usize]> =
-        std::sync::OnceLock::new();
-    WORDS.get_or_init(|| {
-        let words: Vec<&str> = include_str!("bip39_english.txt")
-            .lines()
-            .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
-            .map(str::trim)
-            .collect();
-        words
-            .try_into()
-            .expect("BIP-39 English list must contain exactly 2,048 words")
-    })
+    &bip39_english::ENGLISH_WORDS
 }
 
 /// Decodes exactly 24 English BIP-39 words into their 11-bit indices.

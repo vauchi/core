@@ -130,6 +130,7 @@ fn build_alice_genesis(root_seed: [u8; 32], emergency_seed: [u8; 32]) -> AliceGe
     }
 }
 
+// @claim: S16
 // @scenario: root_delegated_recovery :: Routine device replacement with the root preserves retained devices and retires the lost phone
 #[test]
 fn test_public_contact_api_replacement_offline_catchup_and_stale_rejection() {

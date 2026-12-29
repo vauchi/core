@@ -147,6 +147,8 @@ fn pin_alice_on_contact(
     alice_cid
 }
 
+// @claim: S16
+// @claim: S17
 // @scenario: root_delegated_recovery :: Two-of-three guardian recovery rotates both recovery roots atomically
 #[test]
 fn test_two_of_three_guardian_recovery_rotates_both_roots_atomically_for_online_and_offline_contacts()

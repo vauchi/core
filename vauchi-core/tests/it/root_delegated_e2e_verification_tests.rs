@@ -205,6 +205,9 @@ fn test_max_size_certificates_fit_notice_core_budget_and_daily_mldsa44_perf() {
     );
 }
 
+// @claim: S16
+// @claim: S17
+// @claim: S20
 // @scenario: root_delegated_recovery :: Recovery preserves contact privacy rules and avoids recovery-specific relay bursts
 #[test]
 fn test_full_end_to_end_root_delegated_lifecycle_across_all_adversarial_scenarios() {

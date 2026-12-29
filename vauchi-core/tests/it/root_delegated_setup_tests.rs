@@ -32,6 +32,7 @@ fn add_exchanged_contact(vauchi: &Vauchi, pk: [u8; 32], name: &str) -> String {
     id
 }
 
+// @claim: S20
 // @scenario: root_delegated_recovery :: Setup generates independent offline root and emergency seeds
 #[test]
 fn test_setup_generates_independent_roots_paper_backup_and_ordinary_device_without_retaining_seeds()
@@ -87,6 +88,8 @@ fn test_setup_generates_independent_roots_paper_backup_and_ordinary_device_witho
     assert!(!persisted_bytes.windows(32).any(|w| w == emerg_seed));
 }
 
+// @claim: S16
+// @claim: S20
 // @scenario: root_delegated_recovery :: Routine device replacement with the root preserves retained devices and retires the lost phone
 #[test]
 fn test_phone_replacement_preserves_tablet_retires_lost_phone_and_keeps_roots_unchanged() {

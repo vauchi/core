@@ -276,23 +276,6 @@ pub fn assert_contact_count(wb: &Vauchi, expected: usize) {
     );
 }
 
-/// Assert that a card has a field with specific value.
-pub fn assert_card_has_field(card: &ContactCard, label: &str, expected_value: &str) {
-    let field = card
-        .fields()
-        .iter()
-        .find(|f| f.label() == label)
-        .unwrap_or_else(|| panic!("Field '{}' not found in card", label));
-    assert_eq!(
-        field.value(),
-        expected_value,
-        "Field '{}' has value '{}', expected '{}'",
-        label,
-        field.value(),
-        expected_value
-    );
-}
-
 /// The key the duress content and the fields inside it are under: the
 /// storage key through HKDF (ADR-080, vauchi/private#1117).
 pub fn duress_mask_key(storage_key: &vauchi_core::SymmetricKey) -> vauchi_core::SymmetricKey {

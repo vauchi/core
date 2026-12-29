@@ -25,19 +25,7 @@ fn create_engine() -> (std::sync::Arc<PlatformAppEngine>, tempfile::TempDir) {
     (engine, dir)
 }
 
-/// Arrange a complete legacy identity for non-onboarding protocol tests.
-fn drive_onboarding(engine: &PlatformAppEngine) {
-    engine
-        .dispatch_domain_command(vauchi_platform::DomainCommand::CreateIdentity {
-            display_name: "Alice".to_string(),
-        })
-        .expect("create legacy identity");
-    for _ in 0..5 {
-        engine
-            .dispatch_domain_command(vauchi_platform::DomainCommand::AdvanceOnboarding)
-            .expect("complete legacy onboarding progress");
-    }
-}
+use crate::support::drive_onboarding;
 
 /// Drive the Add Entry form dialog end-to-end through the canonical
 /// envelope: open the secondary action menu, pick the field type from

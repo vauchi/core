@@ -325,19 +325,6 @@ pub fn get_aha_moment_localized(
 
 // === Widget Panic Shred ===
 
-/// Widget confirmation mode for panic shred activation.
-///
-/// Defines how the user confirms a panic shred from the home screen widget.
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
-pub enum MobileWidgetConfirmationMode {
-    /// Default: tap once, then confirm in a dialog.
-    TapConfirm,
-    /// Long press to trigger.
-    LongPress,
-    /// Double tap to trigger.
-    DoubleTap,
-}
-
 /// Panic shred callable from a widget without full app initialization.
 ///
 /// This is the key API for iOS/Android home screen widgets that need to
@@ -384,34 +371,4 @@ mod tests {
         assert_eq!(revoked.signature.len(), 64);
         assert!(revoked.signature.iter().all(|b| *b == 0xAB));
     }
-
-    // === Fingerprint Verification Tests (P0-4) ===
-
-    // ── Import contacts via FFI ─────────────────────────────────────────────
-    // Coverage moved to `tests/it/platform_app_engine_domain_command_tests.rs`
-    // (search `import_contacts_from_vcf_*`) — the canonical surface is now
-    // `DomainCommand::ImportContactsFromVcf` via `dispatch_domain_command`.
-    // The legacy `VauchiPlatform::import_contacts_from_vcf` UniFFI export
-    // was retired 2026-05-23 (Track A); no hand-written consumer existed.
-
-    // F2-MED-2 regression: ensures `get_identity` falls back to disk
-    // when the in-memory cache is empty. The two `VauchiPlatform`
-    // instances simulate the production layout where a sibling
-    // `PlatformAppEngine` (constructed in the same process at the same
-    // data dir) writes the identity via storage but does NOT populate
-    // this struct's `identity_data` mutex. Pre-fix, `get_identity` on
-    // the second instance returned `Other("Identity not found")` and
-    // the first `sync()` call after onboarding surfaced as a
-    // user-visible "Sync failed" toast. Post-fix, the storage fallback
-    // mirrors `has_identity`'s pattern and the cache is populated
-    // lazily on first read.
-    //
-    // F2-MED-2 regression part 2: ensures `get_identity` decodes the
-    // raw `Identity::to_storage_bytes()` format that `vauchi-core`'s
-    // `Vauchi::create_identity` writes (the production path on
-    // Android via `PlatformAppEngine`). Pre-fix this branch surfaced
-    // as `Other("Invalid backup or wrong password")` because the
-    // decoder only knew the encrypted-`IdentityBackup` format that
-    // `VauchiPlatform`'s own `create_identity` writes.
-    //
 }

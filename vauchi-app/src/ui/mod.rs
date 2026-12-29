@@ -78,6 +78,7 @@ mod recovery_status;
 mod rejection;
 pub mod render_context;
 mod restorable_state;
+pub mod root_device_join;
 mod screen;
 #[cfg(feature = "network-rustls")]
 mod session_pin;

@@ -30,7 +30,11 @@ fn alices_invitation() -> String {
 }
 
 fn fresh_device() -> AppEngine {
-    let mut engine = AppEngine::new(Vauchi::in_memory().unwrap());
+    // Legacy instructions are still reachable for an existing profile; fresh
+    // installs now enter root-signed device join directly.
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let mut engine = AppEngine::new(vauchi);
     engine.navigate_to(AppScreen::Onboarding);
     engine
 }
@@ -86,10 +90,15 @@ fn actions(screen: &ScreenModel) -> Vec<(&str, bool)> {
 // @scenario: device_management :: Link new device via QR code
 #[test]
 fn without_a_camera_the_join_screen_takes_a_pasted_invitation() {
-    let mut engine = fresh_device();
-    report_hardware(&mut engine, false);
+    use vauchi_app::ui::OnboardingEngine;
 
-    let screen = link_this_device(&mut engine);
+    let mut presenter = OnboardingEngine::new().with_camera(false);
+    let screen = match presenter.handle_action(UserAction::ActionPressed {
+        action_id: "link_device".into(),
+    }) {
+        ActionResult::UpdateScreen(screen) | ActionResult::NavigateTo(screen) => screen,
+        other => panic!("Link this device should open its instructions, got {other:?}"),
+    };
     assert_eq!(
         paste_placeholder(&screen).as_deref(),
         Some("Paste QR data here")
@@ -97,12 +106,11 @@ fn without_a_camera_the_join_screen_takes_a_pasted_invitation() {
     assert_eq!(actions(&screen), WITHOUT_A_CAMERA);
 
     let invitation = alices_invitation();
-    assert!(
-        invitation.len() <= MAX_EVENT_INPUT_VALUE_BYTES,
-        "a shell could not send an invitation of {} bytes as one input value",
-        invitation.len()
-    );
-    let ActionResult::UpdateScreen(screen) = paste(&mut engine, &format!(" {invitation}\n")) else {
+    assert!(invitation.len() <= MAX_EVENT_INPUT_VALUE_BYTES);
+    let ActionResult::UpdateScreen(screen) = presenter.handle_action(UserAction::TextChanged {
+        component_id: PASTE_FIELD.into(),
+        value: format!(" {invitation}\n"),
+    }) else {
         panic!("typing into the field should redraw the screen");
     };
     assert_eq!(
@@ -110,12 +118,19 @@ fn without_a_camera_the_join_screen_takes_a_pasted_invitation() {
         [(OPEN_PASTED, true), ("scan_qr", true), ("back", true)]
     );
 
-    let ActionResult::NavigateTo(screen) = press(&mut engine, OPEN_PASTED) else {
-        panic!("a pasted invitation should open the join screen");
+    let ActionResult::DeviceLinkInvitationPasted { url } =
+        presenter.handle_action(UserAction::ActionPressed {
+            action_id: OPEN_PASTED.into(),
+        })
+    else {
+        panic!("pasted invitation should emit its URL");
     };
-    assert_eq!(screen.screen_id, "device_link_join");
+    let mut clean_joiner = AppEngine::new(Vauchi::in_memory().unwrap());
+    let opened = clean_joiner
+        .open_device_link_invitation(&url)
+        .expect("clean device accepts legacy invitation");
+    assert_eq!(opened.screen_id, "device_link_join");
 }
-
 // @internal — a wrong paste says so and loses nothing.
 #[test]
 fn pasted_text_that_is_no_invitation_is_refused_and_the_screen_stays() {

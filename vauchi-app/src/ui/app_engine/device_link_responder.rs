@@ -60,7 +60,10 @@ impl AppEngine {
         let was = matches!(old, AppScreen::DeviceLinkJoin { .. });
         let is = matches!(new, AppScreen::DeviceLinkJoin { .. });
         match (was, is) {
-            (true, false) => self.cancel_device_link_responder(),
+            (true, false) => {
+                self.pending_root_device_session = None;
+                self.cancel_device_link_responder();
+            }
             (false, true) => {
                 // Build the machine lazily on the first poll tick after the
                 // user confirms the device name. Until then the engine sits

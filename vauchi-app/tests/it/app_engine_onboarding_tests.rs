@@ -297,45 +297,25 @@ fn onboarding_complete_with_import_contacts_navigates_to_contacts() {
 
 // @internal
 #[test]
-fn request_camera_result_routes_to_qr_request_scan_command() {
-    use vauchi_app::ui::{ActionResult, AppEngine, AppScreen, UserAction, WorkflowEngine};
-    use vauchi_core::Command;
+fn link_device_starts_root_signed_join_not_legacy_invitation_scan() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, Component, UserAction, WorkflowEngine,
+    };
 
-    let vauchi = Vauchi::in_memory().unwrap();
-    let mut engine = AppEngine::new(vauchi);
-    // A hardware shell runs the scan; without one Core shows its own
-    // scanner instead (in_screen_scanner_tests, vauchi/private#1365).
-    let report = r#"{"HardwareCapabilitiesReported":{"capabilities":{"has_camera":true}}}"#;
-    engine
-        .dispatch(vauchi_core::event_from_json(report).unwrap())
-        .unwrap();
+    let mut engine = AppEngine::new(Vauchi::in_memory().unwrap());
     engine.navigate_to(AppScreen::Onboarding);
-
-    // Drive to the device-link instructions screen.
     let result = engine.handle_action(UserAction::ActionPressed {
         action_id: "link_device".into(),
     });
-    let ActionResult::NavigateTo(screen) = result else {
-        panic!("expected NavigateTo(device_link_instructions), got {result:?}");
-    };
-    assert_eq!(screen.screen_id, "device_link_instructions");
-
-    // The scan button emits `Command::QrRequestScan` directly, which is
-    // the same path the deprecated `RequestCamera` result now routes to
-    // (`2026-07-06-mobile-domain-shell-violations` I8/A5).
-    let result = engine.handle_action(UserAction::ActionPressed {
-        action_id: "scan_qr".into(),
-    });
-    let ActionResult::Commands { commands } = result else {
-        panic!("expected Commands, got {result:?}");
-    };
-    assert_eq!(commands.len(), 1);
-    assert!(
-        matches!(commands[0], Command::QrRequestScan),
-        "scan_qr should emit QrRequestScan command"
-    );
+    assert!(matches!(result, ActionResult::NavigateTo(_)));
+    assert!(matches!(
+        engine.current_app_screen(),
+        AppScreen::DeviceLinkJoin { .. }
+    ));
+    assert!(engine.current_screen().components.iter().any(|component| {
+        matches!(component, Component::QrCode { id, .. } if id == "root_device_challenge_qr")
+    }));
 }
-
 // ── stateful proptest: onboarding random actions (CC-13) ─────────────
 
 proptest! {

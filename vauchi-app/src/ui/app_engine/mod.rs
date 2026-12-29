@@ -83,6 +83,7 @@ mod recovery_link;
 mod responsive_surfaces;
 mod result_commands;
 mod result_routing;
+mod root_device_join;
 mod routing;
 mod screens;
 mod screens_contacts;
@@ -135,6 +136,8 @@ pub struct AppEngine {
     /// A restore submitted and not yet run: it runs on the next wakeup.
     pending_restore: Option<pending_restore::PendingRestore>,
     pending_root_onboarding: Option<guided_onboarding::PendingRootOnboarding>,
+    pending_root_device_session:
+        Option<vauchi_core::recovery::root_delegated_device_join::DeviceJoinSession>,
     /// Navigation history stack for back-button support.
     nav_history: Vec<AppScreen>,
     /// Field pending undo after delete from MyInfoEntryDetail.
@@ -639,6 +642,7 @@ impl AppEngine {
             pending_exchange_display_name: None,
             pending_restore: None,
             pending_root_onboarding: None,
+            pending_root_device_session: None,
             nav_history: Vec::new(),
             pending_field_undo: None,
             pending_contact_undo: None,

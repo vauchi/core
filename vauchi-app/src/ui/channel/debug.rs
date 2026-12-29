@@ -146,6 +146,14 @@ impl std::fmt::Debug for EngineOutput {
                 .debug_tuple("GuidedOnboardingOffers")
                 .field(&inputs.each_ref().map(|input| input.len()))
                 .finish(),
+            Self::RootDeviceJoin(output) => f
+                .debug_struct("RootDeviceJoin")
+                .field("challenge_len", &output.challenge_input.len())
+                .field("sas_len", &output.sas_input.len())
+                .field("words_len", &output.root_words.len())
+                .field("offer_len", &output.offer_input.len())
+                .field("response_len", &output.response_input.len())
+                .finish(),
             Self::DecoyContacts {
                 new_name,
                 pending_delete_id,

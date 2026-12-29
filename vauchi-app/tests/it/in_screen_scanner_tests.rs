@@ -41,6 +41,13 @@ fn phone(vauchi: Vauchi) -> AppEngine {
     engine
 }
 
+fn legacy_phone() -> AppEngine {
+    // Legacy instructions are only reachable for an existing profile.
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    phone(vauchi)
+}
+
 fn press(engine: &mut AppEngine, action_id: &str) -> ActionResult {
     engine.handle_action(UserAction::ActionPressed {
         action_id: action_id.into(),
@@ -77,7 +84,7 @@ fn on_the_join_instructions(mut engine: AppEngine) -> AppEngine {
 // @scenario: device_management :: Link new device via QR code
 #[test]
 fn on_a_phone_scan_qr_code_shows_the_scanner_and_a_scanned_invitation_opens_the_join() {
-    let mut engine = on_the_join_instructions(phone(Vauchi::in_memory().unwrap()));
+    let mut engine = on_the_join_instructions(legacy_phone());
 
     let result = press(&mut engine, "scan_qr");
 
@@ -89,8 +96,18 @@ fn on_a_phone_scan_qr_code_shows_the_scanner_and_a_scanned_invitation_opens_the_
         shows_the_scanner(&engine),
         "the scanner should be in the screen"
     );
-    let ActionResult::NavigateTo(screen) = scan_in_screen(&mut engine, &alices_invitation()) else {
-        panic!("a scanned invitation should open the join screen");
+    let _ = scan_in_screen(&mut engine, &alices_invitation());
+    assert!(
+        shows_the_scanner(&engine),
+        "an identity holder is not a join candidate"
+    );
+
+    let mut clean = phone(Vauchi::in_memory().unwrap());
+    let result = clean.handle_hardware_event(vauchi_core::Event::QrScanned {
+        data: alices_invitation(),
+    });
+    let Some(ActionResult::NavigateTo(screen)) = result else {
+        panic!("a clean device's scanned invitation should open the join screen");
     };
     assert_eq!(screen.screen_id, "device_link_join");
 }
@@ -99,7 +116,7 @@ fn on_a_phone_scan_qr_code_shows_the_scanner_and_a_scanned_invitation_opens_the_
 // use for and keeps looking.
 #[test]
 fn on_a_phone_a_code_that_is_no_invitation_leaves_the_scanner_open() {
-    let mut engine = on_the_join_instructions(phone(Vauchi::in_memory().unwrap()));
+    let mut engine = on_the_join_instructions(legacy_phone());
     let _ = press(&mut engine, "scan_qr");
 
     let _ = scan_in_screen(&mut engine, "https://example.org/not-an-invitation");
@@ -114,7 +131,7 @@ fn on_a_phone_a_code_that_is_no_invitation_leaves_the_scanner_open() {
 // @internal
 #[test]
 fn leaving_the_scanner_returns_to_the_screen_without_it() {
-    let mut engine = on_the_join_instructions(phone(Vauchi::in_memory().unwrap()));
+    let mut engine = on_the_join_instructions(legacy_phone());
     let _ = press(&mut engine, "scan_qr");
     assert!(shows_the_scanner(&engine));
 
@@ -130,7 +147,9 @@ fn leaving_the_scanner_returns_to_the_screen_without_it() {
 // @internal — Linux keeps its hardware camera.
 #[test]
 fn with_a_hardware_shell_scan_qr_code_still_asks_it_for_the_scan() {
-    let mut engine = AppEngine::new(Vauchi::in_memory().unwrap());
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    let mut engine = AppEngine::new(vauchi);
     let report = r#"{"HardwareCapabilitiesReported":{"capabilities":{"has_camera":true}}}"#;
     engine.dispatch(event_from_json(report).unwrap()).unwrap();
     let mut engine = on_the_join_instructions(engine);

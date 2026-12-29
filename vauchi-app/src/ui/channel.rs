@@ -52,36 +52,54 @@ pub enum EngineOutput {
     /// PIN/password typed on the lock screen (redacted in `Debug`).
     /// Absent (engine returns `None`) while the entry is empty.
     /// `biometric_passed`: a biometric check passed since the lock.
-    Lock { pin: String, biometric_passed: bool },
+    Lock {
+        pin: String,
+        biometric_passed: bool,
+    },
     /// PIN typed to confirm a device link (redacted in `Debug`). Absent
     /// while the entry is empty or the screen is past the PIN step.
-    DeviceLinkPin { pin: String },
+    DeviceLinkPin {
+        pin: String,
+    },
     /// PIN typed to confirm a data export (redacted in `Debug`). Absent
     /// while the entry is empty or the screen is past the PIN step.
-    ExportPin { pin: String },
+    ExportPin {
+        pin: String,
+    },
     /// PIN typed at the step in front of a credential change (redacted in
     /// `Debug`) (#777). Absent while the entry is empty.
-    SessionPin { pin: String },
+    SessionPin {
+        pin: String,
+    },
     /// The export waits on the OS user-presence check (#712).
     AwaitingUserPresence,
     /// The export password the encrypted data export is sealed with
     /// (redacted in `Debug`) (#712).
-    GdprExportEncrypted { password: String },
+    GdprExportEncrypted {
+        password: String,
+    },
     /// A verified Glance peer code the user typed instead of scanning;
     /// the AppEngine pins the peer from it as from a camera scan. Absent
     /// until a code is accepted. `Debug` prints the length only: a code
     /// carries key material (logging rules).
-    GlancePeerCode { data: String },
+    GlancePeerCode {
+        data: String,
+    },
     /// Per-field show/hide toggles on the contact-visibility screen,
     /// as `(field_id, visible)` pairs.
-    ContactVisibility { toggles: Vec<(String, bool)> },
+    ContactVisibility {
+        toggles: Vec<(String, bool)>,
+    },
     /// The privacy/GDPR operation the user confirmed.
     Gdpr(GdprChoice),
     /// A form-dialog submission, typed per dialog kind — replaces the
     /// retired newline-packed `collected_input` strings.
     Form(FormInput),
     /// Change-password form (both credentials redacted in `Debug`).
-    ChangePassword { current: String, new: String },
+    ChangePassword {
+        current: String,
+        new: String,
+    },
     /// Duress-PIN setup (PIN redacted in `Debug`).
     DuressPin(DuressPinSetup),
     /// Device-management screen: index confirmed for revocation, if any,
@@ -102,7 +120,9 @@ pub enum EngineOutput {
     /// Outcome of the device-replacement decommission screen.
     DeviceReplacement(super::device_replacement::CompletionOutcome),
     /// Whether the user granted the deep-link consent gate.
-    DeepLinkConsent { granted: bool },
+    DeepLinkConsent {
+        granted: bool,
+    },
     /// Whether the active multi-stage exchange engine runs Hover mode.
     MultiStageExchange {
         hover_mode: bool,
@@ -123,7 +143,9 @@ pub enum EngineOutput {
         new_passphrase: Option<(String, String)>,
     },
     /// The pasted claim input on the RecoveryHelp screen.
-    RecoveryHelp { claim_input: String },
+    RecoveryHelp {
+        claim_input: String,
+    },
     /// Selected candidate contact IDs and in-person ceremony inputs on the ADR-089 GuardianHealth screen.
     GuardianHealth {
         selected_ids: Vec<String>,
@@ -135,6 +157,7 @@ pub enum EngineOutput {
     },
     /// Three local guardian offers collected during guided onboarding.
     GuidedOnboardingOffers([String; 3]),
+    RootDeviceJoin(crate::ui::root_device_join::RootDeviceJoinOutput),
     /// Decoy-contacts form state.
     DecoyContacts {
         new_name: String,
@@ -149,13 +172,21 @@ pub enum EngineOutput {
         include_location: bool,
     },
     /// Tag armed for deletion on the Tags management screen.
-    Tags { pending_delete_id: Option<String> },
+    Tags {
+        pending_delete_id: Option<String>,
+    },
     /// Place armed for deletion on the Places management screen.
-    Places { pending_delete_id: Option<String> },
+    Places {
+        pending_delete_id: Option<String>,
+    },
     /// Reviewed field selection on the tag-promotion screen.
-    TagPromotion { selected_field_ids: Vec<String> },
+    TagPromotion {
+        selected_field_ids: Vec<String>,
+    },
     /// Selected pair on the duplicate-detection screen.
-    DuplicateDetection { selected_pair_index: Option<usize> },
+    DuplicateDetection {
+        selected_pair_index: Option<usize>,
+    },
     /// Entry-detail snapshot: field text + per-group visibility rows
     /// (`(group_id, group_name, visible)`).
     MyInfoEntryDetail {
@@ -219,6 +250,7 @@ pub enum EngineUpdate {
     GuardianHealth(GuardianHealthUpdate),
     Onboarding(OnboardingUpdate),
     GuidedOnboarding(crate::ui::guided_onboarding::GuidedOnboardingUpdate),
+    RootDeviceJoin(crate::ui::root_device_join::RootDeviceJoinUpdate),
     /// Tags/Places management screens: commit the armed row delete.
     ConfirmPendingDelete,
     MyInfoEntryDetail(MyInfoEntryDetailUpdate),
@@ -649,6 +681,7 @@ impl EngineUpdate {
                     "GuidedOnboarding::EnrollmentFailed"
                 }
             },
+            Self::RootDeviceJoin(_) => "RootDeviceJoin",
             Self::ConfirmPendingDelete => "ConfirmPendingDelete",
             Self::DeviceCapabilities(_) => "DeviceCapabilities",
             Self::UnlockWait(_) => "UnlockWait",

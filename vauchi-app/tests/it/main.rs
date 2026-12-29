@@ -426,6 +426,7 @@ mod restorable_state_tests;
 mod restore_over_identity_tests;
 mod restore_runs_behind_progress_tests;
 mod result_routing_wiring_tests;
+mod root_device_join_ui_tests;
 mod row_info_tests;
 mod sent_not_delivered_copy_tests;
 mod settings_canvas_tests;

@@ -85,6 +85,10 @@ impl WorkflowEngine for AppEngine {
             return result;
         }
 
+        if let Some(result) = self.intercept_root_device_join(&action) {
+            return result;
+        }
+
         if let Some(result) = self.intercept_device_link_pin(&action) {
             return result;
         }

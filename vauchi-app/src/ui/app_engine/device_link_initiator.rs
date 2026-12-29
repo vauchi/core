@@ -66,6 +66,20 @@ impl AppEngine {
     pub(super) fn sync_device_link_lifecycle(&mut self, old: &AppScreen, new: &AppScreen) {
         let was = matches!(old, AppScreen::DeviceLinking);
         let is = matches!(new, AppScreen::DeviceLinking);
+        if self
+            .vauchi
+            .own_root_delegated_state()
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            match (was, is) {
+                (true, false) => self.cancel_device_link_session(),
+                (false, true) => self.start_root_device_authorization_engine(),
+                _ => {}
+            }
+            return;
+        }
         match (was, is) {
             (true, false) => self.cancel_device_link_session(),
             (false, true) => self.ensure_device_link_session(),

@@ -274,3 +274,21 @@ fn test_challenge_bootstrap_refuses_expired_or_mismatched_join_offer() {
     );
     assert!(clean.own_root_delegated_state().unwrap().is_none());
 }
+
+// @scenario: root_delegated_recovery :: Duress profile holds no recovery authority and refuses recovery operations
+#[test]
+fn test_device_join_challenge_refuses_duress_profile() {
+    let mut vauchi = Vauchi::in_memory().unwrap();
+    vauchi.create_identity("Alice").unwrap();
+    vauchi.setup_app_password("Real-Pass-1234!").unwrap();
+    vauchi
+        .setup_duress_pin_with_biometric_unlock("482913")
+        .unwrap();
+    vauchi.authenticate("482913").unwrap();
+    assert!(vauchi.start_device_join_challenge(300).is_err());
+    assert!(
+        vauchi
+            .authorize_device_join_challenge_with_root(b"", "", "", None)
+            .is_err()
+    );
+}

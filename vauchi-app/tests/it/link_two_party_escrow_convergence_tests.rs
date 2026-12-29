@@ -30,7 +30,7 @@ use vauchi_app::ui::{
 };
 use vauchi_core::exchange::link_mode::parse_exchange_deep_link;
 
-use crate::common::app_engine_helpers::onboarded_engine_at;
+use crate::common::app_engine_helpers::legacy_onboarded_engine_at;
 use crate::common::mock_relay::MockRelay;
 
 fn shown_text(engine: &AppEngine, wanted: &str) -> String {
@@ -91,8 +91,8 @@ fn initiator_and_responder_converge_over_a_shared_escrow_store() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
 
-    let (mut alice, _a) = onboarded_engine_at(&mock);
-    let (mut bob, _b) = onboarded_engine_at(&mock);
+    let (mut alice, _a) = legacy_onboarded_engine_at(&mock);
+    let (mut bob, _b) = legacy_onboarded_engine_at(&mock);
 
     // Alice opens Link mode; her initiator generates the share URL and
     // begins depositing presence to the escrow gate.
@@ -145,8 +145,8 @@ fn initiator_and_responder_converge_over_a_shared_escrow_store() {
 fn a_wrong_code_makes_no_contact_on_either_side() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (mut alice, _a) = onboarded_engine_at(&mock);
-    let (mut mallory, _m) = onboarded_engine_at(&mock);
+    let (mut alice, _a) = legacy_onboarded_engine_at(&mock);
+    let (mut mallory, _m) = legacy_onboarded_engine_at(&mock);
     alice.navigate_to(AppScreen::LinkExchange);
     let shown = shown_text(&alice, "link_code");
     let wrong = if shown == "000 000" {
@@ -174,7 +174,7 @@ fn a_wrong_code_makes_no_contact_on_either_side() {
 fn nothing_reaches_the_relay_until_a_well_formed_code_is_typed() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (mut bob, _b) = onboarded_engine_at(&mock);
+    let (mut bob, _b) = legacy_onboarded_engine_at(&mock);
     let (init, _) = vauchi_core::exchange::link_mode::initiator_generate();
 
     open_link(&mut bob, &init.url);
@@ -207,7 +207,7 @@ fn nothing_reaches_the_relay_until_a_well_formed_code_is_typed() {
 fn the_code_stays_on_screen_after_sharing_but_never_reaches_the_share_sheet() {
     let mock = MockRelay::start();
     mock.enable_escrow_store();
-    let (mut alice, _a) = onboarded_engine_at(&mock);
+    let (mut alice, _a) = legacy_onboarded_engine_at(&mock);
     alice.navigate_to(AppScreen::LinkExchange);
     let code = shown_text(&alice, "link_code");
 

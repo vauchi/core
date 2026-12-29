@@ -287,6 +287,21 @@ pub fn onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
     (engine, dir)
 }
 
+/// A legacy-identity engine for protocol tests that require zero initial contacts.
+pub fn legacy_onboarded_engine_at(mock: &MockRelay) -> (AppEngine, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut config = VauchiConfig::with_storage_path(dir.path().join("vauchi.db"))
+        .with_relay_url(mock.url())
+        .with_test_request_limit();
+    config.ohttp.allow_direct = true;
+    let mut vauchi = VauchiBuilder::new()
+        .config(config)
+        .build()
+        .expect("build vauchi");
+    vauchi.create_identity("Alice").expect("legacy identity");
+    (AppEngine::new(vauchi), dir)
+}
+
 /// Helper: enter a PIN into the lock screen engine.
 pub fn enter_pin(engine: &mut AppEngine, pin: &str) {
     // Simulate a text renderer: each keystroke forwards the full field

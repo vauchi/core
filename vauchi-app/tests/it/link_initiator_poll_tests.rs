@@ -24,7 +24,7 @@ use vauchi_core::exchange::link_mode::{parse_link_url, responder_open};
 use vauchi_core::exchange::link_pake::LinkCode;
 use vauchi_protocol::escrow::EscrowResponse;
 
-use crate::common::app_engine_helpers::onboarded_engine_at;
+use crate::common::app_engine_helpers::legacy_onboarded_engine_at;
 use crate::common::helpers::assert_contact_count;
 use crate::common::mock_relay::{CannedResponse, MockRelay};
 
@@ -67,7 +67,7 @@ fn initiator_poll_drives_handshake_then_polls_the_escrow_gate() {
     // Poll 1: presence deposit + handshake Check see a not-yet-ready gate.
     mock.set_default(canned(&EscrowResponse::Count { count: 1 }));
 
-    let (mut engine, _dir) = onboarded_engine_at(&mock);
+    let (mut engine, _dir) = legacy_onboarded_engine_at(&mock);
     engine.navigate_to(AppScreen::LinkExchange);
     assert_contact_count(engine.vauchi(), 0);
 
@@ -105,7 +105,7 @@ fn initiator_poll_drives_to_failed_on_relay_failure() {
     // The handshake gate reports a terminal failure (e.g. gate expired).
     mock.set_default(canned(&EscrowResponse::Count { count: 1 }));
 
-    let (mut engine, _dir) = onboarded_engine_at(&mock);
+    let (mut engine, _dir) = legacy_onboarded_engine_at(&mock);
     engine.navigate_to(AppScreen::LinkExchange);
 
     engine.poll_notifications(); // presence + handshake poll

@@ -30,7 +30,7 @@ use vauchi_core::Command;
 use vauchi_core::exchange::link_mode::{initiator_generate, parse_exchange_deep_link};
 use vauchi_protocol::escrow::EscrowResponse;
 
-use crate::common::app_engine_helpers::onboarded_engine_at;
+use crate::common::app_engine_helpers::legacy_onboarded_engine_at;
 use crate::common::helpers::assert_contact_count;
 use crate::common::mock_relay::{CannedResponse, MockRelay};
 
@@ -117,7 +117,7 @@ fn poll_drives_retrieve_then_rejects_a_self_bootstrap() {
     // Every deposit and Check sees a half-full gate unless queued otherwise.
     mock.set_default(canned(&EscrowResponse::Count { count: 1 }));
 
-    let (mut engine, _dir) = onboarded_engine_at(&mock);
+    let (mut engine, _dir) = legacy_onboarded_engine_at(&mock);
     let presence = grant_into_responder(&mut engine);
     assert_contact_count(engine.vauchi(), 0);
 
@@ -177,7 +177,7 @@ fn poll_drives_to_failed_on_undecryptable_blob() {
     let mock = MockRelay::start();
     mock.set_default(canned(&EscrowResponse::Count { count: 1 }));
 
-    let (mut engine, _dir) = onboarded_engine_at(&mock);
+    let (mut engine, _dir) = legacy_onboarded_engine_at(&mock);
     let presence = grant_into_responder(&mut engine);
 
     run_handshake(&mock, &mut engine, presence);
@@ -201,7 +201,7 @@ fn poll_stays_waiting_until_the_gate_fills() {
     // The gate never fills — every Check sees one slot.
     mock.set_default(canned(&EscrowResponse::Count { count: 1 }));
 
-    let (mut engine, _dir) = onboarded_engine_at(&mock);
+    let (mut engine, _dir) = legacy_onboarded_engine_at(&mock);
     grant_into_responder(&mut engine);
 
     engine.poll_notifications();

@@ -122,8 +122,13 @@ pub enum EngineOutput {
     },
     /// The pasted claim input on the RecoveryHelp screen.
     RecoveryHelp { claim_input: String },
-    /// Selected candidate contact IDs on the ADR-089 GuardianHealth screen.
-    GuardianHealth { selected_ids: Vec<String> },
+    /// Selected candidate contact IDs and in-person ceremony inputs on the ADR-089 GuardianHealth screen.
+    GuardianHealth {
+        selected_ids: Vec<String>,
+        challenge_input: Option<String>,
+        sas_input: Option<String>,
+        release_input: Option<String>,
+    },
     /// Decoy-contacts form state.
     DecoyContacts {
         new_name: String,
@@ -204,8 +209,8 @@ pub enum EngineUpdate {
     ContactList(ContactListUpdate),
     Recovery(RecoveryUpdate),
     RecoveryHelp(RecoveryHelpUpdate),
-    /// Updated ADR-089 2-of-3 guardian health summary after a storage mutation.
-    GuardianHealth(vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary),
+    /// Updated ADR-089 2-of-3 guardian health, pending recovery, or ceremony state.
+    GuardianHealth(GuardianHealthUpdate),
     Onboarding(OnboardingUpdate),
     /// Tags/Places management screens: commit the armed row delete.
     ConfirmPendingDelete,
@@ -427,6 +432,18 @@ pub enum RecoveryHelpUpdate {
     VoucherData(String),
 }
 
+/// Hub → `GuardianHealthEngine` updates for ADR-089 guardian setup,
+/// pending-recovery visibility, and in-person recovery ceremonies.
+pub enum GuardianHealthUpdate {
+    Summary(vauchi_core::recovery::root_delegated_guardians::GuardianHealthSummary),
+    PendingRecovery(vauchi_core::recovery::root_delegated_maintenance::PendingRecoverySummary),
+    ChallengeStarted { challenge_b64: String, sas: String },
+    ReleaseCollected { count: usize },
+    ReleaseRejected(String),
+    ReleaseApproved(String),
+    ApprovalRejected(String),
+}
+
 /// How a hand-back's Bluetooth transfer stands, on either phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HandBackTransfer {
@@ -583,7 +600,15 @@ impl EngineUpdate {
                 RecoveryHelpUpdate::ClaimParseError(_) => "RecoveryHelp::ClaimParseError",
                 RecoveryHelpUpdate::VoucherData(_) => "RecoveryHelp::VoucherData",
             },
-            Self::GuardianHealth(_) => "GuardianHealth",
+            Self::GuardianHealth(u) => match u {
+                GuardianHealthUpdate::Summary(_) => "GuardianHealth::Summary",
+                GuardianHealthUpdate::PendingRecovery(_) => "GuardianHealth::PendingRecovery",
+                GuardianHealthUpdate::ChallengeStarted { .. } => "GuardianHealth::ChallengeStarted",
+                GuardianHealthUpdate::ReleaseCollected { .. } => "GuardianHealth::ReleaseCollected",
+                GuardianHealthUpdate::ReleaseRejected(_) => "GuardianHealth::ReleaseRejected",
+                GuardianHealthUpdate::ReleaseApproved(_) => "GuardianHealth::ReleaseApproved",
+                GuardianHealthUpdate::ApprovalRejected(_) => "GuardianHealth::ApprovalRejected",
+            },
             Self::Onboarding(u) => match u {
                 OnboardingUpdate::PendingBackupBytes(_) => "Onboarding::PendingBackupBytes",
                 OnboardingUpdate::ClearPendingBackup => "Onboarding::ClearPendingBackup",
@@ -863,9 +888,17 @@ impl std::fmt::Debug for EngineOutput {
                 .debug_struct("RecoveryHelp")
                 .field("claim_input_len", &claim_input.len())
                 .finish(),
-            Self::GuardianHealth { selected_ids } => f
+            Self::GuardianHealth {
+                selected_ids,
+                challenge_input,
+                sas_input,
+                release_input,
+            } => f
                 .debug_struct("GuardianHealth")
                 .field("selected_count", &selected_ids.len())
+                .field("challenge_len", &challenge_input.as_ref().map(String::len))
+                .field("sas_len", &sas_input.as_ref().map(String::len))
+                .field("release_len", &release_input.as_ref().map(String::len))
                 .finish(),
             Self::DecoyContacts {
                 new_name,

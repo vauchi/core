@@ -7,7 +7,10 @@
 use std::collections::HashMap;
 
 use vauchi_app::ui::testing::assert_reachability;
-use vauchi_app::ui::{GUARDIAN_SETUP_ACTION_ID, GuardianHealthEngine, WorkflowEngine};
+use vauchi_app::ui::{
+    GUARDIAN_HELP_RELEASE_ACTION_ID, GUARDIAN_SETUP_ACTION_ID, GUARDIAN_START_RECOVERY_ACTION_ID,
+    GuardianHealthEngine, WorkflowEngine,
+};
 use vauchi_core::recovery::root_delegated_guardians::{
     GuardianHealthSummary, GuardianRecoveryReadiness,
 };
@@ -21,5 +24,12 @@ fn guardian_health_screen_is_reachable() {
     };
     let engine = GuardianHealthEngine::new(summary, HashMap::new());
     assert_eq!(engine.current_screen().screen_id, "guardian_health");
-    assert_reachability(&engine, &[GUARDIAN_SETUP_ACTION_ID]);
+    assert_reachability(
+        &engine,
+        &[
+            GUARDIAN_SETUP_ACTION_ID,
+            GUARDIAN_START_RECOVERY_ACTION_ID,
+            GUARDIAN_HELP_RELEASE_ACTION_ID,
+        ],
+    );
 }

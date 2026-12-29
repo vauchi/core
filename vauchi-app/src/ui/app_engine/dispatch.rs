@@ -582,12 +582,44 @@ impl AppEngine {
             {
                 return Some(result);
             }
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_START_RECOVERY_ACTION_ID)
+            {
+                return Some(self.intercept_guardian_start_recovery_action());
+            }
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_ADD_RELEASE_ACTION_ID)
+                && let Some(result) = self.intercept_guardian_add_release_action()
+            {
+                return Some(result);
+            }
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_APPROVE_RELEASE_ACTION_ID)
+                && let Some(result) = self.intercept_guardian_approve_release_action()
+            {
+                return Some(result);
+            }
+            if matches!(action, UserAction::ActionPressed { action_id }
+                if action_id == crate::ui::GUARDIAN_CANCEL_ACTION_ID)
+            {
+                self.guardian_recovery_session = None;
+                self.guardian_recovery_releases.clear();
+            }
             if let UserAction::ListItemSelected {
                 component_id,
                 item_id,
             } = action
                 && component_id == crate::ui::GUARDIAN_SLOT_ACTIONS_ID
                 && let Some(result) = self.intercept_guardian_slot_action(item_id)
+            {
+                return Some(result);
+            }
+            if let UserAction::ListItemSelected {
+                component_id,
+                item_id,
+            } = action
+                && component_id == crate::ui::GUARDIAN_PENDING_RECOVERY_ACTIONS_ID
+                && let Some(result) = self.intercept_guardian_pending_recovery_action(item_id)
             {
                 return Some(result);
             }

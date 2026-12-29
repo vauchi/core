@@ -13,10 +13,14 @@ use std::collections::HashMap;
 use vauchi_core::recovery::root_delegated_guardians::{
     GuardianHealthSummary, GuardianRecoveryReadiness, GuardianShareHealth,
 };
+use vauchi_core::recovery::root_delegated_maintenance::{
+    PendingRecoveryDeliveryState, PendingRecoverySummary,
+};
 
 use super::{
-    ActionListItem, ActionResult, ActionStyle, Component, EngineOutput, EngineUpdate, InfoItem,
-    ScreenAction, ScreenModel, Status, TextStyle, ToggleItem, UserAction, WorkflowEngine,
+    ActionListItem, ActionResult, ActionStyle, Component, EngineOutput, EngineUpdate,
+    GuardianHealthUpdate, InfoItem, InputType, QrMode, ScreenAction, ScreenModel, Status,
+    TextStyle, ToggleItem, UserAction, WorkflowEngine,
 };
 
 /// Action ID for starting local QR/BLE guardian share verification.
@@ -27,15 +31,44 @@ pub const GUARDIAN_SETUP_ACTION_ID: &str = "guardian_setup_local";
 pub const GUARDIAN_CANDIDATES_LIST_ID: &str = "guardian_candidates";
 /// Action ID for confirming the selected 3 guardians.
 pub const GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID: &str = "guardian_confirm_designation";
-/// Action ID for cancelling guardian selection and returning to overview.
+/// Action ID for cancelling guardian sub-flows and returning to overview.
 pub const GUARDIAN_CANCEL_ACTION_ID: &str = "guardian_cancel";
 /// ButtonList component ID for per-guardian local delivery/verification/availability actions.
 pub const GUARDIAN_SLOT_ACTIONS_ID: &str = "guardian_slot_actions";
+/// ButtonList component ID for per-contact pending-recovery actions.
+pub const GUARDIAN_PENDING_RECOVERY_ACTIONS_ID: &str = "guardian_pending_recovery_actions";
+/// Action ID on a clean device to generate a local RootRecoveryChallenge + 6-digit SAS.
+pub const GUARDIAN_START_RECOVERY_ACTION_ID: &str = "guardian_start_recovery";
+/// Action ID on a guardian's device to open the in-person share release step.
+pub const GUARDIAN_HELP_RELEASE_ACTION_ID: &str = "guardian_help_release";
+/// TextInput ID for pasting/entering a recovering owner's RootRecoveryChallenge (base64).
+pub const GUARDIAN_CHALLENGE_INPUT_ID: &str = "guardian_challenge_input";
+/// TextInput ID for entering the 6-digit SAS confirmed in person.
+pub const GUARDIAN_SAS_INPUT_ID: &str = "guardian_sas_input";
+/// Action ID on a guardian's device to verify SAS and seal their share release.
+pub const GUARDIAN_APPROVE_RELEASE_ACTION_ID: &str = "guardian_approve_release";
+/// TextInput ID on the recovering device for pasting/entering a GuardianShareRelease (base64).
+pub const GUARDIAN_RELEASE_INPUT_ID: &str = "guardian_release_input";
+/// Action ID on the recovering device to submit a GuardianShareRelease.
+pub const GUARDIAN_ADD_RELEASE_ACTION_ID: &str = "guardian_add_release";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum GuardianHealthStep {
     Overview,
     SelectGuardians,
+    RecoveryChallenge {
+        challenge_b64: String,
+        sas: String,
+        releases_collected: usize,
+        release_input: String,
+        error: Option<String>,
+    },
+    ApproveShareRelease {
+        challenge_input: String,
+        sas_input: String,
+        release_b64: Option<String>,
+        error: Option<String>,
+    },
 }
 
 /// Pure CoreUI [`WorkflowEngine`] wrapping [`build_guardian_health_screen`] so
@@ -45,6 +78,7 @@ enum GuardianHealthStep {
 pub struct GuardianHealthEngine {
     step: GuardianHealthStep,
     summary: GuardianHealthSummary,
+    pending_recovery: Option<PendingRecoverySummary>,
     contact_names: HashMap<String, String>,
     candidates: Vec<(String, String)>,
     selected_ids: Vec<String>,
@@ -60,14 +94,73 @@ impl GuardianHealthEngine {
         Self {
             step: GuardianHealthStep::Overview,
             summary,
+            pending_recovery: None,
             contact_names,
             candidates,
             selected_ids: Vec::new(),
         }
     }
 
+    pub fn with_pending_recovery(mut self, pending: Option<PendingRecoverySummary>) -> Self {
+        self.pending_recovery = pending;
+        self
+    }
+
     fn build_overview_screen(&self) -> ScreenModel {
         let mut screen = build_guardian_health_screen(&self.summary, &self.contact_names);
+        if let Some(pending) = &self.pending_recovery
+            && pending.is_visible
+        {
+            screen.components.push(Component::StatusIndicator {
+                id: "pending_recovery_status".into(),
+                icon: None,
+                title: "Pending contact recovery".into(),
+                detail: Some(format!(
+                    "{} pending, {} accepted, {} deferred (gen {}, seq {})",
+                    pending.pending_count,
+                    pending.accepted_count,
+                    pending.deferred_count,
+                    pending.target_root_generation,
+                    pending.target_registry_seq,
+                )),
+                status: Status::InProgress,
+                status_label: "Pending".into(),
+                a11y: None,
+            });
+            let mut pending_actions = Vec::new();
+            for rec in &pending.contacts {
+                if rec.state != PendingRecoveryDeliveryState::Pending {
+                    continue;
+                }
+                let name = self
+                    .contact_names
+                    .get(&rec.contact_id)
+                    .cloned()
+                    .unwrap_or_else(|| rec.contact_id.clone());
+                pending_actions.push(ActionListItem {
+                    id: format!("accept_recovery:{}", rec.contact_id),
+                    label: format!("Mark accepted: {name}"),
+                    icon: None,
+                    detail: None,
+                    a11y: None,
+                    info_key: None,
+                });
+                pending_actions.push(ActionListItem {
+                    id: format!("defer_recovery:{}", rec.contact_id),
+                    label: format!("Defer recovery: {name}"),
+                    icon: None,
+                    detail: None,
+                    a11y: None,
+                    info_key: None,
+                });
+            }
+            if !pending_actions.is_empty() {
+                screen.components.push(Component::ButtonList {
+                    id: GUARDIAN_PENDING_RECOVERY_ACTIONS_ID.into(),
+                    items: pending_actions,
+                });
+            }
+        }
         if !self.summary.slots.is_empty() {
             let mut slot_actions = Vec::new();
             for slot in &self.summary.slots {
@@ -126,6 +219,20 @@ impl GuardianHealthEngine {
                 items: slot_actions,
             });
         }
+        screen.contextual_actions.push(ScreenAction {
+            id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
+            label: "Recover with 2 guardians".into(),
+            style: ActionStyle::Secondary,
+            enabled: true,
+            a11y: None,
+        });
+        screen.contextual_actions.push(ScreenAction {
+            id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
+            label: "Help a friend recover".into(),
+            style: ActionStyle::Secondary,
+            enabled: true,
+            a11y: None,
+        });
         screen
     }
 
@@ -184,23 +291,209 @@ impl GuardianHealthEngine {
             ],
         )
     }
+
+    fn build_recovery_challenge_screen(
+        &self,
+        challenge_b64: &str,
+        sas: &str,
+        releases_collected: usize,
+        release_input: &str,
+        error: Option<&str>,
+    ) -> ScreenModel {
+        let components = vec![
+            Component::QrCode {
+                id: "recovery_challenge_qr".into(),
+                data: challenge_b64.to_string(),
+                frames: Vec::new(),
+                mode: QrMode::Display,
+                label: Some("Show this challenge to each guardian in person".into()),
+                scan_quality: None,
+                placement: None,
+                error_correction: None,
+                size: None,
+                a11y: None,
+            },
+            Component::InfoPanel {
+                id: "recovery_challenge_info".into(),
+                icon: None,
+                title: "In-person recovery ceremony".into(),
+                items: vec![
+                    InfoItem {
+                        icon: None,
+                        title: "Verification code (SAS)".into(),
+                        detail: sas.to_string(),
+                    },
+                    InfoItem {
+                        icon: None,
+                        title: "Guardian releases".into(),
+                        detail: format!("{releases_collected} / 2"),
+                    },
+                ],
+                a11y: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_RELEASE_INPUT_ID.into(),
+                label: "Guardian share release".into(),
+                value: release_input.to_string(),
+                placeholder: Some("Scan or paste guardian share release".into()),
+                max_length: Some(4096),
+                validation_error: error.map(str::to_string),
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+        ];
+
+        ScreenModel::new(
+            "guardian_health",
+            "Recover with Guardians",
+            components,
+            vec![
+                ScreenAction {
+                    id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
+                    label: "Add guardian release".into(),
+                    style: ActionStyle::Primary,
+                    enabled: !release_input.trim().is_empty(),
+                    a11y: None,
+                },
+                ScreenAction {
+                    id: GUARDIAN_CANCEL_ACTION_ID.into(),
+                    label: "Cancel".into(),
+                    style: ActionStyle::Secondary,
+                    enabled: true,
+                    a11y: None,
+                },
+            ],
+        )
+    }
+
+    fn build_approve_release_screen(
+        &self,
+        challenge_input: &str,
+        sas_input: &str,
+        release_b64: Option<&str>,
+        error: Option<&str>,
+    ) -> ScreenModel {
+        let mut components = vec![
+            Component::Text {
+                id: "guardian_approve_warning".into(),
+                content: "Unverified recovery request: confirm the person in person and compare the 6-digit code before releasing your share.".into(),
+                style: TextStyle::Body,
+                a11y: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
+                label: "Recovery challenge".into(),
+                value: challenge_input.to_string(),
+                placeholder: Some("Scan or paste recovery challenge".into()),
+                max_length: Some(8192),
+                validation_error: None,
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+            Component::TextInput {
+                id: GUARDIAN_SAS_INPUT_ID.into(),
+                label: "6-digit verification code (SAS)".into(),
+                value: sas_input.to_string(),
+                placeholder: Some("000000".into()),
+                max_length: Some(6),
+                validation_error: error.map(str::to_string),
+                input_type: InputType::Text,
+                a11y: None,
+                info_key: None,
+            },
+        ];
+
+        if let Some(release) = release_b64 {
+            components.push(Component::QrCode {
+                id: "guardian_release_qr".into(),
+                data: release.to_string(),
+                frames: Vec::new(),
+                mode: QrMode::Display,
+                label: Some("Show this share release to the recovering device".into()),
+                scan_quality: None,
+                placement: None,
+                error_correction: None,
+                size: None,
+                a11y: None,
+            });
+        }
+
+        ScreenModel::new(
+            "guardian_health",
+            "Approve Guardian Share Release",
+            components,
+            vec![
+                ScreenAction {
+                    id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
+                    label: "Verify code & release share".into(),
+                    style: ActionStyle::Primary,
+                    enabled: !challenge_input.trim().is_empty() && sas_input.trim().len() == 6,
+                    a11y: None,
+                },
+                ScreenAction {
+                    id: GUARDIAN_CANCEL_ACTION_ID.into(),
+                    label: "Cancel".into(),
+                    style: ActionStyle::Secondary,
+                    enabled: true,
+                    a11y: None,
+                },
+            ],
+        )
+    }
 }
 
 impl WorkflowEngine for GuardianHealthEngine {
     fn current_screen(&self) -> ScreenModel {
-        match self.step {
+        match &self.step {
             GuardianHealthStep::Overview => self.build_overview_screen(),
             GuardianHealthStep::SelectGuardians => self.build_select_guardians_screen(),
+            GuardianHealthStep::RecoveryChallenge {
+                challenge_b64,
+                sas,
+                releases_collected,
+                release_input,
+                error,
+            } => self.build_recovery_challenge_screen(
+                challenge_b64,
+                sas,
+                *releases_collected,
+                release_input,
+                error.as_deref(),
+            ),
+            GuardianHealthStep::ApproveShareRelease {
+                challenge_input,
+                sas_input,
+                release_b64,
+                error,
+            } => self.build_approve_release_screen(
+                challenge_input,
+                sas_input,
+                release_b64.as_deref(),
+                error.as_deref(),
+            ),
         }
     }
 
     fn handle_action(&mut self, action: UserAction) -> ActionResult {
-        match (&self.step, action) {
+        match (&mut self.step, action) {
             (GuardianHealthStep::Overview, UserAction::ActionPressed { action_id })
                 if action_id == GUARDIAN_SETUP_ACTION_ID =>
             {
                 self.selected_ids.clear();
                 self.step = GuardianHealthStep::SelectGuardians;
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            (GuardianHealthStep::Overview, UserAction::ActionPressed { action_id })
+                if action_id == GUARDIAN_HELP_RELEASE_ACTION_ID =>
+            {
+                self.step = GuardianHealthStep::ApproveShareRelease {
+                    challenge_input: String::new(),
+                    sas_input: String::new(),
+                    release_b64: None,
+                    error: None,
+                };
                 ActionResult::UpdateScreen(self.current_screen())
             }
             (
@@ -219,7 +512,43 @@ impl WorkflowEngine for GuardianHealthEngine {
                 }
                 ActionResult::UpdateScreen(self.current_screen())
             }
-            (GuardianHealthStep::SelectGuardians, UserAction::ActionPressed { action_id })
+            (
+                GuardianHealthStep::RecoveryChallenge {
+                    release_input,
+                    error,
+                    ..
+                },
+                UserAction::TextChanged {
+                    component_id,
+                    value,
+                },
+            ) if component_id == GUARDIAN_RELEASE_INPUT_ID => {
+                *release_input = value;
+                *error = None;
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            (
+                GuardianHealthStep::ApproveShareRelease {
+                    challenge_input,
+                    sas_input,
+                    error,
+                    ..
+                },
+                UserAction::TextChanged {
+                    component_id,
+                    value,
+                },
+            ) => {
+                if component_id == GUARDIAN_CHALLENGE_INPUT_ID {
+                    *challenge_input = value;
+                    *error = None;
+                } else if component_id == GUARDIAN_SAS_INPUT_ID {
+                    *sas_input = value;
+                    *error = None;
+                }
+                ActionResult::UpdateScreen(self.current_screen())
+            }
+            (_, UserAction::ActionPressed { action_id })
                 if action_id == GUARDIAN_CANCEL_ACTION_ID =>
             {
                 self.selected_ids.clear();
@@ -231,17 +560,88 @@ impl WorkflowEngine for GuardianHealthEngine {
     }
 
     fn engine_output(&self) -> Option<EngineOutput> {
+        let (challenge_input, sas_input, release_input) = match &self.step {
+            GuardianHealthStep::ApproveShareRelease {
+                challenge_input,
+                sas_input,
+                ..
+            } => (Some(challenge_input.clone()), Some(sas_input.clone()), None),
+            GuardianHealthStep::RecoveryChallenge { release_input, .. } => {
+                (None, None, Some(release_input.clone()))
+            }
+            _ => (None, None, None),
+        };
         Some(EngineOutput::GuardianHealth {
             selected_ids: self.selected_ids.clone(),
+            challenge_input,
+            sas_input,
+            release_input,
         })
     }
 
     fn apply_update(&mut self, update: EngineUpdate) -> bool {
         match update {
-            EngineUpdate::GuardianHealth(summary) => {
-                self.summary = summary;
-                self.selected_ids.clear();
-                self.step = GuardianHealthStep::Overview;
+            EngineUpdate::GuardianHealth(u) => {
+                match u {
+                    GuardianHealthUpdate::Summary(summary) => {
+                        self.summary = summary;
+                        self.selected_ids.clear();
+                        self.step = GuardianHealthStep::Overview;
+                    }
+                    GuardianHealthUpdate::PendingRecovery(pending) => {
+                        self.pending_recovery = Some(pending);
+                    }
+                    GuardianHealthUpdate::ChallengeStarted { challenge_b64, sas } => {
+                        self.step = GuardianHealthStep::RecoveryChallenge {
+                            challenge_b64,
+                            sas,
+                            releases_collected: 0,
+                            release_input: String::new(),
+                            error: None,
+                        };
+                    }
+                    GuardianHealthUpdate::ReleaseCollected { count } => {
+                        if let GuardianHealthStep::RecoveryChallenge {
+                            releases_collected,
+                            release_input,
+                            error,
+                            ..
+                        } = &mut self.step
+                        {
+                            *releases_collected = count;
+                            release_input.clear();
+                            *error = None;
+                        }
+                    }
+                    GuardianHealthUpdate::ReleaseRejected(msg) => {
+                        if let GuardianHealthStep::RecoveryChallenge { error, .. } = &mut self.step
+                        {
+                            *error = Some(msg);
+                        }
+                    }
+                    GuardianHealthUpdate::ReleaseApproved(release_b64) => {
+                        if let GuardianHealthStep::ApproveShareRelease {
+                            release_b64: slot,
+                            error,
+                            ..
+                        } = &mut self.step
+                        {
+                            *slot = Some(release_b64);
+                            *error = None;
+                        }
+                    }
+                    GuardianHealthUpdate::ApprovalRejected(msg) => {
+                        if let GuardianHealthStep::ApproveShareRelease {
+                            release_b64: slot,
+                            error,
+                            ..
+                        } = &mut self.step
+                        {
+                            *slot = None;
+                            *error = Some(msg);
+                        }
+                    }
+                }
                 true
             }
             _ => false,

@@ -136,7 +136,11 @@ impl AppEngine {
                     .into_iter()
                     .map(|c| (c.id().to_string(), c.display_name().to_string()))
                     .collect();
-                Box::new(GuardianHealthEngine::new(summary, contact_names))
+                let pending_recovery = vauchi.pending_recovery_summary().ok();
+                Box::new(
+                    GuardianHealthEngine::new(summary, contact_names)
+                        .with_pending_recovery(pending_recovery),
+                )
             }
             AppScreen::DuressPin => {
                 let enabled = vauchi.is_duress_enabled().unwrap_or(false);

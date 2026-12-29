@@ -359,6 +359,14 @@ pub struct AppEngine {
     pending_contact_import: bool,
     correlated_file_picker: bool,
     pending_file_pick: Option<file_picker::PendingFilePick>,
+    /// Active ADR-089 clean-device guardian recovery session (zeroized on
+    /// drop, cancel, or auth-mode change).
+    guardian_recovery_session:
+        Option<vauchi_core::recovery::root_delegated_recovery::GuardianRecoverySession>,
+    /// Deduplicated guardian share releases collected during the active
+    /// ADR-089 recovery ceremony (at most 3).
+    guardian_recovery_releases:
+        Vec<vauchi_core::recovery::root_delegated_wire::GuardianShareRelease>,
     /// A window has rendered Core's presentation and not been backgrounded
     /// since. Until then this is a background run (Android's WorkManager
     /// starts the engine cold), which wakes at the drawn background gap
@@ -691,6 +699,8 @@ impl AppEngine {
             pending_contact_import: false,
             correlated_file_picker: false,
             pending_file_pick: None,
+            guardian_recovery_session: None,
+            guardian_recovery_releases: Vec::new(),
             in_foreground: false,
             background_budget: None,
             contextual_actions: HashMap::new(),

@@ -102,9 +102,9 @@ pub use change_password::ChangePasswordEngine;
 pub use channel::{
     BackupFormSnapshot, BackupRecoveryUpdate, ContactDetailUpdate, ContactListUpdate,
     DeviceLinkJoinUpdate, DeviceLinkUpdate, DuressPinSetup, EngineOutput, EngineUpdate, FormInput,
-    GdprChoice, GdprExportUpdate, HandBackTransfer, LinkExchangeUpdate, LinkResponderUpdate,
-    MultiStageUpdate, MyInfoEntryDetailUpdate, OnboardingSnapshot, OnboardingUpdate, PendingBackup,
-    RecoveryHelpUpdate, RecoveryUpdate,
+    GdprChoice, GdprExportUpdate, GuardianHealthUpdate, HandBackTransfer, LinkExchangeUpdate,
+    LinkResponderUpdate, MultiStageUpdate, MyInfoEntryDetailUpdate, OnboardingSnapshot,
+    OnboardingUpdate, PendingBackup, RecoveryHelpUpdate, RecoveryUpdate,
 };
 pub use component::{
     A11y, AccessibilityRole, ActionListItem, Component, DropdownOption, Field, FieldRowAction,
@@ -181,9 +181,12 @@ pub use gdpr::{DataInventory, DeletionSummary, GdprEngine};
 pub use group_detail::{GroupDetailEngine, GroupFieldVisibility};
 pub use groups_list::{GroupInfo, GroupsEngine};
 pub use guardian_health::{
-    GUARDIAN_CANCEL_ACTION_ID, GUARDIAN_CANDIDATES_LIST_ID, GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID,
-    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID, GUARDIAN_VERIFY_ACTION_ID,
-    GuardianHealthEngine, build_guardian_health_screen,
+    GUARDIAN_ADD_RELEASE_ACTION_ID, GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CANCEL_ACTION_ID,
+    GUARDIAN_CANDIDATES_LIST_ID, GUARDIAN_CHALLENGE_INPUT_ID,
+    GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
+    GUARDIAN_PENDING_RECOVERY_ACTIONS_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
+    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID, GUARDIAN_START_RECOVERY_ACTION_ID,
+    GUARDIAN_VERIFY_ACTION_ID, GuardianHealthEngine, build_guardian_health_screen,
 };
 pub use help::{HelpEngine, HelpItem};
 pub use link_exchange::{

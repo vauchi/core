@@ -154,6 +154,26 @@ impl RootDelegatedGuardianStore<'_> {
         Ok(Some(share))
     }
 
+    /// Lists all ceremony IDs for which this device keeps a guardian share
+    /// (metadata only; does not decrypt secret share material).
+    pub fn list_kept_ceremony_ids(&self) -> Result<Vec<[u8; 16]>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT ceremony_id_hex FROM root_delegated_kept_shares ORDER BY updated_at DESC, ceremony_id_hex ASC",
+        )?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let hex_id = row?;
+            let bytes = hex::decode(&hex_id)
+                .map_err(|e| StorageError::Serialization(format!("ceremony_id_hex: {e}")))?;
+            let id: [u8; 16] = bytes.try_into().map_err(|_| {
+                StorageError::Serialization("ceremony_id_hex must decode to 16 bytes".into())
+            })?;
+            out.push(id);
+        }
+        Ok(out)
+    }
+
     /// Deletes a guardian-held share by `ceremony_id`.
     pub fn delete_kept_share(&self, ceremony_id: &[u8; 16]) -> Result<(), StorageError> {
         let key_hex = hex::encode(ceremony_id);

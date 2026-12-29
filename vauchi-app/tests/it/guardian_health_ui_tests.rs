@@ -362,3 +362,300 @@ fn test_guardian_selection_back_rewinds_to_overview() {
     assert_eq!(engine.current_app_screen(), &AppScreen::GuardianHealth);
     assert_eq!(back.contextual_actions[0].id, GUARDIAN_SETUP_ACTION_ID);
 }
+
+// @scenario: root_delegated_recovery.feature:Guardian maintenance distinguishes device replacement from untrusted guardian revocation
+#[test]
+fn test_guardian_health_displays_and_updates_pending_recovery_visibility() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_PENDING_RECOVERY_ACTIONS_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+
+    let mut vauchi = Vauchi::in_memory().expect("in-memory vauchi");
+    vauchi
+        .create_root_delegated_identity("Alice", "Phone")
+        .expect("create root-delegated identity");
+    add_test_contact(&vauchi, "bob-id", "Bob");
+    add_test_contact(&vauchi, "carol-id", "Carol");
+    vauchi
+        .begin_pending_recovery_tracking(&["bob-id", "carol-id"], 1, 2)
+        .expect("begin pending recovery");
+
+    let mut engine = AppEngine::new(vauchi);
+    let screen = engine.navigate_to(AppScreen::GuardianHealth);
+    assert!(
+        screen.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, detail: Some(d), .. }
+                if id == "pending_recovery_status" && d.contains("2 pending")
+        )),
+        "expected pending_recovery_status showing 2 pending"
+    );
+
+    let after_accept = match engine.handle_action(UserAction::ListItemSelected {
+        component_id: GUARDIAN_PENDING_RECOVERY_ACTIONS_ID.into(),
+        item_id: "accept_recovery:bob-id".into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after accept_recovery, got {other:?}"),
+    };
+    assert!(
+        after_accept.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, detail: Some(d), .. }
+                if id == "pending_recovery_status" && d.contains("1 pending")
+        )),
+        "expected 1 pending after accepting Bob"
+    );
+
+    let after_defer = match engine.handle_action(UserAction::ListItemSelected {
+        component_id: GUARDIAN_PENDING_RECOVERY_ACTIONS_ID.into(),
+        item_id: "defer_recovery:carol-id".into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after defer_recovery, got {other:?}"),
+    };
+    assert!(
+        !after_defer.components.iter().any(|c| matches!(
+            c,
+            Component::StatusIndicator { id, .. } if id == "pending_recovery_status"
+        )),
+        "pending_recovery_status must disappear once all contacts are accepted or deferred"
+    );
+}
+
+// @scenario: root_delegated_recovery.feature:Two-of-three guardian recovery rotates both recovery roots atomically
+#[test]
+fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtrip() {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_ADD_RELEASE_ACTION_ID,
+        GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CANCEL_ACTION_ID, GUARDIAN_CHALLENGE_INPUT_ID,
+        GUARDIAN_HELP_RELEASE_ACTION_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
+        GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+    use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
+
+    // 1. Setup owner Alice and 3 guardians (Bob, Carol, Dave) with local hybrid-sealed shares.
+    let mut alice = Vauchi::in_memory().expect("alice");
+    let setup = alice
+        .create_root_delegated_identity("Alice", "Old Phone")
+        .expect("alice root-delegated setup");
+    add_test_contact(&alice, "bob", "Bob");
+    add_test_contact(&alice, "carol", "Carol");
+    add_test_contact(&alice, "dave", "Dave");
+    let ceremony_id = [0x42u8; 16];
+    alice
+        .designate_root_delegated_guardians(ceremony_id, ["bob", "carol", "dave"])
+        .expect("designate");
+
+    let bob_kem = HybridKemKeyPair::generate();
+    let carol_kem = HybridKemKeyPair::generate();
+    let dave_kem = HybridKemKeyPair::generate();
+    let envelopes = alice
+        .prepare_local_guardian_distribution(
+            setup.emergency_seed_payload().seed(),
+            ceremony_id,
+            [
+                ("bob", &bob_kem.public_key()),
+                ("carol", &carol_kem.public_key()),
+                ("dave", &dave_kem.public_key()),
+            ],
+        )
+        .expect("prepare local distribution");
+
+    let mut bob_vauchi = Vauchi::in_memory().expect("bob");
+    bob_vauchi
+        .create_root_delegated_identity("Bob", "Bob Phone")
+        .expect("bob setup");
+    bob_vauchi
+        .store_kept_guardian_share(&bob_kem, &envelopes[0].envelope)
+        .expect("bob store share");
+
+    let mut carol_vauchi = Vauchi::in_memory().expect("carol");
+    carol_vauchi
+        .create_root_delegated_identity("Carol", "Carol Phone")
+        .expect("carol setup");
+    carol_vauchi
+        .store_kept_guardian_share(&carol_kem, &envelopes[1].envelope)
+        .expect("carol store share");
+
+    // 2. Clean device starts an ADR-089 guardian recovery challenge via AppEngine.
+    let clean_vauchi = Vauchi::in_memory().expect("clean device");
+    let mut recovering = AppEngine::new(clean_vauchi);
+    recovering.navigate_to(AppScreen::GuardianHealth);
+
+    let challenge_screen = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen with recovery challenge, got {other:?}"),
+    };
+
+    let challenge_b64 = challenge_screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::QrCode { id, data, .. } if id == "recovery_challenge_qr" => {
+                Some(data.clone())
+            }
+            _ => None,
+        })
+        .expect("recovery_challenge_qr component");
+    let sas = challenge_screen
+        .components
+        .iter()
+        .find_map(|c| match c {
+            Component::InfoPanel { id, items, .. } if id == "recovery_challenge_info" => items
+                .iter()
+                .find(|i| i.title == "Verification code (SAS)")
+                .map(|i| i.detail.clone()),
+            _ => None,
+        })
+        .expect("6-digit SAS in recovery_challenge_info");
+    assert_eq!(sas.len(), 6);
+
+    // Helper: guardian approves challenge with given SAS through AppEngine.
+    let guardian_release = |vauchi: Vauchi, sas_to_enter: &str| -> (AppEngine, Option<String>) {
+        let mut g_engine = AppEngine::new(vauchi);
+        g_engine.navigate_to(AppScreen::GuardianHealth);
+        assert!(matches!(
+            g_engine.handle_action(UserAction::ActionPressed {
+                action_id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        assert!(matches!(
+            g_engine.handle_action(UserAction::TextChanged {
+                component_id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
+                value: challenge_b64.clone(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        assert!(matches!(
+            g_engine.handle_action(UserAction::TextChanged {
+                component_id: GUARDIAN_SAS_INPUT_ID.into(),
+                value: sas_to_enter.into(),
+            }),
+            ActionResult::UpdateScreen(_)
+        ));
+        let res = g_engine.handle_action(UserAction::ActionPressed {
+            action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
+        });
+        let release_qr = match res {
+            ActionResult::UpdateScreen(s) => s.components.iter().find_map(|c| match c {
+                Component::QrCode { id, data, .. } if id == "guardian_release_qr" => {
+                    Some(data.clone())
+                }
+                _ => None,
+            }),
+            _ => None,
+        };
+        (g_engine, release_qr)
+    };
+
+    // Wrong SAS must be refused (no release QR emitted).
+    let wrong_sas = if sas == "000000" { "111111" } else { "000000" };
+    let (mut bob_engine, bad_qr) = guardian_release(bob_vauchi, wrong_sas);
+    assert!(bad_qr.is_none(), "wrong SAS must not release share");
+
+    // Matching SAS on Bob produces Bob's base64 GuardianShareRelease QR.
+    assert!(matches!(
+        bob_engine.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_SAS_INPUT_ID.into(),
+            value: sas.clone(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    let bob_release_b64 = match bob_engine.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s
+            .components
+            .iter()
+            .find_map(|c| match c {
+                Component::QrCode { id, data, .. } if id == "guardian_release_qr" => {
+                    Some(data.clone())
+                }
+                _ => None,
+            })
+            .expect("Bob guardian_release_qr"),
+        other => panic!("expected UpdateScreen with Bob release QR, got {other:?}"),
+    };
+
+    // Matching SAS on Carol produces Carol's base64 GuardianShareRelease QR.
+    let (_carol_engine, carol_release_opt) = guardian_release(carol_vauchi, &sas);
+    let carol_release_b64 = carol_release_opt.expect("Carol guardian_release_qr");
+
+    // 3. Recovering device collects Bob (1/2), deduplicates duplicate Bob (still 1/2), then Carol (2/2).
+    let collected_detail = |s: &vauchi_app::ui::ScreenModel| -> String {
+        s.components
+            .iter()
+            .find_map(|c| match c {
+                Component::InfoPanel { id, items, .. } if id == "recovery_challenge_info" => items
+                    .iter()
+                    .find(|i| i.title == "Guardian releases")
+                    .map(|i| i.detail.clone()),
+                _ => None,
+            })
+            .expect("Guardian releases row")
+    };
+
+    assert!(matches!(
+        recovering.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_RELEASE_INPUT_ID.into(),
+            value: bob_release_b64.clone(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    let after_bob = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after Bob release, got {other:?}"),
+    };
+    assert_eq!(collected_detail(&after_bob), "1 / 2");
+
+    // Duplicate Bob release must not increment count.
+    assert!(matches!(
+        recovering.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_RELEASE_INPUT_ID.into(),
+            value: bob_release_b64,
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    let after_dup = recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
+    });
+    assert!(matches!(
+        after_dup,
+        ActionResult::ShowAlert { .. } | ActionResult::UpdateScreen(_)
+    ));
+    assert_eq!(collected_detail(&recovering.current_screen()), "1 / 2");
+
+    // Carol release brings count to 2 / 2.
+    assert!(matches!(
+        recovering.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_RELEASE_INPUT_ID.into(),
+            value: carol_release_b64,
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    let after_carol = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after Carol release, got {other:?}"),
+    };
+    assert_eq!(collected_detail(&after_carol), "2 / 2");
+
+    // Cancel returns cleanly to Overview.
+    let cancelled = match recovering.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_CANCEL_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s,
+        other => panic!("expected UpdateScreen after cancel, got {other:?}"),
+    };
+    assert_eq!(cancelled.screen_id, "guardian_health");
+    assert_eq!(cancelled.contextual_actions[0].id, GUARDIAN_SETUP_ACTION_ID);
+}

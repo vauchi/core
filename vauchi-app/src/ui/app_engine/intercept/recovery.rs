@@ -377,7 +377,7 @@ impl AppEngine {
         &mut self,
     ) -> Option<ActionResult> {
         let selected_ids = match self.engine.engine_output() {
-            Some(crate::ui::EngineOutput::GuardianHealth { selected_ids }) => selected_ids,
+            Some(crate::ui::EngineOutput::GuardianHealth { selected_ids, .. }) => selected_ids,
             _ => return None,
         };
         if selected_ids.len() != 3 {
@@ -398,7 +398,9 @@ impl AppEngine {
         {
             Ok(summary) => {
                 self.engine
-                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(summary));
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                        crate::ui::GuardianHealthUpdate::Summary(summary),
+                    ));
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
@@ -437,13 +439,204 @@ impl AppEngine {
         match result {
             Ok(updated) => {
                 self.engine
-                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(updated));
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                        crate::ui::GuardianHealthUpdate::Summary(updated),
+                    ));
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
                 title: "Guardian Recovery".into(),
                 message: "Could not update guardian status.".into(),
             }),
+        }
+    }
+
+    /// Intercept per-contact pending-recovery acceptance or deferral on
+    /// `AppScreen::GuardianHealth` (ADR-089 Slice 8).
+    pub(in crate::ui::app_engine) fn intercept_guardian_pending_recovery_action(
+        &mut self,
+        item_id: &str,
+    ) -> Option<ActionResult> {
+        let (verb, contact_id) = item_id.split_once(':')?;
+        let result = match verb {
+            "accept_recovery" => self.vauchi.mark_contact_recovery_accepted(contact_id),
+            "defer_recovery" => self.vauchi.defer_contact_recovery(contact_id),
+            _ => return None,
+        };
+        match result {
+            Ok(pending) => {
+                self.engine
+                    .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                        crate::ui::GuardianHealthUpdate::PendingRecovery(pending),
+                    ));
+                Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+            }
+            Err(_) => Some(ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not update pending recovery status.".into(),
+            }),
+        }
+    }
+
+    /// Clean-device step 1: starts an unverified ADR-089 recovery challenge
+    /// with bound 6-digit SAS and stores the ephemeral session in memory.
+    pub(in crate::ui::app_engine) fn intercept_guardian_start_recovery_action(
+        &mut self,
+    ) -> ActionResult {
+        use base64::Engine as _;
+        const CHALLENGE_TTL_SECS: u64 = 900;
+        let Ok(session) = self
+            .vauchi
+            .start_guardian_recovery_challenge(CHALLENGE_TTL_SECS)
+        else {
+            return ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not start guardian recovery.".into(),
+            };
+        };
+        let Ok(bytes) = session.challenge().to_bytes() else {
+            return ActionResult::ShowAlert {
+                title: "Guardian Recovery".into(),
+                message: "Could not encode recovery challenge.".into(),
+            };
+        };
+        let challenge_b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        let sas = session.sas().to_string();
+        self.guardian_recovery_session = Some(session);
+        self.guardian_recovery_releases.clear();
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                crate::ui::GuardianHealthUpdate::ChallengeStarted { challenge_b64, sas },
+            ));
+        ActionResult::UpdateScreen(self.engine.current_screen())
+    }
+
+    /// Clean-device step 2: parses and deduplicates a local base64
+    /// `GuardianShareRelease` bound to the active recovery challenge.
+    pub(in crate::ui::app_engine) fn intercept_guardian_add_release_action(
+        &mut self,
+    ) -> Option<ActionResult> {
+        use base64::Engine as _;
+        const MAX_RELEASE_B64_LEN: usize = 4096;
+        let release_input = match self.engine.engine_output() {
+            Some(crate::ui::EngineOutput::GuardianHealth {
+                release_input: Some(s),
+                ..
+            }) => s,
+            _ => return None,
+        };
+        let trimmed = release_input.trim();
+        let reject = |this: &mut Self, msg: &str| {
+            this.engine
+                .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                    crate::ui::GuardianHealthUpdate::ReleaseRejected(msg.to_string()),
+                ));
+            Some(ActionResult::UpdateScreen(this.engine.current_screen()))
+        };
+        if trimmed.is_empty() || trimmed.len() > MAX_RELEASE_B64_LEN {
+            return reject(self, "Invalid guardian share release payload.");
+        }
+        let Some(session) = &self.guardian_recovery_session else {
+            return reject(self, "No active recovery challenge.");
+        };
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(trimmed) else {
+            return reject(self, "Could not decode guardian share release.");
+        };
+        let Ok(release) =
+            vauchi_core::recovery::root_delegated_wire::GuardianShareRelease::from_bytes(&bytes)
+        else {
+            return reject(self, "Malformed guardian share release.");
+        };
+        if release.challenge_id != session.challenge().challenge_id {
+            return reject(
+                self,
+                "Share release does not match this recovery challenge.",
+            );
+        }
+        if self
+            .guardian_recovery_releases
+            .iter()
+            .any(|r| r.ceremony_id == release.ceremony_id && r.share_index == release.share_index)
+        {
+            return reject(self, "This guardian share release was already added.");
+        }
+        if self.guardian_recovery_releases.len() >= 3 {
+            return reject(self, "At most 3 guardian share releases can be collected.");
+        }
+        self.guardian_recovery_releases.push(release);
+        let count = self.guardian_recovery_releases.len();
+        self.engine
+            .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                crate::ui::GuardianHealthUpdate::ReleaseCollected { count },
+            ));
+        Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+    }
+
+    /// Guardian-side step: verifies the in-person 6-digit SAS against the
+    /// owner's challenge and seals the guardian's kept share for local QR return.
+    pub(in crate::ui::app_engine) fn intercept_guardian_approve_release_action(
+        &mut self,
+    ) -> Option<ActionResult> {
+        use base64::Engine as _;
+        const MAX_CHALLENGE_B64_LEN: usize = 8192;
+        let (challenge_input, sas_input) = match self.engine.engine_output() {
+            Some(crate::ui::EngineOutput::GuardianHealth {
+                challenge_input: Some(c),
+                sas_input: Some(s),
+                ..
+            }) => (c, s),
+            _ => return None,
+        };
+        let reject = |this: &mut Self, msg: &str| {
+            this.engine
+                .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                    crate::ui::GuardianHealthUpdate::ApprovalRejected(msg.to_string()),
+                ));
+            Some(ActionResult::UpdateScreen(this.engine.current_screen()))
+        };
+        let trimmed_challenge = challenge_input.trim();
+        let trimmed_sas = sas_input.trim();
+        if trimmed_challenge.is_empty() || trimmed_challenge.len() > MAX_CHALLENGE_B64_LEN {
+            return reject(self, "Invalid recovery challenge.");
+        }
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(trimmed_challenge) else {
+            return reject(self, "Could not decode recovery challenge.");
+        };
+        let Ok(challenge) =
+            vauchi_core::recovery::root_delegated_wire::RootRecoveryChallenge::from_bytes(&bytes)
+        else {
+            return reject(self, "Malformed recovery challenge.");
+        };
+        let Ok(ceremony_ids) = self
+            .vauchi
+            .storage()
+            .root_delegated_guardians()
+            .list_kept_ceremony_ids()
+        else {
+            return reject(self, "Could not read kept guardian shares.");
+        };
+        let Some(ceremony_id) = ceremony_ids.first() else {
+            return reject(self, "No guardian share is stored on this device.");
+        };
+        match self
+            .vauchi
+            .approve_and_release_guardian_share(ceremony_id, &challenge, trimmed_sas)
+        {
+            Ok(release) => match release.to_bytes() {
+                Ok(out) => {
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(out);
+                    self.engine
+                        .apply_update(crate::ui::EngineUpdate::GuardianHealth(
+                            crate::ui::GuardianHealthUpdate::ReleaseApproved(b64),
+                        ));
+                    Some(ActionResult::UpdateScreen(self.engine.current_screen()))
+                }
+                Err(_) => reject(self, "Could not encode guardian share release."),
+            },
+            Err(_) => reject(
+                self,
+                "Verification failed: check the 6-digit code and challenge expiry.",
+            ),
         }
     }
 }

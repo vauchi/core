@@ -44,6 +44,8 @@ impl AppEngine {
         self.cancel_ble_handshake_session();
         self.cancel_multi_stage_session();
         self.cancel_recovery_link();
+        self.guardian_recovery_session = None;
+        self.guardian_recovery_releases.clear();
         #[cfg(all(feature = "network-http", feature = "storage"))]
         {
             self.cancel_device_link_session();

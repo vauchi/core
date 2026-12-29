@@ -424,19 +424,16 @@ fn test_guardian_health_displays_and_updates_pending_recovery_visibility() {
     );
 }
 
-// @scenario: root_delegated_recovery.feature:Two-of-three guardian recovery rotates both recovery roots atomically
-#[test]
-fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtrip() {
-    use vauchi_app::ui::{
-        ActionResult, AppEngine, AppScreen, GUARDIAN_ADD_RELEASE_ACTION_ID,
-        GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CANCEL_ACTION_ID, GUARDIAN_CHALLENGE_INPUT_ID,
-        GUARDIAN_HELP_RELEASE_ACTION_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
-        GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
-    };
+fn setup_owner_and_two_guardians(
+    ceremony_id: [u8; 16],
+) -> (
+    vauchi_core::api::Vauchi,
+    vauchi_core::api::Vauchi,
+    vauchi_core::api::Vauchi,
+) {
     use vauchi_core::api::Vauchi;
     use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
 
-    // 1. Setup owner Alice and 3 guardians (Bob, Carol, Dave) with local hybrid-sealed shares.
     let mut alice = Vauchi::in_memory().expect("alice");
     let setup = alice
         .create_root_delegated_identity("Alice", "Old Phone")
@@ -444,7 +441,6 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
     add_test_contact(&alice, "bob", "Bob");
     add_test_contact(&alice, "carol", "Carol");
     add_test_contact(&alice, "dave", "Dave");
-    let ceremony_id = [0x42u8; 16];
     alice
         .designate_root_delegated_guardians(ceremony_id, ["bob", "carol", "dave"])
         .expect("designate");
@@ -464,34 +460,37 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
         )
         .expect("prepare local distribution");
 
-    let mut bob_vauchi = Vauchi::in_memory().expect("bob");
-    bob_vauchi
-        .create_root_delegated_identity("Bob", "Bob Phone")
+    let mut bob = Vauchi::in_memory().expect("bob");
+    bob.create_root_delegated_identity("Bob", "Bob Phone")
         .expect("bob setup");
-    bob_vauchi
-        .store_kept_guardian_share(&bob_kem, &envelopes[0].envelope)
+    bob.store_kept_guardian_share(&bob_kem, &envelopes[0].envelope)
         .expect("bob store share");
 
-    let mut carol_vauchi = Vauchi::in_memory().expect("carol");
-    carol_vauchi
+    let mut carol = Vauchi::in_memory().expect("carol");
+    carol
         .create_root_delegated_identity("Carol", "Carol Phone")
         .expect("carol setup");
-    carol_vauchi
+    carol
         .store_kept_guardian_share(&carol_kem, &envelopes[1].envelope)
         .expect("carol store share");
 
-    // 2. Clean device starts an ADR-089 guardian recovery challenge via AppEngine.
-    let clean_vauchi = Vauchi::in_memory().expect("clean device");
-    let mut recovering = AppEngine::new(clean_vauchi);
-    recovering.navigate_to(AppScreen::GuardianHealth);
+    (alice, bob, carol)
+}
 
+fn start_clean_device_challenge() -> (vauchi_app::ui::AppEngine, String, String) {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
+    };
+    use vauchi_core::api::Vauchi;
+
+    let mut recovering = AppEngine::new(Vauchi::in_memory().expect("clean device"));
+    recovering.navigate_to(AppScreen::GuardianHealth);
     let challenge_screen = match recovering.handle_action(UserAction::ActionPressed {
         action_id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
     }) {
         ActionResult::UpdateScreen(s) => s,
         other => panic!("expected UpdateScreen with recovery challenge, got {other:?}"),
     };
-
     let challenge_b64 = challenge_screen
         .components
         .iter()
@@ -513,50 +512,69 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
             _ => None,
         })
         .expect("6-digit SAS in recovery_challenge_info");
-    assert_eq!(sas.len(), 6);
+    (recovering, challenge_b64, sas)
+}
 
-    // Helper: guardian approves challenge with given SAS through AppEngine.
-    let guardian_release = |vauchi: Vauchi, sas_to_enter: &str| -> (AppEngine, Option<String>) {
-        let mut g_engine = AppEngine::new(vauchi);
-        g_engine.navigate_to(AppScreen::GuardianHealth);
-        assert!(matches!(
-            g_engine.handle_action(UserAction::ActionPressed {
-                action_id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        assert!(matches!(
-            g_engine.handle_action(UserAction::TextChanged {
-                component_id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
-                value: challenge_b64.clone(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        assert!(matches!(
-            g_engine.handle_action(UserAction::TextChanged {
-                component_id: GUARDIAN_SAS_INPUT_ID.into(),
-                value: sas_to_enter.into(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        let res = g_engine.handle_action(UserAction::ActionPressed {
-            action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
-        });
-        let release_qr = match res {
-            ActionResult::UpdateScreen(s) => s.components.iter().find_map(|c| match c {
-                Component::QrCode { id, data, .. } if id == "guardian_release_qr" => {
-                    Some(data.clone())
-                }
-                _ => None,
-            }),
-            _ => None,
-        };
-        (g_engine, release_qr)
+fn guardian_attempt_release(
+    vauchi: vauchi_core::api::Vauchi,
+    challenge_b64: &str,
+    sas_to_enter: &str,
+) -> (vauchi_app::ui::AppEngine, Option<String>) {
+    use vauchi_app::ui::{
+        ActionResult, AppEngine, AppScreen, GUARDIAN_APPROVE_RELEASE_ACTION_ID,
+        GUARDIAN_CHALLENGE_INPUT_ID, GUARDIAN_HELP_RELEASE_ACTION_ID, GUARDIAN_SAS_INPUT_ID,
+        UserAction,
     };
+
+    let mut g_engine = AppEngine::new(vauchi);
+    g_engine.navigate_to(AppScreen::GuardianHealth);
+    assert!(matches!(
+        g_engine.handle_action(UserAction::ActionPressed {
+            action_id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    assert!(matches!(
+        g_engine.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
+            value: challenge_b64.to_string(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    assert!(matches!(
+        g_engine.handle_action(UserAction::TextChanged {
+            component_id: GUARDIAN_SAS_INPUT_ID.into(),
+            value: sas_to_enter.to_string(),
+        }),
+        ActionResult::UpdateScreen(_)
+    ));
+    let release_qr = match g_engine.handle_action(UserAction::ActionPressed {
+        action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
+    }) {
+        ActionResult::UpdateScreen(s) => s.components.iter().find_map(|c| match c {
+            Component::QrCode { id, data, .. } if id == "guardian_release_qr" => Some(data.clone()),
+            _ => None,
+        }),
+        _ => None,
+    };
+    (g_engine, release_qr)
+}
+
+// @scenario: root_delegated_recovery.feature:Two-of-three guardian recovery rotates both recovery roots atomically
+#[test]
+fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtrip() {
+    use vauchi_app::ui::{
+        ActionResult, GUARDIAN_ADD_RELEASE_ACTION_ID, GUARDIAN_APPROVE_RELEASE_ACTION_ID,
+        GUARDIAN_CANCEL_ACTION_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID, UserAction,
+    };
+
+    let (_alice, bob_vauchi, carol_vauchi) = setup_owner_and_two_guardians([0x42u8; 16]);
+    let (mut recovering, challenge_b64, sas) = start_clean_device_challenge();
+    assert_eq!(sas.len(), 6);
 
     // Wrong SAS must be refused (no release QR emitted).
     let wrong_sas = if sas == "000000" { "111111" } else { "000000" };
-    let (mut bob_engine, bad_qr) = guardian_release(bob_vauchi, wrong_sas);
+    let (mut bob_engine, bad_qr) = guardian_attempt_release(bob_vauchi, &challenge_b64, wrong_sas);
     assert!(bad_qr.is_none(), "wrong SAS must not release share");
 
     // Matching SAS on Bob produces Bob's base64 GuardianShareRelease QR.
@@ -584,7 +602,8 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
     };
 
     // Matching SAS on Carol produces Carol's base64 GuardianShareRelease QR.
-    let (_carol_engine, carol_release_opt) = guardian_release(carol_vauchi, &sas);
+    let (_carol_engine, carol_release_opt) =
+        guardian_attempt_release(carol_vauchi, &challenge_b64, &sas);
     let carol_release_b64 = carol_release_opt.expect("Carol guardian_release_qr");
 
     // 3. Recovering device collects Bob (1/2), deduplicates duplicate Bob (still 1/2), then Carol (2/2).
@@ -665,138 +684,28 @@ fn test_guardian_recovery_challenge_and_in_person_guardian_share_release_roundtr
 fn test_guardian_recovery_completes_atomic_emergency_rotation_through_app_engine() {
     use base64::Engine as _;
     use vauchi_app::ui::{
-        ActionResult, AppEngine, AppScreen, GUARDIAN_ADD_RELEASE_ACTION_ID,
-        GUARDIAN_APPROVE_RELEASE_ACTION_ID, GUARDIAN_CHALLENGE_INPUT_ID,
-        GUARDIAN_COMPLETE_ROTATION_ACTION_ID, GUARDIAN_DISPLAY_NAME_INPUT_ID,
-        GUARDIAN_DONE_ROTATION_ACTION_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
-        GUARDIAN_IDENTITY_ID_INPUT_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
-        GUARDIAN_START_RECOVERY_ACTION_ID, UserAction,
+        ActionResult, GUARDIAN_ADD_RELEASE_ACTION_ID, GUARDIAN_COMPLETE_ROTATION_ACTION_ID,
+        GUARDIAN_DISPLAY_NAME_INPUT_ID, GUARDIAN_DONE_ROTATION_ACTION_ID,
+        GUARDIAN_IDENTITY_ID_INPUT_ID, GUARDIAN_RELEASE_INPUT_ID, UserAction,
     };
-    use vauchi_core::api::Vauchi;
-    use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
     use vauchi_core::recovery::root_delegated_wire::EmergencyRotationCertificate;
 
-    // 1. Setup owner Alice and 3 guardians.
-    let mut alice = Vauchi::in_memory().expect("alice");
-    let setup = alice
-        .create_root_delegated_identity("Alice", "Old Phone")
-        .expect("alice setup");
+    let (alice, bob_vauchi, carol_vauchi) = setup_owner_and_two_guardians([0x99u8; 16]);
     let old_state = alice
         .own_root_delegated_state()
         .expect("load state")
         .expect("some state");
     let identity_id_hex = hex::encode(old_state.identity_id());
-    add_test_contact(&alice, "bob", "Bob");
-    add_test_contact(&alice, "carol", "Carol");
-    add_test_contact(&alice, "dave", "Dave");
-    let ceremony_id = [0x99u8; 16];
-    alice
-        .designate_root_delegated_guardians(ceremony_id, ["bob", "carol", "dave"])
-        .expect("designate");
 
-    let bob_kem = HybridKemKeyPair::generate();
-    let carol_kem = HybridKemKeyPair::generate();
-    let dave_kem = HybridKemKeyPair::generate();
-    let envelopes = alice
-        .prepare_local_guardian_distribution(
-            setup.emergency_seed_payload().seed(),
-            ceremony_id,
-            [
-                ("bob", &bob_kem.public_key()),
-                ("carol", &carol_kem.public_key()),
-                ("dave", &dave_kem.public_key()),
-            ],
-        )
-        .expect("distribute");
+    let (mut recovering, challenge_b64, sas) = start_clean_device_challenge();
+    let bob_release = guardian_attempt_release(bob_vauchi, &challenge_b64, &sas)
+        .1
+        .expect("bob release qr");
+    let carol_release = guardian_attempt_release(carol_vauchi, &challenge_b64, &sas)
+        .1
+        .expect("carol release qr");
 
-    let mut bob_vauchi = Vauchi::in_memory().expect("bob");
-    bob_vauchi
-        .create_root_delegated_identity("Bob", "Bob Phone")
-        .expect("bob setup");
-    bob_vauchi
-        .store_kept_guardian_share(&bob_kem, &envelopes[0].envelope)
-        .expect("bob store");
-
-    let mut carol_vauchi = Vauchi::in_memory().expect("carol");
-    carol_vauchi
-        .create_root_delegated_identity("Carol", "Carol Phone")
-        .expect("carol setup");
-    carol_vauchi
-        .store_kept_guardian_share(&carol_kem, &envelopes[1].envelope)
-        .expect("carol store");
-
-    // 2. Clean device starts challenge and collects Bob + Carol releases.
-    let mut recovering = AppEngine::new(Vauchi::in_memory().expect("clean"));
-    recovering.navigate_to(AppScreen::GuardianHealth);
-    let challenge_screen = match recovering.handle_action(UserAction::ActionPressed {
-        action_id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
-    }) {
-        ActionResult::UpdateScreen(s) => s,
-        other => panic!("expected challenge screen, got {other:?}"),
-    };
-    let challenge_b64 = challenge_screen
-        .components
-        .iter()
-        .find_map(|c| match c {
-            Component::QrCode { id, data, .. } if id == "recovery_challenge_qr" => {
-                Some(data.clone())
-            }
-            _ => None,
-        })
-        .expect("challenge qr");
-    let sas = challenge_screen
-        .components
-        .iter()
-        .find_map(|c| match c {
-            Component::InfoPanel { id, items, .. } if id == "recovery_challenge_info" => items
-                .iter()
-                .find(|i| i.title == "Verification code (SAS)")
-                .map(|i| i.detail.clone()),
-            _ => None,
-        })
-        .expect("sas");
-
-    let approve = |v: Vauchi| -> String {
-        let mut g = AppEngine::new(v);
-        g.navigate_to(AppScreen::GuardianHealth);
-        assert!(matches!(
-            g.handle_action(UserAction::ActionPressed {
-                action_id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        assert!(matches!(
-            g.handle_action(UserAction::TextChanged {
-                component_id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
-                value: challenge_b64.clone(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        assert!(matches!(
-            g.handle_action(UserAction::TextChanged {
-                component_id: GUARDIAN_SAS_INPUT_ID.into(),
-                value: sas.clone(),
-            }),
-            ActionResult::UpdateScreen(_)
-        ));
-        match g.handle_action(UserAction::ActionPressed {
-            action_id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
-        }) {
-            ActionResult::UpdateScreen(s) => s
-                .components
-                .iter()
-                .find_map(|c| match c {
-                    Component::QrCode { id, data, .. } if id == "guardian_release_qr" => {
-                        Some(data.clone())
-                    }
-                    _ => None,
-                })
-                .expect("release qr"),
-            other => panic!("expected release qr screen, got {other:?}"),
-        }
-    };
-
-    for release_b64 in [approve(bob_vauchi), approve(carol_vauchi)] {
+    for release_b64 in [bob_release, carol_release] {
         assert!(matches!(
             recovering.handle_action(UserAction::TextChanged {
                 component_id: GUARDIAN_RELEASE_INPUT_ID.into(),

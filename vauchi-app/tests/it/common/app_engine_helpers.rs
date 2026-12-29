@@ -359,3 +359,35 @@ pub fn for_the_hardware(commands: impl IntoIterator<Item = Command>) -> (Vec<Com
     }
     (radio, wakeups)
 }
+
+/// Extract the QR data string for a named `Component::QrCode` from a screen.
+pub fn qr_data(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
+    screen
+        .components
+        .iter()
+        .find_map(|component| match component {
+            vauchi_app::ui::Component::QrCode {
+                id: candidate,
+                data,
+                ..
+            } if candidate == id => Some(data.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing QR {id}"))
+}
+
+/// Extract the text content for a named `Component::Text` from a screen.
+pub fn text_content(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
+    screen
+        .components
+        .iter()
+        .find_map(|component| match component {
+            vauchi_app::ui::Component::Text {
+                id: candidate,
+                content,
+                ..
+            } if candidate == id => Some(content.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing text {id}"))
+}

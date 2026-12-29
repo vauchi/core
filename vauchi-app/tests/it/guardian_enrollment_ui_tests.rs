@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use crate::common::app_engine_helpers::{qr_data as qr_data_named, text_content};
 use base64::Engine as _;
 use vauchi_app::ui::guardian_health::{
     GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID, GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID,
@@ -307,34 +308,4 @@ fn test_owner_and_three_guardian_uis_complete_guided_onboarding_together() {
 
     assert_eq!(*owner.current_app_screen(), AppScreen::MyInfo);
     assert!(!owner.vauchi().guided_onboarding_in_progress().unwrap());
-}
-
-fn qr_data_named(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
-    screen
-        .components
-        .iter()
-        .find_map(|component| match component {
-            Component::QrCode {
-                id: candidate,
-                data,
-                ..
-            } if candidate == id => Some(data.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing QR {id}"))
-}
-
-fn text_content(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
-    screen
-        .components
-        .iter()
-        .find_map(|component| match component {
-            Component::Text {
-                id: candidate,
-                content,
-                ..
-            } if candidate == id => Some(content.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing text {id}"))
 }

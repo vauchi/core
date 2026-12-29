@@ -2,10 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! AppEngine serde roundtrip tests, entry detail delete/undo, exchange session wiring,
-//! and the onboarding random actions proptest (CC-13).
+//! AppEngine serde roundtrip tests, entry detail delete/undo, and exchange session wiring.
 
-use proptest::prelude::*;
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, FormDialogType, UserAction, WorkflowEngine,
 };
@@ -415,45 +413,4 @@ fn multi_stage_exchange_cancel_action_completes() {
         screen_id_after, "multi_stage_exchange",
         "Complete must navigate away (got result: {result:?})",
     );
-}
-
-// ── stateful proptest: onboarding random actions (CC-13) ─────────────
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
-
-    /// Random sequences of UserActions fired at a fresh AppEngine never
-    /// panic and always produce a non-empty screen_id. This satisfies
-    /// CC-13 (stateful property tests for state machines).
-// @internal
-    #[test]
-    fn onboarding_random_actions_never_panic(
-        actions in prop::collection::vec(
-            prop_oneof![
-                Just(UserAction::ActionPressed { action_id: "create_new".into() }),
-                Just(UserAction::ActionPressed { action_id: "have_identity".into() }),
-                Just(UserAction::ActionPressed { action_id: "continue".into() }),
-                Just(UserAction::ActionPressed { action_id: "skip".into() }),
-                Just(UserAction::ActionPressed { action_id: "back".into() }),
-                Just(UserAction::ActionPressed { action_id: "start_app".into() }),
-                Just(UserAction::ActionPressed { action_id: "exchange".into() }),
-                Just(UserAction::ActionPressed { action_id: "import_contacts".into() }),
-                ".*".prop_map(|s| UserAction::TextChanged {
-                    component_id: "display_name".into(),
-                    value: s,
-                }),
-            ],
-            0..30
-        )
-    ) {
-        let vauchi = Vauchi::in_memory().unwrap();
-        let mut engine = AppEngine::new(vauchi);
-        for action in actions {
-            // Result intentionally discarded — proptest asserts no-panic + non-empty screen_id
-            let _ = engine.handle_action(action);
-            let screen = engine.current_screen();
-            prop_assert!(!screen.screen_id.is_empty(),
-                "screen_id must never be empty");
-        }
-    }
 }

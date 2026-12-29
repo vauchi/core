@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use crate::common::app_engine_helpers::{qr_data, text_content};
 use vauchi_app::ui::root_device_join::{
     ROOT_DEVICE_AUTHORIZE_ADD_ACTION_ID, ROOT_DEVICE_AUTHORIZE_REPLACE_ACTION_ID,
     ROOT_DEVICE_CANCEL_ACTION_ID, ROOT_DEVICE_CHALLENGE_INPUT_ID, ROOT_DEVICE_JOIN_ACTION_ID,
@@ -16,36 +17,6 @@ fn set_text(engine: &mut AppEngine, id: &str, value: &str) {
         component_id: id.into(),
         value: value.into(),
     });
-}
-
-fn qr_data(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
-    screen
-        .components
-        .iter()
-        .find_map(|component| match component {
-            Component::QrCode {
-                id: candidate,
-                data,
-                ..
-            } if candidate == id => Some(data.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing QR {id}"))
-}
-
-fn text_content(screen: &vauchi_app::ui::ScreenModel, id: &str) -> String {
-    screen
-        .components
-        .iter()
-        .find_map(|component| match component {
-            Component::Text {
-                id: candidate,
-                content,
-                ..
-            } if candidate == id => Some(content.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("missing text {id}"))
 }
 
 // @scenario: root_delegated_recovery :: Routine device replacement with the root preserves retained devices and retires the lost phone

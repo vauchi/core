@@ -147,7 +147,6 @@ mod contract_tui_desktop_consumer_tests;
 mod cover_payload_tests;
 mod crash_recovery_tests;
 mod cross_kind_merge_adoption_tests;
-mod cross_platform_sync_tests;
 mod crypto_cek_tests;
 mod crypto_encryption_tests;
 mod crypto_hkdf_tests;

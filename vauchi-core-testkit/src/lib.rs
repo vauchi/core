@@ -39,49 +39,32 @@
 //! accretes parameters — that recreates the long-parameter smell inside
 //! the test tree. A genuinely unique arrange phase stays inline.
 
-#[allow(dead_code)]
 pub mod card_update;
 pub mod cohort_relay;
 pub mod cohort_store;
-#[allow(dead_code)]
 pub mod device_sync;
 mod escrow_store;
 mod exchange_store;
-#[allow(dead_code)]
 pub mod field_validation_helpers;
-#[allow(dead_code)]
-pub mod fixtures;
-#[allow(dead_code)]
 pub mod helpers;
-#[allow(dead_code)]
 pub mod keychain;
 pub mod link_qr;
 pub mod linked_peer;
-#[allow(dead_code)]
 pub mod lost_phone;
 mod mailbox_store;
-#[allow(dead_code)]
 pub mod meeting;
 pub mod mock_relay;
 mod mock_relay_wire;
 pub mod moving_clock;
-#[allow(dead_code)]
 pub mod per_device;
-#[allow(dead_code)]
 pub mod qr_sessions;
-#[allow(dead_code)]
 pub mod recovered_phone;
 pub mod relay_installs;
 pub mod request_limit;
 pub mod scenarios;
-#[allow(dead_code)]
 pub mod signed_gateway;
 pub mod snapshot_file;
-#[allow(dead_code)]
-pub mod strategies;
-#[allow(dead_code)]
 pub mod two_recipient;
-#[allow(dead_code)]
 pub mod verifiers;
 
 /// The sibling `locales` checkout. Prefers `VAUCHI_LOCALES_DIR` (exported by

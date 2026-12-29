@@ -18,8 +18,6 @@ mod app;
 #[cfg(test)]
 mod app_keyring_tests;
 mod app_locked;
-#[cfg(test)]
-mod app_navigation;
 mod app_presentation;
 mod callback_gate;
 #[cfg(test)]
@@ -36,8 +34,6 @@ mod kept_pick_tests;
 pub(crate) mod platform_event;
 #[cfg(test)]
 pub use app::*;
-#[cfg(test)]
-pub use app_navigation::*;
 pub use app_presentation::*;
 pub use i18n::*;
 

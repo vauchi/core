@@ -8,8 +8,6 @@
 //! Vauchi has no "accounts" — the device IS the identity. This module handles
 //! the self-sovereign act of destroying your own cryptographic identity.
 
-use std::path::Path;
-
 use base64::Engine;
 
 use crate::identity::Identity;
@@ -20,31 +18,6 @@ use crate::storage::{DeletionState, Storage, StorageError};
 
 /// Duration of deletion grace period in seconds (7 days).
 const DELETION_GRACE_PERIOD_SECS: u64 = 7 * 24 * 60 * 60;
-
-/// Deletes all local identity data with secure overwrite.
-///
-/// Uses `secure_overwrite_file` to overwrite database files with random data
-/// and zeros before unlinking, preventing forensic recovery (#200a).
-///
-/// After calling this, the Storage instance should not be used.
-pub fn delete_identity_data<P: AsRef<Path>>(db_path: P) -> Result<(), DeletionError> {
-    let path = db_path.as_ref();
-
-    // Securely overwrite the database file and WAL/journal files
-    for suffix in &["", "-wal", "-shm", "-journal"] {
-        let file_path = if suffix.is_empty() {
-            path.to_path_buf()
-        } else {
-            path.with_extension(format!("db{}", suffix))
-        };
-        if file_path.exists() {
-            super::shred::secure_overwrite_file_public(&file_path)
-                .map_err(|e| DeletionError::DeletionFailed(e.to_string()))?;
-        }
-    }
-
-    Ok(())
-}
 
 /// What the identity's deletion carries out when it runs (#711, #916).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

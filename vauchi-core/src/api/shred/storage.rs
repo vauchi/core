@@ -18,11 +18,6 @@ use super::{
 };
 pub(super) use crate::storage::secure_file::secure_overwrite_file;
 
-/// Public entry point for secure file overwrite, callable from other modules.
-pub(crate) fn secure_overwrite_file_public(path: &Path) -> Result<(), std::io::Error> {
-    secure_overwrite_file(path)
-}
-
 /// Deletes every key in secure storage that opens stored data, the BRK
 /// with the SMK (ADR-033 amendment 2026-11-07), and the notice rollback
 /// anchor, which would refuse the next profile made here

@@ -300,11 +300,6 @@ impl BackupKey {
         }
     }
 
-    /// Creates a backup key from an existing symmetric key.
-    pub fn from_symmetric_key(key: SymmetricKey) -> Self {
-        Self { key }
-    }
-
     /// Creates a backup key from raw bytes.
     ///
     /// # Errors
@@ -323,11 +318,6 @@ impl BackupKey {
     /// Returns the underlying symmetric key.
     pub fn symmetric_key(&self) -> &SymmetricKey {
         &self.key
-    }
-
-    /// Returns a clone of the underlying symmetric key.
-    pub fn to_symmetric_key(&self) -> SymmetricKey {
-        self.key.clone()
     }
 
     /// Returns the raw key bytes.

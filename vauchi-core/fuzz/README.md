@@ -3,7 +3,7 @@
 
 # Fuzz Targets
 
-12 fuzz targets covering protocol parsing, crypto boundaries, and data
+11 fuzz targets covering protocol parsing, crypto boundaries, and data
 serialization.
 
 ## Targets
@@ -17,7 +17,6 @@ serialization.
 | `fuzz_recovery_claim` | `recovery` | Recovery claim parsing |
 | `fuzz_nfc_payload` | `exchange::nfc` | NFC payload parsing (VNFC magic bytes) |
 | `fuzz_ble_payload` | `exchange::ble` | BLE advertisement payload parsing |
-| `fuzz_ble_advertisement` | `exchange::ble` | BLE advertisement frame parsing |
 | `fuzz_exchange_payload` | `exchange` | Generic exchange payload parsing |
 | `fuzz_encrypted_exchange` | `exchange` | Encrypted exchange envelope parsing |
 | `fuzz_ratchet_state` | `crypto::ratchet` | Ratchet state deserialization |

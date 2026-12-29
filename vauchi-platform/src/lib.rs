@@ -65,33 +65,19 @@ pub use diagnostic::{
 };
 pub use domain_command::{DomainCommand, DomainCommandResult};
 pub use error::{KeychainError, MobileError};
-pub use exchange::{
-    MobileBleLinkDirection, MobileCommand, MobileEvent, MobileExchangeState, MobileNetworkCost,
-};
+pub use exchange::{MobileBleLinkDirection, MobileCommand, MobileEvent, MobileNetworkCost};
 pub use mobile_import::{MobileImportResult, MobileImportWarning};
 pub use platform_app_engine::{HandedOverSecret, PlatformAppEngine, PlatformEventListener};
 #[doc(hidden)]
 pub use platform_app_engine_test_helpers::PlatformAppEngineTestHelpers;
 pub use types::{
     MobileAhaMoment, MobileAhaMomentType, MobileAuthMode, MobileAvatarTokens,
-    MobileBiometricUnlockOutcome, MobileBorderRadiusTokens, MobileBroadcastResult,
-    MobileConsentRecord, MobileConsentStatus, MobileConsentType, MobileContact, MobileContactCard,
-    MobileContactField, MobileContactTrustLevel, MobileDecoyContact, MobileDeletionInfo,
-    MobileDeletionState, MobileDeliveryRecord, MobileDeliveryStatus, MobileDeliverySummary,
-    MobileDemoContact, MobileDemoContactState, MobileDesignTokens, MobileDeviceDeliveryRecord,
-    MobileDeviceDeliveryStatus, MobileDeviceInfo, MobileDeviceJoinResult,
-    MobileDeviceLinkConfirmation, MobileDeviceLinkData, MobileDeviceLinkInfo,
-    MobileDeviceLinkRequest, MobileDeviceLinkResult, MobileEmergencyConfig, MobileExchangeResult,
-    MobileFieldNote, MobileFieldType, MobileGdprExport, MobileLabelContactBadge,
-    MobileLabelContactRow, MobileLabelContactStatus, MobileLocaleInfo, MobileMotionTokens,
-    MobileNotificationCategory, MobileOnboardingProgress, MobileOnboardingStep,
-    MobilePendingNotification, MobileRecoveryClaim, MobileRecoveryProgress,
-    MobileRecoveryVerification, MobileRecoveryVoucher, MobileRetryEntry, MobileShredReport,
-    MobileShredStatus, MobileShredToken, MobileSocialNetwork, MobileSpacingDirectionTokens,
-    MobileSpacingTokens, MobileSyncIndicatorState, MobileSyncStatus, MobileSyncStatusKind,
-    MobileSyncStatusView, MobileTabInfo, MobileTabLayout, MobileTheme, MobileThemeColors,
-    MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens, MobileVisibilityLabel,
-    MobileVisibilityLabelDetail,
+    MobileBorderRadiusTokens, MobileContact, MobileContactCard, MobileContactField,
+    MobileContactTrustLevel, MobileDeliveryRecord, MobileDeliveryStatus, MobileDesignTokens,
+    MobileFieldType, MobileLocaleInfo, MobileMotionTokens, MobileNotificationCategory,
+    MobilePendingNotification, MobileShredReport, MobileSpacingDirectionTokens,
+    MobileSpacingTokens, MobileTabInfo, MobileTabLayout, MobileTheme, MobileThemeColors,
+    MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens,
 };
 
 uniffi::setup_scaffolding!();

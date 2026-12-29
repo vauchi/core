@@ -183,14 +183,6 @@ impl MessageKey {
         &self.key
     }
 
-    /// Consumes self and returns the underlying symmetric key.
-    pub fn into_symmetric_key(self) -> SymmetricKey {
-        // ZeroizeOnDrop puts a Drop impl on MessageKey, so fields can
-        // no longer move out (E0509); the clone is equivalent — both
-        // copies zeroize on their own drop, and `self` zeroizes here.
-        self.key.clone()
-    }
-
     /// Creates a MessageKey from raw bytes (for deserialization).
     ///
     /// Uses `from_bytes_unchecked` since stored keys are already validated

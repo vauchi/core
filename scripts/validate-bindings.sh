@@ -22,23 +22,16 @@ NC='\033[0m'
 # Expected types that must be present in bindings
 # Update this list when adding new UniFFI-exported types
 EXPECTED_TYPES=(
+    "PlatformAppEngine"
     "MobileContact"
     "MobileContactCard"
     "MobileContactField"
-    "MobileExchangeResult"
-    "MobileExchangeState"
-    "MobileRecoveryClaim"
-    "MobileRecoveryProgress"
-    "MobileRecoveryVerification"
-    "MobileRecoveryVoucher"
-    "MobileSocialNetwork"
-    "MobileSyncResult"
-    "MobileSyncStatus"
-    "MobileVisibilityLabel"
-    "MobileVisibilityLabelDetail"
     "MobileFieldType"
     "MobileError"
-    "VauchiPlatform"
+    "MobileAuthMode"
+    "MobileShredReport"
+    "MobileDeliveryRecord"
+    "MobileEvent"
 )
 
 # Minimum line counts (approximate, allows some variance)

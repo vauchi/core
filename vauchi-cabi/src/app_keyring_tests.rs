@@ -527,7 +527,6 @@ fn no_c_abi_entry_point_reads_a_profile_refused_at_the_unlock() {
         vauchi.authenticate(PASSWORD).is_ok()
     };
 
-    let locale = CString::new("en").unwrap();
     let screen = CString::new("contacts").unwrap();
     // SAFETY: `app` is live; every pointer passed is NUL-terminated and
     // every string returned is freed once by `said`.
@@ -548,14 +547,6 @@ fn no_c_abi_entry_point_reads_a_profile_refused_at_the_unlock() {
             (
                 "current_tab_id",
                 said(crate::vauchi_app_current_tab_id(app, 0)),
-            ),
-            (
-                "tab_info",
-                said(crate::vauchi_app_tab_info(app, locale.as_ptr())),
-            ),
-            (
-                "sidebar_items",
-                said(crate::vauchi_app_sidebar_items(app, locale.as_ptr())),
             ),
             (
                 "navigate_to",

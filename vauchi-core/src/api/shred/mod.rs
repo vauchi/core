@@ -14,7 +14,6 @@ mod storage;
 use crate::api::pre_signed::PreSignedPurgeRequest;
 
 pub use manager::ShredManager;
-pub(crate) use storage::secure_overwrite_file_public;
 pub(crate) use storage::shred_profile_database;
 pub use storage::widget_panic_shred;
 

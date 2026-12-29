@@ -116,9 +116,6 @@ rand_chacha = "0.3"
 # Base64 encoding for keys/backups
 base64 = "0.22"
 
-# CRC32 checksums for animated QR frame validation
-crc32fast = "1.4"
-
 # Hex encoding for fingerprints
 hex = "0.4"
 

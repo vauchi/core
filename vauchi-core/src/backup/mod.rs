@@ -5,7 +5,6 @@
 //! Backup module
 //!
 //! Provides encrypted backup and restore functionality:
-//! - **v1** (contact backup): contacts only, `export_contact_backup` / `import_contact_backup`
 //! - **v2** (identity backup): master seed + device info, lives in `identity/backup.rs`
 //! - **v3** (full backup): identity + contacts + own card + labels in one envelope
 

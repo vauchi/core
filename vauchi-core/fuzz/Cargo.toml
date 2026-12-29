@@ -59,11 +59,6 @@ path = "fuzz_targets/fuzz_ble_payload.rs"
 doc = false
 
 [[bin]]
-name = "fuzz_ble_advertisement"
-path = "fuzz_targets/fuzz_ble_advertisement.rs"
-doc = false
-
-[[bin]]
 name = "fuzz_exchange_payload"
 path = "fuzz_targets/fuzz_exchange_payload.rs"
 doc = false

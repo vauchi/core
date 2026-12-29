@@ -45,4 +45,4 @@ See [CLAUDE.md](../../CLAUDE.md) for additional mandatory rules.
 
 ## License
 
-MIT
+AGPL-3.0-or-later (see `LICENSE`)

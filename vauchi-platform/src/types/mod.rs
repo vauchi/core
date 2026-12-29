@@ -11,40 +11,21 @@ mod core_types;
 mod device;
 pub mod notification;
 mod security;
-mod social;
 mod ux;
 
 pub use core_types::{
-    MobileContact, MobileContactCard, MobileContactField, MobileContactTrustLevel,
-    MobileExchangeResult, MobileFieldNote, MobileFieldType,
+    MobileContact, MobileContactCard, MobileContactField, MobileContactTrustLevel, MobileFieldType,
 };
-pub use device::{
-    MobileDeliveryRecord, MobileDeliveryStatus, MobileDeliverySummary, MobileDeviceDeliveryRecord,
-    MobileDeviceDeliveryStatus, MobileDeviceInfo, MobileDeviceJoinResult,
-    MobileDeviceLinkConfirmation, MobileDeviceLinkData, MobileDeviceLinkInfo,
-    MobileDeviceLinkRequest, MobileDeviceLinkResult, MobileRetryEntry, MobileSyncIndicatorState,
-    MobileSyncStatus, MobileSyncStatusKind, MobileSyncStatusView,
-};
+pub use device::{MobileDeliveryRecord, MobileDeliveryStatus};
 pub use notification::{
     MobileNotificationCategory, MobileNotificationPriority, MobilePendingNotification,
 };
-pub use security::{
-    MobileAuthMode, MobileBiometricUnlockOutcome, MobileBroadcastResult, MobileConsentRecord,
-    MobileConsentStatus, MobileConsentType, MobileDecoyContact, MobileDeletionInfo,
-    MobileDeletionState, MobileEmergencyConfig, MobileGdprExport, MobileRecoveryClaim,
-    MobileRecoveryProgress, MobileRecoveryVerification, MobileRecoveryVoucher, MobileShredReport,
-    MobileShredStatus, MobileShredToken,
-};
-pub use social::{
-    MobileLabelContactBadge, MobileLabelContactRow, MobileLabelContactStatus, MobileSocialNetwork,
-    MobileVisibilityLabel, MobileVisibilityLabelDetail,
-};
+pub use security::{MobileAuthMode, MobileShredReport};
 pub(crate) use ux::locale_from_code;
 pub use ux::{
     MobileAhaMoment, MobileAhaMomentType, MobileAvatarTokens, MobileBorderRadiusTokens,
-    MobileDemoContact, MobileDemoContactState, MobileDesignTokens, MobileLocaleInfo,
-    MobileMotionTokens, MobileOnboardingProgress, MobileOnboardingStep,
-    MobileSpacingDirectionTokens, MobileSpacingTokens, MobileTabInfo, MobileTabLayout, MobileTheme,
-    MobileThemeColors, MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens,
-    mobile_get_string, mobile_get_string_with_args,
+    MobileDesignTokens, MobileLocaleInfo, MobileMotionTokens, MobileSpacingDirectionTokens,
+    MobileSpacingTokens, MobileTabInfo, MobileTabLayout, MobileTheme, MobileThemeColors,
+    MobileThemeMode, MobileTouchTargetTokens, MobileTypographyTokens, mobile_get_string,
+    mobile_get_string_with_args,
 };

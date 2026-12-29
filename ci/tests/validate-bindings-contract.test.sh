@@ -8,23 +8,16 @@ ROOT=$(CDPATH='' cd -- "$(dirname "$0")/../.." && pwd)
 TMPDIR_ROOT=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_ROOT"' EXIT HUP INT TERM
 
-EXPECTED_TYPES='MobileContact
+EXPECTED_TYPES='PlatformAppEngine
+MobileContact
 MobileContactCard
 MobileContactField
-MobileExchangeResult
-MobileExchangeState
-MobileRecoveryClaim
-MobileRecoveryProgress
-MobileRecoveryVerification
-MobileRecoveryVoucher
-MobileSocialNetwork
-MobileSyncResult
-MobileSyncStatus
-MobileVisibilityLabel
-MobileVisibilityLabelDetail
 MobileFieldType
 MobileError
-VauchiPlatform'
+MobileAuthMode
+MobileShredReport
+MobileDeliveryRecord
+MobileEvent'
 
 write_binding() {
     file=$1

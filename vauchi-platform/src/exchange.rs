@@ -13,25 +13,6 @@
 
 use vauchi_core::{Command, Event};
 
-/// Mobile-friendly exchange state (no raw bytes or core types).
-#[derive(Debug, Clone, uniffi::Enum)]
-pub enum MobileExchangeState {
-    Idle,
-    DisplayingQr {
-        qr_data: String,
-    },
-    PeerScanned,
-    AwaitingKeyAgreement,
-    AwaitingCardExchange,
-    Complete {
-        contact_id: String,
-        contact_name: String,
-    },
-    Failed {
-        error: String,
-    },
-}
-
 // === ADR-031: Command/Event UniFFI Exports ===
 
 /// Exchange command sent from core to the frontend (ADR-031).

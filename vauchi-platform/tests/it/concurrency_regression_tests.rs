@@ -37,22 +37,8 @@ fn setup() -> (Arc<PlatformAppEngine>, TempDir) {
         key.as_bytes().to_vec(),
     )
     .expect("create PlatformAppEngine");
-    drive_onboarding(&engine);
+    crate::support::drive_onboarding(&engine);
     (engine, dir)
-}
-
-/// Arrange a complete legacy identity for non-onboarding protocol tests.
-fn drive_onboarding(engine: &PlatformAppEngine) {
-    engine
-        .dispatch_domain_command(vauchi_platform::DomainCommand::CreateIdentity {
-            display_name: "Alice".to_string(),
-        })
-        .expect("create legacy identity");
-    for _ in 0..5 {
-        engine
-            .dispatch_domain_command(vauchi_platform::DomainCommand::AdvanceOnboarding)
-            .expect("complete legacy onboarding progress");
-    }
 }
 
 fn make_record(message_id: &str) -> DeliveryRecord {

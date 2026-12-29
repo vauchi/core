@@ -69,9 +69,6 @@ serde_json = "1.0"
 # Error handling
 thiserror = "2.0"
 
-# Base64 encoding for backups
-base64 = "0.22"
-
 # Hex encoding for public IDs
 hex = "0.4"
 
@@ -83,9 +80,6 @@ tracing = "0.1"
 # Dev-only native tracing subscriber (composes the per-platform sink layer
 # below with an Info EnvFilter). Off in release — see [features].
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "env-filter", "fmt"], optional = true }
-
-# CRC32 checksums for multipart QR codec
-crc32fast = "1.4"
 
 # QR code generation (replaces ZXing on Android, used for all platforms)
 qrcode = { version = "0.14", default-features = false }
@@ -111,7 +105,6 @@ path = "uniffi-bindgen.rs"
 [dev-dependencies]
 tempfile = "3.0"
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
-proptest = "1.4"
 
 [[bench]]
 name = "ffi_benchmarks"

@@ -2,17 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! Device Capability and Feature Gating Module
+//! Device Capability and Transport Readiness Module
 //!
-//! Provides types and logic for hardware-dependent feature gating.
-//! The `FeatureGate` evaluates static device capabilities and dynamic
-//! runtime state to determine which features are available.
-//!
-//! ## Design
-//!
-//! - `DeviceCapabilities`: Static hardware inventory (NFC, BLE, camera, etc.)
-//! - `RuntimeStateProvider`: Trait for dynamic state callbacks (battery, network, storage)
-//! - `FeatureGate`: Evaluates capabilities + runtime state to gate features
+//! Provides static hardware capability inventory (`DeviceCapabilities`)
+//! and runtime transport readiness (`TransportReadiness`) used to determine
+//! which exchange modes are available.
 //!
 //! ## Invariant
 //!

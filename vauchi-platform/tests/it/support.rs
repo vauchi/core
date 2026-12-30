@@ -8,7 +8,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use vauchi_platform::{KeychainError, MobilePlatformKeychain, PlatformAppEngine};
+use vauchi_platform::{
+    KeychainError, MobilePlatformKeychain, PlatformAppEngine, PlatformAppEngineTestHelpers as _,
+};
 
 pub struct FakeKeychain {
     pub store: Mutex<HashMap<String, Vec<u8>>>,
@@ -39,15 +41,8 @@ impl MobilePlatformKeychain for FakeKeychain {
 /// Arrange a complete legacy identity for non-onboarding protocol tests.
 pub fn drive_onboarding(engine: &PlatformAppEngine) {
     engine
-        .dispatch_domain_command(vauchi_platform::DomainCommand::CreateIdentity {
-            display_name: "Alice".to_string(),
-        })
+        .create_legacy_identity_for_test("Alice")
         .expect("create legacy identity");
-    for _ in 0..5 {
-        engine
-            .dispatch_domain_command(vauchi_platform::DomainCommand::AdvanceOnboarding)
-            .expect("complete legacy onboarding progress");
-    }
 }
 
 /// A handle to a [`FakeKeychain`] the test keeps reading after handing it

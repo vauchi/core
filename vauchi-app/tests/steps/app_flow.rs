@@ -201,6 +201,7 @@ fn should_skip_groups_and_contact_info(world: &mut VauchiWorld) {
         "What would you like to do?"
     );
     press(world, "Start using the app");
+    complete_guided_onboarding(world);
     let engine = engine(world);
     assert_eq!(
         engine.current_app_screen(),
@@ -210,6 +211,56 @@ fn should_skip_groups_and_contact_info(world: &mut VauchiWorld) {
     assert_eq!(card.display_name(), "Alice");
     assert!(card.fields().is_empty());
     assert!(engine.vauchi().list_groups().unwrap().is_empty());
+}
+
+/// Complete the mandatory ADR-089 guided paper-root and 3-guardian enrollment
+/// ceremony so onboarding scenarios reach the main screen.
+pub(super) fn complete_guided_onboarding(world: &mut VauchiWorld) {
+    use base64::Engine as _;
+    use vauchi_app::ui::{
+        GUIDED_DELIVERY_ACTIONS_ID, GUIDED_ENROLL_OFFERS_ACTION_ID, GUIDED_FINISH_ACTION_ID,
+        GUIDED_OFFER_INPUT_IDS, PAPER_ROOT_RECORDED_ACTION_ID,
+    };
+    use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
+
+    let eng = engine(world);
+    if *eng.current_app_screen() != vauchi_app::ui::AppScreen::GuidedOnboarding {
+        return;
+    }
+    let _ = eng.handle_action(UserAction::ActionPressed {
+        action_id: PAPER_ROOT_RECORDED_ACTION_ID.into(),
+    });
+    for (idx, input_id) in GUIDED_OFFER_INPUT_IDS.iter().enumerate() {
+        let mut guardian = Vauchi::in_memory().expect("guardian vauchi");
+        let _ = guardian
+            .create_root_delegated_identity(&format!("Guardian {}", idx + 1), "Phone")
+            .expect("guardian root identity");
+        let kem = HybridKemKeyPair::generate();
+        let offer = guardian
+            .create_guardian_enrollment_offer(&kem, [0x42; 16])
+            .expect("guardian offer");
+        let _ = eng.handle_action(UserAction::TextChanged {
+            component_id: (*input_id).into(),
+            value: base64::engine::general_purpose::STANDARD.encode(offer),
+        });
+    }
+    let _ = eng.handle_action(UserAction::ActionPressed {
+        action_id: GUIDED_ENROLL_OFFERS_ACTION_ID.into(),
+    });
+    let slots = eng
+        .vauchi()
+        .guardian_health_summary()
+        .expect("guardian summary")
+        .slots;
+    for slot in slots {
+        let _ = eng.handle_action(UserAction::ListItemSelected {
+            component_id: GUIDED_DELIVERY_ACTIONS_ID.into(),
+            item_id: slot.contact_id,
+        });
+    }
+    let _ = eng.handle_action(UserAction::ActionPressed {
+        action_id: GUIDED_FINISH_ACTION_ID.into(),
+    });
 }
 
 #[then("I should not feel pressured to complete everything")]

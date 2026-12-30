@@ -47,6 +47,10 @@ pub trait PlatformAppEngineTestHelpers {
     where
         Self: Sized;
 
+    /// Test-only: arrange a complete legacy identity for non-onboarding
+    /// protocol tests (replaces `DomainCommand::{CreateIdentity, AdvanceOnboarding}`).
+    fn create_legacy_identity_for_test(&self, display_name: &str) -> Result<(), MobileError>;
+
     /// Test-only: wait until every pending engine event has reached the
     /// registered listener, which runs on its own thread (#677).
     fn flush_events_for_test(&self);
@@ -204,6 +208,36 @@ impl PlatformAppEngineTestHelpers for PlatformAppEngine {
         storage_key_bytes: Vec<u8>,
     ) -> Result<std::sync::Arc<PlatformAppEngine>, MobileError> {
         PlatformAppEngine::open_under_shell_key(data_dir, relay_url, storage_key_bytes)
+    }
+
+    fn create_legacy_identity_for_test(&self, display_name: &str) -> Result<(), MobileError> {
+        let mut engine_slot = self.lock_engine()?;
+        let engine = crate::platform_app_engine_internals::open_engine(&mut engine_slot)?;
+        engine
+            .vauchi_mut()
+            .create_identity(display_name)
+            .map_err(|e| MobileError::Other {
+                detail: e.to_string(),
+            })?;
+        engine.invalidate_all();
+        let storage = engine.vauchi().storage();
+        let mut progress = storage
+            .ux()
+            .load_or_create_onboarding_progress()
+            .map_err(|e| MobileError::StorageError {
+                detail: e.to_string(),
+            })?;
+        let now = engine.vauchi().clock().unix_seconds();
+        for _ in 0..5 {
+            progress.advance(now);
+        }
+        storage
+            .ux()
+            .save_onboarding_progress(&progress)
+            .map_err(|e| MobileError::StorageError {
+                detail: e.to_string(),
+            })?;
+        Ok(())
     }
 
     fn flush_events_for_test(&self) {

@@ -105,6 +105,7 @@ fn confirm_setup(world: &mut VauchiWorld) {
     press(world, "Skip");
     tap_row(world, "Skip");
     press(world, "Start using the app");
+    super::app_flow::complete_guided_onboarding(world);
 }
 
 #[then("I should be taken to the main screen")]

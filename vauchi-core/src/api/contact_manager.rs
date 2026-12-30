@@ -244,8 +244,14 @@ impl<'a> ContactManager<'a> {
         limit: usize,
     ) -> VauchiResult<Vec<Contact>> {
         let contacts = self.storage.contacts().list_contacts()?;
-        let visible: Vec<Contact> = contacts.into_iter().filter(|c| !c.is_hidden()).collect();
-        Ok(visible.into_iter().skip(offset).take(limit).collect())
+        let mut page: Vec<Contact> = contacts
+            .into_iter()
+            .filter(|c| !c.is_hidden())
+            .skip(offset)
+            .take(limit)
+            .collect();
+        self.apply_name_overrides(&mut page)?;
+        Ok(page)
     }
 
     /// Searches visible (non-hidden) contacts by display name (case-insensitive).
@@ -323,13 +329,7 @@ impl<'a> ContactManager<'a> {
 
     /// Returns the number of visible (non-hidden) contacts.
     pub fn contact_count(&self) -> VauchiResult<usize> {
-        Ok(self
-            .storage
-            .contacts()
-            .list_contacts()?
-            .into_iter()
-            .filter(|c| !c.is_hidden())
-            .count())
+        Ok(self.storage.contacts().count_visible_contacts()?)
     }
 
     /// Adds a new contact from an exchange.

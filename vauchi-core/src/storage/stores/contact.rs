@@ -176,7 +176,7 @@ impl ContactStore<'_> {
                 }
             }
         }
-        tracing::info!(
+        tracing::debug!(
             "[MSX] list_contacts: {row_count} rows -> {} contacts",
             contacts.len()
         );
@@ -184,14 +184,25 @@ impl ContactStore<'_> {
         sort_by_display_name(&mut contacts);
         Ok(contacts)
     }
+
+    /// Returns the number of active, non-hidden contacts directly from SQL
+    /// without decrypting or sorting contact rows.
+    pub fn count_visible_contacts(&self) -> Result<usize, StorageError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT COUNT(*) FROM contacts WHERE deleted_at IS NULL AND archived = 0 AND hidden = 0",
+        )?;
+        let count: i64 = stmt.query_row([], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     /// Returns true if at least one active contact exists, excluding
     /// soft-deleted and archived contacts (same filter as
     /// `list_contacts`). O(1) existence check for UI gating that runs
     /// on every screen emit.
     pub fn has_contacts(&self) -> Result<bool, StorageError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT 1 FROM contacts WHERE deleted_at IS NULL AND archived = 0 LIMIT 1")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT 1 FROM contacts WHERE deleted_at IS NULL AND archived = 0 LIMIT 1",
+        )?;
         Ok(stmt.exists([])?)
     }
     /// Lists contacts with pagination support.

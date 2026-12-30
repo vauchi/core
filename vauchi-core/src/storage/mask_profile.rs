@@ -9,6 +9,7 @@
 //! the duress foreground, holding no storage key.
 
 use std::path::Path;
+use std::sync::OnceLock;
 
 use rusqlite::Connection;
 
@@ -20,7 +21,7 @@ use crate::crypto::SymmetricKey;
 /// What only a mask profile has beside the regular schema: the mask seed,
 /// and the decoy ids its contacts were added under, which the decoy API is
 /// keyed by.
-const MASK_ONLY_SCHEMA: &str = "
+pub(super) const MASK_ONLY_SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS mask_seed (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         seed_encrypted BLOB NOT NULL
@@ -41,6 +42,79 @@ const MASK_ONLY_SCHEMA: &str = "
 
 /// Tables a profile database has that never belong in a seal.
 pub(super) const NEVER_SEALED: [&str; 2] = ["schema_version", "duress_content"];
+
+/// Cached SQL DDL + seed rows for an empty mask profile database, captured
+/// once per process by running [`super::migration::all_migrations`] and
+/// [`MASK_ONLY_SCHEMA`] against a fresh in-memory connection.
+///
+/// Replaying 138 migrations on every `Storage::open` / `Storage::in_memory`
+/// doubled database open cost; executing this cached schema batch is
+/// schema- and seed-equivalent and avoids the second migration replay.
+static EMPTY_MASK_SCHEMA_SQL: OnceLock<String> = OnceLock::new();
+
+fn build_empty_mask_schema_sql() -> Result<String, StorageError> {
+    let seed = Connection::open_in_memory()?;
+    Storage::configure_pragmas(&seed)?;
+    let dummy_key = SymmetricKey::generate();
+    super::migration::MigrationRunner::run(
+        &seed,
+        &dummy_key,
+        super::migration::all_migrations(),
+        None,
+        0,
+    )?;
+    seed.execute_batch(MASK_ONLY_SCHEMA)?;
+
+    let mut script = String::from("BEGIN;\n");
+    {
+        let mut stmt = seed.prepare(
+            "SELECT sql FROM sqlite_master
+             WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%'
+             ORDER BY CASE type
+                 WHEN 'table' THEN 0
+                 WHEN 'index' THEN 1
+                 WHEN 'trigger' THEN 2
+                 WHEN 'view' THEN 3
+                 ELSE 4
+             END, rowid",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            script.push_str(&row?);
+            script.push_str(";\n");
+        }
+    }
+    {
+        let mut stmt = seed.prepare("SELECT version FROM schema_version ORDER BY version")?;
+        let rows = stmt.query_map([], |row| row.get::<_, u32>(0))?;
+        for row in rows {
+            script.push_str(&format!(
+                "INSERT INTO schema_version (version, applied_at) VALUES ({}, 0);\n",
+                row?
+            ));
+        }
+    }
+    {
+        let mut stmt = seed.prepare("SELECT id, max_contacts FROM contact_limits ORDER BY id")?;
+        let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (id, max_contacts) = row?;
+            script.push_str(&format!(
+                "INSERT OR IGNORE INTO contact_limits (id, max_contacts) VALUES ({id}, {max_contacts});\n"
+            ));
+        }
+    }
+    script.push_str("COMMIT;\n");
+    Ok(script)
+}
+
+fn empty_mask_schema_sql() -> Result<&'static str, StorageError> {
+    if let Some(sql) = EMPTY_MASK_SCHEMA_SQL.get() {
+        return Ok(sql.as_str());
+    }
+    let built = build_empty_mask_schema_sql()?;
+    Ok(EMPTY_MASK_SCHEMA_SQL.get_or_init(|| built).as_str())
+}
 
 impl Storage {
     /// The mask profile: the one a real database embeds, or this one.
@@ -151,14 +225,8 @@ impl Storage {
         Self::configure_pragmas(&conn)?;
         let mut storage = Self::from_connection(conn, mask_key, None, None, None);
         storage.seal_target = seal_target;
-        super::migration::MigrationRunner::run(
-            &storage.conn,
-            &storage.encryption_key,
-            super::migration::all_migrations(),
-            None,
-            storage.clock.unix_seconds(),
-        )?;
-        storage.conn.execute_batch(MASK_ONLY_SCHEMA)?;
+        let schema_sql = empty_mask_schema_sql()?;
+        storage.conn.execute_batch(schema_sql)?;
         Ok(storage)
     }
 

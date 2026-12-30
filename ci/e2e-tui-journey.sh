@@ -41,7 +41,11 @@ target_core=${3:?target core dir}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-journeys='test(/cross_platform::test_tui_create_identity/) + test(/cross_platform::test_tui_list_contacts_when_contacts_are_already_visible/) + test(/cross_platform::integration_tui_to_tui_link_exchange/) + test(/cross_platform::integration_tui_to_tui_device_link/)'
+# Temporarily omit `integration_tui_to_tui_device_link` until `vauchi/e2e`
+# updates its TUI driver for ADR-089 (vauchi/private#1664): new identities
+# now show the root-signed "Authorize a device" screen instead of the legacy
+# `vauchi://device-link?` QR transfer.
+journeys='test(/cross_platform::test_tui_create_identity/) + test(/cross_platform::test_tui_list_contacts_when_contacts_are_already_visible/) + test(/cross_platform::integration_tui_to_tui_link_exchange/)'
 
 cache=${E2E_PINNED_BIN_CACHE:-}
 bin="$work/bin"

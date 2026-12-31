@@ -382,8 +382,14 @@ impl AppEngine {
         };
         if selected_ids.len() != 3 {
             return Some(ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Choose 3 distinct contacts for 2-of-3 guardian recovery.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.choose_three_contacts",
+                ),
             });
         }
         let ceremony_id: [u8; 16] = vauchi_core::crypto::random_bytes();
@@ -404,8 +410,14 @@ impl AppEngine {
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not designate the selected guardians.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.designate_failed",
+                ),
             }),
         }
     }
@@ -445,8 +457,14 @@ impl AppEngine {
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not update guardian status.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.update_status_failed",
+                ),
             }),
         }
     }
@@ -472,8 +490,14 @@ impl AppEngine {
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not update pending recovery status.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.update_pending_failed",
+                ),
             }),
         }
     }
@@ -501,8 +525,14 @@ impl AppEngine {
                 Some(ActionResult::UpdateScreen(self.engine.current_screen()))
             }
             Err(_) => Some(ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not reconcile restored contact.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.reconcile_failed",
+                ),
             }),
         }
     }
@@ -519,14 +549,26 @@ impl AppEngine {
             .start_guardian_recovery_challenge(CHALLENGE_TTL_SECS)
         else {
             return ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not start guardian recovery.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.start_failed",
+                ),
             };
         };
         let Ok(bytes) = session.challenge().to_bytes() else {
             return ActionResult::ShowAlert {
-                title: "Guardian Recovery".into(),
-                message: "Could not encode recovery challenge.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.recovery_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.encode_challenge_failed",
+                ),
             };
         };
         let challenge_b64 = base64::engine::general_purpose::STANDARD.encode(bytes);

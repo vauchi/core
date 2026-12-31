@@ -72,7 +72,7 @@ impl GuardianHealthEngine {
             screen.components.push(Component::StatusIndicator {
                 id: "uncertain_pins_status".into(),
                 icon: None,
-                title: "Restored contacts need verification".into(),
+                title: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.restored_contacts_title"),
                 detail: Some(format!(
                     "{} restored contact(s) block certificate replay until reconciled with a current sibling or verified in person.",
                     self.uncertain_contacts.len(),
@@ -88,7 +88,10 @@ impl GuardianHealthEngine {
                     id: format!("reconcile_in_person:{cid}"),
                     label: format!("Verify in person & reconcile: {name}"),
                     icon: None,
-                    detail: Some("Clears restored-backup recovery uncertainty".into()),
+                    detail: Some(crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.reconcile_detail",
+                    )),
                     a11y: None,
                     info_key: None,
                 })
@@ -104,7 +107,10 @@ impl GuardianHealthEngine {
             screen.components.push(Component::StatusIndicator {
                 id: "pending_recovery_status".into(),
                 icon: None,
-                title: "Pending contact recovery".into(),
+                title: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.pending_recovery_title",
+                ),
                 detail: Some(format!(
                     "{} pending, {} accepted, {} deferred (gen {}, seq {})",
                     pending.pending_count,
@@ -165,7 +171,10 @@ impl GuardianHealthEngine {
                             id: format!("deliver:{}", slot.contact_id),
                             label: format!("Record local delivery: {name}"),
                             icon: None,
-                            detail: Some("Confirm share handed over locally via QR/BLE".into()),
+                            detail: Some(crate::i18n::get_string(
+                                crate::i18n::Locale::ENGLISH,
+                                "guardian_recovery.health.confirm_delivery_detail",
+                            )),
                             a11y: None,
                             info_key: None,
                         });
@@ -211,14 +220,20 @@ impl GuardianHealthEngine {
         }
         screen.contextual_actions.push(ScreenAction {
             id: GUARDIAN_START_RECOVERY_ACTION_ID.into(),
-            label: "Recover with 2 guardians".into(),
+            label: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.health.recover_button",
+            ),
             style: ActionStyle::Secondary,
             enabled: true,
             a11y: None,
         });
         screen.contextual_actions.push(ScreenAction {
             id: GUARDIAN_HELP_RELEASE_ACTION_ID.into(),
-            label: "Help a friend recover".into(),
+            label: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.health.help_friend_button",
+            ),
             style: ActionStyle::Secondary,
             enabled: true,
             a11y: None,
@@ -226,7 +241,10 @@ impl GuardianHealthEngine {
         if self.guardian_enrollment_offered {
             screen.contextual_actions.push(ScreenAction {
                 id: GUARDIAN_ENROLL_OWNER_ACTION_ID.into(),
-                label: "Enroll a new owner".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.enroll_owner_button",
+                ),
                 style: ActionStyle::Secondary,
                 enabled: true,
                 a11y: None,
@@ -275,14 +293,17 @@ impl GuardianHealthEngine {
             vec![
                 ScreenAction {
                     id: GUARDIAN_CONFIRM_DESIGNATION_ACTION_ID.into(),
-                    label: "Confirm 3 guardians".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.confirm_three_guardians",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: self.selected_ids.len() == 3,
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
-                    label: "Cancel".into(),
+                    label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.cancel"),
                     style: ActionStyle::Secondary,
                     enabled: true,
                     a11y: None,
@@ -308,7 +329,10 @@ impl GuardianHealthEngine {
                 data: challenge_b64.to_string(),
                 frames: Vec::new(),
                 mode: QrMode::Display,
-                label: Some("Show this challenge to each guardian in person".into()),
+                label: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.challenge_qr_label",
+                )),
                 scan_quality: None,
                 placement: None,
                 error_correction: None,
@@ -318,16 +342,25 @@ impl GuardianHealthEngine {
             Component::InfoPanel {
                 id: "recovery_challenge_info".into(),
                 icon: None,
-                title: "In-person recovery ceremony".into(),
+                title: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.ceremony_title",
+                ),
                 items: vec![
                     InfoItem {
                         icon: None,
-                        title: "Verification code (SAS)".into(),
+                        title: crate::i18n::get_string(
+                            crate::i18n::Locale::ENGLISH,
+                            "guardian_recovery.health.sas_title",
+                        ),
                         detail: sas.to_string(),
                     },
                     InfoItem {
                         icon: None,
-                        title: "Guardian releases".into(),
+                        title: crate::i18n::get_string(
+                            crate::i18n::Locale::ENGLISH,
+                            "guardian_recovery.health.releases_title",
+                        ),
                         detail: format!("{releases_collected} / 2"),
                     },
                 ],
@@ -335,9 +368,15 @@ impl GuardianHealthEngine {
             },
             Component::TextInput {
                 id: GUARDIAN_RELEASE_INPUT_ID.into(),
-                label: "Guardian share release".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.release_input_label",
+                ),
                 value: release_input.to_string(),
-                placeholder: Some("Scan or paste guardian share release".into()),
+                placeholder: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.release_input_placeholder",
+                )),
                 max_length: Some(4096),
                 validation_error: error.map(str::to_string),
                 input_type: InputType::Text,
@@ -346,7 +385,10 @@ impl GuardianHealthEngine {
             },
             Component::TextInput {
                 id: GUARDIAN_IDENTITY_ID_INPUT_ID.into(),
-                label: "Identity ID (64-char hex)".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.identity_id_label",
+                ),
                 value: identity_id_input.to_string(),
                 placeholder: Some("64-character hex identity ID".into()),
                 max_length: Some(64),
@@ -357,9 +399,15 @@ impl GuardianHealthEngine {
             },
             Component::TextInput {
                 id: GUARDIAN_DISPLAY_NAME_INPUT_ID.into(),
-                label: "Display name".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.display_name_label",
+                ),
                 value: display_name_input.to_string(),
-                placeholder: Some("Your card display name".into()),
+                placeholder: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.display_name_placeholder",
+                )),
                 max_length: Some(128),
                 validation_error: None,
                 input_type: InputType::Text,
@@ -379,21 +427,27 @@ impl GuardianHealthEngine {
             vec![
                 ScreenAction {
                     id: GUARDIAN_ADD_RELEASE_ACTION_ID.into(),
-                    label: "Add guardian release".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.add_release_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: !release_input.trim().is_empty(),
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_COMPLETE_ROTATION_ACTION_ID.into(),
-                    label: "Complete emergency rotation".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.complete_rotation_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: can_complete,
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
-                    label: "Cancel".into(),
+                    label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.cancel"),
                     style: ActionStyle::Secondary,
                     enabled: true,
                     a11y: None,
@@ -412,7 +466,7 @@ impl GuardianHealthEngine {
             Component::StatusIndicator {
                 id: "rotation_complete_status".into(),
                 icon: None,
-                title: "Emergency rotation complete".into(),
+                title: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.rotation_complete_title"),
                 detail: Some(
                     "Both recovery roots were rotated atomically. Write down your new paper root and redistribute 2-of-3 guardian shares locally."
                         .into(),
@@ -424,16 +478,16 @@ impl GuardianHealthEngine {
             Component::InfoPanel {
                 id: "rotation_complete_info".into(),
                 icon: None,
-                title: "New recovery generation".into(),
+                title: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.new_generation_title"),
                 items: vec![
                     InfoItem {
                         icon: None,
-                        title: "Root generation".into(),
+                        title: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.root_generation_title"),
                         detail: next_root_generation.to_string(),
                     },
                     InfoItem {
                         icon: None,
-                        title: "Identity fingerprint".into(),
+                        title: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.identity_fingerprint_title"),
                         detail: identity_fingerprint.to_string(),
                     },
                 ],
@@ -444,7 +498,7 @@ impl GuardianHealthEngine {
                 data: rotation_cert_b64.to_string(),
                 frames: Vec::new(),
                 mode: QrMode::Display,
-                label: Some("Emergency rotation certificate for in-person contact catch-up".into()),
+                label: Some(crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "guardian_recovery.health.rotation_cert_qr_label")),
                 scan_quality: None,
                 placement: None,
                 error_correction: None,
@@ -459,7 +513,7 @@ impl GuardianHealthEngine {
             components,
             vec![ScreenAction {
                 id: GUARDIAN_DONE_ROTATION_ACTION_ID.into(),
-                label: "Done".into(),
+                label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.done"),
                 style: ActionStyle::Primary,
                 enabled: true,
                 a11y: None,
@@ -477,15 +531,24 @@ impl GuardianHealthEngine {
         let mut components = vec![
             Component::Text {
                 id: "guardian_approve_warning".into(),
-                content: "Unverified recovery request: confirm the person in person and compare the 6-digit code before releasing your share.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.approve_release_warning",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
             Component::TextInput {
                 id: GUARDIAN_CHALLENGE_INPUT_ID.into(),
-                label: "Recovery challenge".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.challenge_input_label",
+                ),
                 value: challenge_input.to_string(),
-                placeholder: Some("Scan or paste recovery challenge".into()),
+                placeholder: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.challenge_input_placeholder",
+                )),
                 max_length: Some(8192),
                 validation_error: None,
                 input_type: InputType::Text,
@@ -511,7 +574,10 @@ impl GuardianHealthEngine {
                 data: release.to_string(),
                 frames: Vec::new(),
                 mode: QrMode::Display,
-                label: Some("Show this share release to the recovering device".into()),
+                label: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.release_qr_label",
+                )),
                 scan_quality: None,
                 placement: None,
                 error_correction: None,
@@ -527,14 +593,17 @@ impl GuardianHealthEngine {
             vec![
                 ScreenAction {
                     id: GUARDIAN_APPROVE_RELEASE_ACTION_ID.into(),
-                    label: "Verify code & release share".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.verify_and_release_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: !challenge_input.trim().is_empty() && sas_input.trim().len() == 6,
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
-                    label: "Cancel".into(),
+                    label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.cancel"),
                     style: ActionStyle::Secondary,
                     enabled: true,
                     a11y: None,
@@ -556,13 +625,19 @@ impl GuardianHealthEngine {
             vec![
                 Component::Text {
                     id: "guardian_enrollment_setup_instructions".into(),
-                    content: "Ask the owner to show the ceremony ID from their guided onboarding screen and enter its 32 hex characters here.".into(),
+                    content: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.enrollment_setup_body",
+                    ),
                     style: TextStyle::Body,
                     a11y: None,
                 },
                 Component::TextInput {
                     id: GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID.into(),
-                    label: "Owner ceremony ID".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.owner_ceremony_id_label",
+                    ),
                     value: ceremony_input.to_string(),
                     placeholder: Some("32 hex characters".into()),
                     max_length: Some(64),
@@ -575,14 +650,17 @@ impl GuardianHealthEngine {
             vec![
                 ScreenAction {
                     id: GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID.into(),
-                    label: "Create enrollment offer".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.create_offer_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: ceremony_input.trim().len() == 32,
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
-                    label: "Cancel".into(),
+                    label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.cancel"),
                     style: ActionStyle::Secondary,
                     enabled: true,
                     a11y: None,
@@ -601,7 +679,10 @@ impl GuardianHealthEngine {
         let components = vec![
             Component::Text {
                 id: "guardian_enrollment_offer_instructions".into(),
-                content: "Show this offer to the new owner in person. Compare the 6-digit code on their response screen, then paste their response and code. Your sealed share stays on this device.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.enrollment_response_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
@@ -610,7 +691,10 @@ impl GuardianHealthEngine {
                 data: offer_b64.to_string(),
                 frames: Vec::new(),
                 mode: QrMode::Display,
-                label: Some("Guardian enrollment offer".into()),
+                label: Some(crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.offer_qr_label",
+                )),
                 scan_quality: None,
                 placement: None,
                 error_correction: None,
@@ -619,7 +703,10 @@ impl GuardianHealthEngine {
             },
             Component::TextInput {
                 id: GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID.into(),
-                label: "Owner's enrollment response (base64)".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.owner_response_label",
+                ),
                 value: response_input.to_string(),
                 placeholder: None,
                 max_length: Some(vauchi_core::MAX_EVENT_INPUT_VALUE_BYTES),
@@ -647,14 +734,17 @@ impl GuardianHealthEngine {
             vec![
                 ScreenAction {
                     id: GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID.into(),
-                    label: "Compare code and store share".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.store_share_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: !response_input.trim().is_empty() && sas_input.len() == 6,
                     a11y: None,
                 },
                 ScreenAction {
                     id: GUARDIAN_CANCEL_ACTION_ID.into(),
-                    label: "Cancel".into(),
+                    label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.cancel"),
                     style: ActionStyle::Secondary,
                     enabled: true,
                     a11y: None,
@@ -669,13 +759,16 @@ impl GuardianHealthEngine {
             "Guardian share stored",
             vec![Component::Text {
                 id: "guardian_enrollment_stored".into(),
-                content: "Your sealed guardian share is stored locally. Ask the owner to record your delivery and finish their setup.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.health.share_stored_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             }],
             vec![ScreenAction {
                 id: GUARDIAN_ENROLLMENT_DONE_ACTION_ID.into(),
-                label: "Done".into(),
+                label: crate::i18n::get_string(crate::i18n::Locale::ENGLISH, "action.done"),
                 style: ActionStyle::Primary,
                 enabled: true,
                 a11y: None,
@@ -767,7 +860,10 @@ pub fn build_guardian_health_screen(
         components.push(Component::InfoPanel {
             id: "guardian_slots_panel".into(),
             icon: None,
-            title: "Guardians (local only)".into(),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.health.overview_title",
+            ),
             items,
             a11y: None,
         });
@@ -778,14 +874,20 @@ pub fn build_guardian_health_screen(
         | GuardianRecoveryReadiness::PendingDelivery
         | GuardianRecoveryReadiness::Unavailable => ScreenAction {
             id: GUARDIAN_SETUP_ACTION_ID.into(),
-            label: "Deliver shares locally".into(),
+            label: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.health.deliver_shares_button",
+            ),
             style: ActionStyle::Primary,
             enabled: true,
             a11y: None,
         },
         _ => ScreenAction {
             id: GUARDIAN_VERIFY_ACTION_ID.into(),
-            label: "Verify guardian in person".into(),
+            label: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.health.verify_guardian_button",
+            ),
             style: ActionStyle::Primary,
             enabled: true,
             a11y: None,

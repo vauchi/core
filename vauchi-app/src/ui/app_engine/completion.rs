@@ -21,14 +21,26 @@ impl AppEngine {
     pub(super) fn complete_onboarding(&mut self) -> ActionResult {
         if !self.guided_recovery_is_ready() {
             return ActionResult::ShowAlert {
-                title: "Recovery setup".into(),
-                message: "Deliver and verify all 3 guardian shares before finishing.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.setup_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.deliver_all_before_finish",
+                ),
             };
         }
         let Some(pending) = self.pending_root_onboarding.as_ref() else {
             return ActionResult::ShowAlert {
-                title: "Recovery setup".into(),
-                message: "The guided setup session is unavailable. Please restart setup.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.setup_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.session_unavailable",
+                ),
             };
         };
         let onboarding_data = pending.data.clone();

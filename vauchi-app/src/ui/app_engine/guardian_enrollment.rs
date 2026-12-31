@@ -40,8 +40,14 @@ impl AppEngine {
     fn start_guardian_enrollment(&mut self) -> ActionResult {
         if self.vauchi.auth_mode() == vauchi_core::AuthMode::Duress {
             return ActionResult::ShowAlert {
-                title: "Guardian enrollment unavailable".into(),
-                message: "Guardian enrollment is unavailable in this profile.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.enrollment_unavailable_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.enrollment_unavailable_profile",
+                ),
             };
         }
         let Some(EngineOutput::GuardianEnrollment(output)) = self.engine.engine_output() else {
@@ -74,9 +80,14 @@ impl AppEngine {
                 ActionResult::UpdateScreen(self.engine.current_screen())
             }
             Err(_) => ActionResult::ShowAlert {
-                title: "Guardian enrollment unavailable".into(),
-                message: "A root-delegated guardian identity is required to enroll a new owner."
-                    .into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.enrollment_unavailable_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.enrollment_requires_root_identity",
+                ),
             },
         }
     }

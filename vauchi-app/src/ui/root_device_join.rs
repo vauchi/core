@@ -166,7 +166,10 @@ impl RootDeviceJoinEngine {
         let mut components = vec![
             Component::Text {
                 id: "root_device_authorize_instructions".into(),
-                content: "Paste the new device's challenge. Confirm its 6-digit code in person, then enter your 24 paper-root words. Nothing is sent through a relay.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.device_join.authorize_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
@@ -202,8 +205,14 @@ impl RootDeviceJoinEngine {
         self.push_error(&mut components);
         ScreenModel {
             screen_id: "root_device_authorize".into(),
-            title: "Authorize a device".into(),
-            subtitle: Some("Root-signed device addition or replacement".into()),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.device_join.authorize_title",
+            ),
+            subtitle: Some(crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.device_join.authorize_subtitle",
+            )),
             components,
             contextual_actions: vec![
                 action(
@@ -234,17 +243,27 @@ impl RootDeviceJoinEngine {
         let mut components = vec![
             Component::Text {
                 id: "root_device_delivery_instructions".into(),
-                content: "Show the offer and authorization response to the new device in person. Compare the challenge code before it joins.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.device_join.deliver_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
             qr("root_device_offer_qr", offer, "Device join offer"),
-            qr("root_device_response_qr", response, "Root-signed authorization response"),
+            qr(
+                "root_device_response_qr",
+                response,
+                "Root-signed authorization response",
+            ),
         ];
         self.push_error(&mut components);
         ScreenModel {
             screen_id: "root_device_authorization_delivery".into(),
-            title: "Deliver authorization".into(),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.device_join.deliver_title",
+            ),
             subtitle: None,
             components,
             contextual_actions: vec![action(
@@ -261,11 +280,18 @@ impl RootDeviceJoinEngine {
         let mut components = vec![
             Component::Text {
                 id: "root_device_join_instructions".into(),
-                content: "Show this challenge and its 6-digit code to an active device on this identity. It will return two root-signed QR responses.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.device_join.join_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
-            qr("root_device_challenge_qr", &self.challenge_qr, "Device join challenge"),
+            qr(
+                "root_device_challenge_qr",
+                &self.challenge_qr,
+                "Device join challenge",
+            ),
             Component::Text {
                 id: "root_device_sas".into(),
                 content: self.sas_display.clone(),
@@ -291,8 +317,14 @@ impl RootDeviceJoinEngine {
         let enabled = !self.offer_input.trim().is_empty() && !self.response_input.trim().is_empty();
         ScreenModel {
             screen_id: "root_device_join".into(),
-            title: "Join this identity".into(),
-            subtitle: Some("No master seed is transferred".into()),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.device_join.join_title",
+            ),
+            subtitle: Some(crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.device_join.join_subtitle",
+            )),
             components,
             contextual_actions: vec![
                 action(

@@ -28,8 +28,14 @@ impl AppEngine {
         let Some(crate::ui::EngineOutput::Onboarding(snapshot)) = self.engine.engine_output()
         else {
             return ActionResult::ShowAlert {
-                title: "Recovery setup".into(),
-                message: "Onboarding data is unavailable. Please restart setup.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.setup_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.onboarding_data_unavailable",
+                ),
             };
         };
         let data = snapshot.data;
@@ -56,7 +62,10 @@ impl AppEngine {
             }
             Err(_) => ActionResult::ShowAlert {
                 title: self.t("error.title"),
-                message: "Could not create the root-delegated identity. Please try again.".into(),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.create_root_identity_failed",
+                ),
             },
         }
     }
@@ -140,8 +149,14 @@ impl AppEngine {
         };
         let Ok(summary) = self.vauchi.guardian_health_summary() else {
             return ActionResult::ShowAlert {
-                title: "Recovery setup".into(),
-                message: "Guardian shares were sealed, but recovery health is unavailable.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.setup_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.sealed_but_health_unavailable",
+                ),
             };
         };
         let responses = batch.responses.map(|response| codec.encode(response));
@@ -179,8 +194,14 @@ impl AppEngine {
                 ActionResult::UpdateScreen(self.engine.current_screen())
             }
             Err(_) => ActionResult::ShowAlert {
-                title: "Recovery setup".into(),
-                message: "Could not record this guardian delivery.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.setup_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.record_delivery_failed",
+                ),
             },
         }
     }

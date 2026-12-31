@@ -101,7 +101,10 @@ impl GuidedOnboardingEngine {
         let mut components = vec![
             Component::Text {
                 id: "paper_root_instructions".into(),
-                content: "Write these 24 words on paper and keep them offline. They authorize device replacement. You will also enroll 3 guardians before setup completes.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.onboarding.paper_root_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
@@ -125,12 +128,21 @@ impl GuidedOnboardingEngine {
         );
         ScreenModel {
             screen_id: "guided_paper_root".into(),
-            title: "Your offline recovery root".into(),
-            subtitle: Some("Record all 24 words before continuing".into()),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.onboarding.paper_root_title",
+            ),
+            subtitle: Some(crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.onboarding.paper_root_subtitle",
+            )),
             components,
             contextual_actions: vec![ScreenAction {
                 id: PAPER_ROOT_RECORDED_ACTION_ID.into(),
-                label: "I wrote down all 24 words".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.onboarding.paper_root_confirm",
+                ),
                 style: ActionStyle::Primary,
                 enabled: true,
                 a11y: None,
@@ -143,7 +155,10 @@ impl GuidedOnboardingEngine {
         let mut components = vec![
             Component::Text {
                 id: "guided_offers_instructions".into(),
-                content: "Give each guardian this ceremony ID and one enrollment offer request. They paste their offer back here. Shares are sealed locally and never sent through a relay.".into(),
+                content: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.onboarding.offers_body",
+                ),
                 style: TextStyle::Body,
                 a11y: None,
             },
@@ -172,12 +187,18 @@ impl GuidedOnboardingEngine {
         );
         ScreenModel {
             screen_id: "guided_enrollment_offers".into(),
-            title: "Enroll 3 guardians".into(),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.onboarding.offers_title",
+            ),
             subtitle: Some("2-of-3 local emergency recovery".into()),
             components,
             contextual_actions: vec![ScreenAction {
                 id: GUIDED_ENROLL_OFFERS_ACTION_ID.into(),
-                label: "Seal 3 guardian shares".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.onboarding.offers_confirm",
+                ),
                 style: ActionStyle::Primary,
                 enabled: inputs.iter().all(|input| !input.trim().is_empty()),
                 a11y: None,
@@ -194,7 +215,10 @@ impl GuidedOnboardingEngine {
     ) -> ScreenModel {
         let mut components = vec![Component::Text {
             id: "guided_responses_instructions".into(),
-            content: "Give each response only to the guardian named on it. Ask them to compare the 6-digit code and accept their share, then record each delivery.".into(),
+            content: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.onboarding.responses_body",
+            ),
             style: TextStyle::Body,
             a11y: None,
         }];
@@ -239,7 +263,10 @@ impl GuidedOnboardingEngine {
         let _ = contact_ids;
         ScreenModel {
             screen_id: "guided_enrollment_responses".into(),
-            title: "Deliver guardian shares".into(),
+            title: crate::i18n::get_string(
+                crate::i18n::Locale::ENGLISH,
+                "guardian_recovery.onboarding.responses_title",
+            ),
             subtitle: Some(format!(
                 "Recovery readiness: {:?}",
                 summary.overall_readiness
@@ -247,7 +274,10 @@ impl GuidedOnboardingEngine {
             components,
             contextual_actions: vec![ScreenAction {
                 id: GUIDED_FINISH_ACTION_ID.into(),
-                label: "Finish recovery setup".into(),
+                label: crate::i18n::get_string(
+                    crate::i18n::Locale::ENGLISH,
+                    "guardian_recovery.onboarding.responses_confirm",
+                ),
                 style: ActionStyle::Primary,
                 enabled: summary.overall_readiness == GuardianRecoveryReadiness::Ready,
                 a11y: None,

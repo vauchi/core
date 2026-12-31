@@ -362,9 +362,12 @@ impl RecoveryEngine {
             && !self.identity_free_recovery)
             .then(|| ActionListItem {
                 id: GUARDIAN_HEALTH_ACTION.into(),
-                label: "Local Guardians (2-of-3)".into(),
+                label: crate::i18n::get_string(self.locale, "guardian_recovery.status.row_label"),
                 icon: None,
-                detail: Some("Manage local QR/Bluetooth emergency recovery guardians".into()),
+                detail: Some(crate::i18n::get_string(
+                    self.locale,
+                    "guardian_recovery.status.row_detail",
+                )),
                 a11y: None,
                 info_key: None,
             });

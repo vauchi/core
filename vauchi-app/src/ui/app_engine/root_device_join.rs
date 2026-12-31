@@ -48,8 +48,14 @@ impl AppEngine {
                 ActionResult::NavigateTo(self.engine.current_screen())
             }
             Err(_) => ActionResult::ShowAlert {
-                title: "Device join unavailable".into(),
-                message: "This profile cannot join another identity right now.".into(),
+                title: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.device_join_unavailable_title",
+                ),
+                message: crate::i18n::get_string(
+                    self.render_context.resolved_locale(),
+                    "guardian_recovery.alert.device_join_unavailable_body",
+                ),
             },
         }
     }

@@ -41,13 +41,19 @@ impl GuardianHealthEngine {
                 Component::StatusIndicator {
                     id: "pending_root_setup_status".into(),
                     icon: None,
-                    title: "Recovery setup incomplete".into(),
-                    detail: Some(
-                        "Recovery keys are still on this phone. Move them off to protect your contacts if this phone is stolen."
-                            .into(),
+                    title: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.pending_setup_title",
                     ),
+                    detail: Some(crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.pending_setup_detail",
+                    )),
                     status: Status::Warning,
-                    status_label: "Pending".into(),
+                    status_label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.pending_setup_status",
+                    ),
                     a11y: None,
                 },
             );
@@ -55,7 +61,10 @@ impl GuardianHealthEngine {
                 0,
                 ScreenAction {
                     id: GUARDIAN_FINISH_SETUP_ACTION_ID.into(),
-                    label: "Finish recovery setup".into(),
+                    label: crate::i18n::get_string(
+                        crate::i18n::Locale::ENGLISH,
+                        "guardian_recovery.health.finish_setup_button",
+                    ),
                     style: ActionStyle::Primary,
                     enabled: true,
                     a11y: None,

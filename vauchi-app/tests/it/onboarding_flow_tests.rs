@@ -137,7 +137,7 @@ fn the_shortest_path_ends_on_a_card_ready_for_entry_management() {
         engine.vauchi().own_card().unwrap().unwrap().display_name(),
         "Alice"
     );
-    assert_eq!(primary(&landed).1.label, "Add Entry");
+    assert_eq!(primary(&landed).1.label, "Exchange Now");
 }
 
 // @scenario: onboarding :: Onboarding completion via WhatNext
@@ -146,7 +146,7 @@ fn starting_the_app_from_what_next_ends_onboarding_for_good() {
     let (engine, _) = shortest_onboarding();
 
     assert_eq!(engine.current_app_screen(), &AppScreen::MyInfo);
-    assert_eq!(engine.default_screen(), AppScreen::Contacts);
+    assert_eq!(engine.default_screen(), AppScreen::MyInfo);
 }
 
 // @internal
@@ -173,11 +173,11 @@ fn guided_setup_with_guardians_offers_entry_management() {
 
     press_primary(&mut engine, &landed);
 
-    assert!(invitation.is_empty());
-    assert!(matches!(
-        engine.current_app_screen(),
-        AppScreen::FormDialog { .. }
-    ));
+    assert!(
+        !invitation.is_empty(),
+        "fresh user with zero contacts sees the exchange invitation"
+    );
+    assert_eq!(engine.current_app_screen(), &AppScreen::Exchange);
 }
 
 // @scenario: onboarding :: Demo contact is dismissible

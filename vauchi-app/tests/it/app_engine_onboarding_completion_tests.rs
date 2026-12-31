@@ -234,15 +234,14 @@ fn onboarding_completion_with_no_fields_does_not_panic_and_creates_identity() {
 /// banner never reads (vauchi/private#762).
 // @scenario: demo_contact :: Demo contact appears for users with no contacts
 #[test]
-fn guided_onboarding_enrolls_guardians_and_retires_the_demo_contact() {
+fn instant_onboarding_lands_with_active_demo_contact_and_zero_guardians() {
     let mut engine = AppEngine::new(Vauchi::in_memory().unwrap());
 
     drive_full_onboarding_with_phone_and_email(&mut engine, "Alice");
 
     let vauchi = engine.vauchi();
-    let state = vauchi.demo_contact_state().expect("demo state");
-    assert!(state.auto_removed);
-    assert!(!vauchi.is_demo_contact_active().expect("demo state lookup"));
-    assert_eq!(vauchi.contact_count().expect("contact count"), 3);
-    assert!(vauchi.demo_contact_card().expect("demo card").is_none());
+    assert!(vauchi.has_identity(), "identity must be created");
+    assert!(!vauchi.guided_onboarding_in_progress().unwrap());
+    assert!(vauchi.is_demo_contact_active().expect("demo state lookup"));
+    assert_eq!(vauchi.contact_count().expect("contact count"), 0);
 }

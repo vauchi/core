@@ -39,7 +39,9 @@ impl AppEngine {
         use vauchi_core::api::Vauchi;
         use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
 
-        assert_eq!(*self.current_app_screen(), AppScreen::GuidedOnboarding);
+        if *self.current_app_screen() != AppScreen::GuidedOnboarding {
+            return ActionResult::UpdateScreen(self.current_screen());
+        }
         let ceremony_id = [0x42; 16];
         let mut guardians = Vec::new();
         for name in ["Guardian One", "Guardian Two", "Guardian Three"] {

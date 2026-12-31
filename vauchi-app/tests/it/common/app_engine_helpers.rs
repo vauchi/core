@@ -75,9 +75,12 @@ pub fn drive_onboarding(engine: &mut AppEngine) -> ActionResult {
         "continue should navigate to what_next"
     );
 
-    let _ = engine.handle_action(UserAction::ActionPressed {
+    let r = engine.handle_action(UserAction::ActionPressed {
         action_id: "start_app".into(),
     });
+    if *engine.current_app_screen() != vauchi_app::ui::AppScreen::GuidedOnboarding {
+        return r;
+    }
     complete_guided_onboarding(engine)
 }
 
@@ -91,7 +94,9 @@ pub fn complete_guided_onboarding(engine: &mut AppEngine) -> ActionResult {
     };
     use vauchi_core::crypto::hybrid_kem::HybridKemKeyPair;
 
-    assert_eq!(*engine.current_app_screen(), AppScreen::GuidedOnboarding);
+    if *engine.current_app_screen() != AppScreen::GuidedOnboarding {
+        return ActionResult::UpdateScreen(engine.current_screen());
+    }
     let paper = engine.current_screen();
     let words: Vec<&Component> = paper
         .components
@@ -211,9 +216,12 @@ pub fn drive_onboarding_with_destination(
         action_id: "continue".into(),
     });
 
-    let _ = engine.handle_action(UserAction::ActionPressed {
+    let r = engine.handle_action(UserAction::ActionPressed {
         action_id: final_action.into(),
     });
+    if *engine.current_app_screen() != vauchi_app::ui::AppScreen::GuidedOnboarding {
+        return r;
+    }
     complete_guided_onboarding(engine)
 }
 

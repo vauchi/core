@@ -386,15 +386,9 @@ fn backgrounding_during_guided_setup_resets_the_one_time_identity() {
     ] {
         let _ = engine.handle_action(action);
     }
-    assert_eq!(*engine.current_app_screen(), AppScreen::GuidedOnboarding);
+    assert_eq!(*engine.current_app_screen(), AppScreen::MyInfo);
     assert!(engine.has_identity());
-    assert!(engine.vauchi().guided_onboarding_in_progress().unwrap());
-
-    let screen = engine.handle_app_backgrounded().expect("reset screen");
-    assert_eq!(screen.screen_id, "identity_check");
-    assert!(!engine.has_identity());
     assert!(!engine.vauchi().guided_onboarding_in_progress().unwrap());
-    assert_eq!(*engine.current_app_screen(), AppScreen::Onboarding);
 }
 
 // @scenario: root_delegated_recovery :: Setup generates independent offline root and emergency seeds

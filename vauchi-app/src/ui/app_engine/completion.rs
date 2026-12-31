@@ -19,7 +19,7 @@ use zeroize::Zeroize;
 impl AppEngine {
     /// Onboarding complete: create identity + persist onboarding groups/fields.
     pub(super) fn complete_onboarding(&mut self) -> ActionResult {
-        if !self.guided_recovery_is_ready() {
+        if self.screen == AppScreen::GuidedOnboarding && !self.guided_recovery_is_ready() {
             return ActionResult::ShowAlert {
                 title: crate::i18n::get_string(
                     self.render_context.resolved_locale(),

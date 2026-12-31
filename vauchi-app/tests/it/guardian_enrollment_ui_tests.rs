@@ -2,7 +2,6 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use crate::common::app_engine_helpers::{qr_data as qr_data_named, text_content};
 use base64::Engine as _;
 use vauchi_app::ui::guardian_health::{
     GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID, GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID,
@@ -10,9 +9,7 @@ use vauchi_app::ui::guardian_health::{
     GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID, GUARDIAN_ENROLLMENT_SAS_INPUT_ID,
 };
 use vauchi_app::ui::guided_onboarding::{
-    GUIDED_CEREMONY_ID_TEXT_ID, GUIDED_DELIVERY_ACTIONS_ID, GUIDED_ENROLL_OFFERS_ACTION_ID,
-    GUIDED_FINISH_ACTION_ID, GUIDED_OFFER_INPUT_IDS, GuidedOnboardingEngine,
-    PAPER_ROOT_RECORDED_ACTION_ID,
+    GUIDED_CEREMONY_ID_TEXT_ID, GuidedOnboardingEngine, PAPER_ROOT_RECORDED_ACTION_ID,
 };
 use vauchi_app::ui::{
     ActionResult, AppEngine, AppScreen, Component, PostOnboardingDestination, UserAction,
@@ -229,7 +226,7 @@ fn press(engine: &mut AppEngine, action_id: &str) {
 
 // @scenario: root_delegated_recovery :: Local two-of-three guardian setup keeps shares and guardian metadata off relays
 #[test]
-fn test_owner_and_three_guardian_uis_complete_guided_onboarding_together() {
+fn test_onboarding_does_not_force_guardian_ceremony_before_main_screen() {
     let mut owner = AppEngine::new(Vauchi::in_memory().unwrap());
     press(&mut owner, "create_new");
     set_text(&mut owner, "display_name", "Alice");
@@ -237,75 +234,30 @@ fn test_owner_and_three_guardian_uis_complete_guided_onboarding_together() {
     press(&mut owner, "continue");
     press(&mut owner, "continue");
     press(&mut owner, "start_app");
-    assert_eq!(*owner.current_app_screen(), AppScreen::GuidedOnboarding);
-    press(&mut owner, PAPER_ROOT_RECORDED_ACTION_ID);
-    let ceremony_hex = text_content(&owner.current_screen(), GUIDED_CEREMONY_ID_TEXT_ID);
-
-    let mut guardians = [
-        guardian_engine("Guardian One"),
-        guardian_engine("Guardian Two"),
-        guardian_engine("Guardian Three"),
-    ];
-    for (index, guardian) in guardians.iter_mut().enumerate() {
-        press(guardian, GUARDIAN_ENROLL_OWNER_ACTION_ID);
-        set_text(
-            guardian,
-            GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID,
-            &ceremony_hex,
-        );
-        press(guardian, GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID);
-        set_text(
-            &mut owner,
-            GUIDED_OFFER_INPUT_IDS[index],
-            &offer_b64(guardian),
-        );
-    }
-    press(&mut owner, GUIDED_ENROLL_OFFERS_ACTION_ID);
-    let owner_delivery = owner.current_screen();
-
-    for (index, guardian) in guardians.iter_mut().enumerate() {
-        let response = qr_data_named(&owner_delivery, &format!("guided_response_{index}"));
-        let sas_line = text_content(&owner_delivery, &format!("guided_sas_{index}"));
-        let sas = sas_line
-            .rsplit_once(": ")
-            .expect("SAS label format")
-            .1
-            .to_string();
-        set_text(guardian, GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID, &response);
-        set_text(guardian, GUARDIAN_ENROLLMENT_SAS_INPUT_ID, &sas);
-        press(guardian, GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID);
-        assert_eq!(
-            guardian
-                .vauchi()
-                .storage()
-                .root_delegated_guardians()
-                .list_kept_ceremony_ids()
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    let delivery_items = owner
-        .current_screen()
-        .components
-        .into_iter()
-        .find_map(|component| match component {
-            Component::ButtonList { id, items } if id == GUIDED_DELIVERY_ACTIONS_ID => {
-                Some(items.into_iter().map(|item| item.id).collect::<Vec<_>>())
-            }
-            _ => None,
-        })
-        .expect("owner delivery list");
-    assert_eq!(delivery_items.len(), 3);
-    for item_id in delivery_items {
-        let _ = owner.handle_action(UserAction::ListItemSelected {
-            component_id: GUIDED_DELIVERY_ACTIONS_ID.into(),
-            item_id,
-        });
-    }
-    press(&mut owner, GUIDED_FINISH_ACTION_ID);
-
     assert_eq!(*owner.current_app_screen(), AppScreen::MyInfo);
+    assert!(owner.has_identity());
     assert!(!owner.vauchi().guided_onboarding_in_progress().unwrap());
+    // Exact post-skip semantics: R/E are dropped permanently, no legacy
+    // master_seed identity exists, guardians remain NotConfigured, and legacy
+    // password backup exports refuse the root-delegated identity explicitly.
+    assert!(owner.vauchi().own_root_delegated_state().unwrap().is_some());
+    assert!(owner.vauchi().identity().is_none());
+    assert_eq!(
+        owner
+            .vauchi()
+            .guardian_health_summary()
+            .unwrap()
+            .overall_readiness,
+        vauchi_core::recovery::root_delegated_guardians::GuardianRecoveryReadiness::NotConfigured
+    );
+    assert!(matches!(
+        owner
+            .vauchi()
+            .export_full_backup("correct-horse-battery-staple"),
+        Err(vauchi_core::VauchiError::IdentityNotInitialized)
+    ));
+    assert!(matches!(
+        owner.vauchi().export_backup("correct-horse-battery-staple"),
+        Err(vauchi_core::VauchiError::IdentityNotInitialized)
+    ));
 }

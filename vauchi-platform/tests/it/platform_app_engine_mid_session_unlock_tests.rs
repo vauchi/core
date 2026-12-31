@@ -146,7 +146,8 @@ fn a_lapsed_keychain_does_not_block_starting_guided_onboarding() {
     assert!(!names.contains(&"RequestBiometricUnlock".to_string()));
     assert!(!names.contains(&"PresentAlert".to_string()));
     assert!(engine.has_identity().unwrap());
-    assert!(after.to_string().contains("paper_root"), "{after}");
+    assert!(!after.to_string().contains("paper_root"), "{after}");
+    assert!(after.to_string().contains("my_info"), "{after}");
 }
 
 // @internal

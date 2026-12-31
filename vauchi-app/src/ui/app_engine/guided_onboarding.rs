@@ -58,7 +58,16 @@ impl AppEngine {
                     data,
                     destination,
                 });
-                ActionResult::NavigateTo(self.navigate_to_internal(AppScreen::GuidedOnboarding))
+                // Skip the mandatory 24-word + 3-guardian wall on first run so
+                // users can reach MyInfo/Exchange immediately. Note the exact
+                // trade-off: completing onboarding drops pending_root_onboarding
+                // (R/E are permanently discarded, never stored), so linking,
+                // replacement, revocation, and guardian recovery cannot be
+                // enabled later for this identity, and password backup export
+                // currently returns IdentityNotInitialized while identity() is
+                // None. Pre-skip consent and root-delegated backup support are
+                // tracked as alpha gates before shipping this flow.
+                self.complete_onboarding()
             }
             Err(_) => ActionResult::ShowAlert {
                 title: self.t("error.title"),

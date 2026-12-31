@@ -4625,9 +4625,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
- "tracing-subscriber",
  "vauchi-app",
- "vauchi-contract",
  "vauchi-core",
  "zeroize",
 ]

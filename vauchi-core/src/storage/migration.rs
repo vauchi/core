@@ -289,7 +289,7 @@ pub const fn all_migrations() -> &'static [Migration] {
     &MIGRATIONS
 }
 
-const MIGRATIONS: [Migration; 138] = [
+const MIGRATIONS: [Migration; 139] = [
     Migration {
         version: 1,
         name: "baseline_schema",
@@ -980,6 +980,11 @@ const MIGRATIONS: [Migration; 138] = [
         name: "root_delegated_pending_recovery",
         action: MigrationAction::Sql(MIGRATION_V138_ROOT_DELEGATED_PENDING_RECOVERY),
     },
+    Migration {
+        version: 139,
+        name: "root_delegated_pending_setup",
+        action: MigrationAction::Sql(MIGRATION_V139_ROOT_DELEGATED_PENDING_SETUP),
+    },
 ];
 
 /// v133 (vauchi/private#1656, ADR-056 amendment 2026-12-15): the wipe a
@@ -1015,6 +1020,18 @@ CREATE TABLE IF NOT EXISTS root_delegated_kept_shares (
 const MIGRATION_V138_ROOT_DELEGATED_PENDING_RECOVERY: &str = "
 CREATE TABLE IF NOT EXISTS root_delegated_pending_recovery (
     contact_id TEXT PRIMARY KEY NOT NULL,
+    state_encrypted BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
+/// v139 (deferred ADR-089 recovery setup): separate encrypted temporary store
+/// holding pending `R`/`E` seeds while first-run recovery setup is unfinished.
+/// Deliberately separate from `own_root_delegated_identity`; excluded from
+/// backups, sync, and logs; deleted once recovery setup completes.
+const MIGRATION_V139_ROOT_DELEGATED_PENDING_SETUP: &str = "
+CREATE TABLE IF NOT EXISTS root_delegated_pending_setup (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
     state_encrypted BLOB NOT NULL,
     updated_at INTEGER NOT NULL
 );

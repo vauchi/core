@@ -61,6 +61,7 @@ pub const GUARDIAN_COMPLETE_ROTATION_ACTION_ID: &str = "guardian_complete_rotati
 /// Action ID on the rotation-complete screen to zeroize ephemeral secrets and finish.
 pub const GUARDIAN_DONE_ROTATION_ACTION_ID: &str = "guardian_done_rotation";
 pub const GUARDIAN_ENROLL_OWNER_ACTION_ID: &str = "guardian_enroll_owner";
+pub const GUARDIAN_FINISH_SETUP_ACTION_ID: &str = "guardian_finish_pending_setup";
 pub const GUARDIAN_CREATE_ENROLLMENT_OFFER_ACTION_ID: &str = "guardian_create_enrollment_offer";
 pub const GUARDIAN_ACCEPT_ENROLLMENT_ACTION_ID: &str = "guardian_accept_enrollment";
 pub const GUARDIAN_ENROLLMENT_DONE_ACTION_ID: &str = "guardian_enrollment_done";
@@ -132,6 +133,7 @@ pub struct GuardianHealthEngine {
     pub(super) candidates: Vec<(String, String)>,
     pub(super) selected_ids: Vec<String>,
     pub(super) guardian_enrollment_offered: bool,
+    pub(super) pending_root_setup: bool,
 }
 
 impl GuardianHealthEngine {
@@ -150,7 +152,13 @@ impl GuardianHealthEngine {
             candidates,
             selected_ids: Vec::new(),
             guardian_enrollment_offered: false,
+            pending_root_setup: false,
         }
+    }
+
+    pub fn with_pending_root_setup(mut self, pending: bool) -> Self {
+        self.pending_root_setup = pending;
+        self
     }
 
     pub fn with_pending_recovery(mut self, pending: Option<PendingRecoverySummary>) -> Self {

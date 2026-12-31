@@ -119,6 +119,48 @@ impl ProfileEngine {
             .root_delegated_guided)
     }
 
+    /// Returns true if pending `R`/`E` recovery seeds are still stored on this
+    /// device because the user deferred recovery setup during onboarding.
+    /// Returns false in duress mode so duress reveals no recovery state.
+    pub fn has_pending_root_recovery_setup(&self) -> VauchiResult<bool> {
+        if self.in_duress_mode() {
+            return Ok(false);
+        }
+        Ok(self.storage.root_delegated_pending_setup().exists()?)
+    }
+
+    /// Loads the pending `R`/`E` recovery seeds so deferred recovery setup can
+    /// resume from Settings -> Recovery (even after an app restart).
+    /// Returns `None` in duress mode.
+    pub fn load_pending_root_recovery_setup(
+        &self,
+    ) -> VauchiResult<Option<crate::storage::PendingRootSetupRecord>> {
+        if self.in_duress_mode() {
+            return Ok(None);
+        }
+        Ok(self.storage.root_delegated_pending_setup().load_record()?)
+    }
+
+    /// Deletes the pending `R`/`E` recovery seeds and clears the deferred-setup
+    /// flag once the owner finishes recording the paper root and enrolling
+    /// guardians, returning this device to full ADR-089 ordinary-device state.
+    pub fn complete_pending_root_recovery_setup(&self) -> VauchiResult<()> {
+        if self.in_duress_mode() {
+            return Err(VauchiError::InvalidState(
+                "duress profile cannot complete recovery setup".into(),
+            ));
+        }
+        self.storage.with_transaction(|| -> VauchiResult<()> {
+            self.storage
+                .root_delegated_pending_setup()
+                .delete_record()?;
+            let mut progress = self.storage.ux().load_or_create_onboarding_progress()?;
+            progress.root_delegated_guided = false;
+            self.storage.ux().save_onboarding_progress(&progress)?;
+            Ok(())
+        })
+    }
+
     /// Loads the public read-only view of this device's root-delegated identity.
     pub fn own_root_delegated_state(&self) -> VauchiResult<Option<OwnRootDelegatedState>> {
         if self.in_duress_mode() {
@@ -227,6 +269,9 @@ impl ProfileEngine {
                 .root_delegated_own()
                 .load_record()?
                 .ok_or(VauchiError::IdentityNotInitialized)?;
+            self.storage
+                .root_delegated_pending_setup()
+                .delete_record()?;
             self.storage.root_delegated_own().delete_record()?;
             self.storage.root_delegated_guardians().clear_all_slots()?;
             self.storage
@@ -323,6 +368,15 @@ impl ProfileEngine {
                 .save_record(&record, now)?;
             self.storage.contacts().save_own_card(&own_card)?;
             if guided {
+                let pending_setup = crate::storage::PendingRootSetupRecord::from_seeds(
+                    identity_id,
+                    *paper_root.seed_payload().seed(),
+                    *emergency_seed_payload.seed(),
+                    0,
+                );
+                self.storage
+                    .root_delegated_pending_setup()
+                    .save_record(&pending_setup, now)?;
                 let mut progress = self.storage.ux().load_or_create_onboarding_progress()?;
                 progress.root_delegated_guided = true;
                 self.storage.ux().save_onboarding_progress(&progress)?;
@@ -503,6 +557,9 @@ impl ProfileEngine {
             self.storage
                 .root_delegated_guardians()
                 .clear_pending_recovery()?;
+            self.storage
+                .root_delegated_pending_setup()
+                .delete_record()?;
             self.storage.root_delegated_own().delete_record()?;
             self.storage.identity().delete_identity()?;
             let mut progress = self.storage.ux().load_or_create_onboarding_progress()?;

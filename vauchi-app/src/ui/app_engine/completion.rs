@@ -19,17 +19,33 @@ use zeroize::Zeroize;
 impl AppEngine {
     /// Onboarding complete: create identity + persist onboarding groups/fields.
     pub(super) fn complete_onboarding(&mut self) -> ActionResult {
-        if self.screen == AppScreen::GuidedOnboarding && !self.guided_recovery_is_ready() {
-            return ActionResult::ShowAlert {
-                title: crate::i18n::get_string(
-                    self.render_context.resolved_locale(),
-                    "guardian_recovery.alert.setup_title",
-                ),
-                message: crate::i18n::get_string(
-                    self.render_context.resolved_locale(),
-                    "guardian_recovery.alert.deliver_all_before_finish",
-                ),
-            };
+        if self.screen == AppScreen::GuidedOnboarding {
+            if !self.guided_recovery_is_ready() {
+                return ActionResult::ShowAlert {
+                    title: crate::i18n::get_string(
+                        self.render_context.resolved_locale(),
+                        "guardian_recovery.alert.setup_title",
+                    ),
+                    message: crate::i18n::get_string(
+                        self.render_context.resolved_locale(),
+                        "guardian_recovery.alert.deliver_all_before_finish",
+                    ),
+                };
+            }
+            if let Err(e) = self.vauchi.complete_pending_root_recovery_setup() {
+                return ActionResult::ShowAlert {
+                    title: self.t("error.title"),
+                    message: format!("Failed to finish recovery setup: {e}"),
+                };
+            }
+            // If resumed from Settings -> Recovery after onboarding already
+            // completed, wipe pending R/E and return to GuardianHealth.
+            if self.pending_root_onboarding.is_none() {
+                self.invalidate_screen(&AppScreen::GuardianHealth);
+                self.invalidate_screen(&AppScreen::Recovery);
+                let screen = self.navigate_to_internal(AppScreen::GuardianHealth);
+                return ActionResult::NavigateTo(screen);
+            }
         }
         let Some(pending) = self.pending_root_onboarding.as_ref() else {
             return ActionResult::ShowAlert {

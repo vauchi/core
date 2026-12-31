@@ -145,6 +145,9 @@ impl AppEngine {
                         .with_guardian_enrollment_enabled(
                             vauchi.own_root_delegated_state().ok().flatten().is_some()
                                 && vauchi.auth_mode() != vauchi_core::AuthMode::Duress,
+                        )
+                        .with_pending_root_setup(
+                            vauchi.has_pending_root_recovery_setup().unwrap_or(false),
                         ),
                 )
             }

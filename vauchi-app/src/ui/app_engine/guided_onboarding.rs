@@ -59,14 +59,11 @@ impl AppEngine {
                     destination,
                 });
                 // Skip the mandatory 24-word + 3-guardian wall on first run so
-                // users can reach MyInfo/Exchange immediately. Note the exact
-                // trade-off: completing onboarding drops pending_root_onboarding
-                // (R/E are permanently discarded, never stored), so linking,
-                // replacement, revocation, and guardian recovery cannot be
-                // enabled later for this identity, and password backup export
-                // currently returns IdentityNotInitialized while identity() is
-                // None. Pre-skip consent and root-delegated backup support are
-                // tracked as alpha gates before shipping this flow.
+                // users land on MyInfo/Exchange immediately. Pending R/E seeds
+                // are sealed in the separate `root_delegated_pending_setup`
+                // store (never `own_root_delegated_identity`, backups, or sync)
+                // so the owner can finish recovery setup later from Settings ->
+                // Recovery, which deletes and zeroizes them on completion.
                 self.complete_onboarding()
             }
             Err(_) => ActionResult::ShowAlert {
@@ -135,7 +132,24 @@ impl AppEngine {
                 return ActionResult::UpdateScreen(self.engine.current_screen());
             }
         };
-        let result = self.pending_root_onboarding.as_ref().and_then(|pending| {
+        let deferred_setup = if self.pending_root_onboarding.is_none() {
+            self.vauchi
+                .load_pending_root_recovery_setup()
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let emergency_seed = self
+            .pending_root_onboarding
+            .as_ref()
+            .map(|pending| pending.setup.emergency_seed_payload().clone())
+            .or_else(|| {
+                deferred_setup
+                    .as_ref()
+                    .map(|record| record.emergency_seed_payload())
+            });
+        let result = emergency_seed.and_then(|payload| {
             self.vauchi
                 .enroll_three_guardians(
                     [
@@ -143,7 +157,7 @@ impl AppEngine {
                         offers[1].as_slice(),
                         offers[2].as_slice(),
                     ],
-                    pending.setup.emergency_seed_payload().seed(),
+                    payload.seed(),
                     ceremony_id,
                 )
                 .ok()

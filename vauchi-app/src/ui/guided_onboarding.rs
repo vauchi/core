@@ -84,13 +84,28 @@ pub struct GuidedOnboardingEngine {
 
 impl GuidedOnboardingEngine {
     pub fn new(setup: &RootDelegatedSetupResult, _destination: PostOnboardingDestination) -> Self {
+        Self::from_parts(setup.identity_id(), setup.paper_root())
+    }
+
+    pub fn from_pending_setup(
+        record: &vauchi_core::storage::PendingRootSetupRecord,
+        _destination: PostOnboardingDestination,
+    ) -> Self {
+        let paper_root = record.paper_root();
+        Self::from_parts(&record.identity_id, &paper_root)
+    }
+
+    fn from_parts(
+        identity_id: &[u8; 32],
+        paper_root: &vauchi_core::recovery::root_delegated_setup::PaperRootBackup,
+    ) -> Self {
         Self {
             step: Step::PaperRoot {
-                words: setup.paper_root().to_english_words(),
-                identity_fingerprint: setup.paper_root().identity_fingerprint().to_string(),
+                words: paper_root.to_english_words(),
+                identity_fingerprint: paper_root.identity_fingerprint().to_string(),
                 ceremony_id: hex::encode(
                     vauchi_core::recovery::root_delegated_enrollment::guardian_enrollment_ceremony_id(
-                        setup.identity_id(),
+                        identity_id,
                     ),
                 ),
             },

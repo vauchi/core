@@ -107,6 +107,8 @@ pub const ENCRYPTED_COLUMNS: &[(&str, &str)] = &[
     ("root_delegated_guardian_slots", "slot_encrypted"),
     ("root_delegated_kept_shares", "share_encrypted"),
     ("root_delegated_pending_recovery", "state_encrypted"),
+    // V139 deferred ADR-089 recovery setup pending seeds (wiped on completion)
+    ("root_delegated_pending_setup", "state_encrypted"),
     ("version_vector", "vector_json_encrypted"),
     ("receive_checkpoints", "checkpoint_json_encrypted"),
     ("contact_sync_timestamps", "last_sync_at_encrypted"),
@@ -415,6 +417,12 @@ impl Storage {
             old_key,
             new_key,
             "root_delegated_pending_recovery",
+            "state_encrypted",
+        )?;
+        self.rekey_nullable_column(
+            old_key,
+            new_key,
+            "root_delegated_pending_setup",
             "state_encrypted",
         )?;
         report("root_delegated_guardians");

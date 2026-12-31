@@ -21,11 +21,11 @@ use super::{
     GUARDIAN_DISPLAY_NAME_INPUT_ID, GUARDIAN_DONE_ROTATION_ACTION_ID,
     GUARDIAN_ENROLL_OWNER_ACTION_ID, GUARDIAN_ENROLLMENT_CEREMONY_INPUT_ID,
     GUARDIAN_ENROLLMENT_DONE_ACTION_ID, GUARDIAN_ENROLLMENT_RESPONSE_INPUT_ID,
-    GUARDIAN_ENROLLMENT_SAS_INPUT_ID, GUARDIAN_HELP_RELEASE_ACTION_ID,
-    GUARDIAN_IDENTITY_ID_INPUT_ID, GUARDIAN_PENDING_RECOVERY_ACTIONS_ID, GUARDIAN_RELEASE_INPUT_ID,
-    GUARDIAN_SAS_INPUT_ID, GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID,
-    GUARDIAN_START_RECOVERY_ACTION_ID, GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID,
-    GUARDIAN_VERIFY_ACTION_ID, GuardianHealthEngine,
+    GUARDIAN_ENROLLMENT_SAS_INPUT_ID, GUARDIAN_FINISH_SETUP_ACTION_ID,
+    GUARDIAN_HELP_RELEASE_ACTION_ID, GUARDIAN_IDENTITY_ID_INPUT_ID,
+    GUARDIAN_PENDING_RECOVERY_ACTIONS_ID, GUARDIAN_RELEASE_INPUT_ID, GUARDIAN_SAS_INPUT_ID,
+    GUARDIAN_SETUP_ACTION_ID, GUARDIAN_SLOT_ACTIONS_ID, GUARDIAN_START_RECOVERY_ACTION_ID,
+    GUARDIAN_UNCERTAIN_PINS_ACTIONS_ID, GUARDIAN_VERIFY_ACTION_ID, GuardianHealthEngine,
 };
 use crate::ui::{
     ActionListItem, ActionStyle, Component, InfoItem, InputType, QrMode, ScreenAction, ScreenModel,
@@ -35,6 +35,33 @@ use crate::ui::{
 impl GuardianHealthEngine {
     pub(super) fn build_overview_screen(&self) -> ScreenModel {
         let mut screen = build_guardian_health_screen(&self.summary, &self.contact_names);
+        if self.pending_root_setup {
+            screen.components.insert(
+                0,
+                Component::StatusIndicator {
+                    id: "pending_root_setup_status".into(),
+                    icon: None,
+                    title: "Recovery setup incomplete".into(),
+                    detail: Some(
+                        "Recovery keys are still on this phone. Move them off to protect your contacts if this phone is stolen."
+                            .into(),
+                    ),
+                    status: Status::Warning,
+                    status_label: "Pending".into(),
+                    a11y: None,
+                },
+            );
+            screen.contextual_actions.insert(
+                0,
+                ScreenAction {
+                    id: GUARDIAN_FINISH_SETUP_ACTION_ID.into(),
+                    label: "Finish recovery setup".into(),
+                    style: ActionStyle::Primary,
+                    enabled: true,
+                    a11y: None,
+                },
+            );
+        }
         if !self.summary.slots.is_empty() {
             let (m_status, m_title, m_label, m_detail) = match evaluate_maintenance_capability(
                 &self.summary,

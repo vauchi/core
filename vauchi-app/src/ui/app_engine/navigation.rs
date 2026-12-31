@@ -255,15 +255,19 @@ impl AppEngine {
         // Pass preview_as_contact so MyInfo is built in PreviewAs mode when active.
         let preview_as = self.preview_as_contact.as_deref();
         let new_engine = if screen == AppScreen::GuidedOnboarding {
-            self.pending_root_onboarding
-                .as_ref()
-                .map(|pending| {
-                    Box::new(crate::ui::GuidedOnboardingEngine::new(
-                        &pending.setup,
-                        pending.destination.clone(),
-                    )) as Box<dyn WorkflowEngine>
-                })
-                .unwrap_or_else(|| Box::new(OnboardingEngine::new()))
+            if let Some(pending) = self.pending_root_onboarding.as_ref() {
+                Box::new(crate::ui::GuidedOnboardingEngine::new(
+                    &pending.setup,
+                    pending.destination.clone(),
+                )) as Box<dyn WorkflowEngine>
+            } else if let Ok(Some(record)) = self.vauchi.load_pending_root_recovery_setup() {
+                Box::new(crate::ui::GuidedOnboardingEngine::from_pending_setup(
+                    &record,
+                    crate::ui::PostOnboardingDestination::MainScreen,
+                )) as Box<dyn WorkflowEngine>
+            } else {
+                Box::new(OnboardingEngine::new())
+            }
         } else {
             self.engine_cache.remove(&screen).unwrap_or_else(|| {
                 Self::create_engine(

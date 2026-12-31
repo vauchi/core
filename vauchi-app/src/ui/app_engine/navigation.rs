@@ -261,8 +261,10 @@ impl AppEngine {
                     pending.destination.clone(),
                 )) as Box<dyn WorkflowEngine>
             } else if let Ok(Some(record)) = self.vauchi.load_pending_root_recovery_setup() {
+                let paper_root = record.paper_root();
                 Box::new(crate::ui::GuidedOnboardingEngine::from_pending_setup(
-                    &record,
+                    &record.identity_id,
+                    &paper_root,
                     crate::ui::PostOnboardingDestination::MainScreen,
                 )) as Box<dyn WorkflowEngine>
             } else {

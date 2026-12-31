@@ -88,11 +88,11 @@ impl GuidedOnboardingEngine {
     }
 
     pub fn from_pending_setup(
-        record: &vauchi_core::storage::PendingRootSetupRecord,
+        identity_id: &[u8; 32],
+        paper_root: &vauchi_core::recovery::root_delegated_setup::PaperRootBackup,
         _destination: PostOnboardingDestination,
     ) -> Self {
-        let paper_root = record.paper_root();
-        Self::from_parts(&record.identity_id, &paper_root)
+        Self::from_parts(identity_id, paper_root)
     }
 
     fn from_parts(

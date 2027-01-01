@@ -569,6 +569,7 @@ fn surface() -> Vec<(&'static str, Row)> {
             StandIn
         ),
         row!(ProfileEngine::complete_guardian_emergency_rotation, StandIn),
+        row!(ProfileEngine::complete_pending_root_recovery_setup, read),
         row!(ProfileEngine::accept_guardian_enrollment_response, StandIn),
         row!(ProfileEngine::create_guardian_enrollment_offer, StandIn),
         row!(ProfileEngine::create_root_delegated_identity, StandIn),
@@ -579,6 +580,7 @@ fn surface() -> Vec<(&'static str, Row)> {
         row!(ProfileEngine::guardian_maintenance_capability, read),
         row!(ProfileEngine::enroll_three_guardians, StandIn),
         row!(ProfileEngine::guided_onboarding_in_progress, read),
+        row!(ProfileEngine::has_pending_root_recovery_setup, read),
         row!(ProfileEngine::join_with_device_join_session, StandIn),
         row!(ProfileEngine::join_with_root_signed_response, StandIn),
         row!(
@@ -586,6 +588,7 @@ fn surface() -> Vec<(&'static str, Row)> {
             StandIn
         ),
         row!(ProfileEngine::load_kept_guardian_share, StandIn),
+        row!(ProfileEngine::load_pending_root_recovery_setup, read),
         row!(ProfileEngine::mark_contact_recovery_accepted, StandIn),
         row!(ProfileEngine::mark_guardian_unavailable, StandIn),
         row!(ProfileEngine::open_hybrid_for_this_device, StandIn),
@@ -884,7 +887,7 @@ fn no_answer_of_a_sealed_profile_names_it_its_public_id_or_a_contact() {
             alice.is_duress_enabled().unwrap(),
         ),
         (
-            142 + 2 * usize::from(cfg!(feature = "notice-core")),
+            145 + 2 * usize::from(cfg!(feature = "notice-core")),
             Vec::<&str>::new(),
             vec![
                 "ProfileEngine::list_contacts",

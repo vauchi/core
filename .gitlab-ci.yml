@@ -904,6 +904,11 @@ lint:compile-checks:
   needs:
     - job: build:tests
       artifacts: false
+    # On merge-train pipelines, let the ~45s test:app job finish before starting
+    # clippy so all 4 allyson-shell slots are not saturated simultaneously.
+    - job: test:app
+      artifacts: false
+      optional: true
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]

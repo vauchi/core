@@ -64,7 +64,6 @@ test:packaging-matrix:
           - "scripts/package-xcframework.sh"
           - "scripts/package-android.sh"
           - "ci/package.yml"
-          - ".gitlab-ci.yml"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   script:
     - |

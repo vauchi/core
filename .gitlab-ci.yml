@@ -848,7 +848,20 @@ build:tests:
     - find "$HOME/.cache/vauchi-ci/archives" -mindepth 2 -maxdepth 2 -type d -mmin +180 -exec rm -rf {} + 2>/dev/null || true
     - rm -rf "$ARCHIVE_DIR" && mkdir -p "$ARCHIVE_DIR"
     - cargo nextest archive -p vauchi-core --features test-kdf,testing --archive-file "$ARCHIVE_DIR/core.tar.zst"
-    - cargo nextest archive -p vauchi-core --features testing --archive-file "$ARCHIVE_DIR/core-vectors.tar.zst"
+    # core-vectors.tar.zst (production Argon2id, no test-kdf) is only consumed
+    # by test:vectors. Skip building it (~76s) on MRs that touch no vector path.
+    - |
+      need_vectors=0
+      if [ "${CI_COMMIT_BRANCH:-}" = "$CI_DEFAULT_BRANCH" ] || [ "${CI_PIPELINE_SOURCE:-}" = "schedule" ] || [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        need_vectors=1
+      elif git diff --name-only "${CI_MERGE_REQUEST_DIFF_BASE_SHA}...HEAD" | grep -Eq '^(vauchi-core/tests/it/protocol_test_vectors(_backup_v2|_backup_v7)?_tests\.rs|vauchi-core/tests/fixtures/test-vectors/|vauchi-core/src/(crypto|backup|identity)/|vauchi-core/src/exchange/key_agreement\.rs|vauchi-core/src/network/mailbox_token\.rs|\.gitlab-ci\.yml)$'; then
+        need_vectors=1
+      fi
+      if [ "$need_vectors" -eq 1 ]; then
+        cargo nextest archive -p vauchi-core --features testing --archive-file "$ARCHIVE_DIR/core-vectors.tar.zst"
+      else
+        echo "skipping core-vectors.tar.zst (no test:vectors path changed)"
+      fi
     # notice-core is in vauchi-app's defaults; named here as well, so the
     # suite keeps its cohort arms if the defaults change. This is the one
     # archive of the suite, and test:app the one job that runs all of it;

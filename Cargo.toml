@@ -77,9 +77,11 @@ lto = "thin"          # Faster than full LTO, still good optimization
 codegen-units = 16    # More parallelism during compilation
 incremental = false   # CI builds are fresh, no benefit from incremental
 
-# Test profile: backtraces work, but skip full debug info and split .dwo files.
-# Reduces test binary size ~60% and eliminates 278K .dwo files (~7.5 GB).
+# Test profile: light optimization speeds up tight simulation loops (cohort
+# look-back and block-wipe tests) while keeping fast compile times and full
+# overflow-checks; skip full debug info and split .dwo files.
 [profile.test]
+opt-level = 1
 debug = "line-tables-only"
 split-debuginfo = "off"
 

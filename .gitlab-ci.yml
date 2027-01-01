@@ -833,44 +833,6 @@ build:tests:
     # What this slot's target/ holds before the first compile, so a cold
     # build names what it found (vauchi/private#1305).
     - sh ci/target-state.sh
-    - echo "── clippy, --all-targets across the full dependency tree ──"
-    # `testing` is on for both crates so the targets that require it
-    # (vauchi-core's `it` suite and vauchi-app's cucumber runner) are linted
-    # too: without them cargo skips those targets silently, and they had
-    # gathered 302 findings (private#1230).
-    - cargo clippy --all-targets --features vauchi-core/testing,vauchi-app/testing -- -D warnings
-    # CABI header freshness — catch stale headers after export changes (T0-11)
-    - echo "── vauchi-cabi header ──"
-    - cargo build -p vauchi-cabi
-    - git diff --exit-code vauchi-cabi/include/vauchi.h || { echo "CABI header is stale — rebuild with 'cargo build -p vauchi-cabi' and commit the updated include/vauchi.h"; exit 1; }
-    # vauchi-app with default features off is the wasm/web-demo configuration —
-    # no other build exercises it, so feature-gate drift only surfaces at the
-    # next downstream lock bump (web-demo froze 773 commits on exactly this,
-    # 2026-06-12-web-demo-core-lock-freeze). Deny warnings so cross-feature
-    # dead code is caught here too. It builds vauchi-app without notice-core
-    # but also without ui::app_engine, which needs network-rustls, and that
-    # module holds all of vauchi-app's `cfg(not(feature = "notice-core"))`
-    # arms: no job compiles those arms since vauchi/private#1568 (a
-    # compile_error! in one passed this command).
-    - echo "── vauchi-app without default features ──"
-    - RUSTFLAGS="-D warnings" cargo check -p vauchi-app --no-default-features
-    - echo "── vauchi-cabi with secure-storage ──"
-    - cargo check --features secure-storage -p vauchi-cabi
-    # Release bindings are built in tag pipelines, so a dev-only feature
-    # must fail the build there (private#794).
-    - echo "── dev-logging refuses a tagged build ──"
-    - |
-      if CI_COMMIT_TAG=v0.0.0-guard cargo check -p vauchi-cabi --features vauchi-cabi/dev-logging > dev-build-guard.log 2>&1; then
-        echo "a tagged build with dev-logging compiled; the dev-build guard is missing"
-        exit 1
-      fi
-      grep "private#794" dev-build-guard.log
-    # Guard: no diagnostic_* UniFFI exports in the default-feature binding
-    # surface. Diagnostics ship only in --features diagnostic-scanner
-    # builds (2026-04-19-diagnostics-out-of-production-plan.md). It builds
-    # vauchi-platform and the binding generator on this tree.
-    - echo "── no diagnostic exports in the default binding surface ──"
-    - bash scripts/check-no-diagnostic-in-default.sh
     # One archive per package and feature set a test job runs; the features
     # are the ones the jobs passed to `cargo nextest run` before, with the
     # reasons kept at those jobs. The archives stay on the runner host
@@ -915,6 +877,73 @@ build:tests:
     - ls -la "$ARCHIVE_DIR"
     - if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = merge_train ]; then sh ci/train-archives.sh record; fi
     - sh ci/target-state.sh leave
+
+# Compile-time lint and feature-matrix checks split out of build:tests so
+# test:core and other archive-consuming test jobs start ~10 minutes earlier
+# while these checks run in parallel with them (same pattern as lint:semver).
+lint:compile-checks:
+  extends: [.linux-runner, .timeout-cold-rebuild]
+  stage: lint
+  needs:
+    - job: build:tests
+      artifacts: false
+  before_script:
+    - !reference [.self-hosted, before_script]
+    - !reference [.clone-locales, before_script]
+    - !reference [.clone-themes, before_script]
+  script:
+    - echo "── clippy, --all-targets across the full dependency tree ──"
+    # `testing` is on for both crates so the targets that require it
+    # (vauchi-core's `it` suite and vauchi-app's cucumber runner) are linted
+    # too: without them cargo skips those targets silently, and they had
+    # gathered 302 findings (private#1230).
+    - cargo clippy --all-targets --features vauchi-core/testing,vauchi-app/testing -- -D warnings
+    # CABI header freshness — catch stale headers after export changes (T0-11)
+    - echo "── vauchi-cabi header ──"
+    - cargo build -p vauchi-cabi
+    - git diff --exit-code vauchi-cabi/include/vauchi.h || { echo "CABI header is stale — rebuild with 'cargo build -p vauchi-cabi' and commit the updated include/vauchi.h"; exit 1; }
+    # vauchi-app with default features off is the wasm/web-demo configuration —
+    # no other build exercises it, so feature-gate drift only surfaces at the
+    # next downstream lock bump (web-demo froze 773 commits on exactly this,
+    # 2026-06-12-web-demo-core-lock-freeze). Deny warnings so cross-feature
+    # dead code is caught here too.
+    - echo "── vauchi-app without default features ──"
+    - RUSTFLAGS="-D warnings" cargo check -p vauchi-app --no-default-features
+    - echo "── vauchi-cabi with secure-storage ──"
+    - cargo check --features secure-storage -p vauchi-cabi
+    # Release bindings are built in tag pipelines, so a dev-only feature
+    # must fail the build there (private#794).
+    - echo "── dev-logging refuses a tagged build ──"
+    - |
+      if CI_COMMIT_TAG=v0.0.0-guard cargo check -p vauchi-cabi --features vauchi-cabi/dev-logging > dev-build-guard.log 2>&1; then
+        echo "a tagged build with dev-logging compiled; the dev-build guard is missing"
+        exit 1
+      fi
+      grep "private#794" dev-build-guard.log
+    # Guard: no diagnostic_* UniFFI exports in the default-feature binding
+    # surface. Diagnostics ship only in --features diagnostic-scanner
+    # builds (2026-04-19-diagnostics-out-of-production-plan.md).
+    - echo "── no diagnostic exports in the default binding surface ──"
+    - bash scripts/check-no-diagnostic-in-default.sh
+  rules:
+    - !reference [.merge-train-car-only, rules]
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        compare_to: refs/heads/$CI_DEFAULT_BRANCH
+        paths:
+          - "**/*.rs"
+          - "**/Cargo.toml"
+          - "**/Cargo.lock"
+          - "vauchi-core/**/*"
+          - "vauchi-core-testkit/**/*"
+          - "vauchi-protocol/**/*"
+          - ".config/nextest.toml"
+          - ".cargo/config.toml"
+          - ".gitlab-ci.yml"
+          - "rust-toolchain.toml"
+          - "vauchi-platform/**/*"
+          - "scripts/build-bindings.sh"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
 # SemVer compatibility check — catch breaking API changes before they cascade
 # to 10+ downstream consumers (cli, tui, e2e, relay, linux-gtk, mobile bindings).
@@ -1175,10 +1204,10 @@ metric:audit-mobile-surface:
 test:core:
   # Full ~8,000-test core integration archive (~19m solo before #1656, >30m
   # under merge-train sibling-job contention on allyson-shell). Split across
-  # 2 nextest hash partitions so single-test-pool overrides do not idle the
+  # 3 nextest hash partitions so single-test-pool overrides do not idle the
   # rest of the runner.
   extends: [.run-archive, .timeout-long]
-  parallel: 2
+  parallel: 3
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]

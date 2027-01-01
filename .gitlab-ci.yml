@@ -1157,11 +1157,28 @@ metric:audit-mobile-surface:
       fi
       [ "$(cat "$ARCHIVE_DIR/built-on")" = "$(hostname)" ] || { echo "ERROR: archives were built on $(cat "$ARCHIVE_DIR/built-on"), this job runs on $(hostname)"; exit 1; }
     - mkdir -p target/archive-run
+    # Route TempDir SQLite test files onto tmpfs (/dev/shm) when available with
+    # >= 2 GiB free so disk-backed WAL/fsync simulations do not stall on ext4
+    # contention across parallel nextest threads (same file-backed SQLite code
+    # paths, zero coverage reduction).
+    - |
+      if [ -d /dev/shm ] && [ -w /dev/shm ]; then
+        find /dev/shm -maxdepth 1 -type d -name 'vauchi-ci-tmp.*' -mmin +120 -exec rm -rf {} + 2>/dev/null || true
+        shm_avail_kb=$(df -Pk /dev/shm | awk 'NR==2 {print $4}')
+        if [ "${shm_avail_kb:-0}" -ge 2097152 ]; then
+          VAUCHI_SHM_TMP=$(mktemp -d /dev/shm/vauchi-ci-tmp.XXXXXX)
+          export TMPDIR="$VAUCHI_SHM_TMP"
+          trap 'rm -rf "${VAUCHI_SHM_TMP:-}"' EXIT
+        fi
+      fi
 
 test:core:
   # Full ~8,000-test core integration archive (~19m solo before #1656, >30m
-  # under merge-train sibling-job contention on allyson-shell).
+  # under merge-train sibling-job contention on allyson-shell). Split across
+  # 2 nextest hash partitions so single-test-pool overrides do not idle the
+  # rest of the runner.
   extends: [.run-archive, .timeout-long]
+  parallel: 2
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]
@@ -1174,7 +1191,7 @@ test:core:
     # 2026-07-27-f4-bounded-skew-convergence-regression. The features are
     # in build:tests' archive.
     - !reference [.archive-setup, script]
-    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --archive-file "$ARCHIVE_DIR"/core.tar.zst
+    - cargo nextest run $NEXTEST_ARCHIVE_ARGS --partition "hash:${CI_NODE_INDEX}/${CI_NODE_TOTAL}" --archive-file "$ARCHIVE_DIR"/core.tar.zst
   artifacts:
     when: always
     reports:

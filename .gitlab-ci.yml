@@ -1217,10 +1217,10 @@ metric:audit-mobile-surface:
 test:core:
   # Full ~8,000-test core integration archive (~19m solo before #1656, >30m
   # under merge-train sibling-job contention on allyson-shell). Split across
-  # 3 nextest hash partitions so single-test-pool overrides do not idle the
-  # rest of the runner.
+  # 2 nextest hash partitions so single-test-pool overrides do not idle the
+  # rest of the runner without oversubscribing the 8-vCPU VM.
   extends: [.run-archive, .timeout-long]
-  parallel: 3
+  parallel: 2
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]

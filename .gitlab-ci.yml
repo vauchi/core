@@ -897,6 +897,10 @@ build:tests:
 lint:compile-checks:
   extends: [.linux-runner, .timeout-cold-rebuild]
   stage: lint
+  variables:
+    # Leave CPU for the concurrent test shards: an uncapped Cargo build made
+    # loopback HTTP tests hit their 30-second timeout on 8-vCPU allyson-shell.
+    CARGO_BUILD_JOBS: "2"
   needs:
     - job: build:tests
       artifacts: false

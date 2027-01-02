@@ -1230,6 +1230,15 @@ test:core:
   # rest of the runner without oversubscribing the 8-vCPU VM.
   extends: [.run-archive, .timeout-long]
   parallel: 2
+  needs:
+    - job: build:tests
+      artifacts: false
+    # On merge-train pipelines, let the ~45s test:app job finish before starting
+    # both 8-thread test:core shards so 4 concurrent mock-relay suites do not
+    # saturate loopback TCP / CPU on 4-slot allyson-shell.
+    - job: test:app
+      artifacts: false
+      optional: true
   before_script:
     - !reference [.self-hosted, before_script]
     - !reference [.clone-locales, before_script]
@@ -1612,6 +1621,12 @@ test:e2e-tui-journey:
 
 test:cucumber:
   extends: [.run-archive, .validation-rust]
+  needs:
+    - job: build:tests
+      artifacts: false
+    - job: test:app
+      artifacts: false
+      optional: true
   rules:
     - !reference [.merge-train-car-only, rules]
     - !reference [.validation-rust, rules]

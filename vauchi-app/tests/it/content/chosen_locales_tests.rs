@@ -9,7 +9,7 @@
 //! process-global; nextest runs each test in its own process.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
@@ -71,26 +71,41 @@ fn cdn(manifest: Vec<u8>) -> (String, Arc<Mutex<Vec<String>>>) {
     let requested = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&requested);
     std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut request = [0_u8; 2048];
-            let read = stream.read(&mut request).unwrap();
-            let line = String::from_utf8_lossy(&request[..read]);
-            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-            let body = if path.ends_with("manifest.json") {
-                manifest.clone()
-            } else {
-                let code = path.rsplit('/').next().unwrap().trim_end_matches(".json");
-                locale_file(code)
-            };
-            log.lock().unwrap().push(path);
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            )
-            .unwrap();
-            stream.write_all(&body).unwrap();
+        for stream in listener.incoming().flatten() {
+            let manifest = manifest.clone();
+            let log = Arc::clone(&log);
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let mut request_line = String::new();
+                if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                    return;
+                }
+                loop {
+                    let mut header = String::new();
+                    if reader.read_line(&mut header).unwrap_or(0) == 0 || header.trim().is_empty() {
+                        break;
+                    }
+                }
+                let path = request_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string();
+                let body = if path.ends_with("manifest.json") {
+                    manifest
+                } else {
+                    let code = path.rsplit('/').next().unwrap().trim_end_matches(".json");
+                    locale_file(code)
+                };
+                log.lock().unwrap().push(path);
+                let mut stream = reader.into_inner();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            });
         }
     });
     (format!("http://{address}"), requested)
@@ -171,10 +186,14 @@ fn languages_no_longer_wanted_are_deleted_from_the_cache() {
     let temp = TempDir::new().unwrap();
     let publisher = SigningKeyPair::generate();
     let (url, _) = cdn(signed_manifest(&publisher, "1.0.0"));
-    let _ = manager(&temp, &url, &publisher, &["en", "it", "es"]).run_update_cycle_blocking();
+    let (_, first_apply) =
+        manager(&temp, &url, &publisher, &["en", "it", "es"]).run_update_cycle_blocking();
+    assert!(matches!(first_apply, Some(Ok(_))), "{first_apply:?}");
     let (next_url, _) = cdn(signed_manifest(&publisher, "1.1.0"));
 
-    let _ = manager(&temp, &next_url, &publisher, &["en", "de"]).run_update_cycle_blocking();
+    let (_, second_apply) =
+        manager(&temp, &next_url, &publisher, &["en", "de"]).run_update_cycle_blocking();
+    assert!(matches!(second_apply, Some(Ok(_))), "{second_apply:?}");
 
     assert_eq!(cached_locales(&temp), ["de.json", "en.json"]);
 }
@@ -185,7 +204,8 @@ fn a_newly_wanted_listed_language_is_fetched_inside_the_check_interval() {
     let temp = TempDir::new().unwrap();
     let publisher = SigningKeyPair::generate();
     let (url, requested) = cdn(signed_manifest(&publisher, "1.0.0"));
-    let _ = manager(&temp, &url, &publisher, &["en"]).run_update_cycle_blocking();
+    let (_, first_apply) = manager(&temp, &url, &publisher, &["en"]).run_update_cycle_blocking();
+    assert!(matches!(first_apply, Some(Ok(_))), "{first_apply:?}");
     requested.lock().unwrap().clear();
 
     let (status, _) = manager(&temp, &url, &publisher, &["en", "it"]).run_update_cycle_blocking();
@@ -204,7 +224,9 @@ fn with_everything_wanted_cached_a_cycle_inside_the_interval_asks_nothing() {
     let temp = TempDir::new().unwrap();
     let publisher = SigningKeyPair::generate();
     let (url, requested) = cdn(signed_manifest(&publisher, "1.0.0"));
-    let _ = manager(&temp, &url, &publisher, &["en", "de"]).run_update_cycle_blocking();
+    let (_, first_apply) =
+        manager(&temp, &url, &publisher, &["en", "de"]).run_update_cycle_blocking();
+    assert!(matches!(first_apply, Some(Ok(_))), "{first_apply:?}");
     requested.lock().unwrap().clear();
 
     let (status, apply) =

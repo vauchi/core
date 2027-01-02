@@ -65,6 +65,7 @@ car() {
     rm -rf "${archives:?}/$1"
     mkdir -p "$archives/$1"
     echo "core archive of $1" > "$archives/$1/core.tar.zst"
+    echo "core-vectors archive of $1" > "$archives/$1/core-vectors.tar.zst"
     printf '%s\n' "${2:-$host}" > "$archives/$1/built-on"
 }
 
@@ -87,6 +88,12 @@ fi
 grep -q "pipeline 100" "$work/out" && pass "the job log names the car it reused" || fail "the log does not name the car: $(cat "$work/out")"
 
 if run bbb 300 reuse; then fail "another commit reused the car's archives"; else pass "another commit builds"; fi
+
+car 104
+rm -f "$archives/104/core-vectors.tar.zst"
+run ggg 104 record
+if run ggg 304 reuse; then fail "a car that skipped core-vectors.tar.zst was reused where main runs test:vectors"; else pass "a car missing core-vectors.tar.zst is not reused on main"; fi
+[ ! -e "$archives/304" ] && pass "missing core-vectors.tar.zst leaves no partial directory" || fail "missing core-vectors.tar.zst left $archives/304"
 
 car 101 other-host
 run ccc 101 record

@@ -54,6 +54,12 @@ reuse)
         echo "train-archives: pipeline $car's archives were not built on $(hostname); building"
         exit 1
     fi
+    # A car whose diff skipped vector paths has no core-vectors.tar.zst, while
+    # main's test:vectors always runs and needs it.
+    if [ ! -f "$source_dir/core-vectors.tar.zst" ]; then
+        echo "train-archives: pipeline $car has no core-vectors.tar.zst, which main's test:vectors needs; building"
+        exit 1
+    fi
     rm -rf "$target_dir.tmp" "$target_dir"
     mkdir -p "$target_dir.tmp"
     for file in "$source_dir"/* "$source_dir"/.[!.]*; do

@@ -904,9 +904,13 @@ lint:compile-checks:
   needs:
     - job: build:tests
       artifacts: false
-    # On merge-train pipelines, let the ~45s test:app job finish before starting
-    # clippy so all 4 allyson-shell slots are not saturated simultaneously.
+    # On merge-train pipelines, let test:app (~45s) and test:cucumber (~3.5m)
+    # finish before starting clippy so 700+ rustc calls do not contend with
+    # 3 concurrent mock-relay test suites on 4-slot allyson-shell.
     - job: test:app
+      artifacts: false
+      optional: true
+    - job: test:cucumber
       artifacts: false
       optional: true
   before_script:

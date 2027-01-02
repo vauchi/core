@@ -77,14 +77,6 @@ lto = "thin"          # Faster than full LTO, still good optimization
 codegen-units = 16    # More parallelism during compilation
 incremental = false   # CI builds are fresh, no benefit from incremental
 
-# Test profile: light optimization speeds up tight simulation loops (cohort
-# look-back and block-wipe tests) while keeping fast compile times and full
-# overflow-checks; skip full debug info and split .dwo files.
-[profile.test]
-opt-level = 1
-debug = "line-tables-only"
-split-debuginfo = "off"
-
 # Mutation testing profile: fast incremental builds, no debug info needed
 [profile.mutants]
 inherits = "test"

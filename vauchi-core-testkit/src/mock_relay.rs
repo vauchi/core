@@ -663,7 +663,23 @@ fn run_listener(listener: TcpListener, state: Arc<Mutex<State>>, shutdown: Arc<A
                     eprintln!("mock relay: no thread for a connection: {error}");
                 }
             }
-            Err(_) => break,
+            Err(error) => {
+                if shutdown.load(Ordering::SeqCst) {
+                    break;
+                }
+                if !matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::WouldBlock
+                ) {
+                    // Brief pause under transient FD exhaustion (EMFILE/ENFILE)
+                    // so finishing connection threads can close sockets, rather
+                    // than dropping `listener` and causing ECONNREFUSED mid-test.
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ use vauchi_app::ui::{
 };
 
 // @scenario: fingerprint.feature - Fingerprint screen shows both fingerprints
+// @scenario: security :: Verify contact fingerprint manually
 #[test]
 fn test_fingerprint_screen_shows_both_fingerprints() {
     let engine = FingerprintVerifyEngine::new(
@@ -35,6 +36,7 @@ fn test_fingerprint_screen_shows_both_fingerprints() {
 }
 
 // @scenario: fingerprint.feature - Confirm match marks contact verified
+// @scenario: security :: Verify contact fingerprint manually
 #[test]
 fn test_confirm_match_sets_verified_action() {
     let mut engine = FingerprintVerifyEngine::new(
